@@ -70,8 +70,19 @@ jobs:
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=high
       - run: pip install -r requirements-dev.txt pip-audit
+      # Uma exceção, com o aceite do dono do produto (25/12/2026), e só para
+      # este alerta — qualquer outro continua barrando:
+      #   GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940), Pillow: divisão e resto de
+      #   inteiros do ``ImageMath`` derrubam o processo com um TIFF montado
+      #   para isso. Ainda NÃO há versão corrigida (a 13.0.0 é a mais nova, e
+      #   as anteriores têm o mesmo alerta e dezenas de outros). O sistema não
+      #   usa ``ImageMath`` — só ``Image`` e ``ImageOps``; o reportlab e o
+      #   openpyxl também não.
+      # Sem a exceção, o CI barra todo PR e o main antes de rodar a migração
+      # e a suíte. RETIRAR esta exceção e subir o pino do Pillow em
+      # requirements.txt assim que sair a versão corrigida.
       - name: Dependências com vulnerabilidade conhecida
-        run: pip-audit -r requirements.txt --desc off
+        run: pip-audit -r requirements.txt --desc off --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Migração — ida, volta e ida
         run: |
           flask --app facilities db upgrade
