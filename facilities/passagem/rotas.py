@@ -16,7 +16,7 @@ import json
 import re
 from datetime import date, datetime
 
-from flask import Blueprint, abort, jsonify, make_response, render_template, request
+from flask import Blueprint, abort, jsonify, make_response, request
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 
@@ -240,23 +240,9 @@ def _data_arg(nome):
         return None
 
 
-@bp.get('/')
-@login_required
-@module_required(MODULO)
-def index():
-    """A torre de controle da operação: recorte no topo, indicadores abaixo.
-
-    O recorte (cliente, período e turno) vem da query string e atravessa
-    TUDO o que a tela mostra — cartões, gráficos e listas saem da mesma
-    chamada a ``analitico.painel``, para que nenhum número da tela discorde
-    de outro por ter sido calculado com uma janela diferente.
-    """
-    return render_template('diario_operacional/dashboard.html', **contexto_painel())
-
-
 def contexto_painel():
-    """O que o painel mostra — a tela antiga (``dashboard.html``) e a nova
-    (React, ``/api/v1/passagem/painel``) saem daqui, com o mesmo recorte da
+    """O que o painel mostra — a tela (React, ``/api/v1/passagem/painel``)
+    sai daqui, com o recorte da
     query string (``client_id``, ``periodo``, ``de``, ``ate``, ``area_id``,
     ``turno``)."""
     clients = _clientes_visiveis()
@@ -358,30 +344,9 @@ def _chamados_das_ocorrencias(ids):
     return chamados.chamados_das_ocorrencias(ids)
 
 
-@bp.get('/configuracao')
-@login_required
-@permissao_requerida('diario_config')
-@module_required(MODULO)
-def configuracao():
-    """O cadastro do modelo de passagem — a régua de cada contrato.
-
-    Mesma ideia do SLA Contratual: cada contrato cobra o que foi combinado
-    com AQUELE cliente. Aqui o que se cadastra é o que o encarregado vai
-    preencher no fim do turno — quais rotinas, quais campos, quais turnos e
-    quais tipos de ocorrência.
-
-    Sem ``client_id`` a tela caía vazia e o seletor de contrato não fazia
-    nada: escolher o contrato não recarregava, e salvar enviava o contrato
-    novo com os dados do antigo na tela. Agora o contrato vem sempre
-    resolvido, e a troca é uma navegação.
-    """
-    return render_template('diario_operacional/configuracao.html',
-                           **contexto_configuracao(request.args.get('client_id', type=int)))
-
-
 def contexto_configuracao(client_id_pedido):
-    """O que a configuração mostra — a tela antiga (``configuracao.html``) e
-    a nova (React, ``/api/v1/passagem/configuracao``) saem daqui. Quem chama
+    """O que a configuração mostra — a tela (React,
+    ``/api/v1/passagem/configuracao``) sai daqui. Quem chama
     já passou pelo ``permissao_requerida('diario_config')``."""
     clients = _clientes_visiveis()
     client_id = client_id_pedido
@@ -443,7 +408,6 @@ def _area_do_contrato(client_id, area_id):
     return a.id if (a is not None and a.client_id == int(client_id)) else None
 
 
-
 def _modelos_prontos():
     from facilities.passagem.modelos_prontos import MODELOS
     return MODELOS
@@ -455,12 +419,13 @@ def _modelos_prontos():
 @module_required(MODULO)
 def usar_modelos_prontos():
     """Cria as áreas e os modelos prontos escolhidos (formulário da configuração)."""
-    from flask import flash, redirect, url_for
+    from flask import flash, redirect
     from facilities.passagem import modelos_prontos
+    from facilities.telas.estreia import url_nova
     client_id = request.form.get('client_id', type=int)
     _client_allowed(client_id)
     servicos = [s for s in request.form.getlist('servico') if s in modelos_prontos.MODELOS]
-    destino = url_for('diario_operacional.configuracao', client_id=client_id)
+    destino = url_nova('diario_operacional.configuracao', client_id=client_id)
     if not servicos:
         flash('Escolha ao menos um serviço.', 'warning')
         return redirect(destino)
@@ -808,31 +773,9 @@ def _turnos_ja_encerrados(client_id, configs, hoje):
     return mapa
 
 
-@bp.get('/turno')
-@login_required
-@module_required(MODULO)
-def turno():
-    """Nova passagem de turno.
-
-    Abre com o que o sistema JÁ SABE preenchido — quem está lançando e em que
-    operação — e deixa para a pessoa só o que ela precisa decidir: a data, o
-    turno e as respostas. Cada pergunta a responder vem do modelo daquele
-    contrato, do mesmo jeito que a régua do SLA Contratual é de cada contrato.
-
-    Só para quem GRAVA no módulo: o ``module_required`` libera o GET para a
-    diretoria (só leitura), mas esta tela é um formulário que grava e os
-    botões "Resolver" das pendências também — mesmo padrão de Chamados › novo.
-    """
-    if not current_user.can_access(MODULO):
-        abort(403)
-    return render_template('diario_operacional/turno.html',
-                           **contexto_turno(request.args.get('client_id', type=int)))
-
-
 def contexto_turno(client_id_pedido):
-    """O que a tela da nova passagem mostra — a tela antiga
-    (``turno.html``) e a nova (React, ``/api/v1/passagem/turno``) saem
-    daqui. Quem chama já conferiu o ``can_access`` (ver ``turno``)."""
+    """O que a tela da nova passagem mostra (React,
+    ``/api/v1/passagem/turno``). Quem chama já conferiu o ``can_access``."""
     clients = _clientes_visiveis()
     client_id = client_id_pedido or (clients[0].id if clients else None)
     if client_id and client_id not in [c.id for c in clients]:
@@ -1184,24 +1127,10 @@ def _registrar_passagem_das_abertas(t):
                 created_by=current_user.id))
 
 
-@bp.get('/turno/<int:turno_id>')
-@login_required
-@module_required(MODULO)
-def ver_turno(turno_id):
-    """A passagem já lançada, para leitura — com as fotos que a acompanham.
-
-    Sem esta tela o anexo seria um buraco: o encarregado prende a foto do 5S
-    e ninguém nunca mais a vê. É por aqui que o supervisor confere a prova do
-    que foi (ou não foi) feito no turno.
-    """
-    return render_template('diario_operacional/ver_turno.html',
-                           **contexto_ver_turno(turno_id))
-
-
 def contexto_ver_turno(turno_id):
-    """O que a leitura da passagem mostra — a tela antiga
-    (``ver_turno.html``) e a nova (React, ``/api/v1/passagem/turno/<id>``)
-    saem daqui, com a mesma checagem de carteira (``_turno_autorizado``)."""
+    """O que a leitura da passagem mostra (React,
+    ``/api/v1/passagem/turno/<id>``), com a checagem de carteira
+    (``_turno_autorizado``)."""
     t = _turno_autorizado(turno_id)
     cfg = DiarioConfiguracao.query.get(t.configuracao_id)
     dados = _json(t.dados_json, {})
@@ -1363,10 +1292,20 @@ def criar_pendencia_gestor():
 
 
 @bp.get('/relatorio-mensal')
+def relatorio_mensal():
+    """O fechamento da competência. Com ``?format=pdf``, o arquivo (é para cá
+    que aponta o "Baixar PDF" da tela nova, e o link dos e-mails); sem isso
+    é o endereço antigo da tela, que leva à nova (``telas/estreia.py``)."""
+    if (request.args.get('format') or '').lower() != 'pdf':
+        from facilities.telas.estreia import leva_a_nova
+        return leva_a_nova()
+    return _pdf_do_relatorio_mensal()
+
+
 @login_required
 @module_required(MODULO)
-def relatorio_mensal():
-    """O fechamento da competência: em tela, ou em PDF com ``?format=pdf``.
+def _pdf_do_relatorio_mensal():
+    """O PDF do fechamento.
 
     A TELA e o PDF leem do mesmo ``analitico.fechamento_mensal`` — é o que
     impede o anexo do e-mail de discordar do que a diretoria acabou de ver
@@ -1378,28 +1317,26 @@ def relatorio_mensal():
     """
     from flask import send_file
 
+    from facilities.passagem import pdf as diario_pdf
     c = contexto_relatorio_mensal()
     rel, cliente, mes, ano = c['rel'], c['cliente'], c['mes'], c['ano']
     nome_da_area = rel['area']
-    if (request.args.get('format') or '').lower() == 'pdf':
-        from facilities.passagem import pdf as diario_pdf
-        rotulo = cliente.name + (f' {nome_da_area}' if nome_da_area else '')
-        limpo = ''.join(ch if ch.isalnum() else '-' for ch in rotulo)
-        # "CD Eletro - PB" virava "CD-Eletro---PB": cada espaço e o traço do
-        # meio davam um hífen. Hífens seguidos viram um só — o nome do arquivo
-        # é o que se lê na pasta de downloads e no anexo do e-mail.
-        limpo = re.sub(r'-{2,}', '-', limpo).strip('-')
-        return send_file(
-            diario_pdf.gerar(rel), mimetype='application/pdf',
-            as_attachment=True,
-            download_name=f'Passagem-de-Turno-{limpo}-{mes:02d}-{ano}.pdf')
-    return render_template('diario_operacional/relatorio_mensal.html', **c)
+    rotulo = cliente.name + (f' {nome_da_area}' if nome_da_area else '')
+    limpo = ''.join(ch if ch.isalnum() else '-' for ch in rotulo)
+    # "CD Eletro - PB" virava "CD-Eletro---PB": cada espaço e o traço do
+    # meio davam um hífen. Hífens seguidos viram um só — o nome do arquivo
+    # é o que se lê na pasta de downloads e no anexo do e-mail.
+    limpo = re.sub(r'-{2,}', '-', limpo).strip('-')
+    return send_file(
+        diario_pdf.gerar(rel), mimetype='application/pdf',
+        as_attachment=True,
+        download_name=f'Passagem-de-Turno-{limpo}-{mes:02d}-{ano}.pdf')
 
 
 def contexto_relatorio_mensal():
     """O fechamento da competência pedida na query string (``client_id``,
-    ``mes``, ``ano``, ``area_id``) — a tela antiga, o PDF e a tela nova
-    (React, ``/api/v1/passagem/relatorio-mensal``) saem daqui, com a mesma
+    ``mes``, ``ano``, ``area_id``) — o PDF e a tela (React,
+    ``/api/v1/passagem/relatorio-mensal``) saem daqui, com a mesma
     checagem de carteira (``require_client``) antes de qualquer consulta."""
     from facilities.core.models import Client
 
@@ -2034,7 +1971,6 @@ def hora_do_aparelho(bruto, chegada=None):
         return None
 
 
-@bp.app_template_global('encerramento_no_aparelho')
 def encerramento_no_aparelho(turno):
     """Para o cabeçalho da passagem: as duas horas, quando a fila as separou.
 

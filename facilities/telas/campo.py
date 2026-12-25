@@ -37,6 +37,17 @@ def _passagem(caminho, **params):
     return nova(caminho, **params)
 
 
+def _da_passagem(client_id, ancora=''):
+    """Para onde leva um item da passagem (a tarefa da gestão, a pendência):
+    quem lança o turno vai à tela do turno; quem só lê (a diretoria) vai ao
+    painel da passagem do contrato — a tela do turno não abre para ela, e o
+    link daria "sem acesso"."""
+    u = current_user
+    if not u.can_access('diario_operacional') and u.can_view('diario_operacional'):
+        return url_nova('diario_operacional.index', client_id=client_id)
+    return _passagem('turno', client_id=client_id) + ancora
+
+
 def _chamados(url):
     """Os chamados nas telas novas (Fase 4a)."""
     from facilities.telas.cadastros import nova
@@ -106,11 +117,11 @@ def campo_inicio():
         'tarefas': [{
             'id': t.id, 'titulo': t.titulo, 'turno': t.turno,
             'data': t.data_turno.strftime('%d/%m'),
-            'url': _passagem('turno', client_id=t.client_id),
+            'url': _da_passagem(t.client_id),
         } for t in c['tarefas']],
         'pendencias': [{
             'id': p.id, 'titulo': p.titulo, 'desde': _hora(p.created_at, '%d/%m'),
-            'url': _passagem('turno', client_id=p.client_id) + f'#pendencia-{p.id}',
+            'url': _da_passagem(p.client_id, f'#pendencia-{p.id}'),
         } for p in c['pendencias']],
         'chamados': ([{
             'id': ch.id, 'titulo': ch.titulo, 'prazo': _hora(ch.prazo, '%d/%m %H:%M'),

@@ -567,7 +567,7 @@ def test_resolver_e_reabrir_ao_mesmo_tempo_deixam_estado_e_trilha_coerentes(app_
     "reaberto", ou "resolvido" sem ``resolvido_em``, ou situação diferente
     do último passo da trilha).
 
-    Protege: a rota ``/chamados/<id>/acao`` carrega o chamado com
+    Protege: a rota ``/api/v1/chamados/<id>/acao`` carrega o chamado com
     ``servico.chamado_para_alterar`` (chamados/rotas.py,
     ``_chamado_autorizado(…, travar=True)``), que faz ``SELECT … FOR NO KEY
     UPDATE`` com ``populate_existing`` (chamados/servico.py,
@@ -586,13 +586,16 @@ def test_resolver_e_reabrir_ao_mesmo_tempo_deixam_estado_e_trilha_coerentes(app_
     tec = fabrica.entrar(app_module, 'tec.conc@trino.com')
     saida = _em_paralelo(
         app_module.app,
-        lambda: enc.post(f'/chamados/{c["ch"]}/acao',
+        lambda: enc.post(f'/api/v1/chamados/{c["ch"]}/acao',
                          data={'acao': 'reabrir', 'texto': 'Ainda pinga'}),
-        lambda: tec.post(f'/chamados/{c["ch"]}/acao',
+        lambda: tec.post(f'/api/v1/chamados/{c["ch"]}/acao',
                          data={'acao': 'resolver', 'texto': 'Apertei de novo'}))
     assert not _erros(saida), _erros(saida)
-    assert [r.status_code for r in _oks(saida)] == [302, 302], \
-        [r.get_data(as_text=True)[:300] for r in _oks(saida)]
+    reabrir, resolver = _oks(saida)
+    # O reabrir vale nas duas ordens; o resolver, só se entrou depois dele
+    # (antes, o chamado já estava resolvido: recusa da regra, 400).
+    assert reabrir.status_code == 200, reabrir.get_data(as_text=True)[:300]
+    assert resolver.status_code in (200, 400), resolver.get_data(as_text=True)[:300]
     with app_module.app.app_context():
         ch = db.session.get(Chamado, c['ch'])
         eventos = (ChamadoEvento.query.filter_by(chamado_id=ch.id)
@@ -601,7 +604,7 @@ def test_resolver_e_reabrir_ao_mesmo_tempo_deixam_estado_e_trilha_coerentes(app_
         assert tipos[:4] == ['aberto', 'atribuido', 'iniciado', 'resolvido']
         assert tipos.count('reaberto') == 1, tipos
         assert tipos[4] == 'reaberto', tipos
-        assert tipos[5:] in ([], ['resolvido']), tipos
+        assert tipos[5:] == (['resolvido'] if resolver.status_code == 200 else []), tipos
         esperado = {'reaberto': EM_ATENDIMENTO, 'resolvido': RESOLVIDO}[tipos[-1]]
         assert ch.status == esperado, (ch.status, tipos)
         assert (ch.resolvido_em is not None) == (ch.status == RESOLVIDO)

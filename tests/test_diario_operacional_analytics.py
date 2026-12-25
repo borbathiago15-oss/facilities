@@ -16,6 +16,7 @@ import pytest
 
 from facilities import tempo
 from facilities.passagem import analitico as an
+from tests.fabrica import ler
 
 
 # ── Cenário ──────────────────────────────────────────────────────────────
@@ -514,12 +515,17 @@ def test_o_dashboard_responde_aos_filtros(auth_client, app_module, cenario):
         app_module.db.session.commit()
 
     cid = cenario['client_id']
-    hoje_only = auth_client.get(f'/passagem-de-turno/?client_id={cid}&periodo=hoje')
-    trinta = auth_client.get(f'/passagem-de-turno/?client_id={cid}&periodo=30d')
-    assert hoje_only.status_code == 200 and trinta.status_code == 200
-    # O plural sai certo: "1 turno encerrado", "2 turnos encerrados".
-    assert '<strong>1</strong> turno encerrado no recorte' in hoje_only.data.decode('utf8')
-    assert '<strong>2</strong> turnos encerrados no recorte' in trinta.data.decode('utf8')
+    hoje_only = ler(auth_client, f'/api/v1/passagem/painel?client_id={cid}&periodo=hoje')
+    trinta = ler(auth_client, f'/api/v1/passagem/painel?client_id={cid}&periodo=30d')
+    assert (hoje_only['periodo'], trinta['periodo']) == ('hoje', '30d')
+    # Quantos turnos encerrados entram no recorte: 1 hoje, 2 nos 30 dias.
+    assert hoje_only['dados']['n_turnos'] == 1
+    assert trinta['dados']['n_turnos'] == 2
+    assert hoje_only['dados']['periodo_label'] == 'Hoje'
+    assert trinta['dados']['periodo_label'] == 'Últimos 30 dias'
+    # O recorte é o mesmo na lista de turnos lançados do pé da tela.
+    assert [t['turno'] for t in hoje_only['turnos']] == ['T1']
+    assert [t['turno'] for t in trinta['turnos']] == ['T1', 'T3']
 
 
 def test_o_dashboard_mostra_os_quatro_indicadores(auth_client, app_module,
@@ -529,32 +535,51 @@ def test_o_dashboard_mostra_os_quatro_indicadores(auth_client, app_module,
         _turno(app_module, cenario, hoje, 'T1', ['dts', 'reconf'])
         app_module.db.session.commit()
 
-    html = auth_client.get('/passagem-de-turno/'
-                           f'?client_id={cenario["client_id"]}').data.decode('utf8')
-    for rotulo in ('Aderência às rotinas obrigatórias',
-                   'Taxa de resolução de pendências',
-                   'Pendências críticas e vencidas',
-                   'Índice de ocorrências por turno'):
-        assert rotulo in html, rotulo
-    assert 'Pareto de ocorrências por categoria' in html
-    assert 'Eficiência entre turnos' in html
-    assert 'Evolução diária de pendências' in html
-    assert 'Raio-X do checklist' in html
-    assert '50,0%' in html          # 2 de 4 obrigatórias
+    d = ler(auth_client, '/api/v1/passagem/painel'
+                         f'?client_id={cenario["client_id"]}')['dados']
+    # Aderência às rotinas obrigatórias: 2 de 4.
+    assert d['aderencia'] == {'pct': 50.0, 'cumpridas': 2, 'exigidas': 4,
+                              'faixa': 'critico', 'meta': 95.0}
+    # Taxa de resolução de pendências: sem pendência na janela, não se aplica.
+    assert d['resolucao'] == {'pct': None, 'abertas': 0, 'resolvidas': 0,
+                              'faixa': 'neutro'}
+    # Pendências críticas e vencidas.
+    assert d['n_criticas'] == 0 and d['criticas'] == []
+    # Índice de ocorrências por turno: nenhuma ocorrência em 1 turno.
+    assert d['indice_ocorrencias'] == {'valor': 0.0, 'delta': None,
+                                       'turnos': 1, 'ocorrencias': 0}
+    # Pareto de ocorrências por categoria.
+    assert d['pareto'] == []
+    # Eficiência entre turnos: o T1 com a conta dele, T2 e T3 com traço.
+    assert [(x['turno'], x['turnos'], x['pct']) for x in d['turnos_comparativo']] == [
+        ('T1', 1, 50.0), ('T2', 0, None), ('T3', 0, None)]
+    # Evolução diária de pendências: a curva dos 7 dias, zerada.
+    assert len(d['burndown']['labels']) == 7
+    assert d['burndown']['labels'][-1] == hoje.strftime('%d/%m')
+    assert d['burndown']['criadas'] == d['burndown']['resolvidas'] == [0] * 7
+    # Raio-X do checklist: o gargalo primeiro, e só o que é obrigatório.
+    assert [(r['codigo'], r['cumprida'], r['exigida'], r['pct']) for r in d['rotinas']] == [
+        ('cinco_s', 0, 1, 0.0), ('pvv', 0, 1, 0.0),
+        ('dts', 1, 1, 100.0), ('reconf', 1, 1, 100.0)]
 
 
 def test_periodo_invalido_na_url_cai_no_padrao(auth_client, cenario):
-    r = auth_client.get('/passagem-de-turno/'
-                        f'?client_id={cenario["client_id"]}&periodo=ontem')
-    assert r.status_code == 200
-    assert 'Últimos 7 dias' in r.data.decode('utf8')
+    corpo = ler(auth_client, '/api/v1/passagem/painel'
+                             f'?client_id={cenario["client_id"]}&periodo=ontem')
+    assert corpo['periodo'] == '7d'
+    assert corpo['dados']['periodo_label'] == 'Últimos 7 dias'
 
 
 def test_data_personalizada_invalida_nao_derruba_a_tela(auth_client, cenario):
-    r = auth_client.get('/passagem-de-turno/'
-                        f'?client_id={cenario["client_id"]}'
-                        '&periodo=custom&de=31/02/2026&ate=xxx')
-    assert r.status_code == 200
+    corpo = ler(auth_client, '/api/v1/passagem/painel'
+                             f'?client_id={cenario["client_id"]}'
+                             '&periodo=custom&de=31/02/2026&ate=xxx')
+    # Data que não se lê vira o recorte padrão do "personalizado": os últimos
+    # 7 dias, até hoje.
+    hoje = tempo.hoje()
+    assert corpo['periodo'] == 'custom'
+    assert corpo['dados']['inicio'] == (hoje - timedelta(days=6)).strftime('%d/%m/%Y')
+    assert corpo['dados']['fim'] == hoje.strftime('%d/%m/%Y')
 
 
 # ── Ocorrência → chamado de manutenção ───────────────────────────────────
@@ -647,9 +672,11 @@ def test_quem_so_le_nao_abre_chamado(app_module, client, cenario):
                                  client_ids=[cenario['client_id']])
 
     _login(client, email)
-    html = client.get(f'/passagem-de-turno/?client_id={cenario["client_id"]}'
-                      ).get_data(as_text=True)
-    assert 'data-acao="dopAbrirChamado"' not in html
+    # O painel não oferece "Abrir chamado" a quem só lê…
+    painel = ler(client, f'/api/v1/passagem/painel?client_id={cenario["client_id"]}')
+    assert [o['id'] for o in painel['dados']['ocorrencias']] == [oid]
+    assert painel['pode_chamado'] is False
+    # … e a rota recusa.
     r = client.post(f'/passagem-de-turno/api/ocorrencias/{oid}/chamado')
     assert r.status_code == 403
     with app_module.app.app_context():

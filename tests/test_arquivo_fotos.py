@@ -42,12 +42,13 @@ def chamado_antigo(app_module, auth_client):
     from facilities.chamados.models import Chamado, ChamadoAnexo
     with app_module.app.app_context():
         cid = fabrica.local().id
-    r = auth_client.post('/chamados/', data={
+    # Aberto como a tela abre: pelo gêmeo da API (o formulário antigo,
+    # ``POST /chamados/``, saiu do servidor; a regra é a mesma).
+    fabrica.enviar(auth_client, '/api/v1/chamados/', {
         'client_id': cid, 'titulo': 'Lâmpada queimada', 'prioridade': 'media',
         'categoria': 'eletrica',
         'arquivo': [(io.BytesIO(_png()), 'foto.png'), (io.BytesIO(PDF), 'laudo.pdf')]},
         content_type='multipart/form-data')
-    assert r.status_code == 302
     with app_module.app.app_context():
         ch = Chamado.query.filter_by(titulo='Lâmpada queimada').one()
         anexos = ChamadoAnexo.query.filter_by(chamado_id=ch.id).all()

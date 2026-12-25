@@ -1,5 +1,4 @@
-"""Fase 2b — as telas da gestão da passagem nas duas telas (antiga e nova,
-em React), no celular e no PC.
+"""Fase 2b — as telas da gestão da passagem (em React), no celular e no PC.
 
 * o painel: o recorte do filtro (turno, período personalizado), a
   ocorrência, a pendência crítica baixada pelo painel e a passagem aberta
@@ -107,7 +106,7 @@ def test_painel_filtra_baixa_pendencia_e_abre_o_turno(servidor, navegador, perfi
         pg.wait_for_url(f'**/turno/{turno_id}')
         tela_pronta(pg, 'ver-turno')
         assert pg.locator('.vt-obs', has_text='Vazamento na copa contido com balde').is_visible()
-        assert ('/novo/' in pg.url) == ('/novo/' in passagem)
+        assert '/novo/' in pg.url
     finally:
         b.close()
 
@@ -230,6 +229,6 @@ def test_relatorio_mensal_mostra_o_mes(servidor, navegador, perfil, passagem):
         pg.get_by_role('link', name='Voltar').click()
         pg.wait_for_url('**/passagem-de-turno/?client_id=*')
         tela_pronta(pg, 'painel')
-        assert ('/novo/' in pg.url) == ('/novo/' in passagem)
+        assert '/novo/' in pg.url
     finally:
         b.close()

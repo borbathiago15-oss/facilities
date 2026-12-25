@@ -33,6 +33,7 @@ from facilities.passagem.models import (
     DiarioTarefaTurno, DiarioTurno, TAREFA_TURNO_FEITA, TAREFA_TURNO_PENDENTE,
     TAREFA_TURNO_VIROU_PENDENCIA)
 from facilities.core.models import Notification
+from tests.fabrica import ler
 
 TAREFA = 'Conferir a temperatura da câmara'
 
@@ -251,9 +252,9 @@ def test_nao_deu_antes_da_passagem_ganha_o_turno_no_encerramento(app_module,
             pendencia_id=pid, turno_id=turno_id).count() == 0
 
     # E aparece em "Pendências deixadas" da passagem.
-    corpo = paulo.get(f'/passagem-de-turno/turno/{turno_id}').get_data(as_text=True)
-    assert TAREFA in corpo
-    assert 'Nenhuma pendência deixada' not in corpo
+    leitura = _leitura(paulo, turno_id)
+    assert [(p['titulo'], p['status']) for p in leitura['pendencias']] == [
+        (TAREFA, 'aberta')]
 
 
 def test_nao_deu_com_rascunho_salvo_liga_na_hora(app_module, mestre, paulo, cena):
@@ -604,6 +605,11 @@ def test_a_janela_da_hora_do_aparelho():
     assert hora_do_aparelho(None, chegada) is None
 
 
+def _leitura(cliente, turno_id):
+    """O que a leitura da passagem recebe (``/api/v1/passagem/turno/<id>``)."""
+    return ler(cliente, f'/api/v1/passagem/turno/{turno_id}')
+
+
 def _turno_com_horas(app_module, cena, aparelho, chegada):
     """Passagem encerrada com as duas horas fixas (UTC ingênuo)."""
     with app_module.app.app_context():
@@ -625,9 +631,9 @@ def test_ver_turno_mostra_as_duas_horas_quando_a_fila_separou(app_module, paulo,
     # 06h10 e 08h42 em Brasília.
     tid = _turno_com_horas(app_module, cena, datetime(2026, 9, 25, 9, 10),
                            datetime(2026, 9, 25, 11, 42))
-    corpo = paulo.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'encerrado no aparelho às 06:10' in corpo
-    assert 'chegou ao sistema às 08:42' in corpo
+    # A tela escreve "encerrado no aparelho às 06:10 · chegou ao sistema às 08:42".
+    assert _leitura(paulo, tid)['no_aparelho'] == {
+        'prep': 'às', 'aparelho': '06:10', 'chegada': '08:42'}
 
 
 def test_ver_turno_com_diferenca_pequena_mostra_a_linha_de_sempre(app_module,
@@ -635,18 +641,19 @@ def test_ver_turno_com_diferenca_pequena_mostra_a_linha_de_sempre(app_module,
     chegada = datetime(2026, 9, 25, 11, 42)
     tid = _turno_com_horas(app_module, cena, chegada - timedelta(minutes=2),
                            chegada)
-    corpo = paulo.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'encerrado no aparelho' not in corpo
-    assert f'encerrado em {tempo.fmt(chegada)}' in corpo
+    leitura = _leitura(paulo, tid)
+    assert leitura['no_aparelho'] is None
+    # A linha de sempre: "encerrado em 25/09/2026 08:42".
+    assert leitura['turno']['encerrado_em'] == tempo.fmt(chegada) == '25/09/2026 08:42'
 
 
 def test_ver_turno_fila_que_virou_o_dia_mostra_a_data(app_module, paulo, cena):
     """22h10 de um dia e 07h05 do outro: só a hora leria ao contrário."""
     tid = _turno_com_horas(app_module, cena, datetime(2026, 9, 26, 1, 10),
                            datetime(2026, 9, 26, 10, 5))
-    corpo = paulo.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'encerrado no aparelho em 25/09 às 22:10' in corpo
-    assert 'chegou ao sistema em 26/09 às 07:05' in corpo
+    # "encerrado no aparelho em 25/09 às 22:10 · chegou ao sistema em 26/09 às 07:05".
+    assert _leitura(paulo, tid)['no_aparelho'] == {
+        'prep': 'em', 'aparelho': '25/09 às 22:10', 'chegada': '26/09 às 07:05'}
 
 
 def test_encerramento_no_aparelho_sem_hora_guardada():

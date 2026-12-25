@@ -14,13 +14,17 @@ def test_conta_de_cliente_nao_faz_login(app_module):
     r = c.post('/login', data={'email': 'cliente.gl@cliente.com', 'password': fabrica.SENHA})
     assert r.status_code == 401   # mesma resposta de senha errada (auditoria N-17)
     assert 'ainda não foi liberado' not in r.get_data(as_text=True)
-    assert c.get('/').status_code == 302
+    # Não ficou sessão: o Início pede login e a API responde 401.
+    r = c.get('/novo/')
+    assert r.status_code == 302 and '/login' in r.headers['Location']
+    r = c.get('/api/v1/eu')
+    assert r.status_code == 401 and r.is_json
 
 
 def test_cliente_precisa_de_um_cliente_no_cadastro(app_module, auth_client):
-    r = auth_client.post('/admin/usuarios', data={'name': 'Cli', 'email': 'cli.sem@x.com',
-                                                  'role': 'cliente'}, follow_redirects=True)
-    assert 'de qual cliente' in r.get_data(as_text=True)
+    j = fabrica.enviar(auth_client, '/api/v1/admin/usuarios',
+                       {'name': 'Cli', 'email': 'cli.sem@x.com', 'role': 'cliente'}, status=400)
+    assert j['error'] == 'Escolha de qual cliente é esta pessoa.'
     with app_module.app.app_context():
         from app import User
         assert User.query.filter_by(email='cli.sem@x.com').first() is None

@@ -1,4 +1,4 @@
-// As chaves da integração com o Trino Intelligence (Fase 4c; a tela antiga é
+// As chaves da integração com o Trino Intelligence (Fase 4c; a tela antiga era
 // templates/integracao/chaves.html, com os mesmos textos, campos e classes).
 // Só o administrador. Os envios vão ao mesmo caminho da antiga abaixo de
 // /api/v1 e chamam a mesma ação (integracao.telas.acao_criar e

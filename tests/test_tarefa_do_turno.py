@@ -265,17 +265,29 @@ def test_nao_se_responde_duas_vezes(app_module, mestre, piso, cena):
         assert DiarioTarefaTurno.query.get(tid).resposta == 'feito'
 
 
+def _painel(c, cena):
+    """Os dados do painel da passagem, como a tela recebe."""
+    r = c.get(f"/api/v1/passagem/painel?client_id={cena['cid']}")
+    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    return r.get_json()
+
+
 def test_a_tela_do_gestor_oferece_atribuir(mestre, cena):
-    corpo = mestre.get(f"/passagem-de-turno/?client_id={cena['cid']}").get_data(
-        as_text=True)
-    assert 'Tarefa para um turno' in corpo
-    assert 'modalTarefaTurno' in corpo
+    """O painel mostra "Tarefa para um turno" a quem é da gestão (``e_gestao``)."""
+    assert mestre.get(
+        f"/novo/passagem-de-turno/?client_id={cena['cid']}").status_code == 200
+    painel = _painel(mestre, cena)
+    assert painel['client_id'] == cena['cid']
+    assert painel['e_gestao'] is True
 
 
 def test_a_tela_do_piso_nao_oferece_atribuir(piso, cena):
-    corpo = piso.get(f"/passagem-de-turno/?client_id={cena['cid']}").get_data(
-        as_text=True)
-    assert 'modalTarefaTurno' not in corpo
+    """O contraponto: o piso abre o painel do contrato dele, sem o botão."""
+    assert piso.get(
+        f"/novo/passagem-de-turno/?client_id={cena['cid']}").status_code == 200
+    painel = _painel(piso, cena)
+    assert painel['client_id'] == cena['cid']
+    assert painel['e_gestao'] is False
 
 
 # ── As ações têm de estar ALCANÇÁVEIS, não só existir ────────────────────
@@ -293,10 +305,11 @@ def test_o_master_alcanca_o_configurar_no_painel(mestre, cena):
     Um dia alguém vai querer o carrossel de volta; que seja com este teste
     na frente.
     """
-    corpo = mestre.get(f"/passagem-de-turno/?client_id={cena['cid']}").get_data(
-        as_text=True)
-    assert 'Configurar' in corpo
-    assert '/passagem-de-turno/configuracao' in corpo
+    painel = _painel(mestre, cena)
+    # O "Configurar" aparece para quem tem a permissão, e leva ao cadastro.
+    assert painel['pode_configurar'] is True
+    assert painel['links']['configurar'] == (
+        f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}")
     # E a fileira não pode voltar a rolar na horizontal escondendo o que
     # está no fim dela.
     import pathlib
@@ -312,14 +325,30 @@ def test_o_master_alcanca_o_configurar_no_painel(mestre, cena):
 
 def test_o_cadastro_das_perguntas_abre_para_o_master(mestre, cena):
     """O destino do botão, e não só o botão: a tela tem de abrir de verdade."""
-    r = mestre.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}")
+    r = mestre.get(f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}")
     assert r.status_code == 200
-    corpo = r.get_data(as_text=True)
-    assert 'Modelo de passagem de turno' in corpo
+    r = mestre.get(f"/api/v1/passagem/configuracao?client_id={cena['cid']}")
+    assert r.status_code == 200
+    corpo = r.get_json()
+    # Os modelos de passagem do contrato, que a tela lista e edita.
+    assert corpo['client_id'] == cena['cid']
+    assert {c['id']: c['nome'] for c in corpo['configs']} == {
+        cena['exped']: 'Expedição', cena['almox']: 'Almoxarifado'}
+    # O endereço antigo (o favorito, o link de um aviso) leva à tela nova.
+    r = mestre.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}")
+    assert r.status_code == 302
+    assert r.headers['Location'] == (
+        f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}")
 
 
 def test_o_piso_nao_abre_o_cadastro(piso, cena):
     """O contraponto: configurar a régua é do master."""
-    r = piso.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}",
+    r = piso.get(f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}",
                  follow_redirects=False)
     assert r.status_code in (302, 403)
+    if r.status_code == 302:        # mandado embora, e não para o cadastro
+        assert 'configuracao' not in r.headers['Location']
+    # Os dados do cadastro também não saem; e o painel dele não oferece o botão.
+    r = piso.get(f"/api/v1/passagem/configuracao?client_id={cena['cid']}")
+    assert r.status_code == 403 and 'configs' not in r.get_json()
+    assert _painel(piso, cena)['pode_configurar'] is False

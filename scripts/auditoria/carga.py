@@ -15,6 +15,8 @@ Mistura (por perfil):
   supervisor:  painel da passagem, lista de chamados, comentar, painel;
   gestão:      painel, chamados (todos), relatórios, painel da passagem.
 Cada ação conta o tempo de TODOS os pedidos dela (o que a pessoa espera).
+As telas são as de React (Fase 6b.2): o que pesa no servidor é a API que
+cada tela chama (``/api/v1/...``) — é ela que a carga pede.
 """
 import argparse
 import asyncio
@@ -108,11 +110,11 @@ class Pessoa:
 
     # ── ações ──
     async def inicio_app(self):
-        r = await self.req('app_inicio', 'GET', '/app/')
+        r = await self.req('app_inicio', 'GET', '/api/v1/campo/inicio')
         return r is not None and r.status_code == 200
 
     async def meu_turno(self):
-        r = await self.req('app_turno', 'GET', '/app/turno')
+        r = await self.req('app_turno', 'GET', '/api/v1/campo/turno')
         return r is not None and r.status_code == 200
 
     async def checklist(self):
@@ -136,7 +138,8 @@ class Pessoa:
         return r is not None and r.status_code in (200, 201)
 
     async def passagem_rascunho(self):
-        r = await self.req('passagem_form', 'GET', f'/passagem-de-turno/turno?client_id={self.local}')
+        r = await self.req('passagem_form', 'GET',
+                           f'/api/v1/passagem/turno?client_id={self.local}')
         if r is None or r.status_code != 200:
             return False
         corpo = {'client_id': self.local, 'configuracao_id': self.dados['cfgs'][str(self.local)],
@@ -147,18 +150,18 @@ class Pessoa:
         return r is not None and r.status_code in (200, 201)
 
     async def abrir_chamado(self):
-        r = await self.req('chamado_novo', 'GET', f'/chamados/novo?client_id={self.local}')
+        r = await self.req('chamado_novo', 'GET',
+                           f'/api/v1/chamados/novo?client_id={self.local}')
         if r is None or r.status_code != 200:
             return False
-        r = await self.req('chamado_abrir', 'POST', '/chamados/', data={
+        r = await self.req('chamado_abrir', 'POST', '/api/v1/chamados/', data={
             'client_id': str(self.local), 'titulo': f'Carga {uuid.uuid4().hex[:8]}',
             'descricao': 'Lâmpada queimada no corredor', 'categoria': 'eletrica',
             'prioridade': 'media'}, files={'arquivo': ('foto.jpg', FOTO, 'image/jpeg')})
-        return r is not None and r.status_code == 302 and '/login' not in r.headers.get(
-            'location', '')
+        return r is not None and r.status_code == 200
 
     async def lista_chamados(self, visao='abertos'):
-        r = await self.req(f'chamados_{visao}', 'GET', f'/chamados/?visao={visao}')
+        r = await self.req(f'chamados_{visao}', 'GET', f'/api/v1/chamados/?visao={visao}')
         return r is not None and r.status_code == 200
 
     async def comentar(self):
@@ -166,23 +169,23 @@ class Pessoa:
         if not ids:
             return await self.lista_chamados()
         cid = random.choice(ids)
-        r = await self.req('chamado_ver', 'GET', f'/chamados/{cid}')
+        r = await self.req('chamado_ver', 'GET', f'/api/v1/chamados/{cid}')
         if r is None or r.status_code != 200:
             return False
-        r = await self.req('chamado_comentar', 'POST', f'/chamados/{cid}/acao',
+        r = await self.req('chamado_comentar', 'POST', f'/api/v1/chamados/{cid}/acao',
                            data={'acao': 'comentar', 'texto': f'Visto {uuid.uuid4().hex[:6]}'})
-        return r is not None and r.status_code == 302
+        return r is not None and r.status_code == 200
 
     async def painel_passagem(self):
-        r = await self.req('passagem_painel', 'GET', '/passagem-de-turno/')
+        r = await self.req('passagem_painel', 'GET', '/api/v1/passagem/painel')
         return r is not None and r.status_code == 200
 
     async def painel(self):
-        r = await self.req('painel', 'GET', '/painel')
+        r = await self.req('painel', 'GET', '/api/v1/painel')
         return r is not None and r.status_code == 200
 
     async def relatorios(self):
-        r = await self.req('relatorios', 'GET', '/relatorios/')
+        r = await self.req('relatorios', 'GET', '/api/v1/relatorios/')
         return r is not None and r.status_code == 200
 
     def escolher(self):

@@ -10,7 +10,8 @@
   {# As telas novas (React, ``frontend/``). Mesmo visual do site: o mesmo
      Bootstrap, os mesmos ícones e o mesmo ``app.css`` (cores da marca). #}
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='pwa/icone-192.png') }}">
-  <link rel="manifest" href="/manifest.webmanifest">
+  {# O manifesto do site — ou o do aplicativo de campo, nas telas dele. #}
+  <link rel="manifest" href="{{ manifesto_do_app }}">
   <title>{{ NOME_DO_SISTEMA }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

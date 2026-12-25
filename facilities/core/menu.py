@@ -113,8 +113,8 @@ def grupos(user):
 
 def montar(user, ep=''):
     """O menu pronto para mostrar: url de cada item e o que está aceso/aberto.
-    Na estreia das telas novas (Fase 6b.1), o item de uma tela que já tem
-    tela nova leva à nova (``telas/estreia.py``)."""
+    Os itens falam das telas pelo nome antigo (o endpoint); o endereço já é
+    o da tela nova (``telas/estreia.py``)."""
     from facilities.telas.estreia import para_nova
     ep = ep or ''
     saida = []

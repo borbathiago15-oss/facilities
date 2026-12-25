@@ -149,13 +149,13 @@ def test_mesma_pessoa_criada_duas_vezes_ao_mesmo_tempo_nao_da_500(app_module):
             email = f'dupla.{i}.{uuid.uuid4().hex[:6]}@trino.com'
             criados.append(email)
             form = {'name': f'Pessoa Dupla {i}', 'email': email, 'role': 'encarregado'}
-            respostas = _juntos(lambda: a.post('/admin/usuarios', data=form),
-                                lambda: b.post('/admin/usuarios', data=form))
+            respostas = _juntos(lambda: a.post('/api/v1/admin/usuarios', data=form),
+                                lambda: b.post('/api/v1/admin/usuarios', data=form))
             with app_module.app.app_context():
                 assert User.query.filter_by(email_index=User.por_email(email).email_index) \
                     .count() == 1
-            assert all(isinstance(s, int) and s < 500 for s in _status(respostas)), \
-                f'rodada {i}: {_status(respostas)}'
+            # Uma cria (200); a outra recebe o recado do e-mail repetido (400).
+            assert sorted(_status(respostas)) == [200, 400], f'rodada {i}: {_status(respostas)}'
     finally:
         with app_module.app.app_context():
             for email in criados:
@@ -169,9 +169,9 @@ def test_mesma_pessoa_criada_duas_vezes_ao_mesmo_tempo_nao_da_500(app_module):
 
 def _chamado_aberto(app_module, cena, enc, titulo):  # noqa: F811
     from facilities.chamados.models import Chamado
-    r = enc.post('/chamados/', data={'client_id': cena['c1'], 'titulo': titulo,
-                                     'categoria': 'hidraulica', 'prioridade': 'media'})
-    assert r.status_code == 302
+    r = enc.post('/api/v1/chamados/', data={'client_id': cena['c1'], 'titulo': titulo,
+                                            'categoria': 'hidraulica', 'prioridade': 'media'})
+    assert r.status_code == 200, r.get_data(as_text=True)
     with app_module.app.app_context():
         return Chamado.query.filter_by(titulo=titulo).one().id
 
@@ -190,7 +190,7 @@ def test_duas_gestoras_atribuem_tecnicos_diferentes_ao_mesmo_tempo(app_module, c
         ch_id = _chamado_aberto(app_module, cena, enc, f'Atribuir junto {i}')
         respostas = _juntos(lambda: _acao(g1, ch_id, 'atribuir', responsavel_id=cena['tec']),
                             lambda: _acao(g2, ch_id, 'atribuir', responsavel_id=cena['tec2']))
-        assert _status(respostas) == [302, 302]
+        assert _status(respostas) == [200, 200]
         with app_module.app.app_context():
             ch = db.session.get(Chamado, ch_id)
             ev = (ChamadoEvento.query.filter_by(chamado_id=ch_id, tipo='atribuido')
@@ -226,7 +226,7 @@ def test_cinco_comentarios_diferentes_ao_mesmo_tempo_nenhum_se_perde(app_module,
     ch_id = _chamado_aberto(app_module, cena, enc, 'Comentários juntos')
     respostas = _juntos(*[(lambda p=p, k=k: _acao(p, ch_id, 'comentar', texto=f'Nota {k}'))
                           for k, p in enumerate(pessoas)])
-    assert _status(respostas) == [302] * 5
+    assert _status(respostas) == [200] * 5
     with app_module.app.app_context():
         textos = sorted(e.texto for e in ChamadoEvento.query.filter_by(chamado_id=ch_id,
                                                                        tipo='comentario'))
@@ -263,10 +263,10 @@ def test_dez_chamados_abertos_juntos_tem_numeros_diferentes(app_module, cena):  
     abertos ao mesmo tempo nunca repetem número."""
     from facilities.chamados.models import Chamado
     clientes = [_entrar(app_module, 'enc.ch@trino.com') for _ in range(10)]
-    respostas = _juntos(*[(lambda c=c, k=k: c.post('/chamados/', data={
+    respostas = _juntos(*[(lambda c=c, k=k: c.post('/api/v1/chamados/', data={
         'client_id': cena['c1'], 'titulo': f'Numeração {k}', 'categoria': 'outro',
         'prioridade': 'media'})) for k, c in enumerate(clientes)])
-    assert _status(respostas) == [302] * 10
+    assert _status(respostas) == [200] * 10
     with app_module.app.app_context():
         numeros = [c.numero for c in Chamado.query.filter(Chamado.titulo.like('Numeração %'))]
         assert len(numeros) == 10 and len(set(numeros)) == 10
@@ -276,8 +276,9 @@ def test_dez_chamados_abertos_juntos_tem_numeros_diferentes(app_module, cena):  
 
 def test_oito_pessoas_abrindo_meu_turno_juntas_nao_dao_500_nem_duplicam(app_module):
     """A virada do turno: oito encarregadas do mesmo local abrem "Meu turno"
-    (``garantir_hoje_e_gravar`` grava as tarefas do dia NA requisição GET) no
-    mesmo instante, antes de o agendador rodar. Todas recebem a tela, e cada
+    (a leitura da tela, ``/api/v1/campo/turno``: ``garantir_hoje_e_gravar``
+    grava as tarefas do dia NA requisição GET) no mesmo instante, antes de o
+    agendador rodar. Todas recebem os dados da tela, e cada
     tarefa existe uma vez só (chave ``uq_tarefas_dia_item_hora`` + savepoint
     por tarefa em ``rotas.servico.gerar``)."""
     from app import db
@@ -303,7 +304,7 @@ def test_oito_pessoas_abrindo_meu_turno_juntas_nao_dao_500_nem_duplicam(app_modu
                                    'data_inicio': '2026-10-01'})
         db.session.commit()
     clientes = [fabrica.entrar(app_module, e) for e in emails]
-    respostas = _juntos(*[(lambda c=c: c.get('/app/turno')) for c in clientes])
+    respostas = _juntos(*[(lambda c=c: c.get('/api/v1/campo/turno')) for c in clientes])
     assert _status(respostas) == [200] * 8
     with app_module.app.app_context():
         hoje = tempo.hoje()

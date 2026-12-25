@@ -1,10 +1,10 @@
 """Os relatórios do cliente, o painel e as chaves da integração na gestão,
-num navegador de verdade (celular e PC), nas telas antigas e nas novas
-(React, Fase 4c: os mesmos endereços abaixo de ``/novo``): o administrador
+num navegador de verdade (celular e PC), nas telas de React (Fase 4c:
+``/novo/...``): o administrador
 abre o mês passado, deixa um recado, libera e recolhe o relatório; filtra o
 painel por período; cria uma chave da integração (que aparece uma vez só e
-não volta depois de sair da tela) e a revoga. Os recados são os mesmos nas
-duas, e nenhuma tela rola de lado."""
+não volta depois de sair da tela) e a revoga. Os recados são os da regra do
+servidor, e nenhuma tela rola de lado."""
 from datetime import date, timedelta
 
 from conftest import abrir, abrir_contexto, contar_quando, entrar
@@ -88,7 +88,7 @@ def test_o_painel_por_periodo(servidor, navegador, perfil, relatorios):
 
 def test_a_chave_da_integracao(servidor, navegador, perfil, relatorios):
     base = servidor['base']
-    nome = f'Intelligence {perfil} {relatorios or "antiga"}'
+    nome = f'Intelligence {perfil}'
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()

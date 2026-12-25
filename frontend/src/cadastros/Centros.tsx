@@ -1,5 +1,5 @@
 // O cadastro simplificado: Cliente › Centro de custo › Áreas › Rotas (Fase 3a
-// da migração para React; as telas antigas são templates/cadastros/centros/
+// da migração para React; as telas antigas eram templates/cadastros/centros/
 // clientes.html, cliente.html, centro.html e rota.html + static/js/
 // posicao-local.js, com os mesmos textos, campos e classes). Por baixo são os
 // mesmos locais, pontos e rotas da tela completa.

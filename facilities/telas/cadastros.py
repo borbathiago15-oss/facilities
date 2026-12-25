@@ -69,13 +69,14 @@ FORA_DAS_ROTAS = ('/rotas/documentos/', '/rotas/fotos/', '/rotas/referencias/',
 
 
 def nova(url):
-    """O endereço da tela nova para um endereço antigo já migrado; os outros
-    (as etiquetas, os arquivos, as pessoas) ficam como estão.
+    """O endereço da tela nova para o endereço antigo de uma tela; os outros
+    (as etiquetas, os arquivos) ficam como estão.
 
-    Na estreia (Fase 6b.1), toda tela antiga com tela nova (``estreia.py``):
-    também a passagem de turno e o início, o turno e o leitor do aplicativo
-    de campo, que esta lista não cobre — o link de um aviso ou o endereço de
-    volta de uma ação já chega na tela nova, sem passar pela antiga."""
+    Vale para toda tela que tinha endereço antigo (``estreia.py``), também a
+    passagem de turno e o início, o turno e o leitor do aplicativo de campo,
+    que esta lista não cobre: o link de um aviso gravado ou o endereço de
+    volta de uma ação (``url_for`` do nome antigo) já chega na tela nova, sem
+    passar pelo redirecionamento."""
     if url and url.startswith(MIGRADOS) and not url.split('?')[0].endswith(FORA) \
             and not url.startswith(FORA_DAS_ROTAS):
         return '/novo' + url

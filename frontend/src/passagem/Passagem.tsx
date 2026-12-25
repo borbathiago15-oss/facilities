@@ -1,5 +1,5 @@
 // A nova passagem de turno — a tela que o encarregado preenche no fim do
-// expediente (Fase 2a da migração para React; a tela antiga é
+// expediente (Fase 2a da migração para React; a tela antiga era
 // templates/diario_operacional/turno.html + static/js/diario_operacional.js,
 // com o mesmo comportamento, os mesmos textos e as mesmas classes).
 //

@@ -6,6 +6,8 @@ perdida) e dois chamados foram resolvidos (um no prazo, um atrasado). Sem
 visita nem ocorrência do QR no período: esses dois indicadores ficam fora
 da média. Nota = (50 + 50) / 2 = 50 → crítica.
 """
+import os
+import re
 from datetime import timedelta
 
 import pytest
@@ -13,6 +15,8 @@ import pytest
 from facilities import tempo
 from tests import fabrica
 from tests.conftest import CONTRATOS_SEMEADOS
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 @pytest.fixture()
@@ -92,16 +96,44 @@ def test_nota_media_dos_indicadores_com_dado(app_module, cena):
 
 
 def test_painel_por_perfil(app_module, cena):
+    linha = {'local': 'Shopping Centro', 'local_id': cena['local'], 'nota': '50,0 · Crítica',
+             'faixa': 'critica', 'atrasadas': 0, 'elogios': None,
+             'atrasadas_url': f"/novo/demandas/?local={cena['local']}&situacao=atrasada",
+             # aderência à rota, ocorrências, visitas, chamados no prazo
+             'indicadores': [{'pct': '50,0%', 'base': '1 de 2'}, None, None,
+                             {'pct': '50,0%', 'base': '1 de 2'}]}
     coord = fabrica.entrar(app_module, 'coord.pn@trino.com')
-    html = coord.get('/painel').get_data(as_text=True)
-    assert 'Grupo GL' in html and '50,0 · Crítica' in html      # agrupado por cliente
+    d = fabrica.ler(coord, '/api/v1/painel')
+    assert d['linhas'] == [linha]
+    # A gestão vê agrupado por cliente, com a nota média de cada um.
+    assert d['grupos'] == [{'cliente': 'Grupo GL', 'media': '50,0', 'linhas': [linha]}]
+    assert d['indicadores'] == ['Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes',
+                                'Chamados no prazo']
     sup = fabrica.entrar(app_module, 'sup.pn@trino.com')
-    html = sup.get('/painel').get_data(as_text=True)
-    assert '50,0 · Crítica' in html and 'nota média 50' not in html
-    assert 'Hospital Norte' not in html
+    r = sup.get('/api/v1/painel')
+    d = r.get_json()
+    assert r.status_code == 200 and d['linhas'] == [linha]
+    # O supervisor vê os locais dele, sem o agrupamento nem a média do cliente.
+    assert d['grupos'] is None
+    assert 'Hospital Norte' not in r.get_data(as_text=True)
     enc = fabrica.entrar(app_module, 'enc.pn@trino.com')
-    assert enc.get('/painel').status_code == 403
-    assert 'Painel' in coord.get('/').get_data(as_text=True)
+    for url in ('/api/v1/painel', '/novo/painel'):
+        assert enc.get(url).status_code == 403, url
+    assert enc.get('/api/v1/painel').get_json() == {
+        'error': 'O painel é da supervisão, da gestão e da diretoria.'}
+    # O endereço antigo só leva à tela nova.
+    r = coord.get('/painel')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/painel'
+    assert coord.get('/novo/painel').status_code == 200
+
+    # O Início e o menu levam ao painel quem pode abri-lo — e só.
+    def atalhos(c):
+        return [(a['nome'], a['url']) for a in fabrica.ler(c, '/api/v1/inicio')['atalhos']]
+
+    def menu(c):
+        return [i['url'] for g in fabrica.ler(c, '/api/v1/eu')['menu'] for i in g['itens']]
+    assert ('Painel', '/novo/painel') in atalhos(coord) and '/novo/painel' in menu(coord)
+    assert 'Painel' not in [nome for nome, _ in atalhos(enc)] and '/novo/painel' not in menu(enc)
 
 
 # ── A API ─────────────────────────────────────────────────────────────────
@@ -196,10 +228,18 @@ def test_nao_conformidade_sai_com_a_referencia_do_plano_de_acao(app_module, cena
     with app_module.app.app_context():
         nc = NaoConformidade.query.one()
         assert itens[0]['referencia'] == f'NC-{nc.id}' and itens[0]['item'] == 'Limpo?'
+        ncid, eid = nc.id, nc.execucao_id
+    # A tela da execução mostra a mesma referência: "NC-" e o número que a
+    # API da tela entrega.
     coord = fabrica.entrar(app_module, 'coord.pn@trino.com')
-    with app_module.app.app_context():
-        eid = NaoConformidade.query.one().execucao_id
-    assert f'NC-{nc.id}' in coord.get(f'/rotas/execucoes/{eid}').get_data(as_text=True)
+    d = fabrica.ler(coord, f'/api/v1/rotas/execucoes/{eid}')
+    assert d['nao_conformidades'] == [{'id': ncid, 'item_texto': 'Limpo?', 'resposta': 'nao',
+                                       'chamado': None}]
+    with open(os.path.join(RAIZ, 'frontend', 'src', 'rotas', 'Acompanhamento.tsx'),
+              encoding='utf-8') as f:
+        assert '>NC-{nc.id}</span> {nc.item_texto}' in f.read()
+    r = coord.get(f'/rotas/execucoes/{eid}')
+    assert r.status_code == 302 and r.headers['Location'] == f'/novo/rotas/execucoes/{eid}'
 
 
 def test_periodo_validado_e_chave_revogada(app_module, cena):
@@ -225,15 +265,33 @@ def test_custo_de_material_nao_sai_pela_api(app_module):
 
 
 def test_tela_de_chaves_so_do_administrador(app_module, cena, auth_client):
-    r = auth_client.post('/admin/integracao/', data={'nome': 'Intelligence', 'todos': '1'})
-    texto = r.get_data(as_text=True)
-    assert r.status_code == 200 and 'Copie agora' in texto
-    import re
-    chave = re.search(r'fac_[0-9a-f]{8}_[A-Za-z0-9_-]+', texto).group(0)
+    r = auth_client.post('/api/v1/admin/integracao/', data={'nome': 'Intelligence', 'todos': '1'})
+    # A chave aparece UMA vez, na resposta de quem criou (que não fica guardada).
+    assert r.status_code == 200 and r.headers['Cache-Control'] == 'no-store'
+    j = r.get_json()
+    assert j['destino'] == '/novo/admin/integracao/' and j['chave']['nome'] == 'Intelligence'
+    chave = j['chave']['texto']
+    assert re.fullmatch(r'fac_[0-9a-f]{8}_[A-Za-z0-9_-]+', chave)
     assert _get(app_module, 'locais', chave).status_code == 200
-    lista = auth_client.get('/admin/integracao/').get_data(as_text=True)
-    assert chave not in lista and chave.split('_')[1] in lista
+    # A lista mostra só o começo dela.
+    r = auth_client.get('/api/v1/admin/integracao/')
+    assert chave not in r.get_data(as_text=True)
+    assert [(c['nome'], c['prefixo'], c['locais'], c['ativa']) for c in r.get_json()['chaves']] == [
+        ('Intelligence', f"fac_{chave.split('_')[1]}_…", 'todos os locais', True)]
+    assert auth_client.get('/novo/admin/integracao/').status_code == 200
+    # Quem não é o administrador: nem a tela, nem a lista, nem criar.
     coord = fabrica.entrar(app_module, 'coord.pn@trino.com')
-    assert coord.get('/admin/integracao/').status_code in (302, 403)
-    assert coord.post('/admin/integracao/', data={'nome': 'x', 'todos': '1'}).status_code \
-        in (302, 403)
+    r = coord.get('/novo/admin/integracao/')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/'
+    for r in (coord.get('/api/v1/admin/integracao/'),
+              coord.post('/api/v1/admin/integracao/', data={'nome': 'x', 'todos': '1'})):
+        assert r.status_code == 403
+        assert r.get_json() == {'error': 'Acesso restrito ao administrador.'}
+    from facilities.integracao.models import IntegracaoChave
+    with app_module.app.app_context():
+        assert [c.nome for c in IntegracaoChave.query.all()] == ['Intelligence']
+    # O endereço antigo só leva à tela nova; o formulário antigo saiu.
+    r = auth_client.get('/admin/integracao/')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/admin/integracao/'
+    assert auth_client.post('/admin/integracao/',
+                            data={'nome': 'x', 'todos': '1'}).status_code == 405

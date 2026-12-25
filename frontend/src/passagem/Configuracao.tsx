@@ -1,5 +1,5 @@
 // O cadastro do modelo de passagem, contrato a contrato (Fase 2b da migração
-// para React; a tela antiga é templates/diario_operacional/configuracao.html
+// para React; a tela antiga era templates/diario_operacional/configuracao.html
 // + static/js/diario_config.js, com o mesmo comportamento, os mesmos textos
 // e as mesmas classes). A mesma ideia da régua do SLA Contratual: cada
 // cliente cobra o que foi combinado com ele. A lista manda, e o editor à

@@ -1,4 +1,5 @@
-"""Testes de navegador (Playwright) do aplicativo de campo — perfis
+"""Testes de navegador (Playwright) das telas do sistema (React, ``/novo``) e
+das que continuam no servidor (login, convite, QR público) — perfis
 ``celular`` e ``pc``.
 
 Rodam só onde há Playwright e Chromium (``pip install playwright`` e o
@@ -6,6 +7,9 @@ navegador; no ambiente do Claude Code, ``/opt/pw-browsers``). Sem isso, são
 pulados — a suíte do CI (``pytest -q``) não depende deles.
 
     pytest -q e2e
+
+As telas precisam estar compiladas (``npm run build`` em ``frontend/``): sem
+a compilação, os testes das telas são pulados.
 """
 import os
 import socket
@@ -73,7 +77,7 @@ def _um_servidor(ambiente=None):
 
     def religar(**outro_ambiente):
         # ``outro_ambiente``: o servidor volta com outra configuração (um
-        # deploy que liga ou desliga a estreia das telas novas, por exemplo).
+        # deploy que muda uma variável do ambiente, por exemplo).
         atual['proc'] = _subir(porta, banco, '--sem-semear',
                                ambiente={**(ambiente or {}), **outro_ambiente})
 
@@ -103,16 +107,6 @@ def servidor():
     yield from _um_servidor()
 
 
-@pytest.fixture()
-def servidor_na_estreia():
-    """O mesmo servidor, com a estreia das telas novas ligada (Fase 6b.1),
-    como em produção: as telas antigas levam às novas. Precisa das telas
-    compiladas (``npm run build`` em frontend/)."""
-    if not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    yield from _um_servidor({'TELAS_NOVAS_PADRAO': '1'})
-
-
 @pytest.fixture(scope='session')
 def navegador(tmp_path_factory):
     # Aqui, e não no topo do arquivo: sem Playwright (o CI), cada teste é
@@ -134,118 +128,99 @@ def perfil(request):
 MANIFESTO = os.path.join(os.path.dirname(AQUI), 'facilities', 'static', 'app', '.vite', 'manifest.json')
 
 
-@pytest.fixture(params=['/app', '/novo/app'], ids=['tela-antiga', 'tela-nova'])
-def campo(request):
-    """Onde fica o aplicativo de campo: a tela antiga (``/app``) ou a nova, em
-    React (``/novo/app``, Fase 1b). Os testes do turno e do leitor de QR rodam
-    nas duas. A nova precisa da compilação (``npm run build`` em frontend/)."""
-    if request.param != '/app' and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+def _telas_compiladas():
+    if not os.path.exists(MANIFESTO):
+        pytest.skip('telas não compiladas: rode "npm run build" em frontend/')
 
 
-@pytest.fixture(params=['/passagem-de-turno', '/novo/passagem-de-turno'], ids=['tela-antiga', 'tela-nova'])
-def passagem(request):
-    """Onde fica a passagem de turno: a tela antiga (``/passagem-de-turno``)
-    ou a nova, em React (``/novo/passagem-de-turno``, Fase 2a). Os testes da
-    nova passagem e da leitura rodam nas duas (``tela_pronta``: 'passagem' e
-    'ver-turno')."""
-    if request.param != '/passagem-de-turno' and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+# Onde fica cada conjunto de telas. As telas antigas (Jinja) saíram na Fase
+# 6b.2: os endereços antigos só levam aos novos (e2e/test_estreia.py). Os
+# testes pedem a fixture do seu conjunto e montam os endereços a partir dela.
+
+@pytest.fixture()
+def campo():
+    """O aplicativo de campo: ``/novo/app`` (o turno, o leitor de QR, a
+    equipe, os materiais e as visitas de quem está no posto)."""
+    _telas_compiladas()
+    return '/novo/app'
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def cadastros(request):
-    """O prefixo das telas dos cadastros: as antigas (``/cadastros/...``,
-    ``/clientes``, ``/centros/...``, ``/novo-contrato``, ``/convites``) ou as
-    novas, em React, nos mesmos endereços abaixo de ``/novo`` (Fase 3a). Os
-    testes rodam nas duas; dentro das novas, os links levam às novas."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+@pytest.fixture()
+def passagem():
+    """A passagem de turno: ``/novo/passagem-de-turno`` (``tela_pronta``:
+    'passagem' e 'ver-turno')."""
+    _telas_compiladas()
+    return '/novo/passagem-de-turno'
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def rotas(request):
-    """O prefixo da rotina dos locais: as telas antigas (``/rotas/...``) ou as
-    novas, em React, nos mesmos endereços abaixo de ``/novo`` (Fase 3b). Os
-    testes rodam nas duas; dentro das novas, os links levam às novas."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+def _prefixo():
+    _telas_compiladas()
+    return '/novo'
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def chamados(request):
-    """O prefixo dos chamados, do painel de demandas e da preventiva: as
-    telas antigas (``/chamados/...``, ``/demandas/``, ``/preventiva/...``) ou
-    as novas, em React, nos mesmos endereços abaixo de ``/novo`` (Fase 4a).
-    Os testes rodam nas duas; dentro das novas, os links levam às novas."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+@pytest.fixture()
+def cadastros():
+    """O prefixo dos cadastros (``/novo/cadastros/...``, ``/novo/clientes``,
+    ``/novo/centros/...``, ``/novo/novo-contrato``, ``/novo/convites``)."""
+    return _prefixo()
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def equipes(request):
-    """O prefixo da equipe, dos materiais e das visitas do local na gestão:
-    as telas antigas (``/equipes/...``, ``/materiais/...``, ``/visitas/...``)
-    ou as novas, em React, nos mesmos endereços abaixo de ``/novo`` (Fase
-    4b). Os testes rodam nas duas; dentro das novas, os links levam às
-    novas. O aplicativo do supervisor e de quem usa o material (``/app/...``)
-    continua o antigo."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+@pytest.fixture()
+def rotas():
+    """O prefixo da rotina dos locais (``/novo/rotas/...``)."""
+    return _prefixo()
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def relatorios(request):
+@pytest.fixture()
+def chamados():
+    """O prefixo dos chamados, do painel de demandas e da preventiva
+    (``/novo/chamados/...``, ``/novo/demandas/``, ``/novo/preventiva/...``)."""
+    return _prefixo()
+
+
+@pytest.fixture()
+def equipes():
+    """O prefixo da equipe, dos materiais e das visitas do local na gestão
+    (``/novo/equipes/...``, ``/novo/materiais/...``, ``/novo/visitas/...``)."""
+    return _prefixo()
+
+
+@pytest.fixture()
+def relatorios():
     """O prefixo dos relatórios do cliente, do painel e das chaves da
-    integração: as telas antigas (``/relatorios/...``, ``/painel``,
-    ``/admin/integracao/``) ou as novas, em React, nos mesmos endereços
-    abaixo de ``/novo`` (Fase 4c). O PDF e o Excel continuam no servidor; o
-    portal do cliente tem a fixture ``portal`` (Fase 5)."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+    integração (``/novo/relatorios/...``, ``/novo/painel``,
+    ``/novo/admin/integracao/``). O PDF e o Excel continuam no servidor."""
+    return _prefixo()
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def portal(request):
-    """O prefixo do portal do cliente (``/cliente/...``) e das cobranças
-    vistas pela equipe (``/cobrancas/...``): as telas antigas ou as novas, em
-    React, nos mesmos endereços abaixo de ``/novo`` (Fase 5). As fotos, os
-    POP/FIT e o PDF continuam no servidor. O QR público continua no servidor
-    nas duas (não tem tela nova)."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+@pytest.fixture()
+def portal():
+    """O prefixo do portal do cliente (``/novo/cliente/...``) e das cobranças
+    vistas pela equipe (``/novo/cobrancas/...``). As fotos, os POP/FIT, o PDF
+    e o QR público continuam no servidor."""
+    return _prefixo()
 
 
-@pytest.fixture(params=['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def conta(request):
+@pytest.fixture()
+def conta():
     """O prefixo do Início, dos avisos, da segurança da conta, da troca de
-    senha e das pessoas e locais do administrador (``/``, ``/avisos``,
-    ``/conta/seguranca``, ``/trocar-senha``, ``/admin/usuarios``,
-    ``/admin/contratos``): as telas antigas ou as novas, em React, nos mesmos
-    endereços abaixo de ``/novo`` (Fase 6a). O login, a segunda etapa do
-    login e o aceite do convite continuam no servidor nas duas."""
-    if request.param and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
-    return request.param
+    senha e das pessoas e locais do administrador (``/novo/``,
+    ``/novo/avisos``, ``/novo/conta/seguranca``, ``/novo/trocar-senha``,
+    ``/novo/admin/usuarios``, ``/novo/admin/contratos``). O login, a segunda
+    etapa do login e o aceite do convite continuam no servidor."""
+    return _prefixo()
 
 
 def tela_pronta(pagina, nome='turno', timeout=15000):
-    """A tela antiga chega desenhada; a nova (React) busca os dados e desenha
-    depois: espera ela marcar ``data-tela-pronta``. Na antiga, não faz nada."""
+    """A tela (React) busca os dados e desenha depois: espera ela marcar
+    ``data-tela-pronta``. Nas telas do servidor (login, QR público), que já
+    chegam desenhadas, não faz nada."""
     if '/novo/' in pagina.url:
         pagina.wait_for_selector(f'[data-tela-pronta="{nome}"]', state='attached', timeout=timeout)
 
 
 def abrir(pagina, url, nome='turno'):
-    """``goto`` e, na tela nova, espera ela desenhar (``tela_pronta``)."""
+    """``goto`` e espera a tela desenhar (``tela_pronta``)."""
     pagina.goto(url)
     tela_pronta(pagina, nome)
 

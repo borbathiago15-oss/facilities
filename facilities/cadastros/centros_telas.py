@@ -5,8 +5,8 @@ Quem usa: administrador, gerente e coordenador (``montagem.pode_montar``),
 dentro da carteira. Por baixo são os mesmos locais, pontos e rotas da tela
 completa: o que se faz aqui aparece lá, e vice-versa.
 """
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask import Blueprint, abort, flash, url_for
+from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
@@ -53,8 +53,8 @@ def _rota(loc, rid):
 
 def _erro(erro, destino):
     """O recado em vermelho e o endereço de volta. Cada ação devolve o
-    endereço: a tela antiga redireciona para ele; a API das telas novas
-    (``telas/cadastros.py``) devolve o recado e o endereço em JSON."""
+    endereço: a API das telas (``telas/cadastros.py``) devolve o recado e o
+    endereço em JSON."""
     db.session.rollback()
     flash(getattr(erro, 'mensagem', None) or str(erro), 'danger')
     return destino
@@ -67,25 +67,14 @@ def _regras():
 
 # ── Clientes e centros de custo ───────────────────────────────────────────
 
-@bp.get('/clientes')
-@login_required
-def clientes():
-    return render_template('cadastros/centros/clientes.html', **contexto_clientes())
-
 
 def contexto_clientes():
-    """As telas antiga e nova (React, ``/api/v1/cadastros/centros/...``) saem
-    das funções ``contexto_*``."""
+    """As telas (React, ``/api/v1/cadastros/centros/...``) saem das funções
+    ``contexto_*``."""
     _exigir()
     lista = montagem.clientes_da_montagem(current_user)
     return dict(clientes=lista, centros={c.id: centros.centros_do_cliente(c) for c in lista},
                 pode_criar=montagem.pode_criar_cliente(current_user))
-
-
-@bp.get('/clientes/<int:ctid>')
-@login_required
-def cliente(ctid):
-    return render_template('cadastros/centros/cliente.html', **contexto_cliente(ctid))
 
 
 def contexto_cliente(ctid):
@@ -94,12 +83,6 @@ def contexto_cliente(ctid):
     return dict(cliente=c, centros=lista,
                 resumo={x.id: centros.resumo_do_centro(x) for x in lista},
                 estados=montagem.estados_ativos())
-
-
-@bp.post('/clientes/<int:ctid>/centros')
-@login_required
-def criar_centro(ctid):
-    return redirect(acao_criar_centro(ctid, request.form))
 
 
 def acao_criar_centro(ctid, dados):
@@ -115,12 +98,6 @@ def acao_criar_centro(ctid, dados):
 
 # ── O centro de custo: áreas e rotas ──────────────────────────────────────
 
-@bp.get('/centros/<int:cid>')
-@login_required
-def centro(cid):
-    return render_template('cadastros/centros/centro.html',
-                           **contexto_centro(cid, request.args.get('aba') or 'areas'))
-
 
 def contexto_centro(cid, aba):
     from facilities.rotas.models import Rota
@@ -134,12 +111,6 @@ def contexto_centro(cid, aba):
                 .order_by(Rota.is_active.desc(), Rota.hora_inicio, Rota.nome).all())
 
 
-@bp.post('/centros/<int:cid>/areas')
-@login_required
-def criar_areas(cid):
-    return redirect(acao_criar_areas(cid, request.form))
-
-
 def acao_criar_areas(cid, dados):
     loc = _centro(cid)
     try:
@@ -150,12 +121,6 @@ def acao_criar_areas(cid, dados):
     flash(f'{len(novas)} área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.',
           'success')
     return url_for('centros.centro', cid=loc.id)
-
-
-@bp.post('/centros/<int:cid>/areas/<int:pid>/checklist')
-@login_required
-def trocar_checklist(cid, pid):
-    return redirect(acao_trocar_checklist(cid, pid, request.form))
 
 
 def acao_trocar_checklist(cid, pid, dados):
@@ -171,14 +136,6 @@ def acao_trocar_checklist(cid, pid, dados):
     return url_for('centros.centro', cid=loc.id)
 
 
-@bp.post('/centros/<int:cid>/posicao')
-@login_required
-def marcar_posicao(cid):
-    """GPS na leitura do QR (27/10/2026): a gestão, no local, marca a posição
-    dele pelo celular; as leituras longe disso ficam marcadas "fora do local"."""
-    return redirect(acao_marcar_posicao(cid, request.form))
-
-
 def acao_marcar_posicao(cid, dados):
     from facilities.rotas import gps
     loc = _centro(cid)
@@ -190,12 +147,6 @@ def acao_marcar_posicao(cid, dados):
     flash(f'Posição de {loc.name} marcada. Leitura de QR a mais de {gps.raio_do_local(loc)} m '
           'daqui fica marcada "fora do local" e avisa o supervisor.', 'success')
     return url_for('centros.centro', cid=loc.id)
-
-
-@bp.post('/centros/<int:cid>/rotas')
-@login_required
-def criar_rota(cid):
-    return redirect(acao_criar_rota(cid, request.form))
 
 
 def acao_criar_rota(cid, form):
@@ -210,12 +161,6 @@ def acao_criar_rota(cid, form):
         return _erro(erro, url_for('centros.centro', cid=loc.id, aba='rotas'))
     flash(f'Rota "{r.nome}" criada. Agora digite os horários e as áreas.', 'success')
     return url_for('centros.rota', cid=loc.id, rid=r.id)
-
-
-@bp.get('/centros/<int:cid>/rotas/<int:rid>')
-@login_required
-def rota(cid, rid):
-    return render_template('cadastros/centros/rota.html', **contexto_rota(cid, rid))
 
 
 def contexto_rota(cid, rid):
@@ -239,12 +184,6 @@ def _replanejar(r):
     refazer(r)
 
 
-@bp.post('/centros/<int:cid>/rotas/<int:rid>/linhas')
-@login_required
-def adicionar_linhas(cid, rid):
-    return redirect(acao_adicionar_linhas(cid, rid, request.form))
-
-
 def acao_adicionar_linhas(cid, rid, form):
     loc = _centro(cid)
     r = _rota(loc, rid)
@@ -257,12 +196,6 @@ def acao_adicionar_linhas(cid, rid, form):
     flash('Horários incluídos na rota.', 'success')
     _replanejar(r)
     return url_for('centros.rota', cid=loc.id, rid=r.id)
-
-
-@bp.post('/centros/<int:cid>/rotas/<int:rid>/linhas/<int:iid>/remover')
-@login_required
-def remover_linha(cid, rid, iid):
-    return redirect(acao_remover_linha(cid, rid, iid, request.form))
 
 
 def acao_remover_linha(cid, rid, iid, dados):
@@ -278,12 +211,6 @@ def acao_remover_linha(cid, rid, iid, dados):
     flash('Horário tirado da rota (o que já foi feito continua no histórico).', 'success')
     _replanejar(r)
     return url_for('centros.rota', cid=loc.id, rid=r.id)
-
-
-@bp.post('/centros/<int:cid>/rotas/<int:rid>/escala')
-@login_required
-def escalar(cid, rid):
-    return redirect(acao_escalar(cid, rid, request.form))
 
 
 def acao_escalar(cid, rid, form):

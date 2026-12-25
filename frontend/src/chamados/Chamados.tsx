@@ -1,4 +1,4 @@
-// Os chamados (Fase 4a): a lista, abrir e o chamado. As telas antigas são
+// Os chamados (Fase 4a): a lista, abrir e o chamado. As telas antigas eram
 // templates/chamados/index.html, novo.html, ver.html e _selo.html, com os
 // mesmos textos, campos e classes (app.css). Os envios levam o próprio
 // formulário (FormData, com as fotos) para o MESMO caminho da antiga abaixo

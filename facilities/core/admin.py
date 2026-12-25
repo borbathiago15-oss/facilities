@@ -7,12 +7,11 @@ dono ("quem encerrou esta passagem?").
 import json
 import secrets
 
-from flask import Blueprint, flash, make_response, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask import Blueprint, flash, url_for
+from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
 
 from facilities.extensions import db
-from facilities.core.acesso import admin_required
 from facilities.core.models import PERFIS, PERFIS_DE_GESTAO, Client, User
 
 bp = Blueprint('admin', __name__, url_prefix='/admin')
@@ -24,15 +23,15 @@ def _senha_temporaria():
     return ''.join(secrets.choice(alfabeto) for _ in range(12))
 
 
-# As telas antiga e nova (React, Fase 6a: ``/novo/admin/usuarios``,
-# ``/novo/admin/contratos`` e ``/api/v1/admin/...``) saem das MESMAS funções:
+# As telas (React, Fase 6a: ``/novo/admin/usuarios``,
+# ``/novo/admin/contratos`` e ``/api/v1/admin/...``) saem destas funções:
 # ``contexto_*`` monta a tela; ``acao_*`` faz o envio (a regra, o commit e o
-# recado). Só o administrador (``admin_required`` nas rotas das duas telas).
+# recado). Só o administrador (``admin_required`` nas rotas da tela e da API).
 #
 # A senha temporária (cadastrar e "Gerar senha temporária"): a ação a
-# devolve e NÃO deixa recado com ela. As duas telas a mostram só na resposta
-# do envio que a cria (``no-store``), como a chave da integração: a antiga
-# desenha a página ali mesmo (``_pagina_com_senha``), sem passar pelo recado.
+# devolve e NÃO deixa recado com ela. A tela a mostra só na resposta do
+# envio que a cria (``no-store``), como a chave da integração, sem passar
+# pelo recado.
 # O recado (``flash``) mora no cookie da sessão, que o Flask assina mas NÃO
 # cifra: a senha ficava legível no cookie até a página seguinte (auditoria
 # da Fase 6a, 03/11/2026).
@@ -72,26 +71,6 @@ def _senha_do_admin_errada(dados):
 
 
 # ── Pessoas ──────────────────────────────────────────────────────────────
-
-@bp.get('/usuarios')
-@login_required
-@admin_required
-def usuarios():
-    from facilities.core.hierarquia import cadeia_acima
-    return render_template('core/usuarios.html', cadeia_acima=cadeia_acima,
-                           **contexto_usuarios())
-
-
-def _pagina_com_senha(texto, senha):
-    """A tela antiga das pessoas com a senha temporária, desenhada na
-    resposta do envio (nada no cookie, nada guardado pelo navegador)."""
-    from facilities.core.hierarquia import cadeia_acima
-    resp = make_response(render_template(
-        'core/usuarios.html', cadeia_acima=cadeia_acima,
-        senha_gerada={'texto': texto, 'senha': senha}, **contexto_usuarios()))
-    resp.headers['Cache-Control'] = 'no-store'
-    resp.headers['Pragma'] = 'no-cache'
-    return resp
 
 
 def contexto_usuarios():
@@ -161,17 +140,6 @@ def _validar(u, original_id=None):
     return None
 
 
-@bp.post('/usuarios')
-@login_required
-@admin_required
-def criar_usuario():
-    feito = acao_criar_usuario(request.form)
-    if feito is not None:
-        u, senha = feito
-        return _pagina_com_senha(_texto_da_senha_nova(u, senha), senha)
-    return redirect(url_for('admin.usuarios'))
-
-
 def acao_criar_usuario(dados):
     """``(pessoa, senha temporária)``; na recusa, o recado e None."""
     u = User()
@@ -197,13 +165,6 @@ def acao_criar_usuario(dados):
         flash(MSG_EMAIL_REPETIDO, 'danger')
         return None
     return u, senha
-
-
-@bp.post('/usuarios/<int:uid>')
-@login_required
-@admin_required
-def editar_usuario(uid):
-    return redirect(acao_editar_usuario(uid, request.form))
 
 
 def acao_editar_usuario(uid, dados):
@@ -255,19 +216,6 @@ def _o_que_fica_com(u):
     return ' e '.join(partes)
 
 
-@bp.post('/usuarios/<int:uid>/nova-senha')
-@login_required
-@admin_required
-def nova_senha(uid):
-    feito, derrubou = acao_nova_senha(uid, request.form)
-    if derrubou:
-        return redirect(url_for('auth.login'))
-    if feito is not None:
-        u, senha = feito
-        return _pagina_com_senha(_texto_da_senha_gerada(u, senha), senha)
-    return redirect(url_for('admin.usuarios'))
-
-
 def acao_nova_senha(uid, dados):
     """``(feito, derrubou)``: ``feito`` é ``(pessoa, senha temporária)`` (a
     atual deixa de valer e as sessões abertas caem) ou None na recusa (o
@@ -293,14 +241,6 @@ def acao_nova_senha(uid, dados):
     return (u, senha), False
 
 
-@bp.post('/usuarios/<int:uid>/desligar-codigo')
-@login_required
-@admin_required
-def desligar_codigo(uid):
-    destino, _derrubou = acao_desligar_codigo(uid, request.form)
-    return redirect(destino)
-
-
 def acao_desligar_codigo(uid, dados):
     """A pessoa perdeu o celular: o administrador desliga a segunda etapa.
     As sessões abertas caem (quem achou o celular não continua dentro).
@@ -322,12 +262,6 @@ def acao_desligar_codigo(uid, dados):
 
 
 # ── Locais (a tabela ``clients``; o endereço /admin/contratos é o de sempre) ─
-
-@bp.get('/contratos')
-@login_required
-@admin_required
-def contratos():
-    return render_template('core/contratos.html', **contexto_contratos())
 
 
 def contexto_contratos():
@@ -373,13 +307,6 @@ def _vincular(c, dados):
     return None
 
 
-@bp.post('/contratos')
-@login_required
-@admin_required
-def criar_contrato():
-    return redirect(acao_criar_contrato(request.form))
-
-
 def acao_criar_contrato(dados):
     from facilities.cadastros.servico import registrar_local
     c = Client(is_active=True)
@@ -396,13 +323,6 @@ def acao_criar_contrato(dados):
     flash(f'Local {c.name} cadastrado. Agora cadastre a estrutura dele (setores, '
           f'ambientes e pontos) e configure a passagem de turno.', 'success')
     return url_for('admin.contratos')
-
-
-@bp.post('/contratos/<int:cid>')
-@login_required
-@admin_required
-def editar_contrato(cid):
-    return redirect(acao_editar_contrato(cid, request.form))
 
 
 def acao_editar_contrato(cid, dados):

@@ -1,7 +1,7 @@
 // O acompanhamento: os feriados do local, o dia (tarefas, ocorrências e
 // elogios do público, chegadas, presenças, atividades fora da rota) e a
 // execução de um checklist, com a correção e o chamado da não conformidade
-// (Fase 3b; as telas antigas são templates/rotas/feriados.html, dia.html e
+// (Fase 3b; as telas antigas eram templates/rotas/feriados.html, dia.html e
 // execucao.html).
 import { useNavigate } from 'react-router';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';

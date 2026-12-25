@@ -1,20 +1,20 @@
-"""A Passagem de turno nas telas novas (``/api/v1/passagem/...``, Fase 2a).
+"""A Passagem de turno nas telas (``/api/v1/passagem/...``, Fase 2a).
 
-* sem login, 401 em JSON; as páginas novas pedem login como as antigas;
-* a nova passagem: os mesmos dados que a tela antiga escreve
-  (``passagem.rotas.contexto_turno``) — os modelos, os turnos já
-  encerrados, as pendências e o turno anterior de cada área;
-* a leitura: os mesmos dados de ``contexto_ver_turno`` — checklist, provas,
+* sem login, 401 em JSON; as páginas (``/novo/...``) pedem login;
+* a nova passagem: o que ``passagem.rotas.contexto_turno`` monta — os
+  modelos, os turnos já encerrados, as pendências e o turno anterior de cada
+  área;
+* a leitura: o que ``contexto_ver_turno`` monta — checklist, provas,
   pendências, ocorrências, correção;
-* a porta é a mesma: a diretoria (só leitura) não abre a nova passagem e lê
-  a passagem lançada; quem é de outro local não vê a passagem de A, nem
-  pelo id;
-* dentro das telas novas, os endereços da passagem apontam para elas.
+* a porta, perfil a perfil: a diretoria (só leitura) não abre a nova
+  passagem e lê a passagem lançada; quem é de outro local não vê a passagem
+  de A, nem pelo id;
+* os endereços da passagem apontam para as telas (``/novo``); o endereço
+  antigo de cada uma só leva à tela (Fase 6b.2: as páginas do servidor
+  saíram). Os valores esperados são os que as páginas antigas mostravam.
 """
-import html as html_mod
 import io
 import json
-import re
 
 import pytest
 
@@ -88,73 +88,99 @@ def test_pede_login(client):
         assert r.status_code == 302 and '/login' in r.headers['Location']
 
 
-def _atributo(html, nome):
-    m = re.search(nome + r"""='(.*?)'""", html, re.S)
-    return json.loads(html_mod.unescape(m.group(1)))
+# O modelo da cena, como a tela o recebe (``passagem.rotas._config_payload``):
+# a rotina e o número viram as perguntas, na ordem.
+def _modelo_da_cena(cena):
+    return {
+        'id': cena['cfg'], 'client_id': cena['local'], 'nome': 'Expedição — rotina',
+        'area_id': cena['area'], 'descricao': '', 'ativo': True,
+        'turnos': [{'nome': '1º Turno'}, {'nome': '2º Turno'}],
+        'campos': [{'nome': 'Volumes', 'codigo': 'vol', 'tipo': 'numero'}],
+        'atividades': [{'nome': 'Doca limpa', 'codigo': 'doca'}],
+        'perguntas': [
+            {'nome': 'Doca limpa', 'codigo': 'doca', 'tipo': 'sim_nao', 'obrigatorio': True, 'ordem': 0},
+            {'nome': 'Volumes', 'codigo': 'vol', 'tipo': 'numero', 'obrigatorio': False, 'opcoes': [],
+             'ordem': 1}],
+        'tipos_ocorrencia': [{'nome': 'Avaria'}]}
 
 
-def test_nova_passagem_traz_os_dados_da_tela_antiga(app_module, cena):
+def _no_banco(app_module, cena):
+    """Os ids do que a cena lançou: as pendências em aberto do local (da mais
+    velha para a mais nova) e as fotos da passagem."""
+    from facilities.passagem.models import DiarioAnexo, DiarioPendencia
+    with app_module.app.app_context():
+        pendencias = [p.id for p in DiarioPendencia.query
+                      .filter_by(client_id=cena['local'], status='aberta')
+                      .order_by(DiarioPendencia.created_at, DiarioPendencia.id)]
+        anexos = [a.id for a in DiarioAnexo.query.filter_by(turno_id=cena['turno'])
+                  .order_by(DiarioAnexo.id)]
+    return pendencias, anexos
+
+
+def test_nova_passagem_traz_os_dados_do_local(app_module, cena):
     c = cena['ana']
     url = f"?client_id={cena['local']}"
     r = c.get('/api/v1/passagem/turno' + url)
     assert r.status_code == 200 and r.headers['Cache-Control'] == 'no-store'
     novo = r.get_json()
-    antigo = c.get('/passagem-de-turno/turno' + url).get_data(as_text=True)
-    # Os modelos e os turnos encerrados: o MESMO JSON que a tela antiga embute.
-    assert novo['configs'] == _atributo(antigo, 'data-configs')
-    encerrados = re.search(r'<script type="application/json" id="dt-turnos-encerrados">(.*?)</script>',
-                           antigo, re.S).group(1)
-    assert novo['encerrados'] == json.loads(encerrados)
+    pendencias, anexos = _no_banco(app_module, cena)
+    # Os modelos e os turnos encerrados, inteiros.
+    assert novo['configs'] == [_modelo_da_cena(cena)]
     assert novo['encerrados'] == {str(cena['cfg']): {tempo.hoje().isoformat(): ['1º Turno']}}
     assert novo['client_id'] == cena['local'] and novo['hoje'] == tempo.hoje().isoformat()
     assert novo['usuario'] == {'nome': 'Ana Passagem', 'perfil': 'Encarregado / ASG'}
     assert novo['areas'] == [{'id': cena['area'], 'nome': 'Expedição'}]
-    # As pendências em aberto: as mesmas, na mesma ordem, com o que a tela escreve.
-    ids_antigos = [int(x) for x in re.findall(r'id="pendencia-(\d+)"', antigo)]
-    assert [p['id'] for p in novo['pendencias']] == ids_antigos and ids_antigos
+    # As pendências em aberto do local, com o que a tela escreve.
+    assert [p['id'] for p in novo['pendencias']] == pendencias and len(pendencias) == 1
     p = novo['pendencias'][0]
     assert p['titulo'] == f'Devolução {SEGREDO}' and p['referencia'] == 'NF 10' and p['alta'] is True
     assert p['origem_turno'] == '1º Turno' and p['origem_data'] == tempo.hoje().strftime('%d/%m')
-    # O turno anterior, um bloco por área (as mesmas chaves do HTML).
-    assert [b['chave'] for b in novo['anteriores']] == re.findall(r'data-area="([^"]+)"', antigo)
+    # O turno anterior, um bloco por área.
+    assert [b['chave'] for b in novo['anteriores']] == [f"area-{cena['area']}"]
     b = novo['anteriores'][0]
     assert b['turno'] == {'turno': '1º Turno', 'data': tempo.hoje().strftime('%d/%m'),
                           'observacao': f'Observação {SEGREDO}'}
     assert b['autor'] == 'Ana Passagem' and b['area'] == 'Expedição' and b['tem_o_que_ler'] is True
     assert b['ocorrencias'] == [{'tipo': 'Avaria', 'referencia': 'NF 9', 'gravidade': 'critica',
                                  'descricao': f'Pallet {SEGREDO}'}]
-    assert [a['url'] for a in b['anexos']] == re.findall(
-        r'href="(/passagem-de-turno/anexos/\d+)"', antigo)
+    # A foto continua no servidor, no endereço de sempre.
+    assert [(a['nome'], a['url']) for a in b['anexos']] == [
+        ('doca.png', f'/passagem-de-turno/anexos/{anexos[0]}')] and len(anexos) == 1
+    r = c.get(b['anexos'][0]['url'])
+    assert r.status_code == 200 and r.data == _png()
     assert novo['anterior_inicial'] == f"area-{cena['area']}"
     assert novo['links']['painel'] == f"/novo/passagem-de-turno/?client_id={cena['local']}"
     assert novo['links']['ver_turno'] == '/novo/passagem-de-turno/turno/'
 
 
-def test_leitura_traz_os_dados_da_tela_antiga(app_module, cena):
+def test_leitura_traz_os_dados_da_passagem(app_module, cena):
+    from app import db
+    from facilities.passagem.models import DiarioTurno
     c = cena['ana']
     r = c.get(f"/api/v1/passagem/turno/{cena['turno']}")
     assert r.status_code == 200 and r.headers['Cache-Control'] == 'no-store'
     d = r.get_json()
-    antigo = c.get(f"/passagem-de-turno/turno/{cena['turno']}").get_data(as_text=True)
+    _, anexos = _no_banco(app_module, cena)
+    with app_module.app.app_context():
+        encerrado_em = tempo.fmt(db.session.get(DiarioTurno, cena['turno']).submitted_at)
     assert d['turno']['turno'] == '1º Turno' and d['turno']['status'] == 'encerrado'
     assert d['cliente'] == LOCAL_A and d['configuracao'] == 'Expedição — rotina'
     assert d['autor'] == 'Ana Passagem' and d['congelada'] is True
     # Corrigir é do autor, enquanto o turno seguinte não fechou: a tela
-    # antiga mostra o botão, a nova recebe ``pode_corrigir``.
-    assert d['pode_corrigir'] is True and 'data-acao="vtCorrigir"' in antigo
-    assert d['turno']['encerrado_em'] and d['turno']['encerrado_em'] in antigo
+    # mostra o botão com ``pode_corrigir``.
+    assert d['pode_corrigir'] is True
+    # A hora do encerramento, em Brasília (gravada em UTC).
+    assert d['turno']['encerrado_em'] == encerrado_em != '—'
     assert [(x['nome'], x['feito'], x['observacao']) for x in d['linhas']] == [('Doca limpa', True, 'Varrida')]
-    assert [a['nome'] for a in d['linhas'][0]['anexos']] == ['doca.png']
-    assert d['linhas'][0]['anexos'][0]['url'] in antigo
+    assert [(a['nome'], a['url']) for a in d['linhas'][0]['anexos']] == [
+        ('doca.png', f'/passagem-de-turno/anexos/{anexos[0]}')]
     assert d['campos'] == [{'nome': 'Volumes', 'valor': '42', 'anexos': []}]
     assert [p['titulo'] for p in d['pendencias']] == [f'Devolução {SEGREDO}']
     assert d['pendencias'][0]['status'] == 'aberta'
     assert d['ocorrencias'] == [{'tipo': 'Avaria', 'referencia': 'NF 9', 'gravidade': 'critica',
                                  'descricao': f'Pallet {SEGREDO}'}]
-    for texto in ('Doca limpa', 'Varrida', 'Volumes', f'Pallet {SEGREDO}', f'Devolução {SEGREDO}'):
-        assert texto in antigo
     assert d['links']['corrigir'] == f"/passagem-de-turno/api/turnos/{cena['turno']}/corrigir"
-    # A correção aparece nas duas (quem, o que mudou e por quê).
+    # A correção aparece na leitura (quem, o que mudou e por quê).
     r = c.post(d['links']['corrigir'], json={'data_turno': tempo.hoje().isoformat(),
                                               'turno': '1º Turno', 'observacao': 'Corrigida',
                                               'motivo': 'Faltou a doca 3'})
@@ -162,7 +188,7 @@ def test_leitura_traz_os_dados_da_tela_antiga(app_module, cena):
     d = c.get(f"/api/v1/passagem/turno/{cena['turno']}").get_json()
     assert [(x['quem'], x['campos'], x['motivo']) for x in d['correcoes']] == [
         ('Ana Passagem', 'observação', 'Faltou a doca 3')]
-    assert 'Faltou a doca 3' in c.get(f"/passagem-de-turno/turno/{cena['turno']}").get_data(as_text=True)
+    assert d['turno']['observacao'] == 'Corrigida'
 
 
 def test_quem_nao_e_o_autor_nao_corrige(app_module, cena):
@@ -172,26 +198,36 @@ def test_quem_nao_e_o_autor_nao_corrige(app_module, cena):
     assert c.get(f"/api/v1/passagem/turno/{cena['turno']}").get_json()['pode_corrigir'] is False
 
 
-@pytest.mark.parametrize('papel', ['visualizador', 'encarregado', 'tecnico', 'supervisor', 'pleno'])
-def test_a_porta_e_a_mesma_da_tela_antiga(app_module, cena, papel):
-    """O mesmo código de resposta nas telas antigas, nas páginas novas e na API."""
+# A porta de cada perfil do local: (a nova passagem, a leitura). Lança quem
+# GRAVA no módulo; a diretoria só lê. É o que as páginas antigas respondiam.
+PORTA = {'visualizador': (403, 200), 'encarregado': (200, 200), 'tecnico': (200, 200),
+         'supervisor': (200, 200), 'pleno': (200, 200)}
+
+
+@pytest.mark.parametrize('papel', list(PORTA))
+def test_a_porta_de_cada_perfil(app_module, cena, papel):
+    """O mesmo código de resposta na página (``/novo``) e na API; o endereço
+    antigo não tem porta nem tela: só leva à página, que tem."""
     with app_module.app.app_context():
         fabrica.pessoa(app_module, f'porta.{papel}@trino.com', papel, locais=[LOCAL_A])
     c = fabrica.entrar(app_module, f'porta.{papel}@trino.com')
     q = f"?client_id={cena['local']}"
-    for antiga, nova, api in (
+    lancar, ler = PORTA[papel]
+    for antiga, nova, api, esperado in (
             ('/passagem-de-turno/turno' + q, '/novo/passagem-de-turno/turno' + q,
-             '/api/v1/passagem/turno' + q),
+             '/api/v1/passagem/turno' + q, lancar),
             (f"/passagem-de-turno/turno/{cena['turno']}",
              f"/novo/passagem-de-turno/turno/{cena['turno']}",
-             f"/api/v1/passagem/turno/{cena['turno']}")):
-        esperado = c.get(antiga).status_code
-        assert c.get(api).status_code == esperado, (papel, api)
+             f"/api/v1/passagem/turno/{cena['turno']}", ler)):
+        r = c.get(antiga)
+        assert r.status_code == 302 and r.headers['Location'] == nova, (papel, antiga)
+        assert r.headers['Cache-Control'] == 'no-store'
+        r = c.get(api)
+        assert r.status_code == esperado, (papel, api)
         if esperado != 200:
-            r = c.get(api)
             assert r.is_json and SEGREDO not in r.get_data(as_text=True)
-        # A página nova: a mesma porta (sem a compilação, 503 em vez de 200).
-        assert c.get(nova).status_code in ((200, 503) if esperado == 200 else (esperado,)), (papel, nova)
+        # A página: a mesma porta (a casca, com as telas compiladas).
+        assert c.get(nova).status_code == esperado, (papel, nova)
     if papel == 'visualizador':
         # A diretoria lê a passagem lançada, mas não abre a tela de lançar.
         assert c.get('/api/v1/passagem/turno' + q).status_code == 403
@@ -216,10 +252,12 @@ def test_quem_e_de_outro_local_nao_ve_a_passagem_de_a(app_module, cena):
 
 
 def test_dentro_das_telas_novas_a_passagem_e_a_nova(app_module, cena):
-    """O início do campo (tela nova) leva à passagem nova; a antiga não muda."""
+    """O início do campo leva à passagem das telas; o endereço antigo do
+    aplicativo também (não há mais página do servidor atrás dele)."""
     c = cena['ana']
     d = c.get('/api/v1/campo/inicio').get_json()
     assert d['links']['passagem'] == '/novo/passagem-de-turno/turno'
     assert [x['url'] for x in d['passagem']] == [f"/novo/passagem-de-turno/turno?client_id={cena['local']}"]
     assert c.get('/api/v1/campo/links').get_json()['passagem'] == '/novo/passagem-de-turno/turno'
-    assert 'href="/passagem-de-turno/turno' in c.get('/app/').get_data(as_text=True)
+    r = c.get('/app/')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/app'

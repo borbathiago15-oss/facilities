@@ -1,5 +1,5 @@
 """Fase 8 — o painel abre no celular e no PC, sem rolagem lateral da página.
-Na tela antiga e na nova (React, Fase 4c: ``/novo/painel``)."""
+Na tela de React (Fase 4c: ``/novo/painel``)."""
 from conftest import abrir, abrir_contexto, entrar
 
 

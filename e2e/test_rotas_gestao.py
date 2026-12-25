@@ -1,8 +1,7 @@
 """A rotina dos locais pela gestão, num navegador de verdade (celular e PC),
-nas telas antigas e nas novas (React, Fase 3b: os mesmos endereços abaixo de
-``/novo``): o checklist, a rota com atividades e escala, a biblioteca com a
+nas telas de React (Fase 3b: ``/novo/...``): o checklist, a rota com atividades e escala, a biblioteca com a
 rota pronta aplicada, a planilha do cliente e os feriados. Os recados são os
-mesmos nas duas, e nenhuma tela rola de lado."""
+da regra do servidor, e nenhuma tela rola de lado."""
 from conftest import abrir, abrir_contexto, entrar
 
 
@@ -19,8 +18,8 @@ def _sem_rolagem(pg, onde):
 
 
 def _pronta(pg, nome):
-    """Depois de um envio: a tela nova desenha de novo (espera ela); a antiga
-    já chegou carregada."""
+    """Depois de um envio, a tela desenha de novo: espera ela (as páginas do
+    servidor, como o login, já chegam carregadas)."""
     if '/novo/' in pg.url:
         pg.wait_for_selector(f'[data-tela-pronta="{nome}"]', state='attached')
 

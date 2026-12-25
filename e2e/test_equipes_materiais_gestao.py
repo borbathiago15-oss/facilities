@@ -1,11 +1,11 @@
 """A equipe, as visitas e os materiais do local na gestão, num navegador de
-verdade (celular e PC), nas telas antigas e nas novas (React, Fase 4b: os
-mesmos endereços abaixo de ``/novo``): o administrador cadastra uma
+verdade (celular e PC), nas telas de React (Fase 4b: ``/novo/...``): o
+administrador cadastra uma
 funcionária e um posto, lança e encerra a escala, confere o mês e programa
 uma visita de supervisão; no estoque, cadastra um material, lança entrada,
 saída recusada e consumo, confere o mês e o custo e marca como visto o pedido
-que a Ana fez pelo aplicativo. Os recados são os mesmos nas duas, e nenhuma
-tela rola de lado."""
+que a Ana fez pelo aplicativo. Os recados são os da regra do servidor, e
+nenhuma tela rola de lado."""
 from conftest import abrir, abrir_contexto, contar_quando, entrar
 
 
@@ -18,8 +18,8 @@ def _sem_rolagem(pg, onde):
 
 
 def _pronta(pg, nome):
-    """Depois de um envio: a tela nova desenha de novo (espera ela); a antiga
-    já chegou carregada."""
+    """Depois de um envio, a tela desenha de novo: espera ela (as páginas do
+    servidor, como o login, já chegam carregadas)."""
     if '/novo/' in pg.url:
         pg.wait_for_selector(f'[data-tela-pronta="{nome}"]', state='attached')
 
@@ -131,7 +131,7 @@ def test_os_materiais_do_local(servidor, navegador, perfil, equipes):
         # A Ana avisa, pelo aplicativo (o de sempre), que falta saco de lixo.
         ana = ctx.new_page()
         entrar(ana, base, 'ana@e2e.test')
-        ana.goto(base + '/app/materiais')
+        ana.goto(base + '/novo/app/materiais')
         ana.select_option('#pl', label='GL Armazém 1')
         ana.get_by_label('O que precisa').fill('saco de lixo 100 L')
         ana.get_by_role('button', name='Avisar o gestor').click()

@@ -5,14 +5,25 @@ Testes dirigidos que completam a varredura genérica
 ``xfail(strict=True)`` documenta um DEFEITO (a suíte fica verde enquanto ele
 existir; corrigido, vira XPASS e reprova — aí é tirar a marca). Os testes sem
 marca guardam o que a auditoria conferiu e está CERTO.
+
+Fase 6b.2: as telas do servidor saíram. O endereço de cada uma virou uma
+categoria própria, conferida aqui onde aparece — "só redireciona": 302 para
+a tela nova (``/novo``), com ou sem login, sem dado nenhum no corpo
+(``_so_redireciona``). O que a pessoa digita agora chega à tela pela leitura
+da API (JSON, nunca página: ``_texto_so_em_json``) e a página nova é a casca,
+sem dado (``_casca_sem_dado``); o HTML que o servidor ainda monta com texto
+de gente (o QR público, a ficha do ponto, o acompanhamento) continua
+conferido como antes (``_sem_codigo``).
 """
 import io
 import json
 import re
 
 import pytest
+from werkzeug.utils import redirect as pagina_do_redirecionamento
 
 from facilities import tempo
+from facilities.telas import estreia
 from tests import fabrica
 from tests.conftest import ADMIN_EMAIL, TEST_ADMIN_PASSWORD
 
@@ -108,33 +119,76 @@ def test_sessao_derrubada_em_outro_aparelho_e_401_json(app_module, cena):
         assert r.status_code == 401 and r.is_json, (url, r.status_code, r.mimetype)
 
 
+def _so_redireciona(c, url, destino=None):
+    """O endereço de uma tela antiga: 302 para a tela nova e mais nada — o
+    corpo é só a página padrão do redirecionamento, sem dado."""
+    destino = destino or '/novo' + url
+    r = c.get(url, headers={'Sec-Fetch-Mode': 'cors', 'Accept': '*/*'})
+    assert r.status_code == 302 and r.headers['Location'] == destino, \
+        (url, r.status_code, r.headers.get('Location'))
+    assert not r.is_json, url
+    assert r.get_data() == pagina_do_redirecionamento(destino).get_data(), url
+    assert r.headers['Cache-Control'] == 'no-store', url
+    return r
+
+
 def test_todo_json_de_quem_esta_logado_fica_debaixo_de_api(app_module, cena):
     """As telas buscam por ``fetch``; com a sessão vencida, o 401 em JSON só
     vem para caminho com ``/api/`` (``_sem_login``). Conferido: nenhuma rota
     GET sem ``/api/`` responde JSON a quem está logado, fora as públicas do
-    aplicativo instalável (que não pedem login)."""
+    aplicativo instalável (que não pedem login).
+
+    Os endereços das telas antigas são uma categoria à parte, conferida um
+    por um: só redirecionam (302 para ``/novo``), com ou sem login, sem JSON
+    e sem dado. A regra das demais rotas não mudou."""
     c = fabrica.entrar(app_module, 'aud2.enc@trino.com')
+    anonimo = app_module.app.test_client()
     publicas = {'/healthz', '/readyz', '/manifest.webmanifest', '/app/versao', '/app/sessao',
                 '/app/manifest.webmanifest'}
-    achadas = []
+    achadas, so_redireciona = [], []
     for regra in app_module.app.url_map.iter_rules():
         if 'GET' not in regra.methods or regra.arguments or '/api/' in regra.rule:
+            continue
+        if app_module.app.view_functions[regra.endpoint] is estreia.leva_a_nova:
+            so_redireciona.append((regra.endpoint, regra.rule))
+            destino = '/novo/app' if regra.rule == '/app/' else '/novo' + regra.rule
+            _so_redireciona(c, regra.rule, destino)
+            _so_redireciona(anonimo, regra.rule, destino)
             continue
         r = c.get(regra.rule, headers={'Sec-Fetch-Mode': 'cors', 'Accept': '*/*'})
         if r.status_code == 200 and r.is_json and regra.rule not in publicas:
             achadas.append(regra.rule)
     assert not achadas
+    # A categoria é a lista da estreia (as sem parâmetro no caminho), nem
+    # mais nem menos: rota que redireciona sem estar lá reprova aqui.
+    assert sorted(so_redireciona) == sorted(x for x in estreia.ANTIGAS if '<' not in x[1])
+    assert len(so_redireciona) > 30
 
 
-@pytest.mark.xfail(strict=True, reason='BUG: formulário antigo enviado com a sessão vencida '
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason='BUG: formulário do servidor enviado com a sessão vencida '
                    '(navegação, POST) mostra o JSON cru {"error": "Sessão expirada..."} na tela '
                    'em vez de levar ao login — facilities/__init__.py:_sem_login trata todo '
-                   'não-GET como API')
-def test_formulario_antigo_com_sessao_vencida_leva_ao_login(app_module, cena):
+                   'não-GET como API. Os formulários das telas antigas saíram (Fase 6b.2); o '
+                   'que sobrou no servidor para quem está logado é o "Sair" do menu '
+                   '(_menu.html e campo/base_app.html), e é nele que o defeito aparece hoje')
+def test_formulario_do_servidor_com_sessao_vencida_leva_ao_login(app_module, cena):
     r = app_module.app.test_client().post(
-        '/chamados/', data={'client_id': cena['local'], 'titulo': 'x'},
-        headers={'Sec-Fetch-Mode': 'navigate', 'Accept': 'text/html'})
+        '/logout', headers={'Sec-Fetch-Mode': 'navigate', 'Accept': 'text/html'})
     assert r.status_code in (302, 303) and '/login' in r.headers.get('Location', '')
+
+
+def test_envio_dos_formularios_antigos_nao_existe_mais(app_module, cena):
+    """O envio do formulário antigo (era ele o exemplo do defeito acima) saiu
+    do servidor: 405 para quem está logado e para quem não está — nada é
+    gravado por ali; quem grava é ``POST /api/v1/chamados/``."""
+    from facilities.chamados.models import Chamado
+    navegacao = {'Sec-Fetch-Mode': 'navigate', 'Accept': 'text/html'}
+    dados = {'client_id': cena['local'], 'titulo': 'Pelo formulário antigo'}
+    for c in (app_module.app.test_client(), fabrica.entrar(app_module, 'aud2.enc@trino.com')):
+        assert c.post('/chamados/', data=dados, headers=navegacao).status_code == 405
+    with app_module.app.app_context():
+        assert Chamado.query.filter_by(titulo='Pelo formulário antigo').count() == 0
 
 
 # ── 3. CSRF ───────────────────────────────────────────────────────────────
@@ -208,7 +262,9 @@ def test_api_sem_login_responde_401_json_ate_em_rota_que_nao_existe(app_module):
 # ── 5. Cabeçalhos de segurança e cookies ──────────────────────────────────
 
 @pytest.mark.parametrize('url', ['/login', '/api/v1/eu', '/healthz', '/nao-existe',
-                                 '/api/v1/nao-existe'])
+                                 '/api/v1/nao-existe',
+                                 # o endereço antigo (só redireciona) e a tela nova (pede login)
+                                 '/chamados/', '/novo/chamados/'])
 def test_cabecalhos_de_seguranca_em_toda_resposta(client, url):
     r = client.get(url)
     h = r.headers
@@ -246,8 +302,17 @@ def test_cookies_da_sessao_com_as_travas(app_module, cena):
 
 def test_resposta_de_quem_esta_logado_nao_fica_no_cache(app_module, cena):
     c = fabrica.entrar(app_module, 'aud2.enc@trino.com')
-    for url in ('/api/v1/eu', '/chamados/', '/'):
-        assert 'no-store' in c.get(url).headers.get('Cache-Control', ''), url
+    cid = _chamado(app_module, c, cena['local'])
+    for url, status in (
+            ('/api/v1/eu', 200),
+            # a tela nova (a casca) e as leituras que trazem o dado dela
+            ('/novo/chamados/', 200), ('/novo/', 200), (f'/novo/chamados/{cid}', 200),
+            ('/api/v1/chamados/', 200), ('/api/v1/inicio', 200), (f'/api/v1/chamados/{cid}', 200),
+            # os endereços antigos, que só redirecionam
+            ('/chamados/', 302), ('/', 302), (f'/chamados/{cid}', 302)):
+        r = c.get(url)
+        assert r.status_code == status, (url, r.status_code)
+        assert 'no-store' in r.headers.get('Cache-Control', ''), url
 
 
 # ── 6. Data inválida não apaga a data que já estava gravada ───────────────
@@ -339,20 +404,82 @@ def test_quantidade_de_material_absurda_e_recusada(app_module, cena, qtd):
 
 # ── 8. XSS: o que a pessoa digita nunca vira código ───────────────────────
 
+# Onde o texto de gente vira página, depois da Fase 6b.2:
+#
+# * nas telas novas quem desenha é o React, com o que a leitura da API traz.
+#   O servidor garante a parte dele: a leitura é JSON (``application/json``
+#   com ``nosniff`` — o navegador nunca a abre como página) e traz o texto
+#   como a pessoa digitou (``_texto_so_em_json``); a página (a casca) não
+#   leva dado nenhum (``_casca_sem_dado``); o endereço antigo só redireciona
+#   (``_so_redireciona``);
+# * no HTML que o servidor ainda monta (o QR público, a ficha do ponto, o
+#   acompanhamento, o elogio), o texto sai escapado (``_html_escapado``).
+
+MARCAS = ('<script>alert(1)', '<img src=x onerror')
+
+
 def _sem_codigo(html, onde):
-    for marca in ('<script>alert(1)', '<img src=x onerror'):
+    for marca in MARCAS:
         assert marca not in html, f'{onde}: {marca!r} saiu sem escapar'
+
+
+def _so_json(c, url):
+    r = c.get(url)
+    assert r.status_code == 200, (url, r.status_code)
+    assert r.mimetype == 'application/json', (url, r.mimetype)
+    assert r.headers.get('X-Content-Type-Options') == 'nosniff', url
+    return r
+
+
+def _texto_so_em_json(c, url):
+    """A leitura traz o texto hostil (a tela mostra o que a pessoa digitou)
+    — e só como JSON."""
+    r = _so_json(c, url)
+    cru = r.get_data(as_text=True)
+    for marca in MARCAS:
+        assert marca in cru, f'{url}: a leitura não traz o texto (o teste não estaria vendo nada)'
+    return r
+
+
+def _casca_sem_dado(c, url):
+    r = c.get(url)
+    assert r.status_code == 200 and r.mimetype == 'text/html', (url, r.status_code)
+    html = r.get_data(as_text=True)
+    assert '<div id="raiz"></div>' in html, url
+    assert 'alert(1)' not in html and 'onerror' not in html, f'{url}: a casca levou dado'
+
+
+def _html_escapado(c, url, onde=None):
+    """Página montada pelo servidor: abre, mostra o texto e ele está escapado."""
+    r = c.get(url)
+    assert r.status_code == 200 and r.mimetype == 'text/html', (onde or url, r.status_code)
+    html = r.get_data(as_text=True)
+    _sem_codigo(html, onde or url)
+    assert '&lt;script&gt;alert(1)' in html, f'{onde or url}: o texto nem aparece na página'
+    return html
 
 
 def test_titulo_e_descricao_do_chamado_saem_escapados(app_module, cena):
     c = fabrica.entrar(app_module, 'aud2.enc@trino.com')
     cid = _chamado(app_module, c, cena['local'], titulo='T ' + XSS_JUNTO, descricao=XSS_JUNTO)
-    c.post(f'/api/v1/chamados/{cid}/acao', json={'acao': 'comentar', 'texto': XSS_JUNTO})
-    for url in (f'/chamados/{cid}', '/chamados/', '/demandas/', '/', '/avisos'):
-        _sem_codigo(c.get(url).get_data(as_text=True), url)
-    _sem_codigo(_admin(app_module).get(f'/chamados/{cid}').get_data(as_text=True), 'admin')
+    r = c.post(f'/api/v1/chamados/{cid}/acao', json={'acao': 'comentar', 'texto': XSS_JUNTO})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    for quem in (c, _admin(app_module)):
+        # O chamado, a lista, as demandas e o Início: o texto vem na leitura.
+        for url in (f'/api/v1/chamados/{cid}', '/api/v1/chamados/', '/api/v1/demandas/',
+                    '/api/v1/inicio'):
+            _texto_so_em_json(quem, url)
+        _so_json(quem, '/api/v1/avisos')
+        for url in (f'/novo/chamados/{cid}', '/novo/chamados/', '/novo/demandas/', '/novo/',
+                    '/novo/avisos'):
+            _casca_sem_dado(quem, url)
+        for url in (f'/chamados/{cid}', '/chamados/', '/demandas/', '/', '/avisos'):
+            _so_redireciona(quem, url)
     j = c.get(f'/api/v1/chamados/{cid}').get_json()
-    assert j['chamado']['titulo'].startswith('T <script>')     # a API devolve o texto como é
+    # A API devolve o texto como é (nem cortado, nem escapado duas vezes).
+    assert j['chamado']['titulo'] == 'T ' + XSS_JUNTO
+    assert j['chamado']['descricao'] == XSS_JUNTO
+    assert XSS_JUNTO in [e['texto'] for e in j['eventos']]          # o comentário
 
 
 def test_notas_da_passagem_saem_escapadas(app_module, cena):
@@ -378,15 +505,24 @@ def test_notas_da_passagem_saem_escapadas(app_module, cena):
     assert r.status_code == 201, r.get_data(as_text=True)
     tid = r.get_json()['id']
     adm = _admin(app_module)
-    for url in (f'/passagem-de-turno/turno/{tid}', f"/passagem-de-turno/?client_id={cena['local']}",
-                f"/passagem-de-turno/turno?client_id={cena['local']}",
-                f"/passagem-de-turno/configuracao?client_id={cena['local']}",
-                f"/passagem-de-turno/relatorio-mensal?client_id={cena['local']}"):
-        r = adm.get(url)
-        assert r.status_code < 500, url
-        _sem_codigo(r.get_data(as_text=True), url)
-    r = adm.get(f"/passagem-de-turno/relatorio-mensal/pdf?client_id={cena['local']}")
-    assert r.status_code < 500
+    busca = f"?client_id={cena['local']}"
+    # As cinco telas da Passagem: a leitura de cada uma traz as notas — em JSON.
+    for url in (f'/api/v1/passagem/turno/{tid}', '/api/v1/passagem/painel' + busca,
+                '/api/v1/passagem/turno' + busca, '/api/v1/passagem/configuracao' + busca,
+                '/api/v1/passagem/relatorio-mensal' + busca):
+        _texto_so_em_json(adm, url)
+    for url in (f'/passagem-de-turno/turno/{tid}', '/passagem-de-turno/' + busca,
+                '/passagem-de-turno/turno' + busca, '/passagem-de-turno/configuracao' + busca,
+                '/passagem-de-turno/relatorio-mensal' + busca):
+        _casca_sem_dado(adm, '/novo' + url)
+        _so_redireciona(adm, url)
+    # O PDF do mês (o arquivo que o servidor ainda monta com estas notas): o
+    # texto hostil não o derruba. O endereço é o da busca ``format=pdf`` — o
+    # ``/relatorio-mensal/pdf`` que este teste pedia nunca existiu (era 404).
+    r = adm.get('/passagem-de-turno/relatorio-mensal' + busca + '&format=pdf')
+    assert r.status_code == 200 and r.mimetype == 'application/pdf', r.status_code
+    assert r.get_data().startswith(b'%PDF')
+    assert r.headers.get('X-Content-Type-Options') == 'nosniff'
 
 
 def test_nome_do_local_e_do_cliente_saem_escapados(app_module, cena):
@@ -408,26 +544,58 @@ def test_nome_do_local_e_do_cliente_saem_escapados(app_module, cena):
 def _conferir_nomes(app_module, cena):
     adm = _admin(app_module)
     enc = fabrica.entrar(app_module, 'aud2.enc@trino.com')
-    for c, url in ((adm, f"/cadastros/locais/{cena['local']}"), (adm, '/clientes'),
-                   (adm, '/admin/contratos'), (adm, '/chamados/novo'), (adm, '/painel'),
-                   (adm, f"/rotas/locais/{cena['local']}"), (enc, '/'), (enc, '/app/'),
-                   (enc, '/chamados/novo'), (adm, f"/centros/{cena['local']}")):
-        r = c.get(url)
-        assert r.status_code == 200, (url, r.status_code)
-        _sem_codigo(r.get_data(as_text=True), url)
-    r = app_module.app.test_client().get(f"/q/{cena['qr']}")
-    _sem_codigo(r.get_data(as_text=True), 'QR público')
+    local = cena['local']
+    # (quem, endereço antigo da tela, leitura que a tela nova faz). As dez
+    # telas de antes; o nome está em todas, fora o Início do encarregado.
+    telas = ((adm, f'/cadastros/locais/{local}', f'/api/v1/cadastros/locais/{local}'),
+             (adm, '/clientes', '/api/v1/cadastros/centros/clientes'),
+             (adm, '/admin/contratos', '/api/v1/admin/contratos'),
+             (adm, '/chamados/novo', '/api/v1/chamados/novo'),
+             (adm, '/painel', '/api/v1/painel'),
+             (adm, f'/rotas/locais/{local}', f'/api/v1/rotas/locais/{local}'),
+             (enc, '/', '/api/v1/inicio'),
+             (enc, '/app/', '/api/v1/campo/inicio'),
+             (enc, '/chamados/novo', '/api/v1/chamados/novo'),
+             (adm, f'/centros/{local}', f'/api/v1/cadastros/centros/{local}'))
+    for c, antiga, leitura in telas:
+        if (c, antiga) == (enc, '/'):
+            _so_json(c, leitura)
+        else:
+            _texto_so_em_json(c, leitura)
+        nova = '/novo/app' if antiga == '/app/' else '/novo' + antiga
+        _casca_sem_dado(c, nova)
+        _so_redireciona(c, antiga, nova)
+    # O HTML que o servidor ainda monta com o nome do local: o formulário
+    # público do QR, o elogio e a ficha do ponto (a de quem é da gestão).
+    anonimo = app_module.app.test_client()
+    _html_escapado(anonimo, f"/q/{cena['qr']}", 'QR público')
+    _html_escapado(anonimo, f"/q/{cena['qr']}/elogio", 'elogio do QR')
+    _html_escapado(adm, f"/q/{cena['qr']}", 'ficha do ponto')
 
 
 def test_ocorrencia_do_qr_publico_sai_escapada(app_module, cena):
     anon = app_module.app.test_client()
     r = anon.post(f"/q/{cena['qr']}/ocorrencia", data={'tipo': 'outro', 'texto': XSS_JUNTO})
-    assert r.status_code < 500
+    assert r.status_code == 302 and f"/q/{cena['qr']}/acompanhar/" in r.headers['Location']
+    # Quem avisou acompanha numa página do servidor: o texto dele, escapado.
+    _html_escapado(anon, r.headers['Location'], 'acompanhamento do QR')
+    # Quem atende vê a ocorrência no aplicativo de campo (o posto) e no dia do
+    # local (a gestão): a leitura traz o texto — em JSON.
     enc = fabrica.entrar(app_module, 'aud2.enc@trino.com')
-    for url in ('/app/', '/rotas/ocorrencias', '/', '/demandas/'):
-        r = enc.get(url)
-        if r.status_code == 200:
-            _sem_codigo(r.get_data(as_text=True), url)
+    adm = _admin(app_module)
+    for url in ('/api/v1/campo/inicio', '/api/v1/campo/turno'):
+        _texto_so_em_json(enc, url)
+    _texto_so_em_json(adm, f"/api/v1/rotas/locais/{cena['local']}/dia")
+    for url in ('/api/v1/inicio', '/api/v1/demandas/'):
+        _so_json(enc, url)
+    for url in ('/app/', '/', '/demandas/'):
+        nova = '/novo/app' if url == '/app/' else '/novo' + url
+        _casca_sem_dado(enc, nova)
+        _so_redireciona(enc, url, nova)
+    # A ficha do ponto (página do servidor, da gestão) abre sem código.
+    r = adm.get(f"/q/{cena['qr']}")
+    assert r.status_code == 200 and r.mimetype == 'text/html'
+    _sem_codigo(r.get_data(as_text=True), 'ficha do ponto')
 
 
 # ── 9. Defeitos achados pela varredura (um representante de cada) ────────

@@ -1,6 +1,6 @@
 """Início, avisos e saúde do serviço."""
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask import Blueprint, current_app, jsonify, url_for
+from flask_login import current_user
 from sqlalchemy import text
 
 from facilities.extensions import db, limiter
@@ -86,15 +86,10 @@ def readyz():
     return jsonify({'status': 'ok'}), 200
 
 
-# As telas antiga e nova (React, Fase 6a: ``/novo/``, ``/novo/avisos`` e
-# ``/api/v1/inicio``, ``/api/v1/avisos``) saem das MESMAS funções:
+# As telas (React, Fase 6a: ``/novo/``, ``/novo/avisos`` e
+# ``/api/v1/inicio``, ``/api/v1/avisos``) saem destas funções:
 # ``contexto_*`` monta a tela; ``acao_*`` faz o envio (o commit e o endereço
 # de volta).
-
-@bp.get('/')
-@login_required
-def inicio():
-    return render_template('core/inicio.html', **contexto_inicio())
 
 
 def contexto_inicio():
@@ -166,23 +161,11 @@ def _situacoes_de_demanda():
     return SITUACOES
 
 
-@bp.get('/avisos')
-@login_required
-def avisos():
-    return render_template('core/avisos.html', **contexto_avisos())
-
-
 def contexto_avisos():
     """Os últimos avisos da própria pessoa (só dela)."""
     lista = (Notification.query.filter_by(user_id=current_user.id)
              .order_by(Notification.created_at.desc()).limit(AVISOS_POR_PAGINA).all())
     return dict(avisos=lista)
-
-
-@bp.post('/avisos/<int:aviso_id>/abrir')
-@login_required
-def abrir_aviso(aviso_id):
-    return redirect(acao_abrir_aviso(aviso_id))
 
 
 def acao_abrir_aviso(aviso_id):
@@ -196,15 +179,6 @@ def acao_abrir_aviso(aviso_id):
     a.status = 'read'
     db.session.commit()
     return _destino_seguro(a.link) or url_for('core.avisos')
-
-
-@bp.post('/avisos/ler-todos')
-@login_required
-def ler_todos():
-    acao_ler_todos()
-    if request.is_json:
-        return jsonify({'ok': True})
-    return redirect(url_for('core.avisos'))
 
 
 def acao_ler_todos():

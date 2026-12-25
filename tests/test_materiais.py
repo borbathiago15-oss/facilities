@@ -239,15 +239,29 @@ def test_consumo_na_ordem_de_servico(app_module, cena):
                          {'material_id': str(cena['det']), 'quantidade': '1',
                           'chamado_id': str(ch.id)})
         cid = ch.id
+    # O "Material usado" do chamado: o técnico vê o que foi gasto, sem o custo
+    # (a tela só escreve o valor com ``ve_custo``); o supervisor vê o valor.
     tec = fabrica.entrar(app_module, 'tec.mat@trino.com')
-    html = tec.get(f'/chamados/{cid}').get_data(as_text=True)
-    assert 'Material usado' in html and 'Detergente neutro' in html and 'R$' not in html
+    r = tec.get(f'/api/v1/chamados/{cid}')
+    assert r.status_code == 200 and 'R$' not in r.get_data(as_text=True)
+    d = r.get_json()
+    assert d['ve_custo'] is False
+    assert [(x['quantidade'], x['unidade'], x['material'], x['valor']) for x in d['consumos']] \
+        == [('2', 'L', 'Detergente neutro', None)]
+    assert {'id': cena['det'], 'nome': 'Detergente neutro', 'unidade': 'L'} in d['materiais']
     sup = fabrica.entrar(app_module, 'sup.mat@trino.com')
-    assert 'R$ 25,80' in sup.get(f'/chamados/{cid}').get_data(as_text=True)
-    r = tec.post(f'/materiais/locais/{cena["local"]}/consumo',
-                 data={'material_id': cena['det'], 'quantidade': '1', 'chamado_id': cid,
-                       'voltar': 'chamado'})
-    assert r.status_code == 302 and r.headers['Location'].endswith(f'/chamados/{cid}')
+    d = fabrica.ler(sup, f'/api/v1/chamados/{cid}')
+    assert d['ve_custo'] is True
+    assert [(x['material'], x['valor']) for x in d['consumos']] == [('Detergente neutro',
+                                                                    'R$ 25,80')]
+    # Lançado do chamado, o consumo volta para o chamado.
+    corpo = fabrica.enviar(tec, f'/api/v1/materiais/locais/{cena["local"]}/consumo',
+                           {'material_id': cena['det'], 'quantidade': '1', 'chamado_id': cid,
+                            'voltar': 'chamado'})
+    assert corpo['destino'] == f'/novo/chamados/{cid}'
+    assert fabrica.frases(corpo) == ['Consumo registrado: 1 L de Detergente neutro.']
+    d = fabrica.ler(tec, f'/api/v1/chamados/{cid}')
+    assert [(x['quantidade'], x['valor']) for x in d['consumos']] == [('2', None), ('1', None)]
 
 
 # ── Pedido de insumo ──────────────────────────────────────────────────────
@@ -300,33 +314,59 @@ def test_app_consumo_e_pedido_com_foto(app_module, cena):
     with app_module.app.app_context():
         _entrada(cena, cena['det'], '10')
     ana = fabrica.entrar(app_module, 'ana.mat@trino.com')
-    html = ana.get('/app/materiais').get_data(as_text=True)
-    assert 'Detergente neutro' in html and 'R$' not in html and '12,90' not in html
-    r = ana.post('/app/materiais/consumo', data={'client_id': cena['local'],
-                                                 'material_id': cena['det'],
-                                                 'quantidade': '20'}, follow_redirects=True)
-    assert 'Saldo insuficiente' in r.get_data(as_text=True)
-    r = ana.post('/app/materiais/consumo', data={'client_id': cena['local'],
-                                                 'material_id': cena['det'],
-                                                 'quantidade': '2'}, follow_redirects=True)
-    assert 'Consumo registrado' in r.get_data(as_text=True)
-    r = ana.post('/app/materiais/pedido', data={
+    # A tela do aplicativo: os materiais para escolher, sem preço nenhum.
+    r = ana.get('/api/v1/campo/materiais')
+    assert r.status_code == 200
+    texto = r.get_data(as_text=True)
+    assert 'R$' not in texto and '12,90' not in texto and '12.9' not in texto
+    d = r.get_json()
+    assert d['materiais'] == [{'id': cena['det'], 'nome': 'Detergente neutro', 'unidade': 'L'},
+                              {'id': cena['pano'], 'nome': 'Pano de chão', 'unidade': 'un'}]
+    assert [x['nome'] for x in d['locais']] == ['Shopping Centro'] and d['meus'] == []
+    consumo = '/api/v1/campo/materiais/consumo'
+    corpo = fabrica.enviar(ana, consumo, {'client_id': cena['local'], 'material_id': cena['det'],
+                                          'quantidade': '20'}, 400)
+    assert corpo['error'].startswith('Saldo insuficiente: há 10 L de Detergente neutro')
+    corpo = fabrica.enviar(ana, consumo, {'client_id': cena['local'], 'material_id': cena['det'],
+                                          'quantidade': '2'})
+    assert fabrica.frases(corpo) == ['Consumo registrado: 2 L de Detergente neutro '
+                                     '(Shopping Centro).']
+    assert corpo['destino'] == '/novo/app/materiais'
+    corpo = fabrica.enviar(ana, '/api/v1/campo/materiais/pedido', {
         'client_id': cena['local'], 'texto': 'saco de lixo 100 L',
-        'foto': (io.BytesIO(_png()), 'falta.png')}, content_type='multipart/form-data',
-        follow_redirects=True)
-    assert 'Pedido enviado' in r.get_data(as_text=True)
+        'foto': (io.BytesIO(_png()), 'falta.png')}, content_type='multipart/form-data')
+    assert fabrica.frases(corpo) == ['Pedido enviado ao gestor do contrato.']
+    assert corpo['destino'] == '/novo/app/materiais'
     with app_module.app.app_context():
+        from facilities.materiais import servico as mat
+        assert mat.saldo(cena['local'], cena['det']) == Decimal('8')
         pid = PedidoInsumo.query.one().id
+    # Os "Meus últimos pedidos" de quem pediu.
+    meus = fabrica.ler(ana, '/api/v1/campo/materiais')['meus']
+    assert [(p['id'], p['resumo']) for p in meus] == [(pid, 'saco de lixo 100 L')]
+    assert meus[0]['detalhe'].startswith('Shopping Centro · ')
+    assert meus[0]['detalhe'].endswith(' · Aguardando o gestor')
+    # O gestor do contrato vê o pedido nas demandas e na lista, com a foto, e
+    # marca como visto (depois disso a tela não oferece mais o "Marcar como visto").
     coord = fabrica.entrar(app_module, 'coord.mat@trino.com')
-    assert 'saco de lixo 100 L' in coord.get('/demandas/?tipo=insumo').get_data(as_text=True)
-    assert coord.get(f'/materiais/pedidos/{pid}/foto').status_code == 200
-    r = coord.post(f'/materiais/pedidos/{pid}/visto', follow_redirects=True)
-    assert 'Marcar como visto' not in r.get_data(as_text=True)
+    itens = fabrica.ler(coord, '/api/v1/demandas/?tipo=insumo')['itens']
+    assert [(i['tipo'], i['titulo'], i['link']) for i in itens] == [
+        ('insumo', 'saco de lixo 100 L', '/novo/materiais/pedidos')]
+    [p] = fabrica.ler(coord, '/api/v1/materiais/pedidos')['pedidos']
+    assert p['pode_marcar'] is True and p['foto'] == f'/materiais/pedidos/{pid}/foto'
+    foto = coord.get(f'/materiais/pedidos/{pid}/foto')
+    assert foto.status_code == 200 and foto.mimetype == 'image/png'
+    corpo = fabrica.enviar(coord, f'/api/v1/materiais/pedidos/{pid}/visto')
+    assert corpo['destino'] == '/novo/materiais/pedidos'
+    [p] = fabrica.ler(coord, '/api/v1/materiais/pedidos')['pedidos']
+    assert p['pode_marcar'] is False and p['status'] == 'visto' and p['quem_viu'] == 'Coordenação'
     fora = fabrica.entrar(app_module, 'fora.mat@trino.com')
-    assert fora.post('/app/materiais/consumo', data={'client_id': cena['local'],
-                                                     'material_id': cena['det'],
-                                                     'quantidade': '1'}).status_code == 403
+    r = fora.post(consumo, data={'client_id': cena['local'], 'material_id': cena['det'],
+                                 'quantidade': '1'})
+    assert r.status_code == 403 and r.is_json
     assert fora.get(f'/materiais/pedidos/{pid}/foto').status_code == 403
+    with app_module.app.app_context():
+        assert mat.saldo(cena['local'], cena['det']) == Decimal('8')
 
 
 # ── Quem vê o custo ───────────────────────────────────────────────────────
@@ -336,22 +376,50 @@ def test_app_consumo_e_pedido_com_foto(app_module, cena):
     ('sup.mat@trino.com', True), ('coord.mat@trino.com', True),
 ])
 def test_custo_so_para_supervisao_gestao_e_diretoria(app_module, cena, email, pode):
+    """A porta das telas de estoque e custo: a página (``/novo``) e a API."""
+    with app_module.app.app_context():
+        _entrada(cena, cena['det'], '10')
+        from app import db
+        from facilities.materiais import servico as mat
+        mat.consumir(_u(cena['ana']), _loc(cena['local']),
+                     {'material_id': str(cena['det']), 'quantidade': '1'})
+        db.session.commit()
     c = fabrica.entrar(app_module, email)
     for url in ('/materiais/', '/materiais/custo', f'/materiais/locais/{cena["local"]}',
                 f'/materiais/locais/{cena["local"]}/mes', '/materiais/pedidos'):
-        assert c.get(url).status_code == (200 if pode else 403), url
+        assert c.get('/novo' + url).status_code == (200 if pode else 403), url
+        r = c.get('/api/v1' + url)
+        assert r.status_code == (200 if pode else 403) and r.is_json, url
+        # Quem não passa da porta não recebe valor nenhum.
+        assert pode or 'R$' not in r.get_data(as_text=True), url
+    if pode:
+        assert fabrica.ler(c, '/api/v1/materiais/custo')['total'] == 'R$ 12,90'
+        [det] = [m for m in fabrica.ler(c, '/api/v1/materiais/')['materiais']
+                 if m['id'] == cena['det']]
+        assert det['preco'] == 'R$ 12,90'
 
 
 def test_catalogo_e_da_gestao(app_module, cena):
     sup = fabrica.entrar(app_module, 'sup.mat@trino.com')
-    assert sup.post('/materiais/', data={'nome': 'x', 'unidade': 'un'}).status_code == 403
+    r = sup.post('/api/v1/materiais/', data={'nome': 'x', 'unidade': 'un'})
+    assert r.status_code == 403 and r.is_json
+    # O supervisor vê o catálogo, mas a tela não lhe oferece o cadastro.
+    assert fabrica.ler(sup, '/api/v1/materiais/')['pode_montar'] is False
     coord = fabrica.entrar(app_module, 'coord.mat@trino.com')
-    r = coord.post('/materiais/', data={'nome': 'Luva nitrílica', 'unidade': 'par',
-                                        'preco_unitario': '3,5'}, follow_redirects=True)
-    assert 'Luva nitrílica' in r.get_data(as_text=True)
-    r = coord.post('/materiais/', data={'nome': 'luva nitrílica', 'unidade': 'par'},
-                   follow_redirects=True)
-    assert 'Já existe' in r.get_data(as_text=True)
+    corpo = fabrica.enviar(coord, '/api/v1/materiais/', {'nome': 'Luva nitrílica', 'unidade': 'par',
+                                                         'preco_unitario': '3,5'})
+    assert fabrica.frases(corpo) == ['Material "Luva nitrílica" cadastrado.']
+    assert corpo['destino'] == '/novo/materiais/'
+    catalogo = fabrica.ler(coord, '/api/v1/materiais/')
+    assert catalogo['pode_montar'] is True
+    assert [(m['nome'], m['unidade'], m['preco']) for m in catalogo['materiais']] == [
+        ('Detergente neutro', 'L', 'R$ 12,90'), ('Luva nitrílica', 'par', 'R$ 3,50'),
+        ('Pano de chão', 'un', None)]
+    corpo = fabrica.enviar(coord, '/api/v1/materiais/', {'nome': 'luva nitrílica', 'unidade': 'par'},
+                           400)
+    assert corpo['error'] == 'Já existe um material com este nome.'
+    assert len(fabrica.ler(coord, '/api/v1/materiais/')['materiais']) == 3
+    assert not [m for m in fabrica.ler(coord, '/api/v1/materiais/')['materiais'] if m['nome'] == 'x']
 
 
 def test_mes_do_estoque_mostra_o_total(app_module, cena):
@@ -363,5 +431,7 @@ def test_mes_do_estoque_mostra_o_total(app_module, cena):
                      {'material_id': str(cena['det']), 'quantidade': '1'})
         db.session.commit()
     sup = fabrica.entrar(app_module, 'sup.mat@trino.com')
-    html = sup.get(f'/materiais/locais/{cena["local"]}/mes').get_data(as_text=True)
-    assert 'R$ 12,90' in html
+    d = fabrica.ler(sup, f'/api/v1/materiais/locais/{cena["local"]}/mes')
+    assert d['total'] == 'R$ 12,90' and d['sem_preco'] == []
+    assert d['linhas'] == [{'material': 'Detergente neutro', 'quantidade': '1 L', 'vezes': 1,
+                            'valor': 'R$ 12,90'}]

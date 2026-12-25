@@ -1,9 +1,8 @@
 """O Início, os avisos, a segurança da conta, a troca de senha e as pessoas e
 os locais do administrador, num navegador de verdade (celular e PC), nas
-telas antigas e nas novas (React, Fase 6a: os mesmos endereços abaixo de
-``/novo``). Os recados são os mesmos nas duas, o segredo da segunda etapa e
-a senha temporária não voltam depois de sair da tela, e nenhuma tela rola de
-lado. O login continua no servidor nas duas."""
+telas de React (Fase 6a: ``/novo/...``). O segredo da segunda etapa e a
+senha temporária não voltam depois de sair da tela, e nenhuma tela rola de
+lado. O login continua no servidor."""
 import re
 import sqlite3
 from datetime import datetime
@@ -167,8 +166,7 @@ def test_as_pessoas_e_os_locais(servidor, navegador, perfil, conta):
         _recado(pg, 'Cadastro de Paula do E2E criado. Senha temporária:', 'pessoas')
         senha = _senha_do_recado(pg)
         assert re.fullmatch(r'[a-km-zA-HJ-NP-Z2-9]{12}', senha)
-        if conta:
-            assert senha not in _guardado(pg)
+        assert senha not in _guardado(pg)
         # A senha temporária abre o sistema e pede a troca.
         outra = ctx.browser.new_context().new_page()
         outra.goto(base + '/login')

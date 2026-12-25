@@ -43,7 +43,7 @@ describe('Casca', () => {
     expect(botao).toHaveFocus();
   });
 
-  it('na estreia, o menu, a marca, o sino e a conta trocam de tela sem recarregar', async () => {
+  it('o menu, a marca, o sino e a conta trocam de tela sem recarregar', async () => {
     const eu: Eu = { ...EU,
       links: { inicio: '/novo/', avisos: '/novo/avisos', trocar_senha: '/novo/trocar-senha',
         seguranca: '/novo/conta/seguranca', sair: '/logout' },

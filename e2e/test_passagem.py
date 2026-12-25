@@ -1,12 +1,11 @@
-"""Fase 2a — a passagem de turno nas duas telas (antiga e nova, em React),
-no celular e no PC.
+"""Fase 2a — a passagem de turno (em React), no celular e no PC.
 
 * a Ana responde a pergunta, prende a foto, deixa uma pendência e encerra:
   a passagem entra, o painel mostra o recado e a leitura mostra tudo — com a
   foto; ela corrige a passagem e a correção aparece;
 * o turno seguinte abre nas pendências, no turno ainda em aberto, com o que
   o anterior deixou; "Resolver" baixa a pendência e leva à aba da passagem;
-* nenhuma das duas telas rola de lado.
+* nenhuma tela rola de lado.
 """
 import re
 

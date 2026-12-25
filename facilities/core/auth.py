@@ -132,8 +132,8 @@ def _senha_atual_errada(u):
 def _derrubar_se_bloqueou(u):
     """O erro de senha de ``_senha_atual_errada``, sem a resposta: True
     quando a conta bloqueou e a sessão caiu (o recado fica para a tela de
-    login). As telas antiga e nova (Fase 6a) contam no MESMO contador, o do
-    banco (``failed_login_count``)."""
+    login). Todas as telas contam no MESMO contador, o do banco
+    (``failed_login_count``)."""
     if not _contar_erro_de_senha(u, datetime.utcnow()):
         return False
     u.session_epoch = (u.session_epoch or 0) + 1
@@ -188,8 +188,7 @@ def _chave_do_login():
 
 
 def _ja_entrou():
-    """Quem já está logado e abre o login vai ao Início — na estreia das
-    telas novas (Fase 6b.1), ao novo."""
+    """Quem já está logado e abre o login vai ao Início (a tela nova)."""
     from facilities.telas.estreia import url_nova
     return redirect(url_nova('core.inicio'))
 
@@ -371,16 +370,11 @@ def logout():
 
 # ── Segunda etapa: ativar e desativar (pela própria pessoa) ──────────────
 #
-# As telas antiga e nova (React, Fase 6a: ``/novo/conta/seguranca``,
-# ``/novo/trocar-senha`` e ``/api/v1/conta/...``) saem das MESMAS funções:
+# As telas (React, Fase 6a: ``/novo/conta/seguranca``,
+# ``/novo/trocar-senha`` e ``/api/v1/conta/...``) saem destas funções:
 # ``preparar_codigo`` (o segredo novo, pendente até ativar),
 # ``acao_ativar_codigo``, ``acao_desativar_codigo`` e ``acao_trocar_senha``
 # (a regra, o commit, a rotação da sessão e o recado).
-
-@bp.route('/conta/seguranca', methods=['GET'])
-@login_required
-def seguranca():
-    return render_template('core/seguranca.html', novo=preparar_codigo())
 
 
 # O segredo pendente (mostrado, ainda não ativado) NÃO vai no cookie: o
@@ -432,13 +426,6 @@ def preparar_codigo():
     return {'segredo': segredo, 'qr': totp.qr_svg(endereco)}
 
 
-@bp.route('/conta/seguranca/ativar', methods=['POST'])
-@login_required
-def ativar_codigo():
-    destino, _derrubou = acao_ativar_codigo(request.form)
-    return redirect(destino)
-
-
 def acao_ativar_codigo(dados):
     """``(destino, derrubou)``, como ``acao_desativar_codigo``.
 
@@ -476,13 +463,6 @@ def acao_ativar_codigo(dados):
     return url_for('auth.seguranca'), False
 
 
-@bp.route('/conta/seguranca/desativar', methods=['POST'])
-@login_required
-def desativar_codigo():
-    destino, _derrubou = acao_desativar_codigo(request.form)
-    return redirect(destino)
-
-
 def acao_desativar_codigo(dados):
     """``(destino, derrubou)``: ``derrubou`` quando a senha errada bloqueou a
     conta e a sessão caiu (o destino é o login)."""
@@ -504,17 +484,6 @@ def acao_desativar_codigo(dados):
     db.session.commit()
     flash('Segunda etapa desativada.', 'success')
     return url_for('auth.seguranca'), False
-
-
-@bp.route('/trocar-senha', methods=['GET', 'POST'])
-@login_required
-def trocar_senha():
-    if request.method == 'POST':
-        resultado, destino = acao_trocar_senha(request.form)
-        if resultado == 'erro':
-            return render_template('core/trocar_senha.html'), 400
-        return redirect(destino)
-    return render_template('core/trocar_senha.html')
 
 
 def acao_trocar_senha(dados):

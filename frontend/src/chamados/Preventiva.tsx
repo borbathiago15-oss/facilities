@@ -1,4 +1,4 @@
-// Os planos preventivos do local (Fase 4a; a tela antiga é
+// Os planos preventivos do local (Fase 4a; a tela antiga era
 // templates/preventiva/local.html, com os mesmos textos, campos e classes).
 // Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e chamam a
 // mesma ação (preventiva.telas.acao_*).

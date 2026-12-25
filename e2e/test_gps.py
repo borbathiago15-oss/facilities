@@ -2,9 +2,9 @@
 
 A gestão, no local, toca em "Marcar a posição deste local"; depois o Tito
 adianta a recepção a ~1,1 km dali: a limpeza é aceita e fica marcada "fora do
-local" na tela da gestão. A posição é marcada nas telas antigas e nas novas
-(React, Fase 3a: ``/novo/centros/<id>``); o dia e a execução também (Fase 3b:
-``/novo/rotas/...``)."""
+local" na tela da gestão. A posição é marcada na tela do centro de custo
+(React, Fase 3a: ``/novo/centros/<id>``); o dia e a execução, nas da rotina
+(Fase 3b: ``/novo/rotas/...``)."""
 from conftest import PERFIS, abrir, abrir_contexto, entrar, tela_pronta
 from servidor import QR_RECEPCAO
 

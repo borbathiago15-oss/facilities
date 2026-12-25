@@ -4,8 +4,7 @@
   atestado — as tarefas da rota do posto deixam de ser da Ana;
 * Visita de supervisão: abre a visita do dia, responde, anexa uma foto e registra.
 
-Rodam na tela antiga (``/app``) e na nova, em React (``/novo/app``, Fase 1d):
-a fixture ``campo``.
+Rodam no aplicativo em React (``/novo/app``, Fase 1d): a fixture ``campo``.
 """
 from conftest import abrir_contexto, entrar, tela_pronta
 

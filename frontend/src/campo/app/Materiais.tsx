@@ -1,4 +1,4 @@
-// O material no aplicativo de campo (Fase 1d; a tela antiga é
+// O material no aplicativo de campo (Fase 1d; a tela antiga era
 // templates/materiais/app.html, com os mesmos textos, campos e classes):
 // "Usei material" e "Está faltando material". Os envios vão a
 // /api/v1/campo/materiais/... e chamam a mesma ação da antiga

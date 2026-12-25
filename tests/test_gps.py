@@ -9,6 +9,7 @@
 * Os modelos de limpeza da biblioteca pedem foto de antes e de depois; na
   biblioteca já instalada sai uma versão nova, e as cópias não mudam.
 """
+import re
 from datetime import timedelta
 
 import pytest
@@ -120,29 +121,53 @@ def test_gestao_marca_a_posicao_e_ve_fora_do_local(app_module, cena):
     gerente = fabrica.pessoa(app_module, 'ger.gps@trino.com', 'master')
     db.session.commit()
     c = fabrica.entrar(app_module, 'ger.gps@trino.com')
-    html = c.get(f'/centros/{loc_id}').get_data(as_text=True)
-    assert 'Marcar a posição deste local' in html and 'posicao-local.js' in html
-    r = c.post(f'/centros/{loc_id}/posicao', data={'lat': '', 'lng': '', 'raio': '300'},
-               follow_redirects=True)
-    assert 'Não chegou a posição do celular' in r.get_data(as_text=True)
-    r = c.post(f'/centros/{loc_id}/posicao', data={'lat': str(LOCAL[0]), 'lng': str(LOCAL[1]),
-                                                  'precisao': '12', 'raio': '30'},
-               follow_redirects=True)
-    assert 'O raio vai de 50 a 5000 metros.' in r.get_data(as_text=True)
-    r = c.post(f'/centros/{loc_id}/posicao', data={'lat': str(LOCAL[0]), 'lng': str(LOCAL[1]),
-                                                  'precisao': '12', 'raio': '250'})
-    assert r.status_code == 302
+    tela, api = f'/novo/centros/{loc_id}', f'/api/v1/cadastros/centros/{loc_id}'
+    assert c.get(tela).status_code == 200
+    # Ainda sem posição (é com ``marcada`` que a tela oferece o "Marcar a
+    # posição deste local"); o raio que vale é o padrão.
+    d = fabrica.ler(c, api)
+    assert d['local']['marcada'] is False and d['local']['marcada_em'] is None
+    assert d['raio'] == 300
+    corpo = fabrica.enviar(c, f'{api}/posicao', {'lat': '', 'lng': '', 'raio': '300'}, 400)
+    assert corpo['error'] == ('Não chegou a posição do celular. Ligue a localização e toque '
+                              'de novo, de dentro do local.')
+    assert corpo['destino'] == tela
+    corpo = fabrica.enviar(c, f'{api}/posicao', {'lat': str(LOCAL[0]), 'lng': str(LOCAL[1]),
+                                                 'precisao': '12', 'raio': '30'}, 400)
+    assert corpo['error'] == 'O raio vai de 50 a 5000 metros.'
+    db.session.expire_all()
+    assert db.session.get(Client, loc_id).latitude is None
+    assert fabrica.ler(c, api)['local']['marcada'] is False
+    corpo = fabrica.enviar(c, f'{api}/posicao', {'lat': str(LOCAL[0]), 'lng': str(LOCAL[1]),
+                                                 'precisao': '12', 'raio': '250'})
+    assert fabrica.frases(corpo) == [
+        'Posição de Shopping Centro marcada. Leitura de QR a mais de 250 m daqui fica marcada '
+        '"fora do local" e avisa o supervisor.']
+    assert corpo['destino'] == tela
     db.session.expire_all()
     loc = db.session.get(Client, loc_id)
     assert float(loc.latitude) == pytest.approx(LOCAL[0]) and loc.raio_gps_m == 250
+    assert float(loc.longitude) == pytest.approx(LOCAL[1])
     assert loc.posicao_marcada_por == gerente
+    d = fabrica.ler(c, api)
+    assert d['local']['marcada'] is True and d['raio'] == 250
+    assert re.fullmatch(r'\d\d/\d\d/\d{4} \d\d:\d\d', d['local']['marcada_em'])
+    # O endereço antigo só leva à tela; o envio antigo não existe mais.
+    r = c.get(f'/centros/{loc_id}')
+    assert r.status_code == 302 and r.headers['Location'] == tela
+    assert c.post(f'/centros/{loc_id}/posicao',
+                  data={'lat': '1', 'lng': '1', 'raio': '300'}).status_code in (404, 405)
+    db.session.expire_all()
+    assert db.session.get(Client, loc_id).raio_gps_m == 250
     _s().gerar(SEGUNDA)
     ex, _ = _executar(cena['ana'], _tarefas()[0], utc(SEGUNDA, '09:00'), LONGE, 'gps-tela-0001')
     db.session.commit()
-    html = c.get(f'/rotas/locais/{loc_id}/dia?data={SEGUNDA.isoformat()}').get_data(as_text=True)
-    assert 'Fora do local (1,1 km)' in html
-    html = c.get(f'/rotas/execucoes/{ex.id}').get_data(as_text=True)
-    assert 'Localização na leitura do QR' in html and 'Fora do local (1,1 km)' in html
+    # O acompanhamento do dia e a execução mostram a "Localização na leitura do QR".
+    fora = {'situacao': 'fora', 'texto': 'Fora do local (1,1 km)', 'precisao': 30}
+    dia = fabrica.ler(c, f'/api/v1/rotas/locais/{loc_id}/dia?data={SEGUNDA.isoformat()}')
+    feitas = [t['execucao'] for t in dia['tarefas'] if t['execucao']]
+    assert [(e['id'], e['gps']) for e in feitas] == [(ex.id, fora)]
+    assert fabrica.ler(c, f'/api/v1/rotas/execucoes/{ex.id}')['execucao']['gps'] == fora
 
 
 def test_biblioteca_de_limpeza_pede_foto_antes_e_depois(app_module, cena):

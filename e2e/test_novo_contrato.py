@@ -2,8 +2,7 @@
 o gerente cadastra o cliente com a logo, o local, um ambiente com o QR da
 entrada e convida uma pessoa; a pessoa abre o link, cria a senha e entra.
 
-Nas telas antigas e nas novas (React, Fase 3a: os mesmos endereços abaixo de
-``/novo``). Com ``E2E_CAPTURAS=<pasta>`` as telas viram PNG (para o dono ver).
+Nas telas de React (Fase 3a: ``/novo/...``). Com ``E2E_CAPTURAS=<pasta>`` as telas viram PNG (para o dono ver).
 """
 import os
 import re

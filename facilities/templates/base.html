@@ -25,8 +25,10 @@
 </head>
 <body class="{% block corpo_classe %}{% if current_user.is_authenticated %}fc-com-menu{% endif %}{% endblock %}" {% block corpo_dados %}{% endblock %}>
 {% block topo %}
-{# O menu lateral (moldura preta, padrão do Trino Intelligence) e a barra do
-   topo: _menu.html. O aplicativo de campo troca este bloco pelo dele. #}
+{# A moldura das páginas que ficaram no servidor (o erro, a ficha do ponto do
+   QR, instalar o aplicativo): o menu lateral e a barra do topo (_menu.html).
+   A moldura do aplicativo de campo troca este bloco pela dela. As telas do
+   sistema são as novas (React): telas/casca.html. #}
 {% if current_user.is_authenticated %}{% include '_menu.html' %}{% endif %}
 {% endblock %}
 
@@ -54,7 +56,6 @@
 <script src="{{ url_for('static', filename='js/fila-offline.js') }}"></script>
 <script src="{{ url_for('static', filename='js/foto-leve.js') }}"></script>
 <script src="{{ url_for('static', filename='js/app-instalavel.js') }}"></script>
-<script src="{{ url_for('static', filename='js/tsel.js') }}"></script>
 <script src="{{ url_for('static', filename='js/acoes.js') }}"></script>
 {% block scripts %}{% endblock %}
 </body>

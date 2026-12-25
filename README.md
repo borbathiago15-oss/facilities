@@ -81,11 +81,13 @@ dia com `db upgrade`, e prove ida, volta e ida num Postgres antes do PR.
 Primeiros passos na tela: cadastre um contrato, as pessoas, e em
 **Passagem de Turno → Configurar** use "Começar com um modelo pronto".
 
-**Telas novas (React):** `cd frontend && npm ci && npm run build`. Desde a
-Fase 6b.1 são as telas padrão: o login, o menu, o sino e as telas antigas
-levam a `/novo/...`. `TELAS_NOVAS_PADRAO=0` volta às antigas na hora (o código
-delas continua no repositório); sem a compilação, o sistema também fica nas
-antigas. Arquitetura, fases e regras: `docs/REACT.md`.
+**Telas (React):** `cd frontend && npm ci && npm run build` — é preciso
+compilar: as telas do sistema são as de React, em `/novo/...` (sem a
+compilação, `/novo/` responde 503 dizendo o que falta). As telas antigas
+saíram na Fase 6b.2; os endereços antigos continuam atendendo, só como
+redirecionamento para `/novo`. No servidor ficaram o login, o aceite do
+convite, as páginas de erro e o QR público. Arquitetura, fases e regras:
+`docs/REACT.md`.
 
 ## Testes
 
@@ -94,7 +96,7 @@ pytest -q                                                        # SQLite
 TEST_DATABASE_URL=postgresql://.../facilities_testes pytest -q   # Postgres (zera o banco!)
 python scripts/ensaio_migracoes_postgres.py postgresql://.../facilities_ensaio_test
 pip install -r requirements-e2e.txt && pytest -q e2e             # navegador (celular e PC)
-cd frontend && npm run tipos && npm test                          # telas novas (React)
+cd frontend && npm run tipos && npm test                          # telas (React)
 ```
 
 O ensaio das migrações semeia dado em todas as tabelas novas e prova que
@@ -168,8 +170,9 @@ Passo a passo do Railway (a hospedagem escolhida): `docs/DEPLOY_RAILWAY.md`.
   (4) × `GUNICORN_THREADS` (8). Tempos limite no papel do banco (passo
   manual), pooler (Neon/Supabase) e `DIRECT_DATABASE_URL`:
   `docs/BANCO_E_POOLER.md`.
-- **Telas novas como padrão**: `TELAS_NOVAS_PADRAO` (padrão ligado). `0`
-  devolve as telas antigas sem deploy — ver `docs/REACT.md`, "A estreia".
+- **Telas**: só as de React (`/novo`). A chave `TELAS_NOVAS_PADRAO` não existe
+  mais (Fase 6b.2); se ainda estiver no ambiente, é ignorada e pode ser
+  apagada. Desfazer a 6b.2 é reverter o PR — ver `docs/REACT.md`.
 - **Portal do cliente**: `CLIENTE_EXTERNO_LIBERADO=1` deixa a conta de cliente
   entrar (padrão desligado; ligar só com os termos do jurídico). O cliente
   ativa a segunda etapa no primeiro acesso, fica preso ao `/cliente` e vê só

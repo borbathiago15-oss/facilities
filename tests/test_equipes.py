@@ -337,40 +337,91 @@ def test_mes_mostra_previsto_lancado_e_faltas(app_module, cena):
 # ── Telas ─────────────────────────────────────────────────────────────────
 
 def test_gestao_cadastra_supervisor_so_ve(app_module, cena):
+    from facilities.equipes.models import Funcionario
     cid = cena['local']
+    tela, api = f'/novo/equipes/locais/{cid}', f'/api/v1/equipes/locais/{cid}'
     coord = fabrica.entrar(app_module, 'coord.eq@trino.com')
-    r = coord.post(f'/equipes/locais/{cid}/funcionarios', data={'nome': 'Carla', 'funcao': 'ASG'})
-    assert r.status_code == 302
-    assert 'Carla' in coord.get(f'/equipes/locais/{cid}').get_data(as_text=True)
-    assert coord.get(f'/equipes/locais/{cid}/mes').status_code == 200
+    corpo = fabrica.enviar(coord, f'{api}/funcionarios', {'nome': 'Carla', 'funcao': 'ASG'})
+    assert fabrica.frases(corpo) == ['Funcionário cadastrado.'] and corpo['destino'] == tela
+    d = fabrica.ler(coord, api)
+    assert d['pode_montar'] is True
+    assert [(f['nome'], f['funcao'], f['usa_app']) for f in d['funcionarios']] == [
+        ('Ana', 'ASG', True), ('Bia', '', True), ('Carla', 'ASG', False), ('Mariana', 'ASG', False)]
+    assert coord.get(tela).status_code == 200 and coord.get(f'{tela}/mes').status_code == 200
+    mes = fabrica.ler(coord, f'{api}/mes')
+    assert [(x['funcionario'], x['posto']) for x in mes['linhas']] == [
+        ('Ana', 'Limpeza 2º andar — manhã')]
+    # O supervisor vê a equipe, mas a tela não lhe oferece o cadastro — e o
+    # servidor recusa o envio.
     sup = fabrica.entrar(app_module, 'sup.eq@trino.com')
-    assert sup.get(f'/equipes/locais/{cid}').status_code == 200
-    assert sup.post(f'/equipes/locais/{cid}/funcionarios',
-                    data={'nome': 'Invasão'}).status_code == 403
+    assert sup.get(tela).status_code == 200
+    d = fabrica.ler(sup, api)
+    assert d['pode_montar'] is False
+    assert [f['nome'] for f in d['funcionarios']] == ['Ana', 'Bia', 'Carla', 'Mariana']
+    r = sup.post(f'{api}/funcionarios', data={'nome': 'Invasão'})
+    assert r.status_code == 403 and r.is_json
+    # O supervisor de outro local não entra: nem na página, nem na API.
     fora = fabrica.entrar(app_module, 'sup.fora.eq@trino.com')
-    assert fora.get(f'/equipes/locais/{cid}').status_code == 403
+    assert fora.get(tela).status_code == 403
+    r = fora.get(api)
+    assert r.status_code == 403 and r.is_json and 'Carla' not in r.get_data(as_text=True)
+    # O endereço antigo só leva à tela; o envio antigo não existe mais.
+    r = coord.get(f'/equipes/locais/{cid}')
+    assert r.status_code == 302 and r.headers['Location'] == tela
+    assert coord.post(f'/equipes/locais/{cid}/funcionarios',
+                      data={'nome': 'Antiga'}).status_code in (404, 405)
+    with app_module.app.app_context():
+        assert sorted(f.nome for f in Funcionario.query.filter_by(client_id=cid)) == [
+            'Ana', 'Bia', 'Carla', 'Mariana']
 
 
 def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
     from facilities.equipes.models import Presenca
+    hoje = tempo.hoje().isoformat()
     sup = fabrica.entrar(app_module, 'sup.eq@trino.com')
-    html = sup.get('/app/equipe').get_data(as_text=True)
-    assert 'Ana' in html and 'Limpeza 2º andar' in html
-    r = sup.post('/app/equipe/presenca', data={'escala_id': cena['escala'],
-                                               'situacao': 'faltou'})
-    assert r.status_code == 302
+    assert sup.get('/novo/app/equipe').status_code == 200
+    d = fabrica.ler(sup, '/api/v1/campo/equipe')
+    [loc] = d['locais']
+    assert loc['nome'] == 'Shopping Centro' and d['data'] == hoje
+    assert loc['linhas'] == [{'escala_id': cena['escala'], 'funcionario_id': cena['ana'],
+                              'funcionario': 'Ana',
+                              'detalhe': 'Limpeza 2º andar — manhã · 07:00 às 15:00 · ASG',
+                              'presenca': None}]
+    corpo = fabrica.enviar(sup, '/api/v1/campo/equipe/presenca',
+                           {'escala_id': cena['escala'], 'situacao': 'faltou'})
+    assert fabrica.frases(corpo) == ['Ana: faltou. Registre quem cobriu, se alguém cobriu.']
+    assert corpo['destino'] == f"/novo/app/equipe?data={hoje}#escala-{cena['escala']}"
     with app_module.app.app_context():
         pid = Presenca.query.one().id
-    assert 'Alguém cobriu' in sup.get('/app/equipe').get_data(as_text=True)
-    r = sup.post(f'/app/equipe/presencas/{pid}/cobertura',
-                 data={'funcionario_id': cena['mariana'], 'motivo': 'atestado'},
-                 follow_redirects=True)
-    assert 'Cobertura registrada: Mariana' in r.get_data(as_text=True)
+    # Falta sem cobertura: é com isto que a tela pergunta "Alguém cobriu esta
+    # falta?" e lista quem pode cobrir.
+    [loc] = fabrica.ler(sup, '/api/v1/campo/equipe')['locais']
+    assert loc['linhas'][0]['presenca'] == {'id': pid, 'situacao': 'faltou', 'rotulo': 'Faltou',
+                                            'cobertura': None}
+    assert {'id': cena['mariana'], 'nome': 'Mariana'} in loc['cobridores']
+    corpo = fabrica.enviar(sup, f'/api/v1/campo/equipe/presencas/{pid}/cobertura',
+                           {'funcionario_id': cena['mariana'], 'motivo': 'atestado'})
+    [recado] = fabrica.frases(corpo)
+    assert recado.startswith('Cobertura registrada: Mariana.')
+    [loc] = fabrica.ler(sup, '/api/v1/campo/equipe')['locais']
+    assert loc['linhas'][0]['presenca']['cobertura'] == {'funcionario': 'Mariana',
+                                                        'motivo': 'atestado'}
+    # A encarregada não lança presença: nem a página, nem a API.
     ana = fabrica.entrar(app_module, 'ana.eq@trino.com')
-    assert ana.get('/app/equipe').status_code == 403
-    assert ana.post('/app/equipe/presenca', data={'escala_id': cena['escala'],
-                                                  'situacao': 'veio'}).status_code == 403
+    assert ana.get('/novo/app/equipe').status_code == 403
+    r = ana.get('/api/v1/campo/equipe')
+    assert r.status_code == 403 and r.is_json and 'Mariana' not in r.get_data(as_text=True)
+    r = ana.post('/api/v1/campo/equipe/presenca', data={'escala_id': cena['escala'],
+                                                        'situacao': 'veio'})
+    assert r.status_code == 403 and r.is_json
+    # O supervisor de outro local não vê a Ana nem lança por ela.
     fora = fabrica.entrar(app_module, 'sup.fora.eq@trino.com')
-    assert 'Ana' not in fora.get('/app/equipe').get_data(as_text=True)
-    assert fora.post('/app/equipe/presenca', data={'escala_id': cena['escala'],
-                                                   'situacao': 'veio'}).status_code == 403
+    r = fora.get('/api/v1/campo/equipe')
+    assert r.status_code == 200 and 'Ana' not in r.get_data(as_text=True)
+    # (a tela só lista o local que tem escalado no dia: o Hospital Norte não tem)
+    assert r.get_json()['locais'] == []
+    r = fora.post('/api/v1/campo/equipe/presenca', data={'escala_id': cena['escala'],
+                                                         'situacao': 'veio'})
+    assert r.status_code == 403 and r.is_json
+    with app_module.app.app_context():
+        assert Presenca.query.one().situacao == 'faltou'

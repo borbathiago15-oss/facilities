@@ -1,8 +1,8 @@
 """O painel por perfil (Fase 8): a nota de cada local da carteira e o que
 está atrasado. O supervisor vê os locais dele; coordenador, gerente e
 diretoria veem a carteira agrupada por cliente."""
-from flask import Blueprint, render_template, request
-from flask_login import current_user, login_required
+from flask import Blueprint
+from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
 from facilities.core.acesso import clientes_visiveis
@@ -17,13 +17,8 @@ def ve_painel(user):
     return user._effective_role() in PERFIS_DO_PAINEL
 
 
-# As telas antiga e nova (React, Fase 4c: ``/novo/painel`` e ``/api/v1/painel``)
-# saem da MESMA função: ``contexto_painel`` monta os dados (e confere a porta).
-
-@bp.get('/painel')
-@login_required
-def painel():
-    return render_template('paineis/painel.html', **contexto_painel(request.args))
+# As telas (React, Fase 4c: ``/novo/painel`` e ``/api/v1/painel``)
+# saem desta função: ``contexto_painel`` monta os dados (e confere a porta).
 
 
 def contexto_painel(args):

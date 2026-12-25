@@ -1,7 +1,7 @@
 """Cadastro simplificado (27/10/2026), num navegador de verdade (celular e PC):
 o gerente abre o cliente, cria o centro de custo, escreve as áreas e digita a
-rota em linhas — "06:00 · Banheiro 01". Nas telas antigas e nas novas (React,
-Fase 3a: os mesmos endereços abaixo de ``/novo``)."""
+rota em linhas — "06:00 · Banheiro 01". Nas telas de React (Fase 3a:
+``/novo/...``)."""
 from conftest import abrir, abrir_contexto, entrar
 
 

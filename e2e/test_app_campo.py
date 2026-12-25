@@ -7,8 +7,6 @@
 * celular compartilhado: o que a Ana guardou sem sinal não sobe com a
   Mariana logada — sobe quando a Ana entra de novo, em nome dela.
 """
-import re
-
 from conftest import abrir, abrir_contexto, entrar, esperar, tela_pronta
 
 
@@ -17,7 +15,7 @@ def test_cada_um_cai_na_sua_porta(servidor, navegador, perfil):
     try:
         pg = ctx.new_page()
         entrar(pg, servidor['base'], 'ana@e2e.test')
-        assert pg.url.endswith('/app/')
+        assert pg.url.endswith('/novo/app')
         assert pg.get_by_text('Ler o QR do local').is_visible()
         assert pg.locator('.fc-app-nav').is_visible()
         largura = pg.evaluate('document.documentElement.scrollWidth')
@@ -25,7 +23,7 @@ def test_cada_um_cai_na_sua_porta(servidor, navegador, perfil):
         outro = ctx.browser.new_context()
         pg2 = outro.new_page()
         entrar(pg2, servidor['base'], 'admin@e2e.test')
-        assert re.search(r'/$', pg2.url) and '/app/' not in pg2.url
+        assert pg2.url.endswith('/novo/')
         outro.close()
     finally:
         b.close()
@@ -111,7 +109,7 @@ def test_celular_compartilhado_nao_mistura_os_envios(servidor, navegador, perfil
         pg.wait_for_selector('.fila-selo:not([hidden])', timeout=10000)
         ctx.route('**/passagem-de-turno/api/turnos', lambda rota: rota.abort())
         ctx.set_offline(False)
-        pg.goto(servidor['base'] + '/app/')
+        pg.goto(servidor['base'] + '/novo/app')
         pg.locator('.fc-app-pessoa').click()
         pg.get_by_role('button', name='Sair / trocar de pessoa').click()
         pg.wait_for_url('**/login**')

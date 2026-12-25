@@ -20,6 +20,7 @@ from datetime import timedelta
 import pytest
 
 from tests.conftest import TEST_ADMIN_PASSWORD
+from tests.fabrica import ler
 from facilities import tempo
 from facilities.passagem.models import (DiarioAnexo, DiarioConfiguracao, DiarioOcorrencia,
                           DiarioPendencia, DiarioTurno)
@@ -163,43 +164,70 @@ def test_marcar_modulo_no_cadastro_nao_abre_porta_para_o_encarregado(
         assert u.can_access('diario_operacional') is True
 
 
-def test_as_portas_fechadas_respondem_de_verdade(piso, operacao):
+def test_as_portas_fechadas_respondem_de_verdade(piso, app_module, operacao):
     """Esconder o menu não basta: a rota tem de recusar."""
-    assert piso.get('/passagem-de-turno/').status_code == 200
-    assert piso.get('/passagem-de-turno/turno').status_code == 200
-    # Os cadastros são do administrador.
+    assert piso.get('/novo/passagem-de-turno/').status_code == 200
+    assert piso.get('/novo/passagem-de-turno/turno').status_code == 200
+    ler(piso, '/api/v1/passagem/painel')
+    ler(piso, '/api/v1/passagem/turno')
+    # Os cadastros são do administrador: a tela devolve ao Início e a API
+    # recusa — a leitura e o envio.
     for rota in ('/admin/usuarios', '/admin/contratos'):
-        assert piso.get(rota).status_code in (302, 403), rota
-    assert piso.post('/admin/contratos', data={'name': 'X'}).status_code in (302, 403)
+        r = piso.get('/novo' + rota)
+        assert r.status_code == 302 and r.headers['Location'] == '/novo/', rota
+        assert 'restrito ao administrador' in ler(piso, '/api/v1' + rota, 403)['error']
+    with app_module.app.app_context():
+        locais = app_module.Client.query.count()
+    r = piso.post('/api/v1/admin/contratos', data={'name': 'X'})
+    assert r.status_code == 403
+    with app_module.app.app_context():
+        assert app_module.Client.query.count() == locais
     # A configuração do modelo é do administrador e do gestor.
-    assert piso.get('/passagem-de-turno/configuracao').status_code == 302
+    r = piso.get('/novo/passagem-de-turno/configuracao')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/'
+    assert 'permissão' in ler(piso, '/api/v1/passagem/configuracao', 403)['error']
 
 
 def test_o_encarregado_ve_a_passagem_e_os_chamados_no_inicio(piso):
     """No Facilities o encarregado faz a passagem E abre chamados: o início
     mostra os dois, e nada de cadastro."""
-    html = piso.get('/').get_data(as_text=True)
-    assert '/passagem-de-turno/' in html and '/chamados/' in html
-    assert '/admin/usuarios' not in html
+    inicio = ler(piso, '/api/v1/inicio')
+    atalhos = [a['url'] for a in inicio['atalhos']]
+    assert '/novo/passagem-de-turno/' in atalhos and '/novo/chamados/' in atalhos
+    assert inicio['administrador'] is None
+    # O menu (o mesmo da casca) diz a mesma coisa.
+    itens = {i['endpoint']: i['url'] for g in ler(piso, '/api/v1/eu')['menu']
+             for i in g['itens']}
+    assert itens['diario_operacional.index'] == '/novo/passagem-de-turno/'
+    assert itens['chamados.index'] == '/novo/chamados/'
+    assert not [e for e in itens if e.startswith(('admin.', 'cadastros.', 'montagem.'))]
+    assert not [u for u in list(itens.values()) + atalhos if '/admin/' in u]
 
 
 def test_ele_so_ve_o_contrato_dele(piso, operacao):
-    html = piso.get('/passagem-de-turno/turno').data.decode('utf8')
-    assert f'value="{operacao["client_id"]}"' in html
-    assert f'value="{operacao["outro_id"]}"' not in html
-    # E o relatório do contrato alheio é 403, não uma tela vazia.
+    d = ler(piso, '/api/v1/passagem/turno')
+    assert [c['id'] for c in d['clients']] == [operacao['client_id']]
+    assert d['client_id'] == operacao['client_id']
+    # Pedir o contrato alheio pelo endereço não o traz.
+    alheio = ler(piso, f'/api/v1/passagem/turno?client_id={operacao["outro_id"]}')
+    assert operacao['outro_id'] not in [c['id'] for c in alheio['clients']]
+    assert alheio['client_id'] is None and alheio['configs'] == []
+    # E o relatório do contrato alheio é 403, não uma tela vazia — na leitura
+    # da tela e no PDF.
+    ler(piso, f'/api/v1/passagem/relatorio-mensal?client_id={operacao["outro_id"]}', 403)
     assert piso.get('/passagem-de-turno/relatorio-mensal'
-                    f'?client_id={operacao["outro_id"]}').status_code == 403
+                    f'?client_id={operacao["outro_id"]}&format=pdf').status_code == 403
 
 
 def test_um_contrato_so_nao_e_escolha_e_sim_informacao(piso, app_module,
                                                        operacao):
-    """Menos escolha é menos erro para quem lança no fim do turno."""
-    html = piso.get('/passagem-de-turno/turno').data.decode('utf8')
+    """Menos escolha é menos erro para quem lança no fim do turno: a tela
+    recebe UM contrato (o nome dele, já escolhido), e não uma lista."""
+    d = ler(piso, '/api/v1/passagem/turno')
     with app_module.app.app_context():
         nome = app_module.Client.query.get(operacao['client_id']).name
-    assert nome in html
-    assert 'type="hidden" id="diario-client"' in html
+    assert d['clients'] == [{'id': operacao['client_id'], 'nome': nome}]
+    assert d['client_id'] == operacao['client_id']
 
 
 def test_o_encarregado_nao_deixa_pendencia_para_a_operacao(piso, operacao):
@@ -488,11 +516,18 @@ def test_a_tela_do_turno_mostra_a_prova(piso, operacao):
                     'arquivo': (io.BytesIO(_png()), 'rua-12.png')},
               content_type='multipart/form-data')
 
-    html = piso.get(f'/passagem-de-turno/turno/{tid}').data.decode('utf8')
-    assert 'rua-12.png' in html
-    assert 'Rua 12 sem organizar.' in html
-    assert 'Não concluído' in html and 'Concluído' in html
-    assert '312' in html          # o campo numérico do turno
+    d = ler(piso, f'/api/v1/passagem/turno/{tid}')
+    linhas = {x['codigo']: x for x in d['linhas']}
+    assert [a['nome'] for a in linhas['cinco_s']['anexos']] == ['rua-12.png']
+    assert linhas['cinco_s']['observacao'] == 'Rua 12 sem organizar.'
+    # O "Não concluído" e o "Concluído" de cada rotina.
+    assert linhas['cinco_s']['feito'] is False and linhas['dts']['feito'] is True
+    # O campo numérico do turno.
+    assert [(x['nome'], x['valor']) for x in d['campos']] == [('Pedidos', '312')]
+    # A prova abre pelo endereço de sempre.
+    aid = linhas['cinco_s']['anexos'][0]['id']
+    assert linhas['cinco_s']['anexos'][0]['url'] == f'/passagem-de-turno/anexos/{aid}'
+    assert piso.get(f'/passagem-de-turno/anexos/{aid}').status_code == 200
 
 
 def test_a_tela_do_turno_respeita_a_carteira(app_module, operacao, piso):
@@ -500,18 +535,30 @@ def test_a_tela_do_turno_respeita_a_carteira(app_module, operacao, piso):
 
     tid = _salvar(piso, operacao, finalizar=True, dados={}).get_json()['id']
     forasteiro, email = _outro_encarregado(app_module, [operacao['outro_id']])
-    assert forasteiro.get(f'/passagem-de-turno/turno/{tid}').status_code == 403
+    assert forasteiro.get(f'/novo/passagem-de-turno/turno/{tid}').status_code == 403
+    assert forasteiro.get(f'/api/v1/passagem/turno/{tid}').status_code == 403
+    # Quem é do contrato abre a tela e lê.
+    assert piso.get(f'/novo/passagem-de-turno/turno/{tid}').status_code == 200
+    assert ler(piso, f'/api/v1/passagem/turno/{tid}')['turno']['id'] == tid
     with app_module.app.app_context():
         _cleanup_users(app_module, email)
 
 
 # ── O cadastro do modelo ─────────────────────────────────────────────────
 
-def test_o_cadastro_resolve_o_contrato_sozinho(mestre):
-    """Antes a tela abria vazia e o seletor de contrato não fazia nada."""
-    r = mestre.get('/passagem-de-turno/configuracao')
-    assert r.status_code == 200
-    assert 'Modelos deste contrato' in r.data.decode('utf8')
+def test_o_cadastro_resolve_o_contrato_sozinho(mestre, operacao):
+    """Antes a tela abria vazia e o seletor de contrato não fazia nada: sem
+    contrato no endereço, o cadastro já vem com um resolvido (o primeiro da
+    lista) — e a troca é uma leitura nova, com os modelos DAQUELE contrato."""
+    assert mestre.get('/novo/passagem-de-turno/configuracao').status_code == 200
+    d = ler(mestre, '/api/v1/passagem/configuracao')
+    assert d['clients'] and d['client_id'] == d['clients'][0]['id']
+    assert {c['client_id'] for c in d['configs']} <= {d['client_id']}
+    assert operacao['client_id'] in [c['id'] for c in d['clients']]
+    d = ler(mestre, f'/api/v1/passagem/configuracao?client_id={operacao["client_id"]}')
+    assert d['client_id'] == operacao['client_id']
+    assert [(c['client_id'], c['nome']) for c in d['configs']] == [
+        (operacao['client_id'], 'Operação CDV')]
 
 
 def test_dois_modelos_no_mesmo_contrato_aparecem_na_lista(mestre, operacao):
@@ -521,31 +568,27 @@ def test_dois_modelos_no_mesmo_contrato_aparecem_na_lista(mestre, operacao):
         'turnos': [{'nome': 'T1'}], 'atividades': [], 'campos': [],
         'tipos_ocorrencia': []})
     assert r.status_code == 201
-    html = mestre.get('/passagem-de-turno/configuracao'
-                      f'?client_id={operacao["client_id"]}').data.decode('utf8')
-    assert 'Operação CDV' in html and 'Operação Cross-docking' in html
-    assert html.count('cf-item') >= 2
+    d = ler(mestre, f'/api/v1/passagem/configuracao?client_id={operacao["client_id"]}')
+    assert [c['nome'] for c in d['configs']] == ['Operação CDV',
+                                                 'Operação Cross-docking']
 
 
 def test_modelo_desativado_some_da_tela_de_passagem(piso, mestre, operacao):
     assert mestre.put(
         f'/passagem-de-turno/api/configuracoes/{operacao["config_id"]}',
         json={'ativo': False}).status_code == 200
-    html = piso.get('/passagem-de-turno/turno').data.decode('utf8')
     # O payload de configs vai vazio: a tela avisa em vez de oferecer o modelo.
-    assert "data-configs='[]'" in html
+    assert ler(piso, '/api/v1/passagem/turno')['configs'] == []
 
 
 def test_a_lista_mostra_quantos_turnos_cada_modelo_ja_amparou(piso, mestre,
                                                               operacao):
     """É o que diz se mexer naquele modelo encosta em histórico."""
     _salvar(piso, operacao, finalizar=True, dados={})
-    html = mestre.get('/passagem-de-turno/configuracao'
-                      f'?client_id={operacao["client_id"]}').data.decode('utf8')
-    # Plural certo, e o número também vai num atributo (`data-usos`), que é
-    # de onde o aviso "já foi usado em N turnos" o lê.
-    assert '1 turno lançado' in html
-    assert 'data-usos="1"' in html
+    d = ler(mestre, f'/api/v1/passagem/configuracao?client_id={operacao["client_id"]}')
+    # O número vai por modelo (`usos`), que é de onde a lista ("1 turno
+    # lançado") e o aviso "já foi usado em N turnos" o leem.
+    assert d['usos'] == {str(operacao['config_id']): 1}
 
 
 # ── A passagem no molde do SLA Contratual ────────────────────────────────
@@ -562,23 +605,24 @@ def test_o_cabecalho_vem_preenchido_com_quem_e_onde(piso, app_module, operacao):
         app_module.db.session.commit()
         nome_cliente = cliente.name
 
-    html = piso.get('/passagem-de-turno/turno').data.decode('utf8')
-    assert 'Nova passagem de turno' in html
-    assert 'Encarregado do T1' in html      # o nome de quem está lançando
-    assert nome_cliente in html
-    assert 'CC-TESTE-9' in html
-    assert 'Centro de custo' in html
+    d = ler(piso, '/api/v1/passagem/turno')
+    # O nome (e o perfil) de quem está lançando.
+    assert d['usuario'] == {'nome': 'Encarregado do T1',
+                            'perfil': 'Encarregado / ASG'}
+    assert d['clients'] == [{'id': operacao['client_id'], 'nome': nome_cliente}]
+    assert d['centro_custo'] == 'CC-TESTE-9'
 
 
-def test_contrato_sem_centro_de_custo_mostra_travessao(piso, app_module,
-                                                       operacao):
-    """Campo vazio no cadastro não pode virar um rótulo solto na tela."""
+def test_contrato_sem_centro_de_custo_vem_vazio_e_nao_nulo(piso, app_module,
+                                                          operacao):
+    """Campo vazio no cadastro não pode virar um rótulo solto na tela: o
+    servidor manda texto vazio (nunca ``null`` nem "None"), e é ele que a
+    tela troca pelo travessão."""
     with app_module.app.app_context():
         cliente = app_module.Client.query.get(operacao['client_id'])
         cliente.cost_center = None
         app_module.db.session.commit()
-    html = piso.get('/passagem-de-turno/turno').data.decode('utf8')
-    assert 'Centro de custo' in html and '—' in html
+    assert ler(piso, '/api/v1/passagem/turno')['centro_custo'] == ''
 
 
 def test_as_perguntas_saem_numa_lista_so_e_na_ordem_do_modelo(mestre, operacao):
@@ -670,17 +714,16 @@ def test_o_par_antigo_ainda_e_aceito_ao_salvar(mestre, operacao):
     assert [p['codigo'] for p in r.get_json()['perguntas']] == ['x']
 
 
-def test_o_dashboard_chama_a_acao_pelo_nome_certo(piso, operacao):
-    """A ação primária diz "passagem", e leva à tela de passar o turno.
+def test_o_painel_da_ao_encarregado_a_acao_de_passar_o_turno(piso, operacao):
+    """A ação primária do painel leva à tela de passar o turno.
 
-    O rótulo encurtou de "Nova passagem de turno" para "Nova passagem"
-    quando o módulo passou a se chamar Passagem de Turno: o título da tela
-    já diz "de turno", e repetir custava duas linhas no celular. O que o
-    teste garante é o que importa — que o encarregado vê a ação, que ela usa
-    a palavra da operação (ninguém diz "novo registro") e que ela vai para o
-    lugar certo. Casar a string inteira fazia o teste reprovar uma melhora
-    de rótulo.
+    O que o teste garante é o que importa — que o encarregado vê a ação
+    (``pode_gravar``: é com ele que a tela desenha o "Nova passagem") e que
+    ela vai para o lugar certo, já no contrato dele. O rótulo é da tela.
     """
-    html = piso.get('/passagem-de-turno/').data.decode('utf8')
-    assert 'Nova passagem' in html
-    assert '/passagem-de-turno/turno' in html
+    d = ler(piso, '/api/v1/passagem/painel')
+    assert d['pode_gravar'] is True
+    assert d['links']['nova_passagem'] == (
+        f'/novo/passagem-de-turno/turno?client_id={operacao["client_id"]}')
+    # E o destino abre para ele.
+    assert piso.get(d['links']['nova_passagem']).status_code == 200

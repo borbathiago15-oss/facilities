@@ -1,4 +1,4 @@
-// Leitor de QR do aplicativo de campo (a tela antiga é static/js/leitor-qr.js).
+// Leitor de QR do aplicativo de campo (a tela antiga era static/js/leitor-qr.js).
 //
 // A câmera de trás abre na própria página (getUserMedia). Cada quadro vai
 // para o BarcodeDetector do navegador, quando existe (Chrome do Android), ou

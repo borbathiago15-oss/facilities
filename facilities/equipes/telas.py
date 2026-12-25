@@ -2,8 +2,8 @@
 o supervisor lança a presença e a cobertura no aplicativo (``/app/equipe``)."""
 from datetime import date, datetime, timedelta
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask import Blueprint, abort, flash, url_for
+from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
@@ -48,17 +48,12 @@ def _gravar(funcao, *args, destino, sucesso):
     return destino
 
 
-# As telas antiga e nova (React, Fase 4b: ``/novo/equipes/locais/<id>`` e
-# ``/api/v1/equipes/...``) saem das MESMAS funções: ``contexto_*`` monta os
+# As telas (React, Fase 4b: ``/novo/equipes/locais/<id>`` e
+# ``/api/v1/equipes/...``) saem destas funções: ``contexto_*`` monta os
 # dados da página; ``acao_*`` faz o envio (a regra, o commit e o recado) e
 # devolve o endereço de volta. As checagens de acesso moram nelas.
 
 # ── Site: cadastro ────────────────────────────────────────────────────────
-
-@bp.get('/equipes/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('equipes/local.html', **contexto_local(cid))
 
 
 def contexto_local(cid):
@@ -78,23 +73,11 @@ def contexto_local(cid):
         logins=servico.logins_possiveis(loc.id), pode_montar=current_user.e_gestao())
 
 
-@bp.post('/equipes/locais/<int:cid>/funcionarios')
-@login_required
-def criar_funcionario(cid):
-    return redirect(acao_criar_funcionario(cid, request.form))
-
-
 def acao_criar_funcionario(cid, dados):
     loc = _local(cid, montar=True)
     return _gravar(servico.salvar_funcionario, loc, None, dados, current_user,
                    destino=url_for('equipes.local', cid=loc.id),
                    sucesso='Funcionário cadastrado.')
-
-
-@bp.post('/equipes/funcionarios/<int:fid>')
-@login_required
-def editar_funcionario(fid):
-    return redirect(acao_editar_funcionario(fid, request.form))
 
 
 def acao_editar_funcionario(fid, dados):
@@ -111,22 +94,10 @@ def acao_editar_funcionario(fid, dados):
                    destino=destino, sucesso='Funcionário atualizado.')
 
 
-@bp.post('/equipes/locais/<int:cid>/postos')
-@login_required
-def criar_posto(cid):
-    return redirect(acao_criar_posto(cid, request.form))
-
-
 def acao_criar_posto(cid, dados):
     loc = _local(cid, montar=True)
     return _gravar(servico.salvar_posto, loc, None, dados,
                    destino=url_for('equipes.local', cid=loc.id), sucesso='Posto cadastrado.')
-
-
-@bp.post('/equipes/postos/<int:pid>')
-@login_required
-def editar_posto(pid):
-    return redirect(acao_editar_posto(pid, request.form))
 
 
 def acao_editar_posto(pid, dados):
@@ -142,23 +113,11 @@ def acao_editar_posto(pid, dados):
                    sucesso='Posto atualizado.')
 
 
-@bp.post('/equipes/locais/<int:cid>/escalas')
-@login_required
-def criar_escala(cid):
-    return redirect(acao_criar_escala(cid, request.form))
-
-
 def acao_criar_escala(cid, dados):
     loc = _local(cid, montar=True)
     return _gravar(servico.salvar_escala, loc, dados, current_user,
                    destino=url_for('equipes.local', cid=loc.id),
                    sucesso='Escala lançada.')
-
-
-@bp.post('/equipes/escalas/<int:eid>/encerrar')
-@login_required
-def encerrar_escala(eid):
-    return redirect(acao_encerrar_escala(eid, request.form))
 
 
 def acao_encerrar_escala(eid, dados):
@@ -173,12 +132,6 @@ def acao_encerrar_escala(eid, dados):
     db.session.commit()
     flash(f'Escala de {e.funcionario.nome} encerrada em {fim.strftime("%d/%m/%Y")}.', 'success')
     return url_for('equipes.local', cid=loc.id)
-
-
-@bp.get('/equipes/locais/<int:cid>/mes')
-@login_required
-def mes(cid):
-    return render_template('equipes/mes.html', **contexto_mes(cid, request.args))
 
 
 def contexto_mes(cid, args):
@@ -197,8 +150,8 @@ def contexto_mes(cid, args):
 
 
 # ── Aplicativo: presença e cobertura ──────────────────────────────────────
-# As telas antiga e nova (React, Fase 1d: ``/novo/app/equipe`` e
-# ``/api/v1/campo/equipe...``) saem das MESMAS funções: ``contexto_app_equipe``
+# As telas (React, Fase 1d: ``/novo/app/equipe`` e
+# ``/api/v1/campo/equipe...``) saem destas funções: ``contexto_app_equipe``
 # monta a página; ``acao_app_*`` faz o envio e devolve o endereço de volta.
 
 def _pode_lancar():
@@ -213,13 +166,6 @@ def _dia_pedido(bruto):
     except (TypeError, ValueError):
         return hoje
     return dia if hoje - timedelta(days=servico.DIAS_PARA_TRAS) <= dia <= hoje else hoje
-
-
-@bp.get('/app/equipe')
-@login_required
-def app_equipe():
-    return render_template('equipes/app_equipe.html',
-                           **contexto_app_equipe(request.values.get('data')))
 
 
 def contexto_app_equipe(data):
@@ -238,12 +184,6 @@ def contexto_app_equipe(data):
                 locais=[c for c in locais if c.id in por_local],
                 por_local=por_local, cobridores=cobridores,
                 situacoes=SITUACOES_PRESENCA)
-
-
-@bp.post('/app/equipe/presenca')
-@login_required
-def app_presenca():
-    return redirect(acao_app_presenca(request.form, request.values.get('data')))
 
 
 def acao_app_presenca(dados, data):
@@ -265,12 +205,6 @@ def acao_app_presenca(dados, data):
               + (' Registre quem cobriu, se alguém cobriu.' if p.situacao == 'faltou' else ''),
               'success')
     return url_for('equipes.app_equipe', data=dia.isoformat()) + f'#escala-{e.id}'
-
-
-@bp.post('/app/equipe/presencas/<int:prid>/cobertura')
-@login_required
-def app_cobertura(prid):
-    return redirect(acao_app_cobertura(prid, request.form))
 
 
 def acao_app_cobertura(prid, dados):

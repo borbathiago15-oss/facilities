@@ -1,5 +1,5 @@
 // A rotina dos locais: o início (um cartão por local), o local (checklists e
-// rotas) e a biblioteca da Trino (Fase 3b; as telas antigas são
+// rotas) e a biblioteca da Trino (Fase 3b; as telas antigas eram
 // templates/rotas/inicio.html, local.html e biblioteca.html, com os mesmos
 // textos, campos e classes).
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';

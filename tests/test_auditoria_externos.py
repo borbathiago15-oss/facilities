@@ -18,6 +18,10 @@ A regra que estes testes cobram:
 
 Os testes marcados ``xfail(strict=True)`` são defeitos que ficaram para
 outra leva (o motivo diz qual).
+
+Quem abre o chamado aqui é a tela nova: ``POST /api/v1/chamados/`` (200, com
+os recados e o destino). O formulário antigo (``POST /chamados/``, 302) saiu
+na Fase 6b.2; a regra é a mesma ``acao_criar``.
 """
 import os
 import socket
@@ -28,6 +32,7 @@ import pytest
 from sqlalchemy import event
 
 from facilities.chamados.models import Chamado, ChamadoAnexo
+from tests import fabrica
 from tests.test_chamados import _abrir, _entrar, _png, cena  # noqa: F401
 
 SO_POSTGRES = pytest.mark.skipif(
@@ -138,7 +143,7 @@ def test_chamado_urgente_fica_gravado_mesmo_se_o_envio_do_push_explodir(app_modu
     app_module.app.extensions['facilities_push'] = explode
     enc = _entrar(app_module, 'enc.ch@trino.com')
     r = _abrir(enc, cena, titulo='Fio desencapado na copa', prioridade='urgente')
-    assert r.status_code == 302
+    assert r.status_code == 200, r.get_data(as_text=True)
     with app_module.app.app_context():
         assert Chamado.query.filter_by(titulo='Fio desencapado na copa').count() == 1
 
@@ -178,7 +183,7 @@ def test_push_so_sai_depois_que_o_chamado_foi_gravado(app_module, cena):  # noqa
     app_module.app.extensions['facilities_push'] = confere
     enc = _entrar(app_module, 'enc.ch@trino.com')
     assert _abrir(enc, cena, titulo='Porta corta-fogo travada',
-                  prioridade='urgente').status_code == 302
+                  prioridade='urgente').status_code == 200
     assert visto == [1]
 
 
@@ -193,7 +198,7 @@ def test_varios_aparelhos_recebem_ao_mesmo_tempo(app_module, cena):  # noqa: F81
     app_module.app.extensions['facilities_push'] = lento
     enc = _entrar(app_module, 'enc.ch@trino.com')
     t0 = time.monotonic()
-    assert _abrir(enc, cena, titulo='Elevador parado', prioridade='urgente').status_code == 302
+    assert _abrir(enc, cena, titulo='Elevador parado', prioridade='urgente').status_code == 200
     assert time.monotonic() - t0 < 2.0       # 6 × 0,5 s em fila seriam 3 s
 
 
@@ -216,7 +221,8 @@ def test_servico_de_push_pendurado_desiste_em_poucos_segundos(app_module, pendur
     assert time.monotonic() - t0 < 3.0
 
 
-@pytest.mark.xfail(strict=True, reason='BUG (L5, fila): o envio do push ainda acontece '
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason='BUG (L5, fila): o envio do push ainda acontece '
                    'dentro da requisição de quem abriu o chamado. Com o serviço de push '
                    'pendurado, quem abre um urgente espera o tempo limite do push (PUSH_TIMEOUT, '
                    '3 s) antes de ver a tela. Sem fila (RQ), não há como responder antes.')
@@ -229,8 +235,18 @@ def test_quem_abre_urgente_nao_espera_o_servico_de_push(app_module, cena):  # no
     app_module.app.extensions['facilities_push'] = pendura
     enc = _entrar(app_module, 'enc.ch@trino.com')
     t0 = time.monotonic()
-    assert _abrir(enc, cena, titulo='Gás vazando', prioridade='urgente').status_code == 302
-    assert time.monotonic() - t0 < 1.0
+    r = _abrir(enc, cena, titulo='Gás vazando', prioridade='urgente')
+    espera = time.monotonic() - t0
+    # O defeito documentado é SÓ a espera (o ``assert`` do fim). Se o chamado
+    # nem abrir, o teste reprova de verdade: a marca só aceita ``AssertionError``
+    # e isto aqui não é um (com o envio antigo fora do ar, este teste passava
+    # por "falha esperada" com um 405 — sem nunca chegar ao push).
+    with app_module.app.app_context():
+        gravados = Chamado.query.filter_by(titulo='Gás vazando').count()
+    if r.status_code != 200 or gravados != 1:
+        pytest.fail(f'o chamado urgente não abriu: {r.status_code}, {gravados} gravado(s)',
+                    pytrace=False)
+    assert espera < 1.0
 
 
 @SO_POSTGRES
@@ -259,7 +275,7 @@ def test_outro_chamado_no_mesmo_local_nao_espera_o_push_lento(app_module, cena):
     finally:
         soltar.set()
         a.join(20)
-    assert respostas['a'].status_code == 302 and respostas['b'].status_code == 302
+    assert respostas['a'].status_code == 200 and respostas['b'].status_code == 200
     assert espera < 2.0, f'o segundo chamado esperou {espera:.1f} s pelo push do primeiro'
 
 
@@ -306,15 +322,17 @@ def test_chamado_fica_gravado_sem_a_foto_quando_o_armazenamento_cai(app_module, 
     pessoa escreveu — era desfeito."""
     _trocar_armazenamento(app_module, monkeypatch, falhar=True)
     enc = _entrar(app_module, 'enc.ch@trino.com')
-    r = enc.post('/chamados/', data={'client_id': cena['c1'], 'titulo': 'Infiltração na sala 3',
-                                     'prioridade': 'media', 'arquivo': _foto()},
-                 content_type='multipart/form-data')
-    assert r.status_code == 302
+    corpo = fabrica.enviar(enc, '/api/v1/chamados/', {
+        'client_id': cena['c1'], 'titulo': 'Infiltração na sala 3', 'prioridade': 'media',
+        'arquivo': _foto()}, content_type='multipart/form-data')
     with app_module.app.app_context():
         ch = Chamado.query.filter_by(titulo='Infiltração na sala 3').one()
         assert ChamadoAnexo.query.filter_by(chamado_id=ch.id).count() == 0
-    pagina = enc.get(r.headers['Location']).get_data(as_text=True)
-    assert 'não foi guardad' in pagina
+        # A tela vai para o chamado que ficou gravado, com o recado da foto.
+        assert corpo['destino'] == f'/novo/chamados/{ch.id}'
+    recados = fabrica.frases(corpo)
+    assert len(recados) == 1 and 'não foi guardad' in recados[0]
+    assert corpo['recados'][0]['tipo'] == 'warning'
 
 
 def test_foto_enviada_e_apagada_se_a_gravacao_do_chamado_falhar(app_module, cena,  # noqa: F811
@@ -331,18 +349,21 @@ def test_foto_enviada_e_apagada_se_a_gravacao_do_chamado_falhar(app_module, cena
     app_module.app.config['PROPAGATE_EXCEPTIONS'] = False
     try:
         enc = _entrar(app_module, 'enc.ch@trino.com')
-        r = enc.post('/chamados/', data={'client_id': cena['c1'], 'titulo': 'Vidro trincado',
-                                         'prioridade': 'media', 'arquivo': _foto()},
-                     content_type='multipart/form-data')
+        r = enc.post('/api/v1/chamados/', data={
+            'client_id': cena['c1'], 'titulo': 'Vidro trincado', 'prioridade': 'media',
+            'arquivo': _foto()}, content_type='multipart/form-data')
     finally:
         event.remove(db.session, 'before_flush', recusa_o_anexo)
         app_module.app.config['PROPAGATE_EXCEPTIONS'] = None
-    assert r.status_code == 500
+    # O 500 da API é JSON, com a frase que a tela mostra.
+    assert r.status_code == 500 and r.is_json and r.get_json()['error']
     assert falso.gravadas, 'a foto nem chegou a ser enviada'
     assert sorted(falso.apagadas) == sorted(falso.gravadas)
     with app_module.app.app_context():
         assert all(not app_module.app.extensions['facilities_storage'].exists(k)
                    for k in falso.gravadas)
+        # A gravação foi desfeita inteira: nem o chamado ficou.
+        assert Chamado.query.filter_by(titulo='Vidro trincado').count() == 0
 
 
 @SO_POSTGRES
@@ -355,8 +376,8 @@ def test_outro_chamado_no_mesmo_local_nao_espera_o_armazenamento_lento(app_modul
     gestora = _entrar(app_module, 'gestora.ch@trino.com')
     respostas = {}
     a = threading.Thread(target=lambda: respostas.update(a=enc.post(
-        '/chamados/', data={'client_id': cena['c1'], 'titulo': 'Teto caindo',
-                            'prioridade': 'alta', 'arquivo': _foto()},
+        '/api/v1/chamados/', data={'client_id': cena['c1'], 'titulo': 'Teto caindo',
+                                   'prioridade': 'alta', 'arquivo': _foto()},
         content_type='multipart/form-data')))
     a.start()
     try:
@@ -367,7 +388,7 @@ def test_outro_chamado_no_mesmo_local_nao_espera_o_armazenamento_lento(app_modul
     finally:
         soltar.set()
         a.join(20)
-    assert respostas['a'].status_code == 302 and respostas['b'].status_code == 302
+    assert respostas['a'].status_code == 200 and respostas['b'].status_code == 200
     assert espera < 2.0, f'o segundo chamado esperou {espera:.1f} s pela foto do primeiro'
 
 

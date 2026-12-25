@@ -147,12 +147,6 @@ def api_ocorrencia(oid, acao):
                     'situacao': SITUACOES_OCORRENCIA[oc.status]})
 
 
-@bp.post('/rotas/ocorrencias/<int:oid>/<acao>')
-@login_required
-def ocorrencia_no_site(oid, acao):
-    return redirect(acao_ocorrencia_no_site(oid, acao, request.form.get('data')))
-
-
 def _dia_valido(bruto):
     """O dia (AAAA-MM-DD) da página de onde veio o envio, ou None."""
     try:
@@ -162,9 +156,9 @@ def _dia_valido(bruto):
 
 
 def acao_ocorrencia_no_site(oid, acao, dia=None):
-    """O envio do acompanhamento do dia: a tela antiga redireciona para o
-    endereço devolvido; a nova (``/api/v1/rotas/ocorrencias/...``, Fase 3b)
-    recebe o recado e o endereço em JSON."""
+    """O envio do acompanhamento do dia: a tela
+    (``/api/v1/rotas/ocorrencias/...``, Fase 3b) recebe o recado e o endereço
+    em JSON."""
     oc = _ocorrencia_da_carteira(oid)
     try:
         _agir(oc, acao)

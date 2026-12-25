@@ -11,7 +11,7 @@ def test_caio_faz_a_preventiva_pelo_qr(servidor, navegador, perfil):
     try:
         pg = ctx.new_page()
         entrar(pg, servidor['base'], 'caio@e2e.test')
-        pg.goto(servidor['base'] + '/app/turno?ponto=' + servidor['qr'])
+        pg.goto(servidor['base'] + '/novo/app/turno?ponto=' + servidor['qr'])
         pg.wait_for_selector('text=Preventiva a fazer aqui', timeout=15000)
         pg.get_by_role('button', name='Fazer a preventiva').click()
         pg.get_by_role('button', name='Feito: Filtro lavado?').click()

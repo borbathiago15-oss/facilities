@@ -1,13 +1,17 @@
 """Rota e checklist simples (decisões do dono, 18/10/2026): "como fazer" e
 foto de referência em cada pergunta; vários pontos de uma vez na rota;
 modelos prontos de limpeza na biblioteca. (O roteiro numerado é do
-aplicativo — static/js/rotas-turno.js.)"""
+aplicativo — a tela "Meu turno", frontend/src/campo/turno.) Os envios da
+tela vão pela API (``/api/v1/rotas/...``)."""
 import io
 
 import pytest
 
 from tests import fabrica
+from tests.fabrica import enviar, frases, ler
 from tests.test_rotas_servico import _png
+
+API = '/api/v1/rotas'
 
 
 @pytest.fixture()
@@ -42,14 +46,15 @@ def test_como_fazer_e_foto_de_referencia_pelo_editor(app_module, cena):
     from facilities.rotas.models import ChecklistModelo
     from facilities.rotas.servico import itens_da_versao
     c = fabrica.entrar(app_module, 'coord.rs@trino.com')
-    r = c.post(f"/rotas/modelos/{cena['modelo']}", data={
+    corpo = enviar(c, f"{API}/modelos/{cena['modelo']}", {
         'texto': ['Papel reposto?', ''], 'tipo': ['sim_nao', 'sim_nao'],
         'opcoes': ['', ''], 'minimo': ['', ''], 'maximo': ['', ''],
         'problema_se': ['nao', ''], 'mostrar_se': ['', ''], 'codigo': ['papel_reposto', ''],
         'ordem': ['1', ''], 'como_fazer': ['Deixe 2 rolos por cabine.', ''],
         'foto_ref': ['', ''], 'foto_ref_0': (io.BytesIO(_png()), 'ref.png')},
         content_type='multipart/form-data')
-    assert r.status_code == 302
+    assert frases(corpo)[0].startswith('Versão 2 publicada.')
+    assert corpo['destino'] == f"/novo/rotas/modelos/{cena['modelo']}"
     with app_module.app.app_context():
         m = db.session.get(ChecklistModelo, cena['modelo'])
         it = itens_da_versao(m.versao_atual)[0]
@@ -64,9 +69,16 @@ def test_como_fazer_e_foto_de_referencia_pelo_editor(app_module, cena):
         f'/rotas/referencias/{vid}/papel_reposto').status_code == 403
     assert asg.get(f'/rotas/referencias/{vid}/nao_existe').status_code == 404
     # O aplicativo recebe o "como fazer" e o endereço da foto (não a chave).
-    pag = asg.get('/app/turno').get_data(as_text=True)
-    assert 'Deixe 2 rolos por cabine.' in pag and f'/rotas/referencias/{vid}/papel_reposto' in pag
-    assert 'checklists/' not in pag
+    r = asg.get('/api/v1/campo/turno')
+    assert r.status_code == 200
+    [item] = r.get_json()['dados']['versoes'][str(vid)]['itens']
+    assert item['como_fazer'] == 'Deixe 2 rolos por cabine.'
+    assert item['foto_ref_url'] == f'/rotas/referencias/{vid}/papel_reposto'
+    assert 'foto_ref' not in item and 'checklists/' not in r.get_data(as_text=True)
+    # O editor (a gestão) recebe a chave para devolver no envio; e o endereço para mostrar.
+    [item] = ler(c, f"{API}/modelos/{cena['modelo']}")['itens'][:1]
+    assert item['como_fazer'] == 'Deixe 2 rolos por cabine.'
+    assert item['referencia'] == f'/rotas/referencias/{vid}/papel_reposto'
 
 
 def test_chave_de_referencia_forjada_e_ignorada():
@@ -79,10 +91,12 @@ def test_varios_pontos_de_uma_vez(app_module, cena):
     from app import db
     from facilities.rotas.models import Rota
     c = fabrica.entrar(app_module, 'coord.rs@trino.com')
-    r = c.post(f"/rotas/{cena['rota']}/itens", data={
+    corpo = enviar(c, f"{API}/{cena['rota']}/itens", {
         'ponto_id': [str(p) for p in cena['pontos']], 'modelo_id': str(cena['modelo']),
-        'horarios': '09:00, 13:00'}, follow_redirects=True)
-    assert '3 pontos incluídos' in r.get_data(as_text=True)
+        'horarios': '09:00, 13:00'})
+    assert frases(corpo)[0] == ('3 pontos incluídos na rota, com o mesmo checklist e os mesmos '
+                                'horários.')
+    assert corpo['destino'] == f"/novo/rotas/{cena['rota']}"
     with app_module.app.app_context():
         itens = sorted(db.session.get(Rota, cena['rota']).itens, key=lambda i: i.ordem)
         assert [i.ponto_id for i in itens] == cena['pontos']
@@ -94,9 +108,10 @@ def test_lote_com_horario_fora_do_turno_nao_grava_nada(app_module, cena):
     from app import db
     from facilities.rotas.models import Rota
     c = fabrica.entrar(app_module, 'coord.rs@trino.com')
-    c.post(f"/rotas/{cena['rota']}/itens", data={
+    corpo = enviar(c, f"{API}/{cena['rota']}/itens", {
         'ponto_id': [str(p) for p in cena['pontos']], 'modelo_id': str(cena['modelo']),
-        'horarios': '20:00'})
+        'horarios': '20:00'}, status=400)
+    assert '20:00' in corpo['error'] and 'fora do turno' in corpo['error']
     with app_module.app.app_context():
         assert db.session.get(Rota, cena['rota']).itens == []
 
@@ -105,11 +120,12 @@ def test_modelos_prontos_de_limpeza(app_module, auth_client):
     from facilities.rotas.biblioteca_pronta import MODELOS
     from facilities.rotas.models import ChecklistModelo
     from facilities.rotas.servico import conferir_respostas, itens_da_versao
-    r = auth_client.post('/rotas/biblioteca/modelos-prontos', follow_redirects=True)
+    corpo = enviar(auth_client, f'{API}/biblioteca/modelos-prontos')
     from facilities.rotas.biblioteca_pronta import ROTAS
-    assert f'{len(MODELOS) + len(ROTAS)} modelo(s) instalado(s)' in r.get_data(as_text=True)
-    r = auth_client.post('/rotas/biblioteca/modelos-prontos', follow_redirects=True)
-    assert 'já estavam na biblioteca' in r.get_data(as_text=True)
+    assert frases(corpo)[0].startswith(f'{len(MODELOS) + len(ROTAS)} modelo(s) instalado(s): ')
+    assert corpo['destino'] == '/novo/rotas/biblioteca'
+    corpo = enviar(auth_client, f'{API}/biblioteca/modelos-prontos')
+    assert frases(corpo) == ['Os modelos prontos já estavam na biblioteca.']
     with app_module.app.app_context():
         banheiro = ChecklistModelo.query.filter_by(
             client_id=None, nome='Limpeza de banheiro — padrão Trino').one()
@@ -131,4 +147,7 @@ def test_modelos_prontos_de_limpeza(app_module, auth_client):
 
 def test_so_o_administrador_instala_os_modelos(app_module, cena):
     c = fabrica.entrar(app_module, 'coord.rs@trino.com')
-    assert c.post('/rotas/biblioteca/modelos-prontos').status_code == 403
+    from facilities.rotas.models import ChecklistModelo
+    enviar(c, f'{API}/biblioteca/modelos-prontos', status=403)
+    with app_module.app.app_context():
+        assert ChecklistModelo.query.filter(ChecklistModelo.client_id.is_(None)).count() == 0

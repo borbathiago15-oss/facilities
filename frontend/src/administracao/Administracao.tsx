@@ -1,4 +1,4 @@
-// As pessoas e os locais do administrador (Fase 6a; as telas antigas são
+// As pessoas e os locais do administrador (Fase 6a; as telas antigas eram
 // templates/core/usuarios.html e contratos.html, com os mesmos textos,
 // campos e classes). Só o administrador. Os envios vão ao mesmo caminho da
 // antiga abaixo de /api/v1 e chamam a mesma ação (core.admin.acao_*).

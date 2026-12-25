@@ -21,9 +21,12 @@ Cada regra com o seu contraexemplo:
   ainda em rascunho não vira.
 A corrida de verdade (dois pedidos ao mesmo tempo) está em
 ``test_chamados_concorrencia.py``, que roda no Postgres.
+
+Os envios e as leituras passam pela API das telas (``/api/v1/chamados/...``),
+como a tela: o que deu certo responde 200 com o recado e o ``destino``; o que
+a regra recusou, 400 com a frase em ``error``; sem permissão, 403.
 """
 import io
-import re
 import struct
 import zlib
 from datetime import datetime, timedelta
@@ -33,6 +36,7 @@ import pytest
 from facilities.chamados import servico
 from facilities.chamados.models import Chamado, ChamadoAnexo, ChamadoEvento
 from facilities.core.models import Notification
+from tests.fabrica import ler
 
 
 def _pessoa(app_module, email, papel, contratos, nome=None):
@@ -88,7 +92,7 @@ def _abrir(cliente, cena, **kw):
     dados = {'client_id': cena['c1'], 'titulo': 'Torneira vazando no banheiro',
              'local': 'Bloco B, 2º andar', 'categoria': 'hidraulica', 'prioridade': 'media'}
     dados.update(kw)
-    return cliente.post('/chamados/', data=dados)
+    return cliente.post('/api/v1/chamados/', data=dados)
 
 
 def _ultimo():
@@ -96,12 +100,34 @@ def _ultimo():
 
 
 def _acao(cliente, ch_id, acao, **kw):
-    return cliente.post(f'/chamados/{ch_id}/acao', data=dict(acao=acao, **kw))
+    return cliente.post(f'/api/v1/chamados/{ch_id}/acao', data=dict(acao=acao, **kw))
+
+
+def _recados(r):
+    """As mensagens que a tela mostra depois do envio: ``[(tom, frase)]``, do
+    que a API devolveu (``recados``)."""
+    assert r.is_json, (r.status_code, r.get_data(as_text=True)[:300])
+    return [(x['tipo'], x['texto']) for x in r.get_json()['recados']]
+
+
+def _recusa(r):
+    """A frase com que a regra recusou o envio (400, em ``error``)."""
+    assert r.status_code == 400 and r.is_json, (r.status_code, r.get_data(as_text=True)[:300])
+    return r.get_json()['error']
+
+
+def _lista(cliente, busca=''):
+    """A lista de chamados que a tela recebe (``/api/v1/chamados/``)."""
+    return ler(cliente, '/api/v1/chamados/' + busca)
 
 
 def _avisos(uid):
     return [n.title for n in Notification.query.filter_by(user_id=uid,
                                                           notification_type='chamado')]
+
+
+def _eventos(ch_id, tipo):
+    return ChamadoEvento.query.filter_by(chamado_id=ch_id, tipo=tipo).count()
 
 
 def _png():
@@ -118,10 +144,10 @@ def _png():
 def test_encarregado_abre_e_os_gestores_do_contrato_sao_avisados(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
     r = _abrir(enc, cena)
-    assert r.status_code == 302
+    assert r.status_code == 200
     with app_module.app.app_context():
         ch = _ultimo()
-        assert r.headers['Location'].endswith(f'/chamados/{ch.id}')
+        assert r.get_json()['destino'] == f'/novo/chamados/{ch.id}'
         assert (ch.status, ch.solicitante_id, ch.client_id) == ('aberto', cena['enc'], cena['c1'])
         assert ch.numero == f'OS-{ch.id:05d}'
         # Prazo da prioridade média: 72h a partir da abertura.
@@ -147,7 +173,8 @@ def test_o_prazo_sai_da_prioridade(app_module, cena, prioridade, horas):
 def test_nao_abre_em_contrato_fora_da_carteira(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
     r = _abrir(enc, cena, client_id=cena['c2'])
-    assert r.status_code == 302 and '/chamados/novo' in r.headers['Location']
+    assert _recusa(r) == 'Este contrato não está entre os seus contratos.'
+    assert r.get_json()['destino'] == f"/novo/chamados/novo?client_id={cena['c2']}"
     with app_module.app.app_context():
         assert Chamado.query.count() == 0
 
@@ -161,14 +188,14 @@ def test_nao_aceita_area_de_outro_contrato(app_module, cena):
         db.session.commit()
         area_id = area.id
     enc = _entrar(app_module, 'enc.ch@trino.com')
-    _abrir(enc, cena, area_id=area_id)
+    assert _recusa(_abrir(enc, cena, area_id=area_id)) == 'A área escolhida não é deste contrato.'
     with app_module.app.app_context():
         assert Chamado.query.count() == 0
 
 
 def test_sem_titulo_nao_abre(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
-    _abrir(enc, cena, titulo='   ')
+    assert _recusa(_abrir(enc, cena, titulo='   ')) == 'Diga em uma linha qual é o problema.'
     with app_module.app.app_context():
         assert Chamado.query.count() == 0
 
@@ -177,13 +204,23 @@ def test_a_diretoria_le_mas_nao_abre(app_module, cena):
     gestora = _entrar(app_module, 'gestora.ch@trino.com')
     _abrir(gestora, cena)
     diretora = _entrar(app_module, 'dir.ch@trino.com')
-    assert diretora.get('/chamados/').status_code == 200
     with app_module.app.app_context():
         ch_id = _ultimo().id
-    assert diretora.get(f'/chamados/{ch_id}').status_code == 200
-    assert 'Abrir chamado' not in diretora.get('/chamados/').get_data(as_text=True)
+    # Lê a lista e o chamado (a página e os dados dela)...
+    assert diretora.get('/novo/chamados/').status_code == 200
+    lista = _lista(diretora)
+    assert [ch['id'] for ch in lista['chamados']] == [ch_id]
+    assert diretora.get(f'/novo/chamados/{ch_id}').status_code == 200
+    d = ler(diretora, f'/api/v1/chamados/{ch_id}')
+    assert d['chamado']['titulo'] == 'Torneira vazando no banheiro'
+    # ...mas a tela não oferece abrir nem agir, e o servidor recusa.
+    assert lista['pode_abrir'] is False and d['acoes'] == []
+    assert diretora.get('/novo/chamados/novo').status_code == 403
+    ler(diretora, '/api/v1/chamados/novo', status=403)
     assert _abrir(diretora, cena).status_code == 403
     assert _acao(diretora, ch_id, 'comentar', texto='Oi').status_code == 403
+    with app_module.app.app_context():
+        assert Chamado.query.count() == 1 and _eventos(ch_id, 'comentario') == 0
 
 
 # ── O ciclo ──────────────────────────────────────────────────────────────
@@ -196,14 +233,14 @@ def test_o_ciclo_completo_grava_a_trilha_e_avisa_quem_precisa(app_module, cena):
     with app_module.app.app_context():
         ch_id = _ultimo().id
 
-    assert _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec']).status_code == 302
+    assert _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec']).status_code == 200
     with app_module.app.app_context():
         assert _ultimo().responsavel_id == cena['tec']
         assert len(_avisos(cena['tec'])) == 1
 
     _acao(tec, ch_id, 'iniciar')
     # Esperar exige dizer o quê.
-    _acao(tec, ch_id, 'aguardar', texto='')
+    assert _recusa(_acao(tec, ch_id, 'aguardar', texto='')).startswith('Diga o que está faltando')
     with app_module.app.app_context():
         assert _ultimo().status == 'em_atendimento'
     _acao(tec, ch_id, 'aguardar', texto='Peça de reposição chega amanhã')
@@ -211,7 +248,8 @@ def test_o_ciclo_completo_grava_a_trilha_e_avisa_quem_precisa(app_module, cena):
         assert _ultimo().status == 'aguardando'
         assert _ultimo().motivo_espera == 'Peça de reposição chega amanhã'
     _acao(tec, ch_id, 'retomar')
-    _acao(tec, ch_id, 'resolver', texto='')            # sem dizer o que fez: recusa
+    # Sem dizer o que fez: recusa.
+    assert _recusa(_acao(tec, ch_id, 'resolver', texto='')) == 'Descreva o que foi feito.'
     with app_module.app.app_context():
         assert _ultimo().status == 'em_atendimento'
     _acao(tec, ch_id, 'resolver', texto='Troquei o reparo da torneira')
@@ -228,7 +266,7 @@ def test_o_ciclo_completo_grava_a_trilha_e_avisa_quem_precisa(app_module, cena):
         assert [e.tipo for e in ch.eventos] == [
             'aberto', 'atribuido', 'iniciado', 'aguardando', 'retomado', 'resolvido', 'fechado']
     # Fechado: mais nada se faz, nem comentar.
-    assert _acao(enc, ch_id, 'comentar', texto='Obrigado').status_code == 302
+    assert 'não está disponível' in _recusa(_acao(enc, ch_id, 'comentar', texto='Obrigado'))
     with app_module.app.app_context():
         assert ChamadoEvento.query.filter_by(chamado_id=ch_id, tipo='comentario').count() == 0
 
@@ -331,10 +369,14 @@ def test_contrato_alheio_nao_abre_o_chamado(app_module, cena):
     with app_module.app.app_context():
         ch_id = _ultimo().id
     fora = _entrar(app_module, 'tec.fora@trino.com')
-    assert fora.get(f'/chamados/{ch_id}').status_code == 403
+    assert fora.get(f'/novo/chamados/{ch_id}').status_code == 403
+    ler(fora, f'/api/v1/chamados/{ch_id}', status=403)
     assert _acao(fora, ch_id, 'comentar', texto='x').status_code == 403
-    assert 'Torneira' not in fora.get('/chamados/?visao=todos').get_data(as_text=True)
-    assert fora.get(f'/chamados/?client_id={cena["c1"]}').status_code == 403
+    assert _lista(fora, '?visao=todos')['chamados'] == []
+    assert fora.get(f'/novo/chamados/?client_id={cena["c1"]}').status_code == 403
+    ler(fora, f'/api/v1/chamados/?client_id={cena["c1"]}', status=403)
+    with app_module.app.app_context():
+        assert _eventos(ch_id, 'comentario') == 0
 
 
 # ── Prazo e números ──────────────────────────────────────────────────────
@@ -381,8 +423,9 @@ def test_indicadores_e_atrasado_nao_conta_o_resolvido(app_module, cena):
         assert n['pct_no_prazo'] == 50.0
         assert n['horas_medias'] == 19.0
     gestora = _entrar(app_module, 'gestora.ch@trino.com')
-    html = gestora.get('/chamados/?visao=atrasados').get_data(as_text=True)
-    assert html.count('class="ch-item atrasado"') == 1
+    d = _lista(gestora, '?visao=atrasados')
+    assert [(ch['status'], ch['atrasado']) for ch in d['chamados']] == [('aberto', True)]
+    assert d['numeros']['atrasados'] == 1
 
 
 def test_visao_comigo_mostra_o_que_eu_pedi_ou_atendo(app_module, cena):
@@ -394,22 +437,24 @@ def test_visao_comigo_mostra_o_que_eu_pedi_ou_atendo(app_module, cena):
         portao = Chamado.query.filter_by(titulo='Portão emperrado').one().id
     _acao(gestora, portao, 'atribuir', responsavel_id=cena['tec'])
     tec = _entrar(app_module, 'tec.ch@trino.com')
-    html = tec.get('/chamados/?visao=meus').get_data(as_text=True)
-    assert 'Portão emperrado' in html and 'Lâmpada queimada' not in html
-    html = enc.get('/chamados/?visao=meus').get_data(as_text=True)
-    assert 'Lâmpada queimada' in html and 'Portão emperrado' not in html
+    assert [ch['titulo'] for ch in _lista(tec, '?visao=meus')['chamados']] == ['Portão emperrado']
+    assert [ch['titulo'] for ch in _lista(enc, '?visao=meus')['chamados']] == \
+        ['Lâmpada queimada no hall']
 
 
 # ── Anexos ───────────────────────────────────────────────────────────────
 
 def test_foto_valida_entra_e_falsa_e_recusada(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
-    r = enc.post('/chamados/', data={
+    r = enc.post('/api/v1/chamados/', data={
         'client_id': cena['c1'], 'titulo': 'Infiltração no teto', 'prioridade': 'alta',
         'arquivo': [(io.BytesIO(_png()), 'teto.png'),
                     (io.BytesIO(b'MZ\x90\x00 executavel'), 'falsa.png')]},
         content_type='multipart/form-data')
-    assert r.status_code == 302
+    assert r.status_code == 200
+    # O chamado abre, e a tela diz qual arquivo ficou de fora.
+    assert any(c == 'warning' and 'arquivo recusado' in t and 'falsa.png' in t
+               for c, t in _recados(r)), _recados(r)
     with app_module.app.app_context():
         ch = _ultimo()
         anexos = ChamadoAnexo.query.filter_by(chamado_id=ch.id).all()
@@ -430,26 +475,16 @@ def test_foto_do_servico_feito_entra_como_depois(app_module, cena):
         ch_id = _ultimo().id
     _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec'])
     _acao(tec, ch_id, 'iniciar')
-    tec.post(f'/chamados/{ch_id}/acao', data={
+    r = tec.post(f'/api/v1/chamados/{ch_id}/acao', data={
         'acao': 'resolver', 'texto': 'Reparo trocado',
         'arquivo': (io.BytesIO(_png()), 'depois.png')}, content_type='multipart/form-data')
+    assert r.status_code == 200
     with app_module.app.app_context():
         a = ChamadoAnexo.query.filter_by(chamado_id=ch_id).one()
         assert a.momento == 'depois'
 
 
 # ── Revisão: listas, avisos, reenvio, anexos e ocorrência ────────────────
-
-def _flashes(cliente, ch_id):
-    """As mensagens que a tela do chamado mostra no topo (e consome)."""
-    html = cliente.get(f'/chamados/{ch_id}').get_data(as_text=True)
-    return re.findall(r'class="alert alert-(\w+) alert-dismissible[^"]*" role="alert">\s*(.*?)\s*<button',
-                      html, re.S)
-
-
-def _eventos(ch_id, tipo):
-    return ChamadoEvento.query.filter_by(chamado_id=ch_id, tipo=tipo).count()
-
 
 def _pdf():
     return b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'
@@ -494,24 +529,26 @@ def test_atrasado_antigo_aparece_mesmo_com_centenas_de_abertos_mais_novos(app_mo
                                    prazo=aberto + timedelta(days=7)))
         db.session.commit()
     gestora = _entrar(app_module, 'gestora.ch@trino.com')
-    html = gestora.get('/chamados/?visao=atrasados').get_data(as_text=True)
-    assert '<b>5</b><span>atrasados</span>' in html
-    assert html.count('<a class="ch-item atrasado"') == 5
-    assert 'Nenhum chamado atrasado' not in html
+    antigos = {f'ANTIGO-ATRASADO {i}' for i in range(5)}
+    d = _lista(gestora, '?visao=atrasados')
+    assert d['numeros']['atrasados'] == 5
+    assert {ch['titulo'] for ch in d['chamados']} == antigos and len(d['chamados']) == 5
+    assert all(ch['atrasado'] for ch in d['chamados'])
 
     # "Em aberto" mostra TODOS e o atrasado vem primeiro, por mais antigo que seja.
-    html = gestora.get('/chamados/?visao=abertos').get_data(as_text=True)
-    itens = re.findall(r'<a class="ch-item (atrasado)?"', html)
+    d = _lista(gestora, '?visao=abertos')
+    itens = [ch['atrasado'] for ch in d['chamados']]
     assert len(itens) == 310
-    assert itens[:5] == ['atrasado'] * 5 and 'atrasado' not in itens[5:]
-    assert all(f'ANTIGO-ATRASADO {i}' in html for i in range(5))
-    assert 'mais recentes' not in html
+    assert itens[:5] == [True] * 5 and True not in itens[5:]
+    assert {ch['titulo'] for ch in d['chamados'][:5]} == antigos
+    assert d['cortada'] is False
 
     # Só "Todos" é cortado — e avisa que cortou.
-    html = gestora.get('/chamados/?visao=todos').get_data(as_text=True)
-    assert html.count('<a class="ch-item') == 100
-    assert 'Mostrando os 100 chamados mais recentes' in html
-    assert 'novo no prazo 0<' in html and 'ANTIGO-ATRASADO' not in html
+    d = _lista(gestora, '?visao=todos')
+    assert len(d['chamados']) == 100
+    assert d['cortada'] is True and d['por_pagina'] == 100
+    titulos = [ch['titulo'] for ch in d['chamados']]
+    assert titulos[0] == 'novo no prazo 0' and not antigos & set(titulos)
 
 
 def test_percentual_no_prazo_mostra_uma_casa_decimal(app_module, cena):
@@ -527,8 +564,8 @@ def test_percentual_no_prazo_mostra_uma_casa_decimal(app_module, cena):
                                    aberto_em=aberto, prazo=aberto + timedelta(hours=24),
                                    resolvido_em=aberto + timedelta(hours=30 if i == 0 else 10)))
         db.session.commit()
-    html = _entrar(app_module, 'gestora.ch@trino.com').get('/chamados/').get_data(as_text=True)
-    assert '<b>87,5%</b>' in html
+    numeros = _lista(_entrar(app_module, 'gestora.ch@trino.com'))['numeros']
+    assert numeros['pct_no_prazo'] == '87,5%'
 
 
 def test_cada_acao_confirma_na_tela(app_module, cena):
@@ -551,8 +588,9 @@ def test_cada_acao_confirma_na_tela(app_module, cena):
         (enc, 'confirmar', {}, 'Chamado fechado.'),
     ]
     for cliente, acao, dados, esperado in passos:
-        assert _acao(cliente, ch_id, acao, **dados).status_code == 302
-        mensagens = _flashes(cliente, ch_id)
+        r = _acao(cliente, ch_id, acao, **dados)
+        assert r.status_code == 200
+        mensagens = _recados(r)
         assert any(cat == 'success' and esperado in txt for cat, txt in mensagens), \
             (acao, mensagens)
 
@@ -568,14 +606,16 @@ def test_duplo_clique_em_resolver_grava_uma_vez_e_confirma(app_module, cena):
         ch_id = _ultimo().id
     _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec'])
     _acao(tec, ch_id, 'iniciar')
-    _flashes(tec, ch_id)
+    mensagens = []
     for _ in range(2):
-        tec.post(f'/chamados/{ch_id}/acao', data={
+        r = tec.post(f'/api/v1/chamados/{ch_id}/acao', data={
             'acao': 'resolver', 'texto': 'Reparo trocado',
             'arquivo': (io.BytesIO(_png()), 'depois.png')}, content_type='multipart/form-data')
-    mensagens = _flashes(tec, ch_id)
+        assert r.status_code == 200
+        mensagens.append(_recados(r))
     # O segundo envio não vira erro: para quem tocou, o chamado foi resolvido.
-    assert mensagens and all(c == 'success' and 'resolvido' in t for c, t in mensagens), mensagens
+    assert all(m and all(c == 'success' and 'resolvido' in t for c, t in m)
+               for m in mensagens), mensagens
     with app_module.app.app_context():
         assert _eventos(ch_id, 'resolvido') == 1
         assert sum('resolvido' in t for t in _avisos(cena['enc'])) == 1
@@ -602,7 +642,8 @@ def test_duplo_envio_de_abrir_chamado_abre_uma_os(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
     primeiro = _abrir(enc, cena, titulo='Porta da garagem travada')
     segundo = _abrir(enc, cena, titulo='Porta da garagem travada')
-    assert primeiro.headers['Location'] == segundo.headers['Location']
+    assert primeiro.status_code == segundo.status_code == 200
+    assert primeiro.get_json()['destino'] == segundo.get_json()['destino']
     with app_module.app.app_context():
         assert Chamado.query.count() == 1
         assert len(_avisos(cena['gestora'])) == 1
@@ -763,9 +804,9 @@ def test_reatribuir_a_mesma_pessoa_nao_grava_nem_avisa_de_novo(app_module, cena)
     with app_module.app.app_context():
         ch_id = _ultimo().id
     _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec'])
-    _flashes(gestora, ch_id)
-    _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec'])
-    assert ('info', 'Técnico Caio já é o responsável por este chamado.') in _flashes(gestora, ch_id)
+    r = _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec'])
+    assert r.status_code == 200
+    assert _recados(r) == [('info', 'Técnico Caio já é o responsável por este chamado.')]
     with app_module.app.app_context():
         assert _eventos(ch_id, 'atribuido') == 1
         assert len(_avisos(cena['tec'])) == 1
@@ -799,11 +840,11 @@ def test_anexo_junto_com_acao_que_encerra_nao_entra(app_module, cena, ultima):
     if ultima == 'confirmar':
         _acao(gestora, ch_id, 'iniciar')
         _acao(gestora, ch_id, 'resolver', texto='Feito')
-    r = gestora.post(f'/chamados/{ch_id}/acao', data={
+    r = gestora.post(f'/api/v1/chamados/{ch_id}/acao', data={
         'acao': ultima, 'texto': 'Duplicado',
         'arquivo': (io.BytesIO(_png()), 'x.png')}, content_type='multipart/form-data')
-    assert r.status_code == 302
-    mensagens = _flashes(gestora, ch_id)
+    assert r.status_code == 200
+    mensagens = _recados(r)
     with app_module.app.app_context():
         assert _ultimo().status in ('cancelado', 'fechado')
         assert ChamadoAnexo.query.filter_by(chamado_id=ch_id).count() == 0
@@ -815,19 +856,21 @@ def test_anexo_junto_com_comentario_entra(app_module, cena):
     _abrir(enc, cena)
     with app_module.app.app_context():
         ch_id = _ultimo().id
-    enc.post(f'/chamados/{ch_id}/acao', data={
+    r = enc.post(f'/api/v1/chamados/{ch_id}/acao', data={
         'acao': 'comentar', 'texto': 'Foto de agora',
         'arquivo': (io.BytesIO(_png()), 'agora.png')}, content_type='multipart/form-data')
+    assert r.status_code == 200
     with app_module.app.app_context():
         assert ChamadoAnexo.query.filter_by(chamado_id=ch_id).count() == 1
 
 
 def test_pdf_do_chamado_baixa_como_arquivo_e_foto_abre_na_tela(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
-    enc.post('/chamados/', data={
+    r = enc.post('/api/v1/chamados/', data={
         'client_id': cena['c1'], 'titulo': 'Laudo do elevador', 'prioridade': 'media',
         'arquivo': [(io.BytesIO(_pdf()), 'laudo.pdf'), (io.BytesIO(_png()), 'foto.png')]},
         content_type='multipart/form-data')
+    assert r.status_code == 200
     with app_module.app.app_context():
         anexos = {a.nome: a.id for a in ChamadoAnexo.query.filter_by(chamado_id=_ultimo().id)}
     pdf = enc.get(f'/chamados/anexos/{anexos["laudo.pdf"]}')

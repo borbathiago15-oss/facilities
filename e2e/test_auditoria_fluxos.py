@@ -3,16 +3,18 @@ VIGIA em cada página — reprova em qualquer erro no console, erro de script,
 resposta 5xx ou ``alert``/``confirm`` aberto por texto digitado.
 
 * o chamado: anexar foto pelo botão "Anexar", reabrir ("Não ficou bom") e
-  cancelar, nas telas antiga e nova (o ciclo abrir → atribuir → atender →
-  resolver → confirmar já está em ``test_chamados_gestao.py``; a passagem
-  completa, em ``test_passagem.py``);
-* as telas de gestão (antigas e novas) abertas por administrador, gerente e
-  supervisora;
+  cancelar (o ciclo abrir → atribuir → atender → resolver → confirmar já
+  está em ``test_chamados_gestao.py``; a passagem completa, em
+  ``test_passagem.py``);
+* as telas de gestão abertas por administrador, gerente e supervisora;
 * XSS: título, descrição e nome do local com ``<script>``, ``"><img onerror>``
-  e ``');alert(1)//`` nas telas antiga e nova — nenhum vira código;
+  e ``');alert(1)//`` — nenhum vira código;
 * responsividade em 375×812, 768×1024 e 1366×768: sem rolagem lateral e
-  com os campos e botões dentro da tela, nas telas do campo e nas antigas que
-  ficam (login, QR público).
+  com os campos e botões dentro da tela, nas telas do campo e nas páginas do
+  servidor (login, QR público).
+
+Desde a Fase 6b.2 as telas são só as de React (``/novo``); as páginas do
+servidor que ficaram (login, QR público) entram na responsividade e no XSS.
 """
 import os
 import re
@@ -200,10 +202,10 @@ SO_ADMIN = ['/admin/usuarios', '/admin/contratos', '/admin/integracao/', '/clien
 
 
 @pytest.mark.parametrize('email', ['admin@e2e.test', 'gerente@e2e.test', 'sueli@e2e.test'])
-@pytest.mark.parametrize('prefixo', ['', '/novo'], ids=['tela-antiga', 'tela-nova'])
-def test_telas_de_gestao_sem_erro(servidor, navegador, perfil, email, prefixo):
-    if prefixo and not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas')
+def test_telas_de_gestao_sem_erro(servidor, navegador, perfil, email):
+    if not os.path.exists(MANIFESTO):
+        pytest.skip('telas não compiladas: rode "npm run build" em frontend/')
+    prefixo = '/novo'
     base, cid = servidor['base'], _local(servidor)
     telas = _telas(cid) + (SO_ADMIN if email.startswith('admin') else [])
     b, ctx, vigia = _contexto(navegador, perfil)
@@ -215,8 +217,8 @@ def test_telas_de_gestao_sem_erro(servidor, navegador, perfil, email, prefixo):
             antes = len(vigia.problemas)
             resp = pg.goto(base + prefixo + t)
             if resp.status in (403, 404):
-                # O perfil não abre (régua da Fase 1) ou a tela não migrou: o
-                # "Failed to load resource: 403" do console é dessa recusa.
+                # O perfil não abre (régua da Fase 1): o "Failed to load
+                # resource: 403" do console é dessa recusa.
                 del vigia.problemas[antes:]
                 continue
             assert resp.ok, f'{prefixo}{t} → {resp.status}'
@@ -228,7 +230,7 @@ def test_telas_de_gestao_sem_erro(servidor, navegador, perfil, email, prefixo):
         b.close()
 
 
-# ── 3. XSS nas telas antiga e nova ────────────────────────────────────────
+# ── 3. XSS ────────────────────────────────────────────────────────────────
 
 def test_texto_digitado_nunca_vira_codigo(servidor, navegador, perfil):
     base, cid = servidor['base'], _local(servidor)
@@ -246,13 +248,11 @@ def test_texto_digitado_nunca_vira_codigo(servidor, navegador, perfil):
         ana.request.post(base + f'/api/v1/chamados/{chamado}/acao',
                          headers={'X-CSRFToken': _csrf(ana, base)},
                          data={'acao': 'comentar', 'texto': ' | '.join(XSS)})
-        telas = [f'/chamados/{chamado}', '/chamados/', '/', '/demandas/',
-                 f'/novo/chamados/{chamado}', '/novo/chamados/', '/novo/', '/novo/demandas/',
-                 '/app/', '/novo/app/', '/chamados/novo', '/novo/chamados/novo',
-                 f'/passagem-de-turno/turno?client_id={cid}',
-                 f'/novo/passagem-de-turno/turno?client_id={cid}']
         if not os.path.exists(MANIFESTO):
-            telas = [t for t in telas if not t.startswith('/novo')]
+            pytest.skip('telas não compiladas: rode "npm run build" em frontend/')
+        telas = [f'/novo/chamados/{chamado}', '/novo/chamados/', '/novo/', '/novo/demandas/',
+                 '/novo/app/', '/novo/chamados/novo',
+                 f'/novo/passagem-de-turno/turno?client_id={cid}']
         for t in telas:
             ana.goto(base + t)
             ana.wait_for_load_state('networkidle')
@@ -261,11 +261,8 @@ def test_texto_digitado_nunca_vira_codigo(servidor, navegador, perfil):
         adm = ctx.new_page()
         ctx.clear_cookies()
         entrar(adm, base, 'admin@e2e.test')
-        for t in (f'/cadastros/locais/{cid}', '/admin/contratos', f'/rotas/locais/{cid}',
-                  f'/novo/cadastros/locais/{cid}', '/novo/admin/contratos', '/painel',
-                  '/novo/painel', f'/chamados/{chamado}'):
-            if t.startswith('/novo') and not os.path.exists(MANIFESTO):
-                continue
+        for t in (f'/novo/cadastros/locais/{cid}', '/novo/admin/contratos',
+                  f'/novo/rotas/locais/{cid}', '/novo/painel', f'/novo/chamados/{chamado}'):
             adm.goto(base + t)
             adm.wait_for_load_state('networkidle')
             assert adm.locator('img[src="x"]').count() == 0, t
@@ -311,11 +308,11 @@ def test_telas_do_campo_e_publicas_cabem_na_tela(servidor, navegador, tamanho):
             pg.goto(base + t)
             _medir(pg, t, vp['width'])
         entrar(pg, base, 'ana@e2e.test')
-        telas = ['/app/', '/app/turno', '/app/materiais', '/chamados/', '/chamados/novo',
-                 f'/passagem-de-turno/turno?client_id={cid}', '/avisos']
-        if os.path.exists(MANIFESTO):
-            telas += ['/novo/app/', '/novo/app/turno', '/novo/app/materiais', '/novo/chamados/novo',
-                      f'/novo/passagem-de-turno/turno?client_id={cid}']
+        if not os.path.exists(MANIFESTO):
+            pytest.skip('telas não compiladas: rode "npm run build" em frontend/')
+        telas = ['/novo/app/', '/novo/app/turno', '/novo/app/materiais', '/novo/chamados/',
+                 '/novo/chamados/novo', f'/novo/passagem-de-turno/turno?client_id={cid}',
+                 '/novo/avisos']
         for t in telas:
             resp = pg.goto(base + t)
             assert resp.ok, f'{t} → {resp.status}'
@@ -323,10 +320,7 @@ def test_telas_do_campo_e_publicas_cabem_na_tela(servidor, navegador, tamanho):
         # A supervisora: equipe e visitas no aplicativo.
         ctx.clear_cookies()
         entrar(pg, base, 'sueli@e2e.test')
-        telas = ['/app/', '/app/equipe', '/app/visitas']
-        if os.path.exists(MANIFESTO):
-            telas += ['/novo/app/equipe', '/novo/app/visitas']
-        for t in telas:
+        for t in ('/novo/app/', '/novo/app/equipe', '/novo/app/visitas'):
             resp = pg.goto(base + t)
             assert resp.ok, f'{t} → {resp.status}'
             _medir(pg, t, vp['width'])

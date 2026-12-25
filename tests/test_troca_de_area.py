@@ -9,7 +9,6 @@
 """
 import io
 import json
-import re
 from datetime import timedelta
 
 import pytest
@@ -109,15 +108,14 @@ def montado(app_module):
     return ids
 
 
-def _turno(c, qr):
-    html = c.get(f'/app/turno?ponto={qr}').get_data(as_text=True)
-    return json.loads(re.search(r'<script type="application/json" id="turno-dados">(.*?)</script>',
-                                html, re.S).group(1))
+def _turno(c):
+    """O "Meu turno" do aplicativo: os dados que a tela recebe."""
+    return fabrica.ler(c, '/api/v1/campo/turno')['dados']
 
 
 def test_app_recebe_motivos_e_escopo_da_area(app_module, montado):
     ana = fabrica.entrar(app_module, 'ana.rota@trino.com')
-    dados = _turno(ana, montado['qr'])
+    dados = _turno(ana)
     assert dados['motivos_troca_ordem'] == ['pedido_gestao', 'pedido_cliente',
                                             'area_mais_suja', 'outro']
     assert dados['motivos_troca']['pedido_cliente'] == 'Pedido do cliente'
@@ -163,7 +161,13 @@ def test_api_pede_o_motivo_e_a_gestao_ve_a_adiantada(app_module, montado, auth_c
     assert r.status_code == 201, r.get_data(as_text=True)
     assert r.get_json()['status'] == 'concluida_no_prazo'
     eid = r.get_json()['id']
-    html = auth_client.get(f"/rotas/locais/{montado['local']}/dia").get_data(as_text=True)
-    assert 'Adiantada' in html and 'Pedido da gestão' in html
-    html = auth_client.get(f'/rotas/execucoes/{eid}').get_data(as_text=True)
-    assert 'adiantada' in html and 'Pedido da gestão' in html
+    # A gestão vê "Adiantada" e o motivo no dia…
+    dia = fabrica.ler(auth_client, f"/api/v1/rotas/locais/{montado['local']}/dia")
+    feita = next(x for x in dia['tarefas'] if x['id'] == tid)
+    assert feita['execucao']['id'] == eid
+    assert feita['execucao']['adiantada'] is True
+    assert feita['execucao']['motivo_troca'] == 'Pedido da gestão'
+    # … e na execução.
+    execucao = fabrica.ler(auth_client, f'/api/v1/rotas/execucoes/{eid}')['execucao']
+    assert execucao['adiantada'] is True
+    assert execucao['motivo_troca'] == 'Pedido da gestão'

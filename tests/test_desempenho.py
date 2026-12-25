@@ -79,7 +79,8 @@ def _medir(app_module, cliente, url):
     return c.n
 
 
-@pytest.mark.parametrize('url', ['/app/turno', '/app/', '/painel'])
+@pytest.mark.parametrize('url', ['/api/v1/campo/turno', '/api/v1/campo/inicio',
+                                 '/api/v1/painel'])
 def test_telas_do_gerente_nao_crescem_com_os_locais(app_module, gerente, url):
     from app import User
     with app_module.app.app_context():

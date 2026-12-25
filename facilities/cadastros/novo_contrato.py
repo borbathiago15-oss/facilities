@@ -28,9 +28,9 @@ from facilities.cadastros.servico import CadastroInvalido
 
 bp = Blueprint('montagem', __name__)
 
-# Convidar pessoas para a equipe: 60 por hora, contadas JUNTAS na tela antiga
-# e na nova (``shared_limit`` com o mesmo escopo, como as cobranças do
-# portal). Com um ``limit`` em cada rota, as duas telas somavam 120.
+# Convidar pessoas para a equipe: 60 por hora, contadas JUNTAS em todas as
+# rotas que convidam (``shared_limit`` com o mesmo escopo, como as cobranças
+# do portal).
 LIMITE_DE_CONVITES = '60 per hour'
 ESCOPO_DO_LIMITE_DE_CONVITES = 'montagem-convidar'
 
@@ -60,8 +60,8 @@ def _local(cid):
 
 def _erro(erro, destino):
     """O recado em vermelho e o endereço de volta. As ações devolvem o
-    endereço: a tela antiga redireciona para ele; a API das telas novas
-    (``telas/cadastros.py``) devolve o recado e o endereço em JSON."""
+    endereço: a API das telas (``telas/cadastros.py``) devolve o recado e o
+    endereço em JSON."""
     db.session.rollback()
     flash(str(erro), 'danger')
     return destino
@@ -74,15 +74,10 @@ def _passos(atual, local=None, cliente=None):
 
 # ── Passo 1: cliente ──────────────────────────────────────────────────────
 
-@bp.get('/novo-contrato')
-@login_required
-def inicio():
-    return render_template('cadastros/novo_contrato/cliente.html', **contexto_inicio())
-
 
 def contexto_inicio():
-    """As telas antiga e nova (React, ``/api/v1/cadastros/novo-contrato...``)
-    saem das funções ``contexto_*``."""
+    """As telas (React, ``/api/v1/cadastros/novo-contrato...``) saem das
+    funções ``contexto_*``."""
     _exigir_montagem()
     clientes = montagem.clientes_da_montagem(current_user)
     locais = clientes_visiveis()
@@ -93,12 +88,6 @@ def contexto_inicio():
                 pode_criar=montagem.pode_criar_cliente(current_user),
                 empresas=Empresa.query.filter_by(is_active=True).order_by(Empresa.nome).all(),
                 andamento=montagem.andamento)
-
-
-@bp.post('/novo-contrato/cliente')
-@login_required
-def criar_cliente():
-    return redirect(acao_criar_cliente(request.form, request.files))
 
 
 def acao_criar_cliente(dados, arquivos):
@@ -112,12 +101,6 @@ def acao_criar_cliente(dados, arquivos):
         return _erro(erro, url_for('montagem.inicio'))
     flash(f'Cliente {cli.nome} cadastrado. Agora o primeiro local dele.', 'success')
     return url_for('montagem.novo_local', ctid=cli.id)
-
-
-@bp.post('/novo-contrato/cliente/<int:ctid>/logo')
-@login_required
-def trocar_logo(ctid):
-    return redirect(acao_trocar_logo(ctid, request.files))
 
 
 def acao_trocar_logo(ctid, arquivos):
@@ -157,22 +140,11 @@ def logo(ctid):
 
 # ── Passo 2: local ────────────────────────────────────────────────────────
 
-@bp.get('/novo-contrato/cliente/<int:ctid>/local')
-@login_required
-def novo_local(ctid):
-    return render_template('cadastros/novo_contrato/local.html', **contexto_novo_local(ctid))
-
 
 def contexto_novo_local(ctid):
     cli = _cliente(ctid)
     return dict(cliente=cli, estados=montagem.estados_ativos(), passos=_passos(2, cliente=cli),
                 pode_logo=montagem.pode_criar_cliente(current_user))
-
-
-@bp.post('/novo-contrato/cliente/<int:ctid>/local')
-@login_required
-def criar_local(ctid):
-    return redirect(acao_criar_local(ctid, request.form))
 
 
 def acao_criar_local(ctid, dados):
@@ -188,23 +160,11 @@ def acao_criar_local(ctid, dados):
 
 # ── Passo 3: estrutura e QR ───────────────────────────────────────────────
 
-@bp.get('/novo-contrato/<int:cid>/estrutura')
-@login_required
-def estrutura(cid):
-    return render_template('cadastros/novo_contrato/estrutura.html', **contexto_estrutura(cid))
-
 
 def contexto_estrutura(cid):
     loc = _local(cid)
     return dict(local=loc, setores=servico.arvore(loc), andamento=montagem.andamento(loc),
                 numeros=montagem.numeros_dos_pontos(loc.id), passos=_passos(3, local=loc))
-
-
-@bp.post('/novo-contrato/<int:cid>/estrutura')
-@login_required
-def criar_estrutura(cid):
-    """Cadastro rápido: um setor, um ambiente e os pontos com QR de uma vez."""
-    return redirect(acao_criar_estrutura(cid, request.form))
 
 
 def acao_criar_estrutura(cid, f):
@@ -254,17 +214,6 @@ def contexto_equipe(loc, erro_dados=None):
                 dados=erro_dados or {}, passos=_passos(4, local=loc))
 
 
-def _form_convite(loc, erro_dados=None):
-    return render_template('cadastros/novo_contrato/equipe.html',
-                           **contexto_equipe(loc, erro_dados))
-
-
-@bp.get('/novo-contrato/<int:cid>/equipe')
-@login_required
-def equipe(cid):
-    return _form_convite(_local(cid))
-
-
 def contexto_convite_criado(convite, token, local=None, enviado=None):
     link = url_for('montagem.aceitar', token=token, _external=True)
     return dict(convite=convite, link=link, local=local, enviado=enviado,
@@ -273,11 +222,6 @@ def contexto_convite_criado(convite, token, local=None, enviado=None):
                 perfil=PERFIS.get(convite.role, convite.role),
                 locais=montagem.locais_do_convite(convite),
                 passos=_passos(4, local=local) if local else None)
-
-
-def _mostrar_link(convite, token, local=None, enviado=None):
-    return render_template('cadastros/novo_contrato/convite_criado.html',
-                           **contexto_convite_criado(convite, token, local, enviado))
 
 
 def _enviar_por_email(convite, token):
@@ -293,21 +237,6 @@ def _enviar_por_email(convite, token):
     return correio.enviar(para, 'Seu acesso ao Trino Facilities', texto)
 
 
-@bp.post('/novo-contrato/<int:cid>/equipe')
-@login_required
-@limiter.shared_limit(LIMITE_DE_CONVITES, scope=ESCOPO_DO_LIMITE_DE_CONVITES)
-def convidar(cid):
-    loc = _local(cid)
-    try:
-        convite, token, enviado = gravar_convite(request.form)
-    except CadastroInvalido as erro:
-        flash(str(erro), 'danger')
-        return _form_convite(loc, request.form), 400
-    # A página com o link responde ao POST (sem redirecionar): o link não
-    # passa pelo cookie de sessão nem pelo histórico do navegador.
-    return _mostrar_link(convite, token, local=loc, enviado=enviado)
-
-
 def gravar_convite(dados):
     """Grava o convite e tenta o e-mail: ``(convite, token, enviado)``. A
     recusa (``CadastroInvalido``) sai com a sessão já desfeita."""
@@ -320,12 +249,6 @@ def gravar_convite(dados):
     return convite, token, _enviar_por_email(convite, token)
 
 
-@bp.get('/convites')
-@login_required
-def convites():
-    return render_template('cadastros/novo_contrato/convites.html', **contexto_convites())
-
-
 def contexto_convites():
     _exigir_montagem()
     return dict(convites=montagem.convites_visiveis(current_user),
@@ -335,17 +258,6 @@ def contexto_convites():
 
 
 # ── Quem configura a passagem (R10): a gestão autoriza o encarregado ───────
-
-@bp.post('/convites/pessoas/<int:uid>/autorizar-passagem')
-@login_required
-def autorizar_passagem(uid):
-    return redirect(acao_autorizar_passagem(uid, True))
-
-
-@bp.post('/convites/pessoas/<int:uid>/retirar-passagem')
-@login_required
-def retirar_passagem(uid):
-    return redirect(acao_autorizar_passagem(uid, False))
 
 
 def acao_autorizar_passagem(uid, autorizar):
@@ -376,12 +288,6 @@ def _convite(conv_id):
     return c
 
 
-@bp.post('/convites/<int:conv_id>/cancelar')
-@login_required
-def cancelar_convite(conv_id):
-    return redirect(acao_cancelar_convite(conv_id))
-
-
 def acao_cancelar_convite(conv_id):
     c = _convite(conv_id)
     try:
@@ -392,18 +298,6 @@ def acao_cancelar_convite(conv_id):
         db.session.rollback()
         flash(str(erro), 'danger')
     return url_for('montagem.convites')
-
-
-@bp.post('/convites/<int:conv_id>/novo-link')
-@login_required
-def novo_link(conv_id):
-    c = _convite(conv_id)
-    try:
-        token, enviado = gravar_novo_link(c)
-    except CadastroInvalido as erro:
-        flash(str(erro), 'danger')
-        return redirect(url_for('montagem.convites'))
-    return _mostrar_link(c, token, enviado=enviado)
 
 
 def gravar_novo_link(c):

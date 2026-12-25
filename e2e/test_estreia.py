@@ -1,17 +1,15 @@
-"""A estreia das telas novas (Fase 6b.1), num navegador de verdade, com a
-chave ligada como em produção (fixture ``servidor_na_estreia``):
+"""Os endereços antigos depois da saída das telas antigas (Fase 6b.2), num
+navegador de verdade:
 
-* o login cai na tela nova de cada perfil; o menu, a marca, o sino e a conta
-  ficam nas telas novas, sem recarregar a página;
+* o login cai na tela de cada perfil; o menu, a marca, o sino e a conta
+  ficam nas telas (React, ``/novo``), sem recarregar a página;
 * o endereço antigo guardado (favorito, link de aviso, QR lido) abre a tela
   nova com os mesmos parâmetros e a mesma busca; voltar e avançar funcionam;
 * as travas da sessão (trocar a senha, ativar a segunda etapa) levam às
   telas novas e soltam a pessoa depois;
-* o aplicativo instalado, que abre em ``/app/``, chega à tela nova — com
-  sinal e sem sinal (a cópia do aparelho).
-
-As telas antigas, com a chave desligada, são o resto da suíte (as fixtures
-``campo``, ``conta``… rodam cada teste nas duas).
+* o aplicativo instalado, que abria em ``/app/``, chega à tela nova — com
+  sinal e sem sinal (a cópia do aparelho) — e o aparelho que guardava as
+  telas antigas fica só com as novas.
 """
 import os
 import re
@@ -66,8 +64,7 @@ def _marca(pg, perfil):
 
 
 def test_o_login_cai_na_tela_nova_e_o_menu_o_sino_e_a_conta_ficam_nela(
-        servidor_na_estreia, navegador, perfil):
-    servidor = servidor_na_estreia
+        servidor, navegador, perfil):
     base = servidor['base']
     _gravar(servidor, "INSERT INTO notifications (user_id, notification_type, title, message, link,"
                       " status, created_at) VALUES (?, 'geral', 'Passagem da noite', 'Veja.', ?,"
@@ -131,8 +128,7 @@ def test_o_login_cai_na_tela_nova_e_o_menu_o_sino_e_a_conta_ficam_nela(
 
 
 def test_o_endereco_antigo_abre_a_tela_nova_com_a_busca_e_o_voltar_funciona(
-        servidor_na_estreia, navegador, perfil):
-    servidor = servidor_na_estreia
+        servidor, navegador, perfil):
     base = servidor['base']
     [(local,)] = servidor['sql']("SELECT id FROM clients WHERE name = 'GL Armazém 1'")
     b, ctx = abrir_contexto(navegador, perfil)
@@ -181,8 +177,7 @@ def test_o_endereco_antigo_abre_a_tela_nova_com_a_busca_e_o_voltar_funciona(
 
 
 def test_o_campo_cai_no_aplicativo_novo_e_o_qr_lido_chega_ao_turno(
-        servidor_na_estreia, navegador, perfil):
-    servidor = servidor_na_estreia
+        servidor, navegador, perfil):
     base = servidor['base']
     b, ctx = abrir_contexto(navegador, perfil)
     try:
@@ -212,8 +207,7 @@ def test_o_campo_cai_no_aplicativo_novo_e_o_qr_lido_chega_ao_turno(
 
 
 def test_a_trava_da_troca_de_senha_leva_a_tela_nova_e_solta_depois(
-        servidor_na_estreia, navegador, perfil):
-    servidor = servidor_na_estreia
+        servidor, navegador, perfil):
     base = servidor['base']
     _gravar(servidor, 'UPDATE users SET must_change_password = 1 WHERE id = ?',
             _id(servidor, 'gerente@e2e.test'))
@@ -250,12 +244,11 @@ def test_a_trava_da_troca_de_senha_leva_a_tela_nova_e_solta_depois(
 
 
 def test_o_cliente_ativa_a_segunda_etapa_na_tela_nova_e_chega_ao_portal(
-        servidor_na_estreia, navegador, perfil):
+        servidor, navegador, perfil):
     """A conta de cliente nasce sem a segunda etapa (obrigatória para ela):
     a trava leva à tela nova de segurança, que diz o porquê; ativada, o
     portal novo abre."""
     from facilities.core import totp
-    servidor = servidor_na_estreia
     base = servidor['base']
     b, ctx = abrir_contexto(navegador, perfil)
     try:
@@ -286,11 +279,11 @@ def test_o_cliente_ativa_a_segunda_etapa_na_tela_nova_e_chega_ao_portal(
 
 
 def test_o_aplicativo_instalado_abre_na_tela_nova_com_e_sem_sinal(
-        servidor_na_estreia, navegador, perfil):
-    """O aplicativo instalado abre em ``/app/?origem=app`` (o manifesto não
-    mudou). Com sinal, o servidor leva à tela nova; sem sinal, o service
-    worker abre a cópia da tela nova — e não a cópia velha da antiga."""
-    servidor = servidor_na_estreia
+        servidor, navegador, perfil):
+    """O aplicativo instalado antes da troca abre em ``/app/?origem=app`` (o
+    endereço que ficou gravado no aparelho; o manifesto de hoje já aponta para
+    ``/novo/app``). Com sinal, o servidor leva à tela nova; sem sinal, o
+    service worker leva à cópia dela."""
     base = servidor['base']
     copias = ("caches.open('trino-telas').then((c) => c.keys())"
               ".then((k) => k.map((r) => new URL(r.url).pathname))")
@@ -327,71 +320,73 @@ def test_o_aplicativo_instalado_abre_na_tela_nova_com_e_sem_sinal(
         b.close()
 
 
-def test_o_celular_que_ja_usava_o_aplicativo_no_dia_da_estreia_e_no_dia_de_desfazer(
+def test_o_celular_que_guardava_as_telas_antigas_fica_so_com_as_novas(
         servidor, navegador, perfil):
-    """O aparelho já tem a cópia das telas ANTIGAS quando a estreia liga.
-    Sem sinal, o endereço de sempre do aplicativo abre a última tela que o
-    servidor entregou com sinal: a nova, depois da estreia; a antiga de
-    novo, se a estreia for desligada (``TELAS_NOVAS_PADRAO=0``)."""
+    """O aparelho que já usava o aplicativo pode ter, guardadas, as telas
+    ANTIGAS e os scripts delas (de antes da Fase 6b.2). Sem sinal, o
+    endereço de sempre do aplicativo abre a tela nova — nunca a cópia antiga
+    que ficou; e o service worker novo, ao assumir, apaga essas cópias."""
     if not os.path.exists(MANIFESTO):
-        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
+        pytest.skip('telas não compiladas: rode "npm run build" em frontend/')
     base = servidor['base']
     copias = ("caches.open('trino-telas').then((c) => c.keys())"
               ".then((k) => k.map((r) => new URL(r.url).pathname))")
+    scripts = ("caches.open('trino-estaticos-v3').then((c) => c.keys())"
+               ".then((k) => k.map((r) => new URL(r.url).pathname))")
+    antigas = ['/app/', '/app/turno', '/app/ler-qr', '/passagem-de-turno/turno']
     b, ctx = abrir_contexto(navegador, perfil)
-
-    def sem_sinal():
-        ctx.set_offline(True)
-        servidor['desligar']()
-
-    def com_sinal(estreia):
-        servidor['religar'](TELAS_NOVAS_PADRAO=estreia)
-        ctx.set_offline(False)
-
     try:
         pg = ctx.new_page()
-        # Antes da estreia: as telas antigas, com cópia no aparelho.
         entrar(pg, base, 'ana@e2e.test')
-        assert _caminho(pg, base) == '/app/'
         esperar(pg, '!!(navigator.serviceWorker && navigator.serviceWorker.controller)')
-        for tela in ('/app/?origem=app', '/app/turno'):
+        for tela in ('/novo/app?origem=app', '/novo/app/turno'):
             pg.goto(base + tela)
             pg.wait_for_load_state('networkidle')
-        assert {'/app/', '/app/turno'} <= set(pg.evaluate(copias))
+        tela_pronta(pg, 'turno')
+        # O que ficou no aparelho de antes: as telas antigas e os scripts delas.
+        pg.evaluate("""async (antigas) => {
+            const telas = await caches.open('trino-telas');
+            for (const u of antigas) {
+                await telas.put(u, new Response('<p id="tela-antiga">a tela antiga</p>',
+                                                { headers: { 'Content-Type': 'text/html' } }));
+            }
+            const estaticos = await caches.open('trino-estaticos-v3');
+            for (const u of ['/static/js/rotas-turno.js', '/static/js/leitor-qr.js',
+                             '/static/js/tsel.js']) {
+                await estaticos.put(u, new Response('// antigo',
+                                                    { headers: { 'Content-Type': 'text/javascript' } }));
+            }
+        }""", antigas)
+        assert set(antigas) <= set(pg.evaluate(copias))
 
-        # O deploy da estreia: com sinal, o servidor leva às telas novas.
+        # Sem sinal: o endereço antigo abre a cópia da tela NOVA.
+        ctx.set_offline(True)
         servidor['desligar']()
-        com_sinal('1')
-        pg.goto(base + '/app/?origem=app')
-        pg.wait_for_url('**/novo/app?origem=app')
-        pg.get_by_text('Ler o QR do local').first.wait_for()
-        pg.wait_for_load_state('networkidle')
         pg.goto(base + '/app/turno')
         pg.wait_for_url('**/novo/app/turno')
         tela_pronta(pg, 'turno')
-        pg.wait_for_load_state('networkidle')
-        # Sem sinal: a tela nova — não a cópia antiga que ficou no aparelho.
-        sem_sinal()
-        pg.goto(base + '/app/?origem=app')
-        pg.wait_for_url('**/novo/app?origem=app')
-        pg.get_by_text('Ler o QR do local').first.wait_for()
-        pg.goto(base + '/app/turno')
-        pg.wait_for_url('**/novo/app/turno')
-        tela_pronta(pg, 'turno')
+        assert pg.locator('#tela-antiga').count() == 0
         assert pg.locator('.fc-local-turno').count() == 2
+        pg.goto(base + '/app/?origem=app')
+        pg.wait_for_url('**/novo/app?origem=app')
+        pg.get_by_text('Ler o QR do local').first.wait_for()
+        assert pg.locator('#tela-antiga').count() == 0
+        servidor['religar']()
+        ctx.set_offline(False)
 
-        # Desfazer a estreia: com sinal, as telas antigas atendem de novo…
-        com_sinal('0')
-        for tela in ('/app/?origem=app', '/app/turno'):
-            pg.goto(base + tela)
-            pg.wait_for_load_state('networkidle')
-            assert _caminho(pg, base) == tela
-        # …e, sem sinal, é a cópia delas que abre.
-        sem_sinal()
-        pg.goto(base + '/app/turno')
-        pg.wait_for_selector('.fc-local-turno')
-        assert _caminho(pg, base) == '/app/turno'
-        assert pg.locator('[data-tela-pronta]').count() == 0     # a tela antiga
-        com_sinal('0')
+        # O service worker novo assumindo (o deploy da 6b.2 num aparelho que
+        # já usava o aplicativo): as cópias antigas saem, as novas ficam.
+        pg.goto(base + '/novo/app')
+        pg.get_by_text('Ler o QR do local').first.wait_for()
+        pg.evaluate("navigator.serviceWorker.getRegistration().then((r) => r && r.unregister())")
+        pg.goto(base + '/novo/app')
+        esperar(pg, '!!(navigator.serviceWorker && navigator.serviceWorker.controller)')
+        guardadas = set(pg.evaluate(copias))
+        assert not set(antigas) & guardadas, guardadas
+        assert '/novo/app/turno' in guardadas
+        dos_scripts = set(pg.evaluate(scripts))
+        assert not {'/static/js/rotas-turno.js', '/static/js/leitor-qr.js',
+                    '/static/js/tsel.js'} & dos_scripts, dos_scripts
+        assert any(c.startswith('/static/app/') for c in dos_scripts)     # os das telas novas ficam
     finally:
         b.close()

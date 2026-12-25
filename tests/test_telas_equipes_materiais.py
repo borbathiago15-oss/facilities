@@ -1,20 +1,22 @@
-"""A equipe, os materiais e as visitas de supervisão nas telas novas (Fase
-4b): a equipe do local e a grade do mês, o catálogo, o estoque do local, o
-consumo do mês, o custo operacional, os pedidos de insumo e as visitas do
-local.
+"""A equipe, os materiais e as visitas de supervisão nas telas (Fase 4b; as
+únicas desde a Fase 6b.2): a equipe do local e a grade do mês, o catálogo, o
+estoque do local, o consumo do mês, o custo operacional, os pedidos de insumo
+e as visitas do local.
 
-* sem login, 401 em JSON; as páginas novas pedem login como as antigas;
-* os mesmos dados que a tela antiga escreve (as funções ``contexto_*``), com
-  as datas, as quantidades e os valores escritos do mesmo jeito;
-* a mesma porta, perfil a perfil;
-* os envios: a MESMA ação da tela antiga — o mesmo estado no banco, o mesmo
-  recado e a mesma recusa, com o endereço de volta já na tela nova;
+* sem login, 401 em JSON; as páginas pedem login;
+* os dados que a tela escreve (as funções ``contexto_*``), com as datas, as
+  quantidades e os valores já escritos como a tela mostra;
+* a porta, perfil a perfil: o mesmo código na página (``/novo``) e na API; o
+  endereço antigo só leva à tela (302), sem porta;
+* os envios (as funções ``acao_*``): o estado no banco, o recado e a recusa
+  da regra (400 com a frase), com o endereço de volta já na tela;
 * quem é de outro local não vê nem altera nada de A (e a varredura de
-  isolamento cobre cada rota nova com id).
+  isolamento cobre cada rota com id).
 """
-import html as html_mod
+import calendar
 import re
-from datetime import timedelta
+from datetime import date, time, timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -25,61 +27,36 @@ from tests.conftest import CONTRATOS_SEMEADOS
 LOCAL_A, LOCAL_B = CONTRATOS_SEMEADOS[0], CONTRATOS_SEMEADOS[1]
 SEGREDO = 'EQUIPE-SECRETA-A'
 MODULOS = ('facilities.telas.equipes', 'facilities.telas.materiais')
+DIA_HORA = r'\d\d/\d\d/\d{4} \d\d:\d\d$'
 
 
-def _texto(html):
-    return html_mod.unescape(re.sub(r'\s+', ' ', html))
+def _envio(c, url, dados=None, status=200, json=False):
+    """O envio da tela pela API (formulário ou JSON): confere o status e
+    devolve o corpo. Na recusa da regra (400), ``error`` é a frase do recado."""
+    r = c.post(url, **({'json': dados or {}} if json else {'data': dados or {}}))
+    assert r.status_code == status and r.is_json, (url, r.status_code,
+                                                   r.get_data(as_text=True)[:300])
+    corpo = r.get_json()
+    if status == 400:
+        assert corpo['error'] == corpo['recados'][0]['texto'], (url, corpo)
+        assert corpo['recados'][0]['tipo'] == 'danger', (url, corpo)
+    return corpo
 
 
-def _flashes(c):
-    with c.session_transaction() as s:
-        return [{'tipo': 'danger' if t == 'error' else t, 'texto': x}
-                for t, x in s.pop('_flashes', [])]
+def _feito(c, url, dados, recado, destino, json=False):
+    """O envio que a regra aceita: 200, o recado e o endereço de volta."""
+    corpo = _envio(c, url, dados, json=json)
+    assert corpo['recados'] == [{'tipo': 'success', 'texto': recado}], (url, corpo)
+    assert corpo['destino'] == destino, (url, corpo)
+    return corpo
 
 
-def _antiga(c, url, **kw):
-    r = c.post(url, **kw)
-    assert r.status_code == 302, (url, r.status_code, r.get_data(as_text=True)[:300])
-    return r.headers.get('Location', ''), _flashes(c)
-
-
-def _nova(c, url, **kw):
-    r = c.post(url, **kw)
-    assert r.is_json, (url, r.status_code, r.get_data(as_text=True)[:300])
-    return r, r.get_json()
-
-
-def _mesmo_recado(antigo, novo, troca=()):
-    textos = [x['texto'] for x in antigo]
-    for a, b in troca:
-        textos = [t.replace(a, b) for t in textos]
-    assert [x['texto'] for x in novo] == textos
-    assert [x['tipo'] for x in novo] == [x['tipo'] for x in antigo]
-
-
-def _par(c, antiga, nova, dados_antigo, dados_novo=None, troca=(), json=False):
-    """O mesmo envio pela tela antiga e pela nova: o mesmo recado, o mesmo
-    destino (abaixo de /novo) e, na recusa, 400 com a mesma frase."""
-    d1, rec = _antiga(c, antiga, data=dados_antigo)
-    corpo = dados_novo if dados_novo is not None else dados_antigo
-    r, j = _nova(c, nova, **({'json': corpo} if json else {'data': corpo}))
-    _mesmo_recado(rec, j['recados'], troca)
-    assert j['destino'] == '/novo' + d1, (nova, j['destino'], d1)
-    recusou = any(x['tipo'] == 'danger' for x in rec)
-    assert r.status_code == (400 if recusou else 200), (nova, rec)
-    if recusou:
-        assert j['error'] == j['recados'][0]['texto'] and j['recados'][0]['tipo'] == 'danger'
-    return d1, rec, j
-
-
-def _ordem(padrao, html):
-    """Os ids na ordem em que aparecem, sem repetir (o "Editar" e o
-    "Desativar" do mesmo item apontam para o mesmo endereço)."""
-    vistos = []
-    for x in re.findall(padrao, html):
-        if int(x) not in vistos:
-            vistos.append(int(x))
-    return vistos
+def _recusado(c, url, dados, frase, destino, json=False):
+    """O envio que a regra recusa: 400, a frase e o endereço de volta."""
+    corpo = _envio(c, url, dados, 400, json=json)
+    assert corpo['recados'] == [{'tipo': 'danger', 'texto': frase}], (url, corpo)
+    assert corpo['destino'] == destino, (url, corpo)
+    return corpo
 
 
 @pytest.fixture()
@@ -190,7 +167,7 @@ def test_pede_login(app_module, client):
 
 
 TELAS = (
-    # (antiga, api) — a nova é a antiga abaixo de /novo
+    # (endereço antigo, api) — a tela é o endereço antigo abaixo de /novo
     ('/equipes/locais/{local}', '/api/v1/equipes/locais/{local}'),
     ('/equipes/locais/{local}/mes?m=2026-02', '/api/v1/equipes/locais/{local}/mes?m=2026-02'),
     ('/equipes/locais/{local_b}', '/api/v1/equipes/locais/{local_b}'),
@@ -210,26 +187,48 @@ PAPEIS = ['master', 'visualizador', 'gerente', 'pleno', 'supervisor', 'encarrega
           'pleno-de-b']
 
 
+def _porta(tela, base, de_a):
+    """O código que a porta de cada tela dá ao perfil (o que a tela antiga
+    respondia): estas telas são da supervisão, da gestão e da diretoria; o
+    local que não existe é 404 para quem passa dessa primeira checagem; o
+    local fora da carteira, 403 (o administrador e a diretoria veem todos)."""
+    if base not in ('master', 'gerente', 'pleno', 'supervisor', 'visualizador'):
+        return 403
+    if '999999' in tela:
+        return 404
+    ve_todos = base in ('master', 'visualizador')
+    if '{local}' in tela:
+        return 200 if de_a or ve_todos else 403
+    if '{local_b}' in tela:
+        return 200 if ve_todos or not de_a else 403
+    return 200
+
+
 @pytest.mark.parametrize('papel', PAPEIS)
-def test_a_porta_e_a_mesma_da_tela_antiga(app_module, cena, papel):
-    """O mesmo código de resposta na tela antiga, na página nova e na API."""
+def test_a_porta_e_a_mesma_na_pagina_e_na_api(app_module, cena, papel):
+    """O mesmo código de resposta na página (``/novo``) e na API, perfil a
+    perfil. O endereço antigo não tem porta nem tela: só leva à página, com a
+    busca como veio."""
     base = papel.split('-')[0]
-    locais = [LOCAL_B] if papel.endswith('de-b') else [LOCAL_A]
+    de_a = not papel.endswith('de-b')
+    locais = [LOCAL_A] if de_a else [LOCAL_B]
     with app_module.app.app_context():
         fabrica.pessoa(app_module, f'porta4b.{papel}@trino.com', base, locais=locais)
     c = fabrica.entrar(app_module, f'porta4b.{papel}@trino.com')
     codigos = {}
-    for antiga, api in TELAS:
-        antiga, api = antiga.format(**cena), api.format(**cena)
+    for tela, api in TELAS:
+        esperado = _porta(tela, base, de_a)
+        antiga, api = tela.format(**cena), api.format(**cena)
         r_antiga, r_api, r_nova = c.get(antiga), c.get(api), c.get('/novo' + antiga)
-        assert r_api.status_code == r_antiga.status_code, (papel, api, r_antiga.status_code)
-        assert r_nova.status_code in ((200, 503) if r_antiga.status_code == 200
-                                      else (r_antiga.status_code,)), (papel, antiga)
+        assert r_antiga.status_code == 302, (papel, antiga, r_antiga.status_code)
+        assert r_antiga.headers['Location'] == '/novo' + antiga, (papel, antiga)
+        assert r_antiga.headers['Cache-Control'] == 'no-store', (papel, antiga)
+        assert r_api.status_code == esperado, (papel, api, r_api.status_code)
+        assert r_nova.status_code == esperado, (papel, antiga, r_nova.status_code)
         if r_api.status_code != 200:
             assert r_api.is_json and SEGREDO not in r_api.get_data(as_text=True), (papel, api)
         codigos[antiga] = r_api.status_code
     # Contraprova: quem a porta deixa entrar e quem ela recusa.
-    de_a = not papel.endswith('de-b')
     gestao = base in ('master', 'gerente', 'pleno')
     ve_custo = gestao or base in ('supervisor', 'visualizador')
     a = cena['local']
@@ -243,7 +242,8 @@ def test_a_porta_e_a_mesma_da_tela_antiga(app_module, cena, papel):
 
 
 def test_o_cliente_do_portal_nao_entra(app_module, cena):
-    """A conta de cliente fica no portal: as telas novas recusam como as antigas."""
+    """A conta de cliente fica no portal: a página, a API e até o endereço
+    antigo (que para os outros só redireciona) recusam."""
     app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
     try:
         with app_module.app.app_context():
@@ -267,13 +267,16 @@ def test_quem_so_le_nao_recebe_as_acoes_e_o_servidor_recusa(app_module, cena):
         fabrica.pessoa(app_module, 'eq4b.diretoria@trino.com', 'visualizador', all_clients=True)
     c = fabrica.entrar(app_module, 'eq4b.diretoria@trino.com')
     a = cena['local']
-    for api, antiga, texto in ((f'/api/v1/equipes/locais/{a}', f'/equipes/locais/{a}', 'Cadastrar funcionário'),
-                               (f'/api/v1/visitas/locais/{a}', f'/visitas/locais/{a}', 'Programar visita'),
-                               ('/api/v1/materiais/', '/materiais/', 'Cadastrar material'),
-                               (f'/api/v1/materiais/locais/{a}', f'/materiais/locais/{a}', 'Lançar entrada')):
-        assert c.get(api).get_json()['pode_montar'] is False, api
-        assert texto not in c.get(antiga).get_data(as_text=True), antiga
-    assert not any(p['pode_marcar'] for p in c.get('/api/v1/materiais/pedidos').get_json()['pedidos'])
+    # A tela só oferece "Cadastrar funcionário", "Programar visita", "Cadastrar
+    # material" e "Lançar entrada" a quem pode montar; o "Marcar como visto",
+    # a quem pode marcar.
+    for api in (f'/api/v1/equipes/locais/{a}', f'/api/v1/visitas/locais/{a}',
+                '/api/v1/materiais/', f'/api/v1/materiais/locais/{a}'):
+        assert fabrica.ler(c, api)['pode_montar'] is False, api
+    assert fabrica.ler(c, f'/api/v1/materiais/locais/{a}')['gestor_do_contrato'] is False
+    pedidos = fabrica.ler(c, '/api/v1/materiais/pedidos')['pedidos']
+    assert [p['id'] for p in pedidos] == [cena['pedido']]
+    assert not any(p['pode_marcar'] for p in pedidos)
     for url, dados in ((f'/api/v1/equipes/locais/{a}/funcionarios', {'nome': 'Invasão'}),
                        (f"/api/v1/equipes/funcionarios/{cena['ana']}", {'ativo': '0'}),
                        (f'/api/v1/equipes/locais/{a}/postos', {'nome': 'Invasão'}),
@@ -286,14 +289,20 @@ def test_quem_so_le_nao_recebe_as_acoes_e_o_servidor_recusa(app_module, cena):
                        (f"/api/v1/materiais/{cena['detergente']}", {'ativo': '0'})):
         r = c.post(url, data=dados)
         assert r.status_code == 403 and r.is_json, url
-        assert c.post(url.replace('/api/v1', ''), data=dados).status_code == 403, url
-    # O movimento e o "visto" recusam pela regra (recado e volta, na antiga).
-    for url, dados in ((f'/api/v1/materiais/locais/{a}/movimento',
-                        {'tipo': 'saida', 'material_id': str(cena['detergente']), 'quantidade': '1',
-                         'motivo': 'x'}),
-                       (f"/api/v1/materiais/pedidos/{cena['pedido']}/visto", {})):
-        _par(c, url.replace('/api/v1', ''), url, dados)
+        # O envio do formulário antigo saiu com a tela: não há o que aceite.
+        assert c.post(url.replace('/api/v1', ''), data=dados).status_code in (404, 405), url
+    # O movimento e o "visto" recusam pela regra: a frase e o endereço de volta.
+    _recusado(c, f'/api/v1/materiais/locais/{a}/movimento',
+              {'tipo': 'saida', 'material_id': str(cena['detergente']), 'quantidade': '1',
+               'motivo': 'x'},
+              'Entrada, saída e ajuste de estoque são da gestão.', f'/novo/materiais/locais/{a}')
+    _recusado(c, f"/api/v1/materiais/pedidos/{cena['pedido']}/visto", {},
+              'Quem marca o pedido como visto é o gestor do contrato.', '/novo/materiais/pedidos')
+    for antigo in (f'/materiais/locais/{a}/movimento', f"/materiais/pedidos/{cena['pedido']}/visto"):
+        assert c.post(antigo, data={}).status_code in (404, 405), antigo
     with app_module.app.app_context():
+        from facilities.materiais.models import MovimentoEstoque
+        assert MovimentoEstoque.query.filter_by(tipo='saida').count() == 0
         assert db.session.get(Funcionario, cena['ana']).is_active
         assert db.session.get(VisitaProgramada, cena['programada']).is_active
         assert db.session.get(Material, cena['detergente']).is_active
@@ -301,246 +310,324 @@ def test_quem_so_le_nao_recebe_as_acoes_e_o_servidor_recusa(app_module, cena):
         assert not Funcionario.query.filter_by(nome='Invasão').count()
 
 
-# ── Os mesmos dados das telas antigas ─────────────────────────────────────
+# ── Os dados que a tela escreve ───────────────────────────────────────────
 
-def test_a_equipe_traz_os_dados_da_tela_antiga(app_module, cena, auth_client):
-    c = auth_client
-    a = cena['local']
-    d = c.get(f'/api/v1/equipes/locais/{a}').get_json()
-    antigo = c.get(f'/equipes/locais/{a}').get_data(as_text=True)
-    texto = _texto(antigo)
-    assert [f['id'] for f in d['funcionarios']] == _ordem(r'action="/equipes/funcionarios/(\d+)"', antigo)
-    assert [p['id'] for p in d['postos']] == _ordem(r'action="/equipes/postos/(\d+)"', antigo)
-    assert [e['id'] for e in d['escalas']] == _ordem(r'action="/equipes/escalas/(\d+)/encerrar"', antigo)
-    por_id = {f['id']: f for f in d['funcionarios']}
-    ana = por_id[cena['ana']]
-    assert ana['nome'] == f'Ana {SEGREDO}' and ana['usa_app'] and ana['matricula'] == '123'
-    assert f'<span class="small text-muted">matrícula {ana["matricula"]}</span>' in texto
-    assert por_id[cena['velho']]['ativo'] is False and not por_id[cena['mariana']]['usa_app']
-    assert texto.count('usa o aplicativo') == 1 and texto.count('sem login</span>') == 2
-    [p1, p2] = d['postos']
-    assert (p1['hora_inicio'], p1['hora_fim'], p1['rota']) == ('07:00', '15:00', f'Rota {SEGREDO}')
-    assert f"{p1['hora_inicio']} às {p1['hora_fim']} · rota \"{p1['rota']}\"" in texto
-    assert f"{p2['hora_inicio']} às {p2['hora_fim']}</span>" in texto and not p2['ativo']
-    [e] = d['escalas']
-    assert e['dias'] == 'Seg Ter Qua Qui Sex Sáb Dom '
-    assert f"{e['posto']} · {e['dias']}· desde {e['data_inicio']} até {e['data_fim']}" in texto
-    assert re.match(r'\d\d/\d\d/\d{4}$', e['data_inicio'])
-    assert [u['id'] for u in d['logins']] == [
-        int(x) for x in re.findall(r'<option value="(\d+)"', antigo.split('id="nfu"')[1].split('</select>')[0])]
-    assert [r['id'] for r in d['rotas']] == [
-        int(x) for x in re.findall(r'<option value="(\d+)"', antigo.split('id="npr"')[1].split('</select>')[0])]
-    assert f'value="{d["hoje"]}"' in antigo and d['pode_montar']
-    assert d['dias'][0] == ['1', 'Seg'] and len(d['dias']) == 7
-    assert d['links'] == {'local': f'/novo/rotas/locais/{a}', 'mes': f'/novo/equipes/locais/{a}/mes',
-                          'visitas': f'/novo/visitas/locais/{a}'}
-    for k in ('local', 'mes', 'visitas'):
-        assert f'href="{d["links"][k].removeprefix("/novo")}"' in antigo
-
-
-def test_a_grade_do_mes_traz_os_dados_da_tela_antiga(app_module, cena, auth_client):
+def test_a_equipe_traz_os_dados_da_tela(app_module, cena, auth_client):
     c = auth_client
     a = cena['local']
     hoje = tempo.hoje()
-    for busca in ('', f'?m={hoje.strftime("%Y-%m")}', '?m=2026-13', '?m=xpto',
-                  f'?m={(hoje.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")}', '?m=2020-01'):
-        d = c.get(f'/api/v1/equipes/locais/{a}/mes{busca}').get_json()
-        antigo = c.get(f'/equipes/locais/{a}/mes{busca}').get_data(as_text=True)
-        texto = _texto(antigo)
-        assert f"Escala e presença · {d['mes']}" in texto, busca
-        for chave, rotulo in (('previstos', 'Dias escalados até hoje'), ('lancados', 'Presença lançada'),
-                              ('faltas', 'Faltas'), ('cobertas', 'Faltas cobertas')):
-            assert f'<div class="small text-muted">{rotulo}</div><div class="fs-4 fw-bold">{d["totais"][chave]}</div>' in texto
-        cabeca = antigo.split('<thead>')[1].split('</thead>')[0]
-        assert [int(x) for x in re.findall(r'class="text-center">(\d+)</th>', cabeca)] == d['dias']
-        corpo = _texto(antigo.split('<tbody>')[1].split('</tbody>')[0])
-        celulas = re.findall(r'<span class="(fc-pres fc-pres-\w+|text-muted small)" title="([^"]*)">(.)</span>', corpo)
-        esperadas = [('text-muted small' if x['tipo'] == 'previsto' else f"fc-pres fc-pres-{x['tipo']}",
-                      x['titulo'], x['letra']) for linha in d['linhas'] for x in linha['celulas'] if x]
-        assert celulas == esperadas, busca
-        assert len(re.findall(r'<td class="text-center">', corpo)) == sum(len(x['celulas']) for x in d['linhas'])
-        for x in d['linhas']:
-            assert f"{x['funcionario']}<br><span class=\"text-muted\">{x['posto']}</span>" in corpo
-        assert f'href="/equipes/locais/{a}/mes?m={d["anterior"]}"' in antigo
-        assert f'href="/equipes/locais/{a}/mes?m={d["seguinte"]}"' in antigo
-        if not d['linhas']:
-            assert 'Nenhuma escala neste mês.' in texto
-    d = c.get(f'/api/v1/equipes/locais/{a}/mes').get_json()
-    tipos = [x['tipo'] for x in d['linhas'][0]['celulas'] if x]
-    assert 'coberta' in tipos and 'atrasou' in tipos
-    [coberta] = [x for x in d['linhas'][0]['celulas'] if x and x['tipo'] == 'coberta']
-    assert coberta['titulo'] == 'Faltou; cobriu Mariana (Folga trocada)'
-    assert d['totais']['faltas'] == d['totais']['cobertas'] == 1
-    assert d['links'] == {'equipe': f'/novo/equipes/locais/{a}'}
-    assert c.get(f'/api/v1/equipes/locais/{a}/mes?m=2026-13').get_json()['m'] == hoje.strftime('%Y-%m')
+    d = fabrica.ler(c, f'/api/v1/equipes/locais/{a}')
+    assert d['local'] == {'id': a, 'nome': LOCAL_A}
+    # Os ativos primeiro, por nome; o desligado no fim. Só a Ana usa o
+    # aplicativo (tem login); a matrícula e a função vão como foram escritas.
+    assert d['funcionarios'] == [
+        {'id': cena['ana'], 'nome': f'Ana {SEGREDO}', 'funcao': 'ASG', 'matricula': '123',
+         'user_id': cena['enc'], 'usa_app': True, 'ativo': True},
+        {'id': cena['mariana'], 'nome': 'Mariana', 'funcao': 'ASG', 'matricula': '',
+         'user_id': None, 'usa_app': False, 'ativo': True},
+        {'id': cena['velho'], 'nome': 'Zé Desligado', 'funcao': '', 'matricula': '',
+         'user_id': None, 'usa_app': False, 'ativo': False}]
+    # Os postos: o horário escrito (07:00) e a rota do posto pelo nome.
+    assert d['postos'] == [
+        {'id': cena['posto'], 'nome': 'Limpeza 2º andar — manhã', 'hora_inicio': '07:00',
+         'hora_fim': '15:00', 'rota_id': cena['rota'], 'rota': f'Rota {SEGREDO}', 'ativo': True},
+        {'id': cena['posto_parado'], 'nome': 'Portaria noite', 'hora_inicio': '22:00',
+         'hora_fim': '06:00', 'rota_id': None, 'rota': None, 'ativo': False}]
+    # A escala em vigor: os dias como a tela escreve ("Seg Ter … ", com o
+    # espaço antes do "· desde") e as datas em dia/mês/ano.
+    assert d['escalas'] == [
+        {'id': cena['escala'], 'funcionario': f'Ana {SEGREDO}',
+         'posto': 'Limpeza 2º andar — manhã', 'dias': 'Seg Ter Qua Qui Sex Sáb Dom ',
+         'data_inicio': (hoje - timedelta(days=20)).strftime('%d/%m/%Y'),
+         'data_fim': (hoje + timedelta(days=60)).strftime('%d/%m/%Y')}]
+    # O "Login no aplicativo": quem é do campo e atende o local (a gestão não
+    # entra); a "Rota do posto": as rotas ativas do local.
+    with app_module.app.app_context():
+        from app import User
+        from facilities.equipes import servico as eq
+        assert [u['id'] for u in d['logins']] == [u.id for u in eq.logins_possiveis(a)]
+        admin = User.query.filter_by(email='admin@grupotrino.com.br').one().id
+    logins = {u['id']: u for u in d['logins']}
+    assert logins[cena['enc']] == {'id': cena['enc'], 'nome': 'Encarregada Quatro',
+                                   'email': 'eq4b.enc@trino.com'}
+    assert logins[cena['sup']] == {'id': cena['sup'], 'nome': 'Supervisora Quatro',
+                                   'email': 'eq4b.sup@trino.com'}
+    assert admin not in logins
+    assert d['rotas'] == [{'id': cena['rota'], 'nome': f'Rota {SEGREDO}'}]
+    # O "Último dia" e o "Começa em" já vêm com hoje; quem monta é a gestão.
+    assert d['hoje'] == hoje.isoformat() and d['pode_montar'] is True
+    assert d['dias'] == [['1', 'Seg'], ['2', 'Ter'], ['3', 'Qua'], ['4', 'Qui'], ['5', 'Sex'],
+                         ['6', 'Sáb'], ['7', 'Dom']]
+    assert d['links'] == {'local': f'/novo/rotas/locais/{a}', 'mes': f'/novo/equipes/locais/{a}/mes',
+                          'visitas': f'/novo/visitas/locais/{a}'}
 
 
-def test_as_visitas_trazem_os_dados_da_tela_antiga(app_module, cena, auth_client):
+COBERTA = {'tipo': 'coberta', 'letra': 'C', 'titulo': 'Faltou; cobriu Mariana (Folga trocada)'}
+ATRASOU = {'tipo': 'atrasou', 'letra': 'A', 'titulo': 'Atrasou'}
+PENDENTE = {'tipo': 'pendente', 'letra': '·', 'titulo': 'Escalado, sem presença lançada'}
+PREVISTO = {'tipo': 'previsto', 'letra': '○', 'titulo': 'Escalado (dia ainda não chegou)'}
+
+
+def _grade_da_cena(primeiro):
+    """A grade do mês que começa em ``primeiro``, como a cena deixou: a Ana
+    escalada todos os dias, de 20 dias atrás a 60 dias à frente; hoje, a falta
+    coberta pela Mariana; ontem, o atraso; os outros dias passados, sem
+    presença lançada. → (dias, linhas, totais)."""
+    hoje = tempo.hoje()
+    ontem = hoje - timedelta(days=1)
+    comeca, termina = hoje - timedelta(days=20), hoje + timedelta(days=60)
+    dias = [primeiro.replace(day=n)
+            for n in range(1, calendar.monthrange(primeiro.year, primeiro.month)[1] + 1)]
+
+    def celula(dia):
+        if not comeca <= dia <= termina:
+            return None
+        if dia == hoje:
+            return COBERTA
+        if dia == ontem:
+            return ATRASOU
+        return PENDENTE if dia < hoje else PREVISTO
+    linhas = []
+    if comeca <= dias[-1] and termina >= dias[0]:
+        linhas = [{'funcionario': f'Ana {SEGREDO}', 'posto': 'Limpeza 2º andar — manhã',
+                   'celulas': [celula(dia) for dia in dias]}]
+    totais = {'previstos': len([1 for dia in dias if comeca <= dia <= hoje]),
+              'lancados': len([1 for dia in dias if dia in (hoje, ontem)]),
+              'faltas': int(hoje in dias), 'cobertas': int(hoje in dias)}
+    return [dia.day for dia in dias], linhas, totais
+
+
+def test_a_grade_do_mes_traz_os_dados_da_tela(app_module, cena, auth_client):
     c = auth_client
     a = cena['local']
-    d = c.get(f'/api/v1/visitas/locais/{a}').get_json()
-    antigo = c.get(f'/visitas/locais/{a}').get_data(as_text=True)
-    texto = _texto(antigo)
-    assert [p['id'] for p in d['programadas']] == _ordem(r'action="/visitas/programadas/(\d+)"', antigo)
-    ativa, parada = d['programadas']
-    assert ativa['supervisor'] == 'Supervisora Quatro' and parada['supervisor'] is None
-    for p in d['programadas']:
-        assert f"{p['modelo']} · a cada {p['intervalo_dias']} dia(s) · {p['supervisor'] or 'qualquer supervisor'}" in texto
-    assert f"próxima <strong>{ativa['proxima_em']}</strong>" in texto
-    assert f"<strong>{parada['proxima_em']}</strong>" not in texto and not parada['ativo']
-    # A visita em si leva ao aplicativo novo do supervisor (Fase 1d).
-    assert [v['url'] for v in d['recentes']] == [
-        '/novo' + u for u in re.findall(r'href="(/app/visitas/\d+)"', antigo)]
-    [v] = d['recentes']
-    assert v['url'] == f"/novo/app/visitas/{cena['visita']}" and v['status'] == 'prevista'
-    assert f"até {v['vencimento']}" in texto and f">{v['situacao_rotulo']}</span>" in texto
-    assert [m['id'] for m in d['modelos']] == [
-        int(x) for x in re.findall(r'<option value="(\d+)"', antigo.split('id="vmnova"')[1].split('</select>')[0])]
-    assert [s['id'] for s in d['supervisores']] == [
-        int(x) for x in re.findall(r'<option value="(\d+)"', antigo.split('id="vsnova"')[1].split('</select>')[0])]
-    for s in d['supervisores']:
-        assert f"{s['nome']} ({s['perfil']})" in texto
-    assert f'value="{d["hoje"]}"' in antigo and d['pode_montar']
+    hoje = tempo.hoje()
+    este = hoje.replace(day=1)
+    passado = (este - timedelta(days=1)).replace(day=1)
+    # O mês pedido; o que não é mês (2026-13, xpto) cai no mês de hoje.
+    for busca, primeiro in (('', este), (f'?m={hoje.strftime("%Y-%m")}', este),
+                            ('?m=2026-13', este), ('?m=xpto', este),
+                            (f'?m={passado.strftime("%Y-%m")}', passado),
+                            ('?m=2020-01', date(2020, 1, 1))):
+        d = fabrica.ler(c, f'/api/v1/equipes/locais/{a}/mes{busca}')
+        dias, linhas, totais = _grade_da_cena(primeiro)
+        assert d['mes'] == primeiro.strftime('%m/%Y') and d['m'] == primeiro.strftime('%Y-%m'), busca
+        assert d['dias'] == dias, busca
+        # Uma célula por dia: a letra, a classe (o tipo) e o texto de ajuda.
+        assert d['linhas'] == linhas, busca
+        assert d['totais'] == totais, busca
+        assert d['anterior'] == (primeiro - timedelta(days=1)).strftime('%Y-%m'), busca
+        assert d['seguinte'] == (primeiro + timedelta(days=32)).strftime('%Y-%m'), busca
+        assert d['links'] == {'equipe': f'/novo/equipes/locais/{a}'}, busca
+        assert d['local'] == {'id': a, 'nome': LOCAL_A}, busca
+    # No mês de hoje: a falta coberta conta nas faltas e nas cobertas.
+    d = fabrica.ler(c, f'/api/v1/equipes/locais/{a}/mes')
+    assert d['linhas'][0]['celulas'][hoje.day - 1] == COBERTA
+    assert d['totais']['faltas'] == d['totais']['cobertas'] == 1
+    # Janeiro de 2020: ninguém escalado ("Nenhuma escala neste mês").
+    d = fabrica.ler(c, f'/api/v1/equipes/locais/{a}/mes?m=2020-01')
+    assert d['linhas'] == [] and d['dias'] == list(range(1, 32))
+    assert d['totais'] == {'previstos': 0, 'lancados': 0, 'faltas': 0, 'cobertas': 0}
+    assert (d['anterior'], d['seguinte']) == ('2019-12', '2020-02')
+
+
+def test_as_visitas_trazem_os_dados_da_tela(app_module, cena, auth_client):
+    c = auth_client
+    a = cena['local']
+    hoje = tempo.hoje()
+    d = fabrica.ler(c, f'/api/v1/visitas/locais/{a}')
+    assert d['local'] == {'id': a, 'nome': LOCAL_A}
+    # A programação: a ativa primeiro. A de hoje já abriu a visita, e a
+    # próxima ficou para daqui a 7 dias; a parada não anda.
+    modelo = f'Checklist {SEGREDO}'
+    assert d['programadas'] == [
+        {'id': cena['programada'], 'nome': f'Visita {SEGREDO}', 'ativo': True,
+         'modelo_id': cena['modelo'], 'modelo': modelo, 'intervalo_dias': 7,
+         'proxima_em': (hoje + timedelta(days=7)).strftime('%d/%m/%Y'),
+         'proxima_em_iso': (hoje + timedelta(days=7)).isoformat(),
+         'supervisor_id': cena['sup'], 'supervisor': 'Supervisora Quatro'},
+        {'id': cena['parada'], 'nome': 'Visita parada', 'ativo': False,
+         'modelo_id': cena['modelo'], 'modelo': modelo, 'intervalo_dias': 30,
+         'proxima_em': (hoje + timedelta(days=5)).strftime('%d/%m/%Y'),
+         'proxima_em_iso': (hoje + timedelta(days=5)).isoformat(),
+         'supervisor_id': None, 'supervisor': None}]
+    # A visita em si leva ao aplicativo do supervisor (Fase 1d).
+    assert d['recentes'] == [
+        {'id': cena['visita'], 'nome': f'Visita {SEGREDO}',
+         'vencimento': hoje.strftime('%d/%m/%Y'), 'quem_fez': None, 'status': 'prevista',
+         'situacao_rotulo': 'A fazer', 'n_nao_conformes': 0,
+         'url': f"/novo/app/visitas/{cena['visita']}"}]
+    # O "Checklist": os publicados do local. O "Supervisor": quem pode fazer
+    # a visita no local (supervisão e gestão; a encarregada, não), com o perfil.
+    assert d['modelos'] == [{'id': cena['modelo'], 'nome': modelo}]
+    with app_module.app.app_context():
+        from facilities.visitas import servico as vis
+        assert [s['id'] for s in d['supervisores']] == [u.id for u in vis.supervisores_do_local(a)]
+    supervisores = {s['id']: s for s in d['supervisores']}
+    assert supervisores[cena['sup']] == {'id': cena['sup'], 'nome': 'Supervisora Quatro',
+                                         'perfil': 'Supervisor'}
+    assert cena['enc'] not in supervisores
+    assert {'nome': 'Administrador', 'perfil': 'Administrador'} in [
+        {'nome': s['nome'], 'perfil': s['perfil']} for s in d['supervisores']]
+    assert d['hoje'] == hoje.isoformat() and d['pode_montar'] is True
     assert d['links'] == {'checklists': f'/novo/rotas/locais/{a}'}
 
 
-def test_o_catalogo_traz_os_dados_da_tela_antiga(app_module, cena, auth_client):
+def test_o_catalogo_traz_os_dados_da_tela(app_module, cena, auth_client):
     c = auth_client
-    d = c.get('/api/v1/materiais/').get_json()
-    antigo = c.get('/materiais/').get_data(as_text=True)
-    texto = _texto(antigo)
-    assert [m['id'] for m in d['materiais']] == _ordem(r'action="/materiais/(\d+)"', antigo)
-    por_id = {m['id']: m for m in d['materiais']}
-    det = por_id[cena['detergente']]
-    assert det['preco'] == 'R$ 1.234,50' and det['preco_campo'] == '1.234,50'
-    assert f"{det['preco']} / {det['unidade']}" in texto
-    assert f'id="mp{det["id"]}" name="preco_unitario" inputmode="decimal" value="{det["preco_campo"]}"' in antigo
-    assert por_id[cena['pano']]['preco'] is None and por_id[cena['pano']]['preco_campo'] == ''
-    assert texto.count('<span class="text-muted">sem preço</span>') == 2
-    assert not por_id[cena['sumido']]['ativo'] and d['materiais'][-1]['id'] == cena['sumido']
-    assert [x['url'] for x in d['locais']] == ['/novo' + x for x in re.findall(r'href="(/materiais/locais/\d+)"', antigo)]
+    d = fabrica.ler(c, '/api/v1/materiais/')
+    # Os ativos por nome e o desativado no fim; o preço escrito (R$ 1.234,50),
+    # o mesmo valor sem o "R$ " para o campo de editar, e "sem preço" = None.
+    assert d['materiais'] == [
+        {'id': cena['detergente'], 'nome': 'Detergente neutro', 'unidade': 'L',
+         'preco': 'R$ 1.234,50', 'preco_campo': '1.234,50', 'ativo': True},
+        {'id': cena['pano'], 'nome': 'Pano de chão', 'unidade': 'un',
+         'preco': None, 'preco_campo': '', 'ativo': True},
+        {'id': cena['sumido'], 'nome': 'Cera antiga', 'unidade': 'L',
+         'preco': None, 'preco_campo': '', 'ativo': False}]
+    # O estoque por local: os locais ativos que a pessoa vê, por nome.
+    with app_module.app.app_context():
+        from app import Client
+        ativos = (Client.query.filter(Client.is_active.is_(True), Client.is_deleted.is_(False))
+                  .order_by(Client.name).all())
+        assert d['locais'] == [{'id': x.id, 'nome': x.name, 'url': f'/novo/materiais/locais/{x.id}'}
+                               for x in ativos]
+    nomes = [x['nome'] for x in d['locais']]
+    assert [n for n in nomes if n in CONTRATOS_SEMEADOS] == sorted(CONTRATOS_SEMEADOS)
     assert d['links'] == {'catalogo': '/novo/materiais/', 'custo': '/novo/materiais/custo',
-                          'pedidos': '/novo/materiais/pedidos'} and d['pode_montar']
+                          'pedidos': '/novo/materiais/pedidos'} and d['pode_montar'] is True
 
 
-def test_o_estoque_do_local_traz_os_dados_da_tela_antiga(app_module, cena, auth_client):
+def test_o_estoque_do_local_traz_os_dados_da_tela(app_module, cena, auth_client):
     c = auth_client
     a = cena['local']
-    d = c.get(f'/api/v1/materiais/locais/{a}').get_json()
-    antigo = c.get(f'/materiais/locais/{a}').get_data(as_text=True)
-    texto = _texto(antigo)
-    saldo = _texto(antigo.split('id="tit-saldo"')[1].split('</section>')[0])
-    assert [(s['nome'], s['saldo'], s['unidade']) for s in d['com_saldo']] == re.findall(
-        r'<span class="fw-semibold">([^<]+)</span> <span class="ms-auto fw-bold ">([^ ]+) ([^<]+)</span>', saldo)
-    assert {s['nome']: s['saldo'] for s in d['com_saldo']} == {'Detergente neutro': '8,5', 'Pano de chão': '2'}
-    linhas = re.findall(r'<tr><td class="text-nowrap">(.*?)</tr>', _texto(antigo.split('<tbody>')[1]))
-    assert len(linhas) == len(d['movimentos']) == 4
-    for linha, mv in zip(linhas, d['movimentos']):
-        celulas = [re.sub(r'<[^>]+>', '', x).strip() for x in re.split(r'</td>\s*<td[^>]*>', linha)]
-        quem = mv['pessoa'] + (f" · {mv['motivo']}" if mv['motivo'] else '')
-        assert celulas[:5] == [mv['dia'], mv['tipo_rotulo'], mv['material'], mv['quantidade'], mv['valor']]
-        assert celulas[5].removesuffix('</td>').strip() == quem
-    assert [mv['valor'] for mv in d['movimentos'] if mv['material'] == 'Pano de chão'] == ['—', '—']
-    consumo = [mv for mv in d['movimentos'] if mv['motivo'] == f'Consumo {SEGREDO}']
-    assert consumo and consumo[0]['quantidade'] == '-1,5 L' and consumo[0]['valor'] == 'R$ 1.851,75'
-    assert [k for k, _ in d['tipos']] == re.findall(r'<option value="(\w+)"', antigo.split('id="mvt"')[1].split('</select>')[0])
-    assert [m['id'] for m in d['materiais']] == [
-        int(x) for x in re.findall(r'<option value="(\d+)"', antigo.split('id="mvm"')[1].split('</select>')[0])]
-    assert [r['id'] for r in d['rotas']] == [
-        int(x) for x in re.findall(r'<option value="(\d+)"', antigo.split('id="csr"')[1].split('</select>')[0])]
-    assert d['gestor_do_contrato'] and texto.count('name="autorizar_negativo"') == 2
-    assert d['links']['mes'] == f'/novo/materiais/locais/{a}/mes'
+    dia = tempo.hoje().strftime('%d/%m')
+    d = fabrica.ler(c, f'/api/v1/materiais/locais/{a}')
+    assert d['local'] == {'id': a, 'nome': LOCAL_A}
+    # O saldo: 10 − 1,5 de detergente e 3 − 1 de pano, com a vírgula.
+    assert d['com_saldo'] == [
+        {'id': cena['detergente'], 'nome': 'Detergente neutro', 'unidade': 'L', 'saldo': '8,5',
+         'negativo': False},
+        {'id': cena['pano'], 'nome': 'Pano de chão', 'unidade': 'un', 'saldo': '2',
+         'negativo': False}]
+
+    # Os últimos lançamentos: o dia, o tipo, a quantidade com o sinal e a
+    # unidade, o valor (o material sem preço fica com o traço), quem e o motivo.
+    def linha(tipo, material, quantidade, valor, motivo=''):
+        return {'dia': dia, 'tipo_rotulo': tipo, 'material': material, 'quantidade': quantidade,
+                'valor': valor, 'pessoa': 'Administrador', 'motivo': motivo, 'autorizou': None}
+    esperados = [linha('Entrada', 'Detergente neutro', '10 L', 'R$ 12.345,00'),
+                 linha('Entrada', 'Pano de chão', '3 un', '—'),
+                 linha('Consumo', 'Detergente neutro', '-1,5 L', 'R$ 1.851,75',
+                       f'Consumo {SEGREDO}'),
+                 linha('Consumo', 'Pano de chão', '-1 un', '—')]
+    assert len(d['movimentos']) == 4
+    assert all(mv in d['movimentos'] for mv in esperados)
+    # Os formulários: o tipo (o consumo tem o formulário dele), os materiais
+    # ativos, as rotas do local e quem autoriza o saldo negativo.
+    assert d['tipos'] == [['entrada', 'Entrada'], ['saida', 'Saída (perda, devolução)'],
+                          ['ajuste', 'Ajuste de inventário']]
+    assert d['materiais'] == [{'id': cena['detergente'], 'nome': 'Detergente neutro', 'unidade': 'L'},
+                              {'id': cena['pano'], 'nome': 'Pano de chão', 'unidade': 'un'}]
+    assert d['rotas'] == [{'id': cena['rota'], 'nome': f'Rota {SEGREDO}'}]
+    assert d['gestor_do_contrato'] is True and d['pode_montar'] is True
+    assert d['links'] == {'catalogo': '/novo/materiais/', 'custo': '/novo/materiais/custo',
+                          'pedidos': '/novo/materiais/pedidos',
+                          'mes': f'/novo/materiais/locais/{a}/mes'}
 
 
-def test_o_saldo_negativo_e_o_autorizado_como_na_tela_antiga(app_module, cena, auth_client):
+def test_o_saldo_negativo_e_o_autorizado(app_module, cena, auth_client):
     c = auth_client
     a = cena['local']
-    _antiga(c, f'/materiais/locais/{a}/consumo', data={
-        'material_id': str(cena['pano']), 'quantidade': '5', 'autorizar_negativo': '1',
-        'motivo': 'Acabou no meio do serviço'})
-    d = c.get(f'/api/v1/materiais/locais/{a}').get_json()
-    antigo = _texto(c.get(f'/materiais/locais/{a}').get_data(as_text=True))
+    _feito(c, f'/api/v1/materiais/locais/{a}/consumo',
+           {'material_id': str(cena['pano']), 'quantidade': '5', 'autorizar_negativo': '1',
+            'motivo': 'Acabou no meio do serviço'},
+           'Consumo registrado: 5 un de Pano de chão.', f'/novo/materiais/locais/{a}')
+    d = fabrica.ler(c, f'/api/v1/materiais/locais/{a}')
+    # O saldo em vermelho (negativo) e, no lançamento, quem autorizou.
     [pano] = [s for s in d['com_saldo'] if s['id'] == cena['pano']]
-    assert pano['negativo'] and pano['saldo'] == '-3'
-    assert '<span class="ms-auto fw-bold text-danger">-3 un</span>' in antigo
-    assert d['movimentos'][0]['autorizou'] and d['movimentos'][0]['motivo'] == 'Acabou no meio do serviço'
-    assert f"<b>saldo negativo autorizado por {d['movimentos'][0]['autorizou']}</b>" in antigo
+    assert pano['negativo'] is True and pano['saldo'] == '-3' and pano['unidade'] == 'un'
+    [det] = [s for s in d['com_saldo'] if s['id'] == cena['detergente']]
+    assert det['negativo'] is False
+    ultimo = d['movimentos'][0]
+    assert ultimo['autorizou'] == 'Administrador' and ultimo['quantidade'] == '-5 un'
+    assert ultimo['motivo'] == 'Acabou no meio do serviço'
+    assert [mv['autorizou'] for mv in d['movimentos'][1:]] == [None] * 4
 
 
-def test_o_consumo_do_mes_e_o_custo_trazem_os_dados_da_tela_antiga(app_module, cena, auth_client):
+def test_o_consumo_do_mes_e_o_custo_trazem_os_dados_da_tela(app_module, cena, auth_client):
     c = auth_client
     a = cena['local']
-    for busca in ('', '?m=2020-01', '?m=abc'):
-        d = c.get(f'/api/v1/materiais/locais/{a}/mes{busca}').get_json()
-        antigo = c.get(f'/materiais/locais/{a}/mes{busca}').get_data(as_text=True)
-        texto = _texto(antigo)
-        assert f"Consumo · {d['mes']}" in texto
-        assert f'<div class="small text-muted">Custo do mês</div><div class="fs-4 fw-bold">{d["total"]}</div>' in texto
-        for x in d['linhas']:
-            assert f"<tr><td>{x['material']}</td><td class=\"text-end text-nowrap\">{x['quantidade']}</td><td class=\"text-end\">{x['vezes']}</td><td class=\"text-end text-nowrap\">{x['valor']}</td></tr>" in texto
-        if d['sem_preco']:
-            assert f"Fora do custo (material sem preço): {', '.join(d['sem_preco'])}." in texto
-        else:
-            assert 'Fora do custo' not in texto
-        assert f'href="/materiais/locais/{a}/mes?m={d["anterior"]}"' in antigo
-    d = c.get(f'/api/v1/materiais/locais/{a}/mes').get_json()
-    assert d['total'] == 'R$ 1.851,75' and d['sem_preco'] == ['Pano de chão']
-    assert [x['valor'] for x in d['linhas']] == ['R$ 1.851,75', 'sem preço']
-    assert [x['quantidade'] for x in d['linhas']] == ['1,5 L', '1 un']
-    # O custo: o período (invertido, inválido) e as três somas.
     hoje = tempo.hoje()
-    for busca in ('', f'?de={hoje.isoformat()}&ate={hoje.isoformat()}',
-                  f'?de={hoje.isoformat()}&ate=2020-01-01', '?de=xpto&ate=', '?de=2020-01-01&ate=2020-01-31'):
-        d = c.get('/api/v1/materiais/custo' + busca).get_json()
-        antigo = c.get('/materiais/custo' + busca).get_data(as_text=True)
-        texto = _texto(antigo)
-        assert f'value="{d["de"]}"' in antigo and f'value="{d["ate"]}"' in antigo
-        assert f"Total de {d['de_br']} a {d['ate_br']}</div><div class=\"fs-4 fw-bold\">{d['total']}</div>" in texto
-        for k, v in d['clientes'] + d['estados']:
-            assert f'<span>{k}</span><span class="ms-auto fw-semibold">{v}</span>' in texto
-        assert [x['url'] for x in d['locais']] == ['/novo' + x for x in re.findall(r'href="(/materiais/locais/\d+)"', antigo)]
-        for x in d['locais']:
-            extra = f", {x['sem_preco']} sem preço" if x['sem_preco'] else ''
-            assert f"{x['cliente']} · {x['estado']} · {x['consumos']} lançamento(s){extra}" in texto
-        assert (f"{d['sem_preco']} consumo(s) de material sem preço" in texto) == bool(d['sem_preco'])
-    d = c.get('/api/v1/materiais/custo').get_json()
-    assert d['total'] == 'R$ 1.851,75' and d['sem_preco'] == 1
-    [x] = d['locais']
-    assert (x['consumos'], x['sem_preco'], x['estado']) == (2, 1, 'BA')
+    este = hoje.replace(day=1)
+    do_mes = {'mes': este.strftime('%m/%Y'), 'total': 'R$ 1.851,75', 'sem_preco': ['Pano de chão'],
+              'linhas': [{'material': 'Detergente neutro', 'quantidade': '1,5 L', 'vezes': 1,
+                          'valor': 'R$ 1.851,75'},
+                         {'material': 'Pano de chão', 'quantidade': '1 un', 'vezes': 1,
+                          'valor': 'sem preço'}],
+              'anterior': (este - timedelta(days=1)).strftime('%Y-%m'),
+              'seguinte': (este + timedelta(days=32)).strftime('%Y-%m')}
+    vazio = {'mes': '01/2020', 'total': 'R$ 0,00', 'sem_preco': [], 'linhas': [],
+             'anterior': '2019-12', 'seguinte': '2020-02'}
+    # O mês pedido; o que não é mês (abc) cai no mês de hoje. O material sem
+    # preço entra na lista, fora do custo ("sem preço").
+    for busca, esperado in (('', do_mes), ('?m=2020-01', vazio), ('?m=abc', do_mes)):
+        d = fabrica.ler(c, f'/api/v1/materiais/locais/{a}/mes{busca}')
+        assert d == {**esperado, 'local': {'id': a, 'nome': LOCAL_A},
+                     'links': {'local': f'/novo/materiais/locais/{a}'}}, busca
+    # O custo: o período (invertido, inválido) e as três somas.
+    com_custo = {'total': 'R$ 1.851,75', 'sem_preco': 1,
+                 'clientes': [['Grupo GL', 'R$ 1.851,75']], 'estados': [['BA', 'R$ 1.851,75']],
+                 'locais': [{'url': f'/novo/materiais/locais/{a}', 'nome': LOCAL_A,
+                             'cliente': 'Grupo GL', 'estado': 'BA', 'consumos': 2,
+                             'sem_preco': 1, 'valor': 'R$ 1.851,75'}]}
+    sem_custo = {'total': 'R$ 0,00', 'sem_preco': 0, 'clientes': [], 'estados': [], 'locais': []}
+    ano_2020 = date(2020, 1, 1)
+    for busca, de, ate, esperado in (
+            ('', este, hoje, com_custo),
+            (f'?de={hoje.isoformat()}&ate={hoje.isoformat()}', hoje, hoje, com_custo),
+            (f'?de={hoje.isoformat()}&ate=2020-01-01', ano_2020, hoje, com_custo),
+            ('?de=xpto&ate=', este, hoje, com_custo),
+            ('?de=2020-01-01&ate=2020-01-31', ano_2020, date(2020, 1, 31), sem_custo)):
+        d = fabrica.ler(c, '/api/v1/materiais/custo' + busca)
+        assert d == {**esperado, 'de': de.isoformat(), 'ate': ate.isoformat(),
+                     'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
+                     'links': {'catalogo': '/novo/materiais/', 'custo': '/novo/materiais/custo',
+                               'pedidos': '/novo/materiais/pedidos'}}, busca
 
 
-def test_os_pedidos_trazem_os_dados_da_tela_antiga(app_module, cena, auth_client):
+def test_os_pedidos_trazem_os_dados_da_tela(app_module, cena, auth_client):
     from datetime import datetime
     from app import db
     from facilities.materiais.models import PedidoInsumo
     c = auth_client
-    d = c.get('/api/v1/materiais/pedidos').get_json()
-    antigo = c.get('/materiais/pedidos').get_data(as_text=True)
-    texto = _texto(antigo)
-    [p] = d['pedidos']
-    assert p['resumo'] == f'5 un de Pano de chão · Pedido {SEGREDO}' and p['pode_marcar']
-    assert f'<span class="badge fc-dem fc-dem-no_prazo">{p["situacao_rotulo"]}</span>' in texto
-    meta = f"{p['local']} · {p['pessoa']} · {p['criado_em']} · prazo {p['prazo']}"
-    assert meta in texto and re.match(r'\d\d/\d\d \d\d:\d\d$', p['prazo'])
-    assert f'action="/materiais/pedidos/{p["id"]}/visto"' in antigo and p['foto'] is None
+    [p] = fabrica.ler(c, '/api/v1/materiais/pedidos')['pedidos']
+    # No prazo: o selo, quem pediu e onde, e o prazo (dia/mês hora).
+    assert p['id'] == cena['pedido'] and p['status'] == 'aberto'
+    assert p['resumo'] == f'5 un de Pano de chão · Pedido {SEGREDO}' and p['pode_marcar'] is True
+    assert (p['selo'], p['situacao_rotulo'], p['atrasado']) == ('no_prazo', 'Aguardando o gestor',
+                                                               False)
+    assert (p['local'], p['pessoa']) == (LOCAL_A, 'Encarregada Quatro')
+    assert re.match(DIA_HORA, p['criado_em']) and re.match(r'\d\d/\d\d \d\d:\d\d$', p['prazo'])
+    assert p['foto'] is None and p['quem_viu'] is None and p['visto_em'] is None
     # Atrasado: o selo vermelho e o "· atrasado"; visto: o cinza e quem viu.
     with app_module.app.app_context():
         db.session.get(PedidoInsumo, cena['pedido']).prazo = datetime.utcnow() - timedelta(hours=1)
         db.session.commit()
-    [p] = c.get('/api/v1/materiais/pedidos').get_json()['pedidos']
-    texto = _texto(c.get('/materiais/pedidos').get_data(as_text=True))
-    assert p['selo'] == 'atrasada' and p['atrasado']
-    assert f'<span class="badge fc-dem fc-dem-atrasada">{p["situacao_rotulo"]} · atrasado</span>' in texto
-    _antiga(c, f"/materiais/pedidos/{cena['pedido']}/visto", data={})
-    [p] = c.get('/api/v1/materiais/pedidos').get_json()['pedidos']
-    texto = _texto(c.get('/materiais/pedidos').get_data(as_text=True))
-    assert p['selo'] == 'visto' and not p['atrasado'] and p['prazo'] is None and not p['pode_marcar']
-    assert f'<span class="badge text-bg-light">{p["situacao_rotulo"]}</span>' in texto
-    assert f"{p['local']} · {p['pessoa']} · {p['criado_em']} · visto por {p['quem_viu']} em {p['visto_em']}" in texto
-    assert 'Marcar como visto' not in texto
+    [p] = fabrica.ler(c, '/api/v1/materiais/pedidos')['pedidos']
+    assert p['selo'] == 'atrasada' and p['atrasado'] is True and p['pode_marcar'] is True
+    assert p['situacao_rotulo'] == 'Aguardando o gestor' and re.match(r'\d\d/\d\d \d\d:\d\d$', p['prazo'])
+    _feito(c, f"/api/v1/materiais/pedidos/{cena['pedido']}/visto", {},
+           'Pedido marcado como visto. A compra segue no sistema de compras.',
+           '/novo/materiais/pedidos')
+    [p] = fabrica.ler(c, '/api/v1/materiais/pedidos')['pedidos']
+    assert p['selo'] == 'visto' and not p['atrasado'] and p['prazo'] is None
+    assert p['pode_marcar'] is False and p['status'] == 'visto'
+    assert p['situacao_rotulo'] == 'Visto pelo gestor'
+    assert p['quem_viu'] == 'Administrador' and re.match(DIA_HORA, p['visto_em'])
+    assert (p['local'], p['pessoa']) == (LOCAL_A, 'Encarregada Quatro')
 
 
-# ── Os envios: a mesma ação das telas antigas ─────────────────────────────
+# ── Os envios: a ação, o recado e a recusa da regra ───────────────────────
 
 def _func(app_module, nome):
     from facilities.equipes.models import Funcionario
@@ -556,173 +643,233 @@ def _posto(app_module, nome):
         return p.id, (p.client_id, p.hora_inicio, p.hora_fim, p.rota_id, p.is_active)
 
 
-def test_funcionarios_e_postos_como_na_tela_antiga(app_module, cena, auth_client):
+def test_funcionarios_e_postos(app_module, cena, auth_client):
+    from facilities.equipes.models import Funcionario, Posto
     c = auth_client
     a = cena['local']
-    form = lambda nome: {'nome': nome, 'funcao': 'Porteiro', 'matricula': '', 'user_id': ''}  # noqa: E731
-    _par(c, f'/equipes/locais/{a}/funcionarios', f'/api/v1/equipes/locais/{a}/funcionarios',
-         form('João antigo'), form('João novo'))
-    (f1, x), (f2, y) = _func(app_module, 'João antigo'), _func(app_module, 'João novo')
-    assert x == y and x[1] == 'Porteiro'
-    _par(c, f'/equipes/funcionarios/{f1}', f'/api/v1/equipes/funcionarios/{f2}',
-         {**form('João antigo'), 'matricula': '77', 'user_id': ''},
-         {**form('João novo'), 'matricula': '78', 'user_id': ''})
-    for ativo in ('0', '1', '0'):
-        _par(c, f'/equipes/funcionarios/{f1}', f'/api/v1/equipes/funcionarios/{f2}',
-             {'ativo': ativo}, json=True)
-    assert _func(app_module, 'João antigo')[1][3:] == _func(app_module, 'João novo')[1][3:] == (None, False)
+    volta = f'/novo/equipes/locais/{a}'
+    criar = f'/api/v1/equipes/locais/{a}/funcionarios'
+    form = {'nome': 'João', 'funcao': 'Porteiro', 'matricula': '', 'user_id': ''}
+    _feito(c, criar, form, 'Funcionário cadastrado.', volta)
+    f, retrato = _func(app_module, 'João')
+    assert retrato == (a, 'Porteiro', None, None, True)
+    editar = f'/api/v1/equipes/funcionarios/{f}'
+    _feito(c, editar, {**form, 'matricula': '78'}, 'Funcionário atualizado.', volta)
+    assert _func(app_module, 'João')[1] == (a, 'Porteiro', '78', None, True)
+    desligado = 'Funcionário desligado: sai da escala (o histórico fica).'
+    for ativo, recado in (('0', desligado), ('1', 'Funcionário reativado.'), ('0', desligado)):
+        _feito(c, editar, {'ativo': ativo}, recado, volta, json=True)
+        assert _func(app_module, 'João')[1] == (a, 'Porteiro', '78', None, ativo == '1')
     # As recusas: sem nome; matrícula repetida no local.
-    _par(c, f'/equipes/locais/{a}/funcionarios', f'/api/v1/equipes/locais/{a}/funcionarios', {'nome': ''}, json=True)
-    _par(c, f'/equipes/funcionarios/{f1}', f'/api/v1/equipes/funcionarios/{f2}',
-         {'nome': 'João antigo', 'matricula': '123'}, {'nome': 'João novo', 'matricula': '123'})
+    _recusado(c, criar, {'nome': ''}, 'Informe o nome do funcionário.', volta, json=True)
+    _recusado(c, editar, {'nome': 'João', 'matricula': '123'},
+              f'A matrícula 123 já é de Ana {SEGREDO} neste local.', volta)
     # O login que já é de outro funcionário (a Ana) e o que não atende o local.
-    for uid in (cena['enc'], 999999):
-        _par(c, f'/equipes/funcionarios/{f1}', f'/api/v1/equipes/funcionarios/{f2}',
-             {'nome': 'João antigo', 'user_id': str(uid)}, {'nome': 'João novo', 'user_id': str(uid)})
-    assert c.post('/api/v1/equipes/funcionarios/999999', data={'ativo': '1'}).status_code == 404 == \
-        c.post('/equipes/funcionarios/999999', data={'ativo': '1'}).status_code
+    _recusado(c, editar, {'nome': 'João', 'user_id': str(cena['enc'])},
+              f'Este login já está ligado a Ana {SEGREDO} ({LOCAL_A}).', volta)
+    _recusado(c, editar, {'nome': 'João', 'user_id': '999999'},
+              'O login escolhido não atende este local.', volta)
+    # Nenhuma recusa gravou; o login que serve (a supervisora) é aceito.
+    assert _func(app_module, 'João')[1] == (a, 'Porteiro', '78', None, False)
+    _feito(c, editar, {'nome': 'João', 'funcao': 'Porteiro', 'matricula': '78',
+                       'user_id': str(cena['sup'])}, 'Funcionário atualizado.', volta)
+    assert _func(app_module, 'João')[1] == (a, 'Porteiro', '78', cena['sup'], False)
+    assert c.post('/api/v1/equipes/funcionarios/999999', data={'ativo': '1'}).status_code == 404
+    with app_module.app.app_context():
+        assert Funcionario.query.filter_by(client_id=a).count() == 4
     # Os postos.
+    criar = f'/api/v1/equipes/locais/{a}/postos'
     posto = lambda nome: {'nome': nome, 'hora_inicio': '06:00', 'hora_fim': '14:00',  # noqa: E731
                           'rota_id': str(cena['rota'])}
-    _par(c, f'/equipes/locais/{a}/postos', f'/api/v1/equipes/locais/{a}/postos',
-         posto('Recepção antiga'), posto('Recepção nova'))
-    (p1, x), (p2, y) = _posto(app_module, 'Recepção antiga'), _posto(app_module, 'Recepção nova')
-    assert x == y
-    _par(c, f'/equipes/postos/{p1}', f'/api/v1/equipes/postos/{p2}',
-         {**posto('Recepção antiga'), 'hora_fim': '18:00', 'rota_id': ''},
-         {**posto('Recepção nova'), 'hora_fim': '18:00', 'rota_id': ''})
-    for ativo in ('0', '1'):
-        _par(c, f'/equipes/postos/{p1}', f'/api/v1/equipes/postos/{p2}', {'ativo': ativo})
-    assert _posto(app_module, 'Recepção antiga')[1] == _posto(app_module, 'Recepção nova')[1]
-    assert _posto(app_module, 'Recepção nova')[1][3:] == (None, True)
-    for ruim in ({**posto('X'), 'nome': ''}, {**posto('Y'), 'hora_inicio': 'xx'},
-                 posto('Limpeza 2º andar — manhã')):
-        _par(c, f'/equipes/locais/{a}/postos', f'/api/v1/equipes/locais/{a}/postos', ruim, json=True)
+    _feito(c, criar, posto('Recepção'), 'Posto cadastrado.', volta)
+    p, retrato = _posto(app_module, 'Recepção')
+    assert retrato == (a, time(6, 0), time(14, 0), cena['rota'], True)
+    editar = f'/api/v1/equipes/postos/{p}'
+    _feito(c, editar, {**posto('Recepção'), 'hora_fim': '18:00', 'rota_id': ''},
+           'Posto atualizado.', volta)
+    for ativo, recado in (('0', 'Posto desativado.'), ('1', 'Posto reativado.')):
+        _feito(c, editar, {'ativo': ativo}, recado, volta)
+        assert _posto(app_module, 'Recepção')[1] == (a, time(6, 0), time(18, 0), None, ativo == '1')
+    # As recusas: sem nome; a hora que não é hora; o nome repetido no local.
+    for ruim, frase in (({**posto('X'), 'nome': ''},
+                         'Dê um nome ao posto (ex.: Limpeza 2º andar — manhã).'),
+                        ({**posto('Y'), 'hora_inicio': 'xx'}, 'Início: use o formato 07:00.'),
+                        (posto('Limpeza 2º andar — manhã'),
+                         'Já existe um posto com este nome neste local.')):
+        _recusado(c, criar, ruim, frase, volta, json=True)
+    assert c.post('/api/v1/equipes/postos/999999', data={'ativo': '1'}).status_code == 404
+    with app_module.app.app_context():
+        assert Posto.query.filter_by(client_id=a).count() == 3
+        assert not Posto.query.filter(Posto.nome.in_(['X', 'Y'])).count()
 
 
-def test_a_escala_como_na_tela_antiga(app_module, cena, auth_client):
+def test_a_escala(app_module, cena, auth_client):
     from facilities.equipes.models import EscalaTrabalho
     c = auth_client
     a = cena['local']
     hoje = tempo.hoje()
+    volta = f'/novo/equipes/locais/{a}'
     with app_module.app.app_context():
         from app import Client, db
         from facilities.equipes import servico as eq
         loc = db.session.get(Client, a)
-        x = eq.salvar_funcionario(loc, None, {'nome': 'Escala antiga'}, None)
-        y = eq.salvar_funcionario(loc, None, {'nome': 'Escala nova'}, None)
+        carlos = eq.salvar_funcionario(loc, None, {'nome': 'Carlos da escala'}, None)
         db.session.commit()
-        fx, fy = x.id, y.id
-    form = lambda fid: {'funcionario_id': str(fid), 'posto_id': str(cena['posto']),  # noqa: E731
-                        'data_inicio': hoje.isoformat(), 'data_fim': '',
-                        'dia_1': '1', 'dia_3': '1', 'dia_5': '1'}
-    _par(c, f'/equipes/locais/{a}/escalas', f'/api/v1/equipes/locais/{a}/escalas', form(fx), form(fy))
+        carlos = carlos.id
+    criar = f'/api/v1/equipes/locais/{a}/escalas'
+    form = {'funcionario_id': str(carlos), 'posto_id': str(cena['posto']),
+            'data_inicio': hoje.isoformat(), 'data_fim': '',
+            'dia_1': '1', 'dia_3': '1', 'dia_5': '1'}
+    _feito(c, criar, form, 'Escala lançada.', volta)
 
-    def escala(fid):
+    def escalas():
         with app_module.app.app_context():
-            e = EscalaTrabalho.query.filter_by(funcionario_id=fid).one()
-            return e.id, (e.posto_id, e.dias_semana, e.data_inicio, e.data_fim, e.is_active)
-    (ex, vx), (ey, vy) = escala(fx), escala(fy)
-    assert vx == vy and vx[1] == '135'
-    # As recusas: a mesma pessoa no mesmo horário; sem dia; o fim antes do começo.
-    for ruim in (lambda f: form(f),
-                 lambda f: {k: v for k, v in form(f).items() if not k.startswith('dia_')},
-                 lambda f: {**form(f), 'data_fim': (hoje - timedelta(days=3)).isoformat()},
-                 lambda f: {**form(f), 'posto_id': str(cena['posto_parado'])}):
-        _par(c, f'/equipes/locais/{a}/escalas', f'/api/v1/equipes/locais/{a}/escalas', ruim(fx), ruim(fy),
-             troca=[('Escala antiga', 'Escala nova')])
+            return [(e.id, (e.posto_id, e.dias_semana, e.data_inicio, e.data_fim, e.is_active))
+                    for e in EscalaTrabalho.query.filter_by(funcionario_id=carlos)]
+    [(eid, retrato)] = escalas()
+    assert retrato == (cena['posto'], '135', hoje, None, True)
+    # As recusas: a mesma pessoa no mesmo horário; sem dia; o fim antes do
+    # começo; o posto desativado.
+    for ruim, frase in (
+            (form, 'Carlos da escala já está escalado(a) em "Limpeza 2º andar — manhã" '
+                   '(07:00 às 15:00) nesses dias. Uma pessoa não fica em dois postos ao '
+                   'mesmo tempo.'),
+            ({k: v for k, v in form.items() if not k.startswith('dia_')},
+             'Escolha pelo menos um dia da semana.'),
+            ({**form, 'data_fim': (hoje - timedelta(days=3)).isoformat()},
+             'O fim da escala é antes do começo.'),
+            ({**form, 'posto_id': str(cena['posto_parado'])},
+             'Escolha um posto ativo deste local.')):
+        _recusado(c, criar, ruim, frase, volta)
+    assert escalas() == [(eid, retrato)]
     # Encerrar (e a data que não é data, recusada sem gravar).
-    fim = (hoje + timedelta(days=9)).isoformat()
-    _, rec, _ = _par(c, f'/equipes/escalas/{ex}/encerrar', f'/api/v1/equipes/escalas/{ey}/encerrar',
-                     {'data_fim': fim}, troca=[('Escala antiga', 'Escala nova')])
-    assert rec[0]['texto'] == f"Escala de Escala antiga encerrada em {(hoje + timedelta(days=9)).strftime('%d/%m/%Y')}."
-    _par(c, f'/equipes/escalas/{ex}/encerrar', f'/api/v1/equipes/escalas/{ey}/encerrar', {'data_fim': 'amanhã'})
-    assert escala(fx)[1] == escala(fy)[1] and escala(fy)[1][3].isoformat() == fim
+    fim = hoje + timedelta(days=9)
+    encerrar = f'/api/v1/equipes/escalas/{eid}/encerrar'
+    _feito(c, encerrar, {'data_fim': fim.isoformat()},
+           f"Escala de Carlos da escala encerrada em {fim.strftime('%d/%m/%Y')}.", volta)
+    _recusado(c, encerrar, {'data_fim': 'amanhã'}, 'O último dia da escala: data inválida.', volta)
+    assert escalas() == [(eid, (cena['posto'], '135', hoje, fim, True))]
+    assert c.post('/api/v1/equipes/escalas/999999/encerrar',
+                  data={'data_fim': fim.isoformat()}).status_code == 404
 
 
-def test_as_visitas_como_na_tela_antiga(app_module, cena, auth_client):
+def test_as_visitas(app_module, cena, auth_client):
     from facilities.visitas.models import VisitaProgramada
     c = auth_client
     a = cena['local']
+    volta = f'/novo/visitas/locais/{a}'
+    criar = f'/api/v1/visitas/locais/{a}'
+    proxima = tempo.hoje() + timedelta(days=2)
     form = lambda nome: {'nome': nome, 'modelo_id': str(cena['modelo']), 'intervalo_dias': '14',  # noqa: E731
-                         'proxima_em': (tempo.hoje() + timedelta(days=2)).isoformat(),
-                         'supervisor_id': str(cena['sup'])}
-    _par(c, f'/visitas/locais/{a}', f'/api/v1/visitas/locais/{a}', form('Qualidade antiga'), form('Qualidade nova'))
+                         'proxima_em': proxima.isoformat(), 'supervisor_id': str(cena['sup'])}
+    _feito(c, criar, form('Qualidade'),
+           'Visita programada. Ela abre sozinha na data e avisa quem faz.', volta)
 
     def retrato(nome):
         with app_module.app.app_context():
             p = VisitaProgramada.query.filter_by(nome=nome).one()
-            return p.id, (p.modelo_id, p.intervalo_dias, p.proxima_em, p.supervisor_id, p.is_active)
-    (p1, x), (p2, y) = retrato('Qualidade antiga'), retrato('Qualidade nova')
-    assert x == y
-    _par(c, f'/visitas/programadas/{p1}', f'/api/v1/visitas/programadas/{p2}',
-         {**form('Qualidade antiga'), 'intervalo_dias': '21', 'supervisor_id': ''},
-         {**form('Qualidade nova'), 'intervalo_dias': '21', 'supervisor_id': ''})
-    for ativo in ('0', '1', '0'):
-        _par(c, f'/visitas/programadas/{p1}', f'/api/v1/visitas/programadas/{p2}', {'ativo': ativo}, json=True)
-    assert retrato('Qualidade antiga')[1] == retrato('Qualidade nova')[1]
-    assert retrato('Qualidade nova')[1][1:] == (21, (tempo.hoje() + timedelta(days=2)), None, False)
-    for ruim in ({**form('X'), 'nome': ''}, {**form('Y'), 'intervalo_dias': '0'},
-                 {**form('Z'), 'modelo_id': '999999'}):
-        _par(c, f'/visitas/locais/{a}', f'/api/v1/visitas/locais/{a}', ruim, json=True)
-    assert c.post('/api/v1/visitas/programadas/999999', data={'ativo': '1'}).status_code == 404 == \
-        c.post('/visitas/programadas/999999', data={'ativo': '1'}).status_code
+            return p.id, (p.client_id, p.modelo_id, p.intervalo_dias, p.proxima_em,
+                          p.supervisor_id, p.is_active)
+    p, x = retrato('Qualidade')
+    assert x == (a, cena['modelo'], 14, proxima, cena['sup'], True)
+    editar = f'/api/v1/visitas/programadas/{p}'
+    _feito(c, editar, {**form('Qualidade'), 'intervalo_dias': '21', 'supervisor_id': ''},
+           'Programação atualizada.', volta)
+    desativada = 'Programação desativada: não abre mais visitas (o histórico fica).'
+    for ativo, recado in (('0', desativada), ('1', 'Programação reativada.'), ('0', desativada)):
+        _feito(c, editar, {'ativo': ativo}, recado, volta, json=True)
+        assert retrato('Qualidade')[1] == (a, cena['modelo'], 21, proxima, None, ativo == '1')
+    # As recusas: sem nome; o intervalo fora de 1 a 365; o checklist que não é do local.
+    for ruim, frase in (({**form('X'), 'nome': ''},
+                         'Dê um nome à visita (ex.: Visita semanal de qualidade).'),
+                        ({**form('Y'), 'intervalo_dias': '0'}, 'A cada quantos dias: de 1 a 365.'),
+                        ({**form('Z'), 'modelo_id': '999999'},
+                         'Escolha um checklist publicado deste local.')):
+        _recusado(c, criar, ruim, frase, volta, json=True)
+    with app_module.app.app_context():
+        assert VisitaProgramada.query.filter_by(client_id=a).count() == 3
+        assert not VisitaProgramada.query.filter(VisitaProgramada.nome.in_(['Y', 'Z'])).count()
+    assert c.post('/api/v1/visitas/programadas/999999', data={'ativo': '1'}).status_code == 404
 
 
-def test_o_catalogo_e_o_estoque_como_na_tela_antiga(app_module, cena, auth_client):
+def test_o_catalogo_e_o_estoque(app_module, cena, auth_client):
     from app import db
-    from facilities.materiais.models import Material, MovimentoEstoque
+    from facilities.materiais.models import Consumo, Material, MovimentoEstoque
     c = auth_client
     a = cena['local']
-    _par(c, '/materiais/', '/api/v1/materiais/', {'nome': 'Sabão antigo', 'unidade': 'kg', 'preco_unitario': '7,5'},
-         {'nome': 'Sabão novo', 'unidade': 'kg', 'preco_unitario': '7,5'}, troca=[('antigo', 'novo')])
+    catalogo = '/novo/materiais/'
+    _feito(c, '/api/v1/materiais/', {'nome': 'Sabão', 'unidade': 'kg', 'preco_unitario': '7,5'},
+           'Material "Sabão" cadastrado.', catalogo)
 
     def retrato(nome):
         with app_module.app.app_context():
             m = Material.query.filter_by(nome=nome).one()
             return m.id, (m.unidade, m.preco_unitario, m.is_active)
-    (m1, x), (m2, y) = retrato('Sabão antigo'), retrato('Sabão novo')
-    assert x == y and str(x[1]) == '7.50'
-    _par(c, f'/materiais/{m1}', f'/api/v1/materiais/{m2}', {'nome': 'Sabão antigo', 'unidade': 'kg', 'preco_unitario': ''},
-         {'nome': 'Sabão novo', 'unidade': 'kg', 'preco_unitario': ''})
-    for ativo in ('0', '1'):
-        _par(c, f'/materiais/{m1}', f'/api/v1/materiais/{m2}', {'ativo': ativo}, json=True)
-    assert retrato('Sabão antigo')[1] == retrato('Sabão novo')[1] == ('kg', None, True)
-    for ruim in ({'nome': '', 'unidade': 'un'}, {'nome': 'Detergente NEUTRO', 'unidade': 'L'},
-                 {'nome': 'Caro', 'unidade': 'un', 'preco_unitario': 'muito'}):
-        _par(c, '/materiais/', '/api/v1/materiais/', ruim, json=True)
-    assert c.post('/api/v1/materiais/999999', data={'ativo': '1'}).status_code == 404 == \
-        c.post('/materiais/999999', data={'ativo': '1'}).status_code
-    # Entrada, saída e ajuste: cada uma num material do par.
-    for tipo, q, motivo in (('entrada', '10', ''), ('saida', '2', 'Quebrou'), ('ajuste', '-1', 'Inventário')):
-        _par(c, f'/materiais/locais/{a}/movimento', f'/api/v1/materiais/locais/{a}/movimento',
-             {'tipo': tipo, 'material_id': str(m1), 'quantidade': q, 'motivo': motivo},
-             {'tipo': tipo, 'material_id': str(m2), 'quantidade': q, 'motivo': motivo},
-             troca=[('Sabão antigo', 'Sabão novo')])
-    # O consumo do local (o mesmo formulário do estoque, sem voltar ao chamado).
-    _, rec, j = _par(c, f'/materiais/locais/{a}/consumo', f'/api/v1/materiais/locais/{a}/consumo',
-                     {'material_id': str(m1), 'quantidade': '1,5', 'rota_id': str(cena['rota']), 'motivo': 'Piso'},
-                     {'material_id': str(m2), 'quantidade': '1,5', 'rota_id': str(cena['rota']), 'motivo': 'Piso'},
-                     troca=[('Sabão antigo', 'Sabão novo')])
-    assert j['destino'] == f'/novo/materiais/locais/{a}'
-    # As recusas: o tipo, o motivo que falta, o saldo que não dá.
-    for ruim in ({'tipo': 'consumo', 'material_id': str(m1), 'quantidade': '1'},
-                 {'tipo': 'xpto'},
-                 {'tipo': 'saida', 'material_id': str(m1), 'quantidade': '1', 'motivo': ''},
-                 {'tipo': 'saida', 'material_id': str(m1), 'quantidade': '999', 'motivo': 'x'},
-                 {'tipo': 'entrada', 'material_id': '999999', 'quantidade': '1'}):
-        _par(c, f'/materiais/locais/{a}/movimento', f'/api/v1/materiais/locais/{a}/movimento', ruim, json=True)
-    _par(c, f'/materiais/locais/{a}/consumo', f'/api/v1/materiais/locais/{a}/consumo',
-         {'material_id': str(m1), 'quantidade': '999'}, json=True)
+    m, x = retrato('Sabão')
+    assert x == ('kg', Decimal('7.50'), True) and str(x[1]) == '7.50'
+    editar = f'/api/v1/materiais/{m}'
+    _feito(c, editar, {'nome': 'Sabão', 'unidade': 'kg', 'preco_unitario': ''},
+           'Material atualizado. O preço novo vale para os próximos lançamentos.', catalogo)
+    for ativo, recado in (('0', 'Material desativado: some das listas (o histórico fica).'),
+                          ('1', 'Material reativado.')):
+        _feito(c, editar, {'ativo': ativo}, recado, catalogo, json=True)
+        assert retrato('Sabão')[1] == ('kg', None, ativo == '1')
+    # As recusas: sem nome; o nome que já existe (sem olhar maiúsculas); o
+    # preço que não é número.
+    for ruim, frase in (({'nome': '', 'unidade': 'un'},
+                         'Informe o nome do material e a unidade (ex.: L, kg, un, cx).'),
+                        ({'nome': 'Detergente NEUTRO', 'unidade': 'L'},
+                         'Já existe um material com este nome.'),
+                        ({'nome': 'Caro', 'unidade': 'un', 'preco_unitario': 'muito'},
+                         'O preço: use só números (ex.: 1,5).')):
+        _recusado(c, '/api/v1/materiais/', ruim, frase, catalogo, json=True)
     with app_module.app.app_context():
-        def mov(mid):
-            return [(x.tipo, str(x.quantidade), str(x.valor), x.motivo, x.data)
-                    for x in MovimentoEstoque.query.filter_by(material_id=mid).order_by(MovimentoEstoque.id)]
-        assert mov(m1) == mov(m2) and [t for t, *_ in mov(m2)] == ['entrada', 'saida', 'ajuste', 'consumo']
-        assert db.session.get(Material, m2).is_active
+        assert Material.query.count() == 4 and not Material.query.filter_by(nome='Caro').count()
+    assert c.post('/api/v1/materiais/999999', data={'ativo': '1'}).status_code == 404
+    # Entrada, saída e ajuste: o recado diz o que entrou ou saiu e o saldo.
+    estoque = f'/novo/materiais/locais/{a}'
+    movimento = f'/api/v1/materiais/locais/{a}/movimento'
+    for tipo, q, motivo, recado in (
+            ('entrada', '10', '', 'Entrada: 10 kg de Sabão. Saldo agora: 10.'),
+            ('saida', '2', 'Quebrou', 'Saída (perda, devolução): 2 kg de Sabão. Saldo agora: 8.'),
+            ('ajuste', '-1', 'Inventário', 'Ajuste de inventário: 1 kg de Sabão. Saldo agora: 7.')):
+        _feito(c, movimento, {'tipo': tipo, 'material_id': str(m), 'quantidade': q,
+                              'motivo': motivo}, recado, estoque)
+    # O consumo do local (o mesmo formulário do estoque, sem voltar ao chamado).
+    consumo = f'/api/v1/materiais/locais/{a}/consumo'
+    _feito(c, consumo, {'material_id': str(m), 'quantidade': '1,5',
+                        'rota_id': str(cena['rota']), 'motivo': 'Piso'},
+           'Consumo registrado: 1,5 kg de Sabão.', estoque)
+    # As recusas: o tipo, o motivo que falta, o saldo que não dá, o material
+    # que não existe.
+    falta = ('Saldo insuficiente: há 5,5 kg de Sabão neste local. Peça reposição — ou o gestor '
+             'do contrato autoriza o saldo negativo.')
+    for ruim, frase in (
+            ({'tipo': 'consumo', 'material_id': str(m), 'quantidade': '1'},
+             'Escolha entrada, saída ou ajuste.'),
+            ({'tipo': 'xpto'}, 'Escolha entrada, saída ou ajuste.'),
+            ({'tipo': 'saida', 'material_id': str(m), 'quantidade': '1', 'motivo': ''},
+             'Diga o motivo (ex.: produto vencido, contagem do inventário).'),
+            ({'tipo': 'saida', 'material_id': str(m), 'quantidade': '999', 'motivo': 'x'}, falta),
+            ({'tipo': 'entrada', 'material_id': '999999', 'quantidade': '1'},
+             'Escolha um material do catálogo.')):
+        _recusado(c, movimento, ruim, frase, estoque, json=True)
+    _recusado(c, consumo, {'material_id': str(m), 'quantidade': '999'}, falta, estoque, json=True)
+    with app_module.app.app_context():
+        # O que ficou gravado: só o que a regra aceitou, com o sinal de cada
+        # tipo; sem preço no catálogo, o lançamento fica sem valor.
+        movs = MovimentoEstoque.query.filter_by(material_id=m).order_by(MovimentoEstoque.id).all()
+        assert [(x.tipo, x.quantidade, x.valor, x.motivo, x.data, x.client_id) for x in movs] == [
+            ('entrada', Decimal('10'), None, None, tempo.hoje(), a),
+            ('saida', Decimal('-2'), None, 'Quebrou', tempo.hoje(), a),
+            ('ajuste', Decimal('-1'), None, 'Inventário', tempo.hoje(), a),
+            ('consumo', Decimal('-1.5'), None, 'Piso', tempo.hoje(), a)]
+        [gasto] = Consumo.query.filter_by(movimento_id=movs[-1].id).all()
+        assert (gasto.rota_id, gasto.chamado_id) == (cena['rota'], None)
+        assert db.session.get(Material, m).is_active
 
 
-def test_marcar_o_pedido_como_visto_como_na_tela_antiga(app_module, cena, auth_client):
+def test_marcar_o_pedido_como_visto(app_module, cena, auth_client):
     from app import Client, User, db
     from facilities.materiais import servico as mat
     from facilities.materiais.models import PedidoInsumo
@@ -732,14 +879,22 @@ def test_marcar_o_pedido_como_visto_como_na_tela_antiga(app_module, cena, auth_c
         outro = mat.pedir(db.session.get(User, cena['enc']), loc, {'texto': 'Saco de lixo'})
         db.session.commit()
         outro = outro.id
-    _par(c, f"/materiais/pedidos/{cena['pedido']}/visto", f'/api/v1/materiais/pedidos/{outro}/visto', {})
-    # De novo: o pedido já visto é recusado do mesmo jeito.
-    _par(c, f"/materiais/pedidos/{cena['pedido']}/visto", f'/api/v1/materiais/pedidos/{outro}/visto', {})
+        admin = User.query.filter_by(email='admin@grupotrino.com.br').one().id
+    visto = f'/api/v1/materiais/pedidos/{outro}/visto'
+    recado = 'Pedido marcado como visto. A compra segue no sistema de compras.'
+    _feito(c, visto, {}, recado, '/novo/materiais/pedidos')
     with app_module.app.app_context():
-        a, b = db.session.get(PedidoInsumo, cena['pedido']), db.session.get(PedidoInsumo, outro)
-        assert (a.status, a.visto_por) == (b.status, b.visto_por) and b.status == 'visto'
-    assert c.post('/api/v1/materiais/pedidos/999999/visto').status_code == 404 == \
-        c.post('/materiais/pedidos/999999/visto').status_code
+        p = db.session.get(PedidoInsumo, outro)
+        assert (p.status, p.visto_por) == ('visto', admin) and p.visto_em is not None
+        quando = p.visto_em
+        # Só o pedido marcado: o da cena continua esperando o gestor.
+        assert db.session.get(PedidoInsumo, cena['pedido']).status == 'aberto'
+    # De novo: o pedido já visto fica como está (quem viu e quando).
+    _feito(c, visto, {}, recado, '/novo/materiais/pedidos')
+    with app_module.app.app_context():
+        p = db.session.get(PedidoInsumo, outro)
+        assert (p.status, p.visto_por, p.visto_em) == ('visto', admin, quando)
+    assert c.post('/api/v1/materiais/pedidos/999999/visto').status_code == 404
 
 
 # ── Isolamento ────────────────────────────────────────────────────────────
@@ -790,25 +945,32 @@ def test_quem_e_de_outro_local_nao_ve_nem_altera_a(app_module, cena):
         assert not VisitaProgramada.query.filter_by(nome='Invasão').count()
 
 
-# ── Dentro das telas novas, os links levam às novas ───────────────────────
+# ── Os links levam às telas (``/novo``) ───────────────────────────────────
 
-def test_dentro_das_telas_novas_os_links_sao_os_novos(app_module, cena, auth_client):
+def test_os_links_levam_as_telas(app_module, cena, auth_client):
     c = auth_client
     a = cena['local']
-    # As telas antigas e o menu não mudam.
-    assert f'href="/materiais/locais/{a}"' in c.get('/materiais/').get_data(as_text=True)
-    menu = [i['url'] for g in c.get('/api/v1/eu').get_json()['menu'] for i in g['itens']]
-    assert '/materiais/' in menu and not any(u.startswith(('/novo/materiais', '/novo/equipes',
-                                                            '/novo/visitas')) for u in menu)
-    # A rotina nova leva à equipe e às visitas novas; o painel de demandas,
-    # aos pedidos de insumo novos.
-    d = c.get(f'/api/v1/rotas/locais/{a}').get_json()
+    # O endereço antigo só leva à tela (com a busca como veio); o menu já
+    # aponta para ela.
+    for antigo in ('/materiais/', f'/materiais/locais/{a}', f'/materiais/locais/{a}/mes?m=2026-02',
+                   '/materiais/custo?de=2026-01-01&ate=2026-12-31', '/materiais/pedidos',
+                   f'/equipes/locais/{a}', f'/equipes/locais/{a}/mes?m=2026-02',
+                   f'/visitas/locais/{a}'):
+        r = c.get(antigo)
+        assert r.status_code == 302 and r.headers['Location'] == '/novo' + antigo, antigo
+    menu = [i['url'] for g in fabrica.ler(c, '/api/v1/eu')['menu'] for i in g['itens']]
+    assert '/novo/materiais/' in menu
+    assert not any(u.startswith(('/materiais', '/equipes', '/visitas')) for u in menu)
+    # A rotina leva à equipe e às visitas; o painel de demandas, aos pedidos
+    # de insumo.
+    d = fabrica.ler(c, f'/api/v1/rotas/locais/{a}')
     assert d['links']['equipe'] == f'/novo/equipes/locais/{a}'
     assert d['links']['visitas'] == f'/novo/visitas/locais/{a}'
-    itens = c.get('/api/v1/demandas/').get_json()['itens']
+    itens = fabrica.ler(c, '/api/v1/demandas/')['itens']
     assert [i['link'] for i in itens if i['tipo'] == 'insumo'] == ['/novo/materiais/pedidos']
-    # A visita em si e o aplicativo do supervisor: nas telas novas desde a Fase 1d.
-    assert all(i['link'].startswith('/novo/app/visitas/') for i in itens if i['tipo'] == 'visita')
+    # A visita em si e o aplicativo do supervisor (Fase 1d).
+    assert [i['link'] for i in itens if i['tipo'] == 'visita'] == [
+        f"/novo/app/visitas/{cena['visita']}"]
     with app_module.app.app_context():
         fabrica.pessoa(app_module, 'eq4b.sup@trino.com', 'supervisor', locais=[LOCAL_A])
     sup = fabrica.entrar(app_module, 'eq4b.sup@trino.com')

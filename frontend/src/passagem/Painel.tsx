@@ -1,5 +1,5 @@
 // O painel da Passagem de turno — a torre de controle da operação (Fase 2b
-// da migração para React; a tela antiga é templates/diario_operacional/
+// da migração para React; a tela antiga era templates/diario_operacional/
 // dashboard.html + static/js/diario_dashboard.js, com o mesmo comportamento,
 // os mesmos textos e as mesmas classes).
 //

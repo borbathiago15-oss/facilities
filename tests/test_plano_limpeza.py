@@ -13,7 +13,9 @@ rotas.
   itens com tempo; ``gerar`` numa segunda, num sábado e num domingo respeita
   dias, horários por dia e intervalo; registra na trilha.
 * Idempotência: de novo recusa; ``substituir`` desativa a antiga; o
-  ``flask rotas importar-plano --dry-run`` não grava; a tela só para a gestão.
+  ``flask rotas importar-plano --dry-run`` não grava; a tela só para a gestão
+  (a tela envia pela API, ``/api/v1/rotas/locais/<id>/importar-plano``, que
+  devolve a prévia como dados).
 """
 import io
 from datetime import date, time
@@ -21,6 +23,7 @@ from datetime import date, time
 import pytest
 
 from tests import fabrica
+from tests.fabrica import enviar, frases, ler
 
 SEGUNDA = date(2026, 10, 19)
 SABADO = date(2026, 10, 24)
@@ -378,34 +381,50 @@ def pessoas(app_module):
         return fabrica.local().id
 
 
+def _enviar_planilha(c, url, status=200):
+    """Envia a planilha como a tela: a resposta é a prévia (os dados dela)."""
+    return enviar(c, url, {'arquivo': (io.BytesIO(_planilha()), 'PLA_TF.xlsx')}, status=status,
+                  content_type='multipart/form-data')
+
+
 def test_tela_envia_mostra_a_previa_e_cria(app_module, pessoas):
-    import re
     from facilities.rotas.models import Rota
     cid = pessoas
     c = fabrica.entrar(app_module, 'coord.plano@trino.com')
-    url = f'/rotas/locais/{cid}/importar-plano'
-    assert 'Importar plano (planilha)' in c.get(f'/rotas/locais/{cid}').get_data(as_text=True)
-    assert c.get(url).status_code == 200
-    r = c.post(url, data={'arquivo': (io.BytesIO(_planilha()), 'PLA_TF.xlsx')},
-               content_type='multipart/form-data')
-    html = r.get_data(as_text=True)
-    assert r.status_code == 200 and 'Rota 1 — GALPÃO FRIO — Andar administrativo' in html
-    assert 'Responsável: ROSA' in html and 'Câmaras D2' in html
-    chave = re.search(r'name="chave" value="([^"]+)"', html).group(1)
+    url = f'/api/v1/rotas/locais/{cid}/importar-plano'
+    # A tela do local oferece "Importar plano (planilha)" a quem monta.
+    assert ler(c, f'/api/v1/rotas/locais/{cid}')['pode_montar'] is True
+    assert c.get(f'/novo/rotas/locais/{cid}/importar-plano').status_code == 200
+    assert ler(c, url)['local'] == {'id': cid, 'nome': 'Shopping Centro'}
+    corpo = _enviar_planilha(c, url)
+    previa = corpo['previa']
+    assert len(previa['rotas']) == 8 and corpo['ja_existem'] == []
+    rota1 = previa['rotas'][0]
+    assert rota1['nome'] == 'Rota 1 — GALPÃO FRIO — Andar administrativo'
+    assert rota1['responsavel'] == 'ROSA' and rota1['existe'] is False
+    assert 'Câmaras D2' in [b['nome'] for b in previa['blocos']]
+    chave = corpo['chave']
     assert chave.startswith(f'planos/{cid}/')
-    r = c.post(f'{url}/criar', data={'chave': chave}, follow_redirects=True)
-    assert 'Plano importado: 8 rota(s)' in r.get_data(as_text=True)
+    # A prévia não cria nada.
+    with app_module.app.app_context():
+        assert Rota.query.filter_by(client_id=cid).count() == 0
+    criado = enviar(c, f'{url}/criar', {'chave': chave})
+    assert frases(criado)[0].startswith('Plano importado: 8 rota(s)')
+    assert criado['destino'] == f'/novo/rotas/locais/{cid}'
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid).count() == 8
-    # De novo: a prévia avisa que já existe; sem "substituir", recusa.
-    html = c.post(url, data={'arquivo': (io.BytesIO(_planilha()), 'PLA_TF.xlsx')},
-                  content_type='multipart/form-data').get_data(as_text=True)
-    assert 'Substituir as rotas que já existem' in html
-    chave = re.search(r'name="chave" value="([^"]+)"', html).group(1)
-    r = c.post(f'{url}/criar', data={'chave': chave}, follow_redirects=True)
-    assert 'Já existe neste local' in r.get_data(as_text=True)
-    r = c.post(f'{url}/criar', data={'chave': chave, 'substituir': '1'}, follow_redirects=True)
-    assert 'Plano importado: 8 rota(s)' in r.get_data(as_text=True)
+    # De novo: a prévia avisa que já existe (a tela oferece "Substituir as
+    # rotas que já existem"); sem "substituir", recusa.
+    corpo = _enviar_planilha(c, url)
+    assert corpo['ja_existem'] == [r['nome'] for r in corpo['previa']['rotas']]
+    assert len(corpo['ja_existem']) == 8 and all(r['existe'] for r in corpo['previa']['rotas'])
+    chave = corpo['chave']
+    recusa = enviar(c, f'{url}/criar', {'chave': chave}, status=400)
+    assert 'Já existe neste local' in recusa['error']
+    with app_module.app.app_context():
+        assert Rota.query.filter_by(client_id=cid).count() == 8
+    criado = enviar(c, f'{url}/criar', {'chave': chave, 'substituir': '1'})
+    assert frases(criado)[0].startswith('Plano importado: 8 rota(s)')
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid, is_active=True).count() == 8
         assert Rota.query.filter_by(client_id=cid).count() == 16
@@ -413,35 +432,39 @@ def test_tela_envia_mostra_a_previa_e_cria(app_module, pessoas):
     with app_module.app.app_context():
         rota5 = Rota.query.filter(Rota.client_id == cid, Rota.is_active.is_(True),
                                   Rota.nome.like('Rota 5%')).one()
-    html = c.get(f'/rotas/{rota5.id}').get_data(as_text=True)
-    assert 'Observações do plano' in html and 'intervalo 12:00 às 13:00' in html
+    rota = ler(c, f'/api/v1/rotas/{rota5.id}')['rota']
+    assert 'gaiola amarela' in rota['observacoes']
+    assert (rota['intervalo_inicio'], rota['intervalo_fim']) == ('12:00', '13:00')
 
 
 def test_tela_recusa_quem_nao_monta_e_arquivo_que_nao_e_planilha(app_module, pessoas):
     from facilities.rotas.models import Rota
     cid = pessoas
     dados = lambda: {'arquivo': (io.BytesIO(_planilha()), 'PLA_TF.xlsx')}   # noqa: E731
-    url = f'/rotas/locais/{cid}/importar-plano'
+    tela = f'/novo/rotas/locais/{cid}/importar-plano'
+    url = f'/api/v1/rotas/locais/{cid}/importar-plano'
     for email in ('asg.plano@trino.com', 'fora.plano@trino.com'):
         c = fabrica.entrar(app_module, email)
-        assert c.get(url).status_code == 403
-        assert c.post(url, data=dados(), content_type='multipart/form-data').status_code == 403
-        assert c.post(f'{url}/criar', data={'chave': f'planos/{cid}/' + 'a' * 32 + '.xlsx'}
-                      ).status_code == 403
+        assert c.get(tela).status_code == 403
+        ler(c, url, status=403)
+        recusa = enviar(c, url, dados(), status=403, content_type='multipart/form-data')
+        assert 'previa' not in recusa and 'chave' not in recusa
+        enviar(c, f'{url}/criar', {'chave': f'planos/{cid}/' + 'a' * 32 + '.xlsx'}, status=403)
     c = fabrica.entrar(app_module, 'coord.plano@trino.com')
     png = b'\x89PNG\r\n\x1a\n' + b'0' * 100
-    r = c.post(url, data={'arquivo': (io.BytesIO(png), 'plano.xlsx')},
-               content_type='multipart/form-data', follow_redirects=True)
-    assert 'Envie o plano em Excel' in r.get_data(as_text=True)
-    r = c.post(url, data={'arquivo': (io.BytesIO(_planilha()), 'plano.xls')},
-               content_type='multipart/form-data', follow_redirects=True)
-    assert 'Envie o plano em Excel' in r.get_data(as_text=True)
-    r = c.post(url, data={}, follow_redirects=True)
-    assert 'Escolha o arquivo' in r.get_data(as_text=True)
+    recusa = enviar(c, url, {'arquivo': (io.BytesIO(png), 'plano.xlsx')}, status=400,
+                    content_type='multipart/form-data')
+    assert 'Envie o plano em Excel' in recusa['error'] and 'previa' not in recusa
+    assert recusa['destino'] == tela
+    recusa = enviar(c, url, {'arquivo': (io.BytesIO(_planilha()), 'plano.xls')}, status=400,
+                    content_type='multipart/form-data')
+    assert 'Envie o plano em Excel' in recusa['error']
+    recusa = enviar(c, url, {}, status=400)
+    assert 'Escolha o arquivo' in recusa['error']
     # Chave inventada (ou de outro local) não cria nada.
-    r = c.post(f'{url}/criar', data={'chave': f'planos/{cid + 1}/' + 'a' * 32 + '.xlsx'},
-               follow_redirects=True)
-    assert 'A prévia venceu' in r.get_data(as_text=True)
+    recusa = enviar(c, f'{url}/criar', {'chave': f'planos/{cid + 1}/' + 'a' * 32 + '.xlsx'},
+                    status=400)
+    assert 'A prévia venceu' in recusa['error']
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid).count() == 0
 

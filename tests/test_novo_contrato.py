@@ -8,6 +8,10 @@
   senha e entra no perfil, no superior e nos locais escolhidos.
 * Convites seguem a hierarquia e ficam dentro da carteira de quem convida.
 * A etiqueta sai com o número do ponto no local e a logo do cliente.
+
+As telas são as de React: o assistente lê e envia pela API
+(``/api/v1/cadastros/novo-contrato...`` e ``/convites...``); o aceite do
+convite (``/convite/<token>``), as etiquetas e a logo continuam no servidor.
 """
 import io
 import json
@@ -17,6 +21,9 @@ from datetime import datetime, timedelta
 import pytest
 
 from tests import fabrica
+
+
+API = '/api/v1/cadastros'
 
 
 def _png(lado=40):
@@ -49,17 +56,23 @@ def _cliente_e_local(app_module, base, c=None):
     import uuid
     sufixo = uuid.uuid4().hex[:6]
     c = c or fabrica.entrar(app_module, 'gerente.nc@trino.com')
-    r = c.post('/novo-contrato/cliente', data={
+    j = fabrica.enviar(c, f'{API}/novo-contrato/cliente', {
         'nome': 'Trino Frio Teste', 'centro_custo': 'TF', 'empresa_id': str(base['empresa']),
         'logo': (io.BytesIO(_png()), 'logo.png')}, content_type='multipart/form-data')
-    assert r.status_code == 302, r.get_data(as_text=True)[:400]
-    ctid = int(re.search(r'/cliente/(\d+)/local', r.headers['Location']).group(1))
-    r = c.post(f'/novo-contrato/cliente/{ctid}/local', data={
+    assert fabrica.frases(j) == ['Cliente Trino Frio Teste cadastrado. Agora o primeiro local dele.']
+    ctid = int(re.fullmatch(r'/novo/novo-contrato/cliente/(\d+)/local', j['destino']).group(1))
+    j = fabrica.enviar(c, f'{API}/novo-contrato/cliente/{ctid}/local', {
         'name': f'Trino Frio — Armazém Teste {sufixo}', 'estado_id': str(base['ba']),
         'cost_center': 'TF-01'})
-    assert r.status_code == 302, r.get_data(as_text=True)[:400]
-    cid = int(re.search(r'/novo-contrato/(\d+)/estrutura', r.headers['Location']).group(1))
+    cid = int(re.fullmatch(r'/novo/novo-contrato/(\d+)/estrutura', j['destino']).group(1))
     return c, ctid, cid
+
+
+def _porta(c, tela):
+    """A porta de uma tela do assistente: ``(página, leitura)`` — o código da
+    página (``/novo`` + o endereço) e o da API que a alimenta."""
+    api = API + ('/convites' if tela == '/convites' else tela)
+    return c.get('/novo' + tela).status_code, c.get(api).status_code
 
 
 def test_gerente_monta_cliente_local_estrutura_e_etiqueta(app_module, base):
@@ -72,21 +85,29 @@ def test_gerente_monta_cliente_local_estrutura_e_etiqueta(app_module, base):
         assert cli.logo_key and cli.logo_key.endswith('.png')
         loc = db.session.get(Client, cid)
         assert loc.contratante_id == ctid and loc.responsible_user_id == base['gerente']
-    r = c.post(f'/novo-contrato/{cid}/estrutura', data={
+    j = fabrica.enviar(c, f'{API}/novo-contrato/{cid}/estrutura', {
         'setor_nome': 'Administrativo', 'ambiente_nome': 'Recepção',
         'pontos': 'Porta principal\nBalcão', 'entrada': '1'})
-    assert r.status_code == 302
-    r = c.post(f'/novo-contrato/{cid}/estrutura', data={
+    assert fabrica.frases(j) == ['Recepção: 2 ponto(s) com QR cadastrado(s).']
+    assert j['destino'] == f'/novo/novo-contrato/{cid}/estrutura'
+    j = fabrica.enviar(c, f'{API}/novo-contrato/{cid}/estrutura', {
         'setor_nome': 'administrativo', 'ambiente_nome': 'Banheiro masculino'})
-    assert r.status_code == 302
+    assert fabrica.frases(j) == ['Banheiro masculino: 1 ponto(s) com QR cadastrado(s).']
     with app_module.app.app_context():
         pontos = PontoInspecao.query.filter_by(client_id=cid).order_by(PontoInspecao.id).all()
         assert [p.nome for p in pontos] == ['Porta principal', 'Balcão', 'Banheiro masculino']
         assert [p.entrada_do_local for p in pontos] == [True, False, False]
         # O mesmo setor (sem olhar maiúsculas): não criou "administrativo" de novo.
         assert len({p.ambiente.setor_id for p in pontos}) == 1
-    tela = c.get(f'/novo-contrato/{cid}/estrutura').get_data(as_text=True)
-    assert 'QR 001 · Porta principal · entrada' in tela and 'QR 003' in tela
+    # O que a tela escreve de cada ponto: "QR 001 · Porta principal · entrada".
+    tela = fabrica.ler(c, f'{API}/novo-contrato/{cid}/estrutura')
+    [setor] = tela['setores']
+    assert setor['nome'] == 'Administrativo'
+    assert sorted((p['numero'], p['nome'], p['entrada'])
+                  for a in setor['ambientes'] for p in a['pontos']) == [
+        (1, 'Porta principal', True), (2, 'Balcão', False), (3, 'Banheiro masculino', False)]
+    assert tela['andamento']['pontos'] == 3 and tela['andamento']['entrada']
+    assert tela['links']['etiquetas'] == f'/cadastros/locais/{cid}/etiquetas.pdf'
     pdf = c.get(f'/cadastros/locais/{cid}/etiquetas.pdf')
     assert pdf.status_code == 200 and pdf.data.startswith(b'%PDF')
     assert c.get(f'/cadastros/clientes/{ctid}/logo.png').status_code == 200
@@ -97,13 +118,17 @@ def test_numero_do_ponto_nao_muda_quando_outro_e_desativado(app_module, base):
     from facilities.cadastros import montagem, servico
     from facilities.cadastros.models import PontoInspecao
     c, _ctid, cid = _cliente_e_local(app_module, base)
-    c.post(f'/novo-contrato/{cid}/estrutura', data={
+    fabrica.enviar(c, f'{API}/novo-contrato/{cid}/estrutura', {
         'setor_nome': 'Operação', 'ambiente_nome': 'Doca', 'pontos': 'Doca 1\nDoca 2\nDoca 3'})
     with app_module.app.app_context():
         p1, p2, p3 = PontoInspecao.query.filter_by(client_id=cid).order_by(PontoInspecao.id)
         servico.definir_ativo('ponto', p2, False, None)
         db.session.commit()
         assert montagem.numeros_dos_pontos(cid)[p3.id] == 3
+    # E a tela continua escrevendo "QR 003" na Doca 3 (a desativada some).
+    tela = fabrica.ler(c, f'{API}/novo-contrato/{cid}/estrutura')
+    assert [(p['numero'], p['nome']) for s in tela['setores'] for a in s['ambientes']
+            for p in a['pontos']] == [(1, 'Doca 1'), (3, 'Doca 3')]
 
 
 def test_coordenador_monta_local_so_nos_clientes_da_carteira(app_module, base):
@@ -122,24 +147,30 @@ def test_coordenador_monta_local_so_nos_clientes_da_carteira(app_module, base):
         outro_id, do_gerente_id = outro.id, do_gerente.id
     c = fabrica.entrar(app_module, 'coord.nc@trino.com')
     # Sem local na carteira, o coordenador não monta em cliente nenhum (R6).
-    assert c.get(f'/novo-contrato/cliente/{ctid}/local').status_code == 403
+    assert _porta(c, f'/novo-contrato/cliente/{ctid}/local') == (403, 403)
     with app_module.app.app_context():
         db.session.get(User, base['coord']).clients = [db.session.get(Client, cid)]
         db.session.commit()
+    assert _porta(c, f'/novo-contrato/cliente/{ctid}/local') == (200, 200)
     # Cliente novo é do gerente.
-    r = c.post('/novo-contrato/cliente', data={'nome': 'X', 'empresa_id': str(base['empresa'])})
-    assert r.status_code == 302
+    j = fabrica.enviar(c, f'{API}/novo-contrato/cliente',
+                       {'nome': 'X', 'empresa_id': str(base['empresa'])}, status=400)
+    assert j['error'] == 'Cliente novo é cadastrado pelo gerente ou pelo administrador.'
+    assert j['destino'] == '/novo/novo-contrato'
     with app_module.app.app_context():
         from facilities.cadastros.models import Contratante
         assert Contratante.query.filter_by(nome='X').count() == 0
-    assert c.get(f'/novo-contrato/cliente/{outro_id}/local').status_code == 403
-    assert c.get(f'/novo-contrato/cliente/{do_gerente_id}/local').status_code == 403
-    r = c.post(f'/novo-contrato/cliente/{ctid}/local', data={
+    assert _porta(c, f'/novo-contrato/cliente/{outro_id}/local') == (403, 403)
+    assert _porta(c, f'/novo-contrato/cliente/{do_gerente_id}/local') == (403, 403)
+    for alheio in (outro_id, do_gerente_id):
+        fabrica.enviar(c, f'{API}/novo-contrato/cliente/{alheio}/local', {
+            'name': 'Local em cliente alheio NC', 'estado_id': str(base['ba'])}, status=403)
+    fabrica.enviar(c, f'{API}/novo-contrato/cliente/{ctid}/local', {
         'name': 'Local do coordenador NC', 'estado_id': str(base['ba'])})
-    assert r.status_code == 302
     with app_module.app.app_context():
         loc = Client.query.filter_by(name='Local do coordenador NC').order_by(Client.id.desc()).first()
         assert loc in db.session.get(User, base['coord']).clients
+        assert Client.query.filter_by(name='Local em cliente alheio NC').count() == 0
 
 
 @pytest.mark.parametrize('papel', ['supervisor', 'encarregado', 'tecnico', 'visualizador'])
@@ -150,22 +181,31 @@ def test_quem_nao_e_gestao_nao_abre_o_assistente(app_module, base, papel):
     c = fabrica.entrar(app_module, f'{papel}.nc@trino.com')
     for url in ('/novo-contrato', f'/novo-contrato/{cid}/estrutura',
                 f'/novo-contrato/{cid}/equipe', '/convites'):
-        assert c.get(url).status_code == 403, url
-    r = c.post(f'/novo-contrato/{cid}/equipe', data={
-        'nome': 'X', 'email': 'x@x.com', 'role': 'encarregado', 'locais': str(cid)})
-    assert r.status_code == 403
+        assert _porta(c, url) == (403, 403), url
+    fabrica.enviar(c, f'{API}/novo-contrato/{cid}/equipe', {
+        'nome': 'X', 'email': 'x@x.com', 'role': 'encarregado', 'locais': str(cid)}, status=403)
+    fabrica.enviar(c, f'{API}/novo-contrato/{cid}/estrutura', {
+        'setor_nome': 'X', 'ambiente_nome': 'X'}, status=403)
+    with app_module.app.app_context():
+        from facilities.cadastros.models import Convite, Setor
+        assert Convite.query.filter_by(email='x@x.com').count() == 0
+        assert Setor.query.filter_by(client_id=cid).count() == 0
 
 
 def _convidar(c, cid, **dados):
+    """Convida pelo passo 4 do assistente: a resposta e o JSON dela — o
+    "Convite pronto" (o link, o WhatsApp e o e-mail, que só aparecem aqui) ou
+    a recusa da regra (400, com a frase em ``error``)."""
     base_dados = {'nome': 'Maria Teste', 'email': 'maria.nc@trino.com', 'role': 'encarregado',
                   'telefone': '71 99999-0000', 'locais': str(cid)}
     base_dados.update(dados)
-    r = c.post(f'/novo-contrato/{cid}/equipe', data=base_dados)
-    return r, r.get_data(as_text=True)
+    r = c.post(f'{API}/novo-contrato/{cid}/equipe', data=base_dados)
+    assert r.is_json, (r.status_code, r.get_data(as_text=True)[:300])
+    return r, r.get_json()
 
 
-def _token(html):
-    return re.search(r'/convite/([A-Za-z0-9_-]{30,})', html).group(1)
+def _token(link):
+    return re.search(r'/convite/([A-Za-z0-9_-]{30,})$', link).group(1)
 
 
 def test_convite_do_gerente_cria_a_conta_no_lugar_certo(app_module, base):
@@ -173,11 +213,22 @@ def test_convite_do_gerente_cria_a_conta_no_lugar_certo(app_module, base):
     from facilities.cadastros.models import Convite
     from facilities.core.models import Notification
     c, _ctid, cid = _cliente_e_local(app_module, base)
-    r, html = _convidar(c, cid, role='pleno', nome='Coordenadora Nova',
-                        email='Coord.Nova@Trino.com')
-    assert r.status_code == 200, html[:400]
-    token = _token(html)
-    assert 'https://wa.me/5571999990000?text=' in html and 'mailto:coord.nova@trino.com' in html
+    r, j = _convidar(c, cid, role='pleno', nome='Coordenadora Nova',
+                     email='Coord.Nova@Trino.com')
+    assert r.status_code == 200, j
+    token = _token(j['link'])
+    assert j['whatsapp'].startswith('https://wa.me/5571999990000?text=')
+    assert j['email'].startswith('mailto:coord.nova@trino.com?')
+    assert j['convite'] == {'nome': 'Coordenadora Nova', 'email': 'coord.nova@trino.com'}
+    assert j['perfil'] == 'Coordenador' and j['enviado'] is None
+    assert [nome.startswith('Trino Frio — Armazém Teste') for nome in j['locais']] == [True]
+    # O link aparece uma vez só: na resposta do envio, que não fica guardada,
+    # e em nenhuma leitura (a lista de convites e o passo da equipe).
+    assert r.headers['Cache-Control'] == 'no-store'
+    for leitura in (f'{API}/convites', f'{API}/novo-contrato/{cid}/equipe'):
+        corpo = c.get(leitura)
+        assert corpo.status_code == 200 and 'Coordenadora Nova' in corpo.get_json()['convites'][0]['nome']
+        assert token not in corpo.get_data(as_text=True) and '/convite/' not in corpo.get_data(as_text=True)
     with app_module.app.app_context():
         conv = Convite.query.filter_by(email='coord.nova@trino.com').one()
         assert token not in json.dumps([conv.token_hash, conv.locais_json])
@@ -213,15 +264,17 @@ def test_convite_vencido_cancelado_ou_de_quem_saiu_nao_abre(app_module, base):
     from facilities.cadastros.models import Convite
     c, _ctid, cid = _cliente_e_local(app_module, base)
     publico = app_module.app.test_client()
-    _r, html = _convidar(c, cid)
-    token = _token(html)
+    r, j = _convidar(c, cid)
+    assert r.status_code == 200, j
+    token = _token(j['link'])
+    assert publico.get(f'/convite/{token}').status_code == 200
     with app_module.app.app_context():
         conv = Convite.query.filter_by(email='maria.nc@trino.com').one()
         assert montagem.convite_pelo_token(token, datetime.utcnow() + timedelta(days=8)) is None
         conv_id = conv.id
     # Link novo: o antigo deixa de valer.
-    r = c.post(f'/convites/{conv_id}/novo-link')
-    novo = _token(r.get_data(as_text=True))
+    j = fabrica.enviar(c, f'{API}/convites/{conv_id}/novo-link')
+    novo = _token(j['link'])
     assert novo != token
     assert publico.get(f'/convite/{token}').status_code == 404
     assert publico.get(f'/convite/{novo}').status_code == 200
@@ -233,8 +286,14 @@ def test_convite_vencido_cancelado_ou_de_quem_saiu_nao_abre(app_module, base):
     with app_module.app.app_context():
         db.session.get(User, base['gerente']).is_active = True
         db.session.commit()
-    c.post(f'/convites/{conv_id}/cancelar')
+    assert publico.get(f'/convite/{novo}').status_code == 200
+    j = fabrica.enviar(c, f'{API}/convites/{conv_id}/cancelar')
+    assert fabrica.frases(j) == ['Convite de Maria Teste cancelado: o link não abre mais.']
+    assert j['destino'] == '/novo/convites'
     assert publico.get(f'/convite/{novo}').status_code == 404
+    # Cancelar de novo: a regra recusa, com a frase.
+    j = fabrica.enviar(c, f'{API}/convites/{conv_id}/cancelar', status=400)
+    assert j['error'] == 'Este convite já não está aberto.'
 
 
 def test_convite_segue_a_hierarquia_e_a_carteira(app_module, base):
@@ -245,24 +304,28 @@ def test_convite_segue_a_hierarquia_e_a_carteira(app_module, base):
                        superior_id=base['gerente'])
     c = fabrica.entrar(app_module, 'coord.nc@trino.com')
     for papel in ('gerente', 'cliente', 'visualizador', 'master', 'pleno'):
-        r, html = _convidar(c, cid, role=papel)
+        r, j = _convidar(c, cid, role=papel)
         assert r.status_code == 400, papel
-        assert 'não pode convidar' in html
+        assert 'não pode convidar' in j['error']
     with app_module.app.app_context():
         fora = Client.query.filter(Client.id != cid).first().id
-    r, html = _convidar(c, cid, locais=[str(cid), str(fora)])
-    assert r.status_code == 400 and 'não está entre os seus' in html
+    r, j = _convidar(c, cid, locais=[str(cid), str(fora)])
+    assert r.status_code == 400 and 'não está entre os seus' in j['error']
     # O superior precisa ser o coordenador ou alguém da equipe dele.
-    r, html = _convidar(c, cid, superior_id=str(base['gerente']))
-    assert r.status_code == 400 and 'alguém da sua equipe' in html
-    r, html = _convidar(c, cid, role='supervisor')
-    assert r.status_code == 200
+    r, j = _convidar(c, cid, superior_id=str(base['gerente']))
+    assert r.status_code == 400 and 'alguém da sua equipe' in j['error']
+    with app_module.app.app_context():
+        from facilities.cadastros.models import Convite
+        assert Convite.query.count() == 0          # nenhuma recusa gravou convite
+    r, j = _convidar(c, cid, role='supervisor')
+    assert r.status_code == 200 and j['perfil'] == 'Supervisor'
 
 
 def test_convite_para_email_que_ja_existe_e_recusado(app_module, base):
     c, _ctid, cid = _cliente_e_local(app_module, base)
-    r, html = _convidar(c, cid, email='COORD.nc@trino.com')
-    assert r.status_code == 400 and 'Já existe uma pessoa com este e-mail' in html
+    r, j = _convidar(c, cid, email='COORD.nc@trino.com')
+    assert r.status_code == 400 and 'Já existe uma pessoa com este e-mail' in j['error']
+    assert 'link' not in j
 
 
 def test_convite_sai_por_email_quando_ha_servidor(app_module, base):
@@ -270,23 +333,24 @@ def test_convite_sai_por_email_quando_ha_servidor(app_module, base):
     app_module.app.extensions['facilities_correio'] = lambda *a: enviados.append(a)
     try:
         c, _ctid, cid = _cliente_e_local(app_module, base)
-        r, html = _convidar(c, cid)
-        assert r.status_code == 200 and 'já foi enviado' in html
+        r, j = _convidar(c, cid)
+        # ``enviado``: é com ele que a tela diz "O convite já foi enviado para…".
+        assert r.status_code == 200 and j['enviado'] is True
     finally:
         app_module.app.extensions.pop('facilities_correio', None)
-    para, assunto, texto = enviados[0]
-    assert para == 'maria.nc@trino.com' and _token(html) in texto
+    [(para, assunto, texto)] = enviados
+    assert para == 'maria.nc@trino.com' and _token(j['link']) in texto
 
 
 def test_gerente_convida_cliente_do_portal(app_module, base):
     from app import User
     from facilities.cadastros.models import Convite
     c, ctid, cid = _cliente_e_local(app_module, base)
-    r, html = _convidar(c, cid, role='cliente', cliente_id=str(ctid), email='cli.nc@frio.com')
-    assert r.status_code == 200, html[:300]
+    r, j = _convidar(c, cid, role='cliente', cliente_id=str(ctid), email='cli.nc@frio.com')
+    assert r.status_code == 200, j
     publico = app_module.app.test_client()
-    publico.post(f'/convite/{_token(html)}', data={'senha': 'senha-do-cliente',
-                                                   'confirma': 'senha-do-cliente'})
+    publico.post(f'/convite/{_token(j["link"])}', data={'senha': 'senha-do-cliente',
+                                                        'confirma': 'senha-do-cliente'})
     with app_module.app.app_context():
         u = User.query.filter_by(email='cli.nc@frio.com').one()
         assert u.role == 'cliente' and u.cliente_id == ctid and u.clients == []
@@ -296,10 +360,17 @@ def test_gerente_convida_cliente_do_portal(app_module, base):
 
 def test_logo_recusa_arquivo_que_nao_e_imagem(app_module, base):
     c, ctid, _cid = _cliente_e_local(app_module, base)
-    r = c.post(f'/novo-contrato/cliente/{ctid}/logo', data={
+    from app import db
+    from facilities.cadastros.models import Contratante
+    with app_module.app.app_context():
+        antes = db.session.get(Contratante, ctid).logo_key
+    j = fabrica.enviar(c, f'{API}/novo-contrato/cliente/{ctid}/logo', {
         'logo': (io.BytesIO(b'MZ\x90\x00 nao sou imagem'), 'logo.png')},
-        content_type='multipart/form-data', follow_redirects=True)
-    assert 'Não foi possível abrir esta imagem' in r.get_data(as_text=True)
+        status=400, content_type='multipart/form-data')
+    assert j['error'] == 'Não foi possível abrir esta imagem. Envie a logo em PNG ou JPG.'
+    assert j['destino'] == f'/novo/novo-contrato/cliente/{ctid}/local'
+    with app_module.app.app_context():
+        assert db.session.get(Contratante, ctid).logo_key == antes     # a logo boa fica
 
 
 def test_logo_de_outro_cliente_nao_abre(app_module, base):

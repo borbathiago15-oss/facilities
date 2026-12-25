@@ -1,10 +1,9 @@
 """Os chamados, o painel de demandas e a preventiva num navegador de verdade
-(celular e PC), nas telas antigas e nas novas (React, Fase 4a: os mesmos
-endereços abaixo de ``/novo``): a Ana abre o chamado com foto, o
+(celular e PC), nas telas de React (Fase 4a: ``/novo/...``): a Ana abre o chamado com foto, o
 administrador atribui ao Caio e muda a prioridade, o Caio atende, espera a
 peça e resolve com a foto do serviço, a Ana confirma; o administrador acha a
 preventiva no painel de demandas e cuida dos planos do local. Os recados são
-os mesmos nas duas, e nenhuma tela rola de lado."""
+os da regra do servidor, e nenhuma tela rola de lado."""
 import os
 import re
 import struct
@@ -54,8 +53,8 @@ def _sem_rolagem(pg, onde):
 
 
 def _pronta(pg, nome):
-    """Depois de um envio: a tela nova desenha de novo (espera ela); a antiga
-    já chegou carregada."""
+    """Depois de um envio, a tela desenha de novo: espera ela (as páginas do
+    servidor, como o login, já chegam carregadas)."""
     if '/novo/' in pg.url:
         pg.wait_for_selector(f'[data-tela-pronta="{nome}"]', state='attached')
 
@@ -81,9 +80,9 @@ def test_o_ciclo_do_chamado(servidor, navegador, perfil, chamados):
         ana.wait_for_selector('text=Diga o que está errado e onde.')
         _pronta(ana, 'chamados-novo')
         assert ana.url.startswith(base + chamados + '/chamados/novo')
-        # Dois contratos: escolhe o contrato, e as áreas dele aparecem. Na
-        # antiga é o chamados_novo.js que desliga a lista, depois de o texto
-        # já estar na tela: espera o estado em vez de olhar uma vez só.
+        # Dois contratos: escolhe o contrato, e as áreas dele aparecem. A
+        # lista é desligada depois de o texto já estar na tela: espera o
+        # estado em vez de olhar uma vez só.
         ana.wait_for_selector('#area_id:disabled', state='attached', timeout=5000)
         ana.select_option('#client_id', label='GL Armazém 1')
         ana.select_option('#area_id', label='Limpeza')

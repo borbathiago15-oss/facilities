@@ -1,5 +1,5 @@
 // A estrutura do local: setores, ambientes, equipamentos e pontos com QR
-// (Fase 3a da migração para React; a tela antiga é
+// (Fase 3a da migração para React; a tela antiga era
 // templates/cadastros/local.html, com os mesmos textos, campos e classes).
 // A gestão cadastra nos locais da carteira; a diretoria só consulta.
 import { useLocation, useParams } from 'react-router';

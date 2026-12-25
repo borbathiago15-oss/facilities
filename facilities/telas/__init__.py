@@ -1,13 +1,15 @@
-"""As telas novas, em React (``frontend/``), servidas pelo próprio Flask.
+"""As telas do sistema, em React (``frontend/``), servidas pelo próprio Flask.
 
 Migração decidida pelo dono (31/10/2026): o servidor (regras, banco, testes)
-continua em Python; só as telas mudam, módulo por módulo, com o sistema
-sempre no ar. Ver ``docs/REACT.md``.
+continua em Python; as telas passaram a ser em React, módulo por módulo, com
+o sistema sempre no ar. Ver ``docs/REACT.md``.
 
 * ``/novo/`` (e tudo abaixo) entrega a casca React. O login, a segunda etapa
   e a troca de senha continuam valendo antes, pelas mesmas travas do site.
-  Desde a Fase 6b.1 são as telas padrão: as antigas levam a elas
-  (``estreia.py``; ``TELAS_NOVAS_PADRAO=0`` desfaz).
+  Desde a Fase 6b.2 são as ÚNICAS telas do sistema: as antigas (os templates
+  do servidor) foram apagadas, e os endereços delas só levam às novas
+  (``estreia.py``). No servidor ficaram o login, a segunda etapa, o aceite do
+  convite, as páginas de erro, o QR público e "Instalar no celular".
 * ``/api/v1/...`` é a API das telas novas: JSON sempre, mesma sessão e o
   mesmo CSRF (cabeçalho ``X-CSRFToken``) — nenhum token novo, nenhuma porta
   nova de entrada.
@@ -15,7 +17,7 @@ sempre no ar. Ver ``docs/REACT.md``.
 import json
 import os
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 
 bp = Blueprint('telas', __name__)
@@ -39,13 +41,22 @@ def _casca():
     manifesto = _manifesto()
     if manifesto is None or ENTRADA not in manifesto:
         # O servidor sem as telas compiladas: em desenvolvimento, rodar
-        # ``npm run build`` em frontend/ (ou ``npm run dev``).
-        abort(503, description='As telas novas ainda não foram compiladas neste servidor.')
+        # ``npm run build`` em frontend/ (ou ``npm run dev``). Não há tela
+        # antiga para onde cair: a imagem de produção compila no build
+        # (``Dockerfile``).
+        abort(503, description='As telas do sistema ainda não foram compiladas neste '
+                               'servidor (rode "npm run build" em frontend/).')
     entrada = manifesto[ENTRADA]
+    # As telas do aplicativo de campo (``/novo/app…``) ligam o manifesto do
+    # campo, como as antigas ligavam: quem instala a partir delas instala o
+    # "Facilities Campo" (abre no início do aplicativo), não o site.
+    do_campo = request.path == '/novo/app' or request.path.startswith('/novo/app/')
     return render_template('telas/casca.html',
                            js=url_for('static', filename=f'app/{entrada["file"]}'),
                            css=[url_for('static', filename=f'app/{c}')
-                                for c in entrada.get('css', [])])
+                                for c in entrada.get('css', [])],
+                           manifesto_do_app=url_for('campo.manifesto' if do_campo
+                                                    else 'app_instalavel.manifesto'))
 
 
 # ``/novo/`` (o Início) tem rota própria (``telas.conta.inicio``, Fase 6a).
@@ -88,12 +99,11 @@ def eu():
                                                          status='unread').count(),
         'menu': montar(u),
         # De que tela é cada endereço: a casca acende o item do menu e abre o
-        # grupo com a mesma regra das telas antigas (``core/menu.py``).
+        # grupo pela regra do ``core/menu.py``.
         'telas': mapa_das_telas(),
         'csrf': generate_csrf(),
         'versao': versao_do_sistema(current_app.root_path),
-        # Na estreia (Fase 6b.1) a marca, o sino e a conta já levam às telas
-        # novas; sem ela, às de sempre.
+        # A marca, o sino e a conta: as telas novas (o sair é do servidor).
         'links': {
             'inicio': url_nova('portal.inicio' if papel == 'cliente' else 'core.inicio'),
             'avisos': url_nova('core.avisos'),

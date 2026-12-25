@@ -30,6 +30,7 @@ from facilities import tempo
 from facilities.passagem.models import (DiarioConfiguracao, DiarioPendencia,
                           DiarioPendenciaEvento, DiarioTurno)
 from facilities.passagem import analitico as an
+from tests.fabrica import ler
 
 ATIVIDADES = [{'nome': 'Conferência de série', 'codigo': 'serie',
                'obrigatorio': True}]
@@ -94,6 +95,11 @@ def _passagem(cl, operacao, dia, turno, **extra):
     return cl.post('/passagem-de-turno/api/turnos', json=corpo)
 
 
+def _tela(cl):
+    """O que a tela da nova passagem recebe (``/api/v1/passagem/turno``)."""
+    return ler(cl, '/api/v1/passagem/turno')
+
+
 def _devolucao(cl, operacao, dia, titulo='Devolução sem processo',
                referencia='445.221'):
     """O T02 recebe a devolução e a deixa para o turno seguinte."""
@@ -114,14 +120,18 @@ def test_a_devolucao_atravessa_turno_e_dia_ate_alguem_resolver(
     for dia, turno in [(hoje - timedelta(days=2), 'T01'),
                        (hoje - timedelta(days=2), 'T02'),
                        (hoje - timedelta(days=1), 'T01')]:
-        tela = piso.get('/passagem-de-turno/turno')
-        assert 'Devolução sem processo' in tela.get_data(as_text=True)
+        assert [p['titulo'] for p in _tela(piso)['pendencias']] == [
+            'Devolução sem processo']
         _passagem(piso, operacao, dia, turno)
 
-    tela = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    assert 'Devolução sem processo' in tela
+    fila = _tela(piso)['pendencias']
+    assert [p['titulo'] for p in fila] == ['Devolução sem processo']
     # E o número dela é procurável, porque ganhou campo próprio.
-    assert '445.221' in tela
+    assert fila[0]['referencia'] == '445.221'
+    # A tela diz de onde ela veio e por quantos turnos já passou.
+    assert fila[0]['origem_turno'] == 'T02'
+    assert fila[0]['origem_data'] == (hoje - timedelta(days=3)).strftime('%d/%m')
+    assert fila[0]['passagens'] == 3
 
 
 def test_o_turno_que_recebeu_e_nao_resolveu_deixa_registro_disso(
@@ -254,9 +264,12 @@ def test_a_tentativa_de_um_turno_chega_ao_turno_seguinte(
         assert 'CD de origem' in resumo[pid]['ultima']
 
     # E, o que importa mais, ela chega ao CARTÃO de quem entra depois.
-    tela = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    assert 'Já se tentou' in tela
-    assert 'CD de origem' in tela
+    # (É o "Já se tentou" do cartão: o texto, quem tentou e quando.)
+    cartao = next(p for p in _tela(piso)['pendencias'] if p['id'] == pid)
+    assert cartao['ultima_tentativa']['texto'] == \
+        'Liguei para o CD de origem, sem retorno.'
+    assert cartao['ultima_tentativa']['quem'] == 'Encarregado da trilha'
+    assert cartao['ultima_tentativa']['quando']
 
 
 def test_a_ultima_tentativa_e_a_mais_recente(app_module, piso, operacao):
@@ -402,16 +415,23 @@ def test_a_tela_mostra_as_ocorrencias_do_turno_anterior(piso, operacao):
               observacao='Doca 3 travada a tarde inteira.',
               ocorrencias=[{'tipo': 'Avaria', 'referencia': 'NF 9912',
                             'descricao': 'Pallet amassado na rua 12.'}])
-    tela = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    assert 'O turno anterior deixou' in tela
-    assert 'Doca 3 travada' in tela
-    assert 'Pallet amassado na rua 12' in tela
-    assert 'NF 9912' in tela
+    tela = _tela(piso)
+    # O bloco "O turno anterior deixou": um só (o contrato não tem área), já
+    # aberto, com a observação e a ocorrência do T02 de ontem.
+    assert len(tela['anteriores']) == 1
+    bloco = tela['anteriores'][0]
+    assert bloco['chave'] == tela['anterior_inicial']
+    assert bloco['turno'] == {'turno': 'T02',
+                              'data': (hoje - timedelta(days=1)).strftime('%d/%m'),
+                              'observacao': 'Doca 3 travada a tarde inteira.'}
+    assert bloco['autor'] == 'Encarregado da trilha'
+    assert bloco['tem_o_que_ler'] is True
+    assert [(o['tipo'], o['referencia'], o['descricao']) for o in bloco['ocorrencias']] == [
+        ('Avaria', 'NF 9912', 'Pallet amassado na rua 12.')]
 
 
 def test_sem_passagem_anterior_o_bloco_nao_aparece(piso, operacao):
-    tela = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    assert 'O turno anterior deixou' not in tela
+    assert _tela(piso)['anteriores'] == []
 
 
 # ── A trilha no relatório e na leitura do turno ──────────────────────────
@@ -490,9 +510,12 @@ def test_a_trilha_aparece_na_leitura_do_turno(app_module, piso, mestre, operacao
     piso.post(f'/passagem-de-turno/api/pendencias/{pid}/nota',
               json={'texto': 'Chamado 8891 aberto no fiscal.'})
 
-    tela = mestre.get(f'/passagem-de-turno/turno/{turno_id}').get_data(as_text=True)
-    assert 'Chamado 8891' in tela
-    assert 'Encarregado da trilha' in tela
+    leitura = ler(mestre, f'/api/v1/passagem/turno/{turno_id}')
+    assert [p['titulo'] for p in leitura['pendencias']] == ['Devolução sem processo']
+    trilha = leitura['pendencias'][0]['trilha']
+    assert [(e['tipo'], e['texto'], e['quem']) for e in trilha] == [
+        ('tentativa', 'Chamado 8891 aberto no fiscal.', 'Encarregado da trilha')]
+    assert leitura['autor'] == 'Encarregado da trilha'
 
 
 def test_a_trilha_sai_em_ordem_de_acontecimento(app_module, piso, operacao):

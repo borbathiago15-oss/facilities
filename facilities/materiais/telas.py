@@ -3,8 +3,7 @@ pedido de insumo no aplicativo (``/app/materiais``)."""
 import io
 from datetime import date, datetime, timedelta
 
-from flask import (Blueprint, abort, flash, redirect, render_template, request, send_file,
-                   url_for)
+from flask import (Blueprint, abort, flash, send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
@@ -18,16 +17,6 @@ from facilities.materiais.models import (CONSUMO, TIPOS_MOVIMENTO, Material, Mov
 from facilities.materiais.servico import RegraDoMaterial
 
 bp = Blueprint('materiais', __name__)
-
-
-@bp.app_template_filter('qtd')
-def _filtro_qtd(q):
-    return fmt_qtd(q)
-
-
-@bp.app_template_filter('reais')
-def _filtro_reais(v):
-    return servico.reais(v)
 
 
 def _so_quem_ve_custo():
@@ -50,7 +39,7 @@ def _local(cid):
 
 def _recusa(erro, destino):
     """A recusa da regra numa ação do site: desfaz, deixa o recado e devolve
-    o endereço de volta (a tela antiga redireciona; a nova o recebe)."""
+    o endereço de volta (a tela o recebe pela API)."""
     db.session.rollback()
     flash(erro.mensagem, 'danger')
     return destino
@@ -69,17 +58,12 @@ def _periodo(args):
     return (de, ate) if de <= ate else (ate, de)
 
 
-# As telas antiga e nova (React, Fase 4b: ``/novo/materiais/...`` e
-# ``/api/v1/materiais/...``) saem das MESMAS funções: ``contexto_*`` monta os
+# As telas (React, Fase 4b: ``/novo/materiais/...`` e
+# ``/api/v1/materiais/...``) saem destas funções: ``contexto_*`` monta os
 # dados da página; ``acao_*`` faz o envio (a regra, o commit e o recado) e
 # devolve o endereço de volta. As checagens de acesso moram nelas.
 
 # ── Catálogo ──────────────────────────────────────────────────────────────
-
-@bp.get('/materiais/')
-@login_required
-def catalogo():
-    return render_template('materiais/catalogo.html', **contexto_catalogo())
 
 
 def contexto_catalogo():
@@ -87,12 +71,6 @@ def contexto_catalogo():
     return dict(materiais=Material.query.order_by(Material.is_active.desc(),
                                                   Material.nome).all(),
                 locais=clientes_visiveis(), pode_montar=current_user.e_gestao())
-
-
-@bp.post('/materiais/')
-@login_required
-def criar_material():
-    return redirect(acao_criar_material(request.form))
 
 
 def acao_criar_material(dados):
@@ -104,12 +82,6 @@ def acao_criar_material(dados):
         return _recusa(erro, url_for('materiais.catalogo'))
     flash(f'Material "{m.nome}" cadastrado.', 'success')
     return url_for('materiais.catalogo')
-
-
-@bp.post('/materiais/<int:mid>')
-@login_required
-def editar_material(mid):
-    return redirect(acao_editar_material(mid, request.form))
 
 
 def acao_editar_material(mid, dados):
@@ -132,11 +104,6 @@ def acao_editar_material(mid, dados):
 
 # ── Estoque do local ──────────────────────────────────────────────────────
 
-@bp.get('/materiais/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('materiais/local.html', **contexto_local(cid))
-
 
 def contexto_local(cid):
     from facilities.rotas.models import Rota
@@ -152,12 +119,6 @@ def contexto_local(cid):
         rotas=Rota.query.filter_by(client_id=loc.id, is_active=True).order_by(Rota.nome).all(),
         tipos=TIPOS_MOVIMENTO, pode_montar=current_user.e_gestao(),
         gestor_do_contrato=servico.e_gestor_do_contrato(current_user, loc.id))
-
-
-@bp.post('/materiais/locais/<int:cid>/movimento')
-@login_required
-def movimento(cid):
-    return redirect(acao_movimento(cid, request.form))
 
 
 def acao_movimento(cid, dados):
@@ -178,16 +139,10 @@ def acao_movimento(cid, dados):
     return destino
 
 
-@bp.post('/materiais/locais/<int:cid>/consumo')
-@login_required
-def consumo(cid):
-    return redirect(acao_consumo(cid, request.form))
-
-
 def acao_consumo(cid, dados):
-    """O consumo lançado no site (o "Material usado" do chamado). A tela
-    antiga redireciona para o endereço devolvido; a nova do chamado (React,
-    Fase 4a) chama esta mesma função por ``/api/v1/materiais/...``."""
+    """O consumo lançado no site (o "Material usado" do chamado). A tela do
+    chamado (React, Fase 4a) chama esta função por
+    ``/api/v1/materiais/...``."""
     loc = _local(cid)
     ch_id = servico._id(dados, 'chamado_id')
     destino = (url_for('chamados.ver', chamado_id=ch_id) if dados.get('voltar') == 'chamado'
@@ -201,12 +156,6 @@ def acao_consumo(cid, dados):
     flash(f'Consumo registrado: {fmt_qtd(abs(mov.quantidade))} {mov.material.unidade} de '
           f'{mov.material.nome}.', 'success')
     return destino
-
-
-@bp.get('/materiais/locais/<int:cid>/mes')
-@login_required
-def mes(cid):
-    return render_template('materiais/mes.html', **contexto_mes(cid, request.args))
 
 
 def contexto_mes(cid, args):
@@ -228,12 +177,6 @@ def contexto_mes(cid, args):
                 seguinte=(ultimo + timedelta(days=1)).strftime('%Y-%m'))
 
 
-@bp.get('/materiais/custo')
-@login_required
-def custo():
-    return render_template('materiais/custo.html', **contexto_custo(request.args))
-
-
 def contexto_custo(args):
     _so_quem_ve_custo()
     de, ate = _periodo(args)
@@ -241,11 +184,6 @@ def contexto_custo(args):
 
 
 # ── Pedidos de insumo ─────────────────────────────────────────────────────
-
-@bp.get('/materiais/pedidos')
-@login_required
-def pedidos():
-    return render_template('materiais/pedidos.html', **contexto_pedidos())
 
 
 def contexto_pedidos():
@@ -258,12 +196,6 @@ def contexto_pedidos():
     return dict(pedidos=lista, agora=datetime.utcnow(),
                 gestor_de={p.client_id: servico.e_gestor_do_contrato(current_user, p.client_id)
                            for p in lista})
-
-
-@bp.post('/materiais/pedidos/<int:pid>/visto')
-@login_required
-def visto(pid):
-    return redirect(acao_visto(pid))
 
 
 def acao_visto(pid):
@@ -300,15 +232,10 @@ def _pode_usar_app():
         raise Forbidden('Seu perfil não lança material.')
 
 
-# As telas antiga e nova (React, Fase 1d: ``/novo/app/materiais`` e
-# ``/api/v1/campo/materiais...``) saem das MESMAS funções: ``contexto_app``
+# As telas (React, Fase 1d: ``/novo/app/materiais`` e
+# ``/api/v1/campo/materiais...``) saem destas funções: ``contexto_app``
 # monta a página; ``acao_app_*`` faz o envio (o mesmo recado do aplicativo,
 # com o nome do local) e devolve o endereço de volta.
-
-@bp.get('/app/materiais')
-@login_required
-def app():
-    return render_template('materiais/app.html', **contexto_app())
 
 
 def contexto_app():
@@ -329,12 +256,6 @@ def contexto_app():
         .order_by(PedidoInsumo.criado_em.desc()).limit(10).all())
 
 
-@bp.post('/app/materiais/consumo')
-@login_required
-def app_consumo():
-    return redirect(acao_app_consumo(request.form))
-
-
 def acao_app_consumo(dados):
     _pode_usar_app()
     loc = _local(servico._id(dados, 'client_id') or -1)
@@ -346,12 +267,6 @@ def acao_app_consumo(dados):
     flash(f'Consumo registrado: {fmt_qtd(abs(mov.quantidade))} {mov.material.unidade} de '
           f'{mov.material.nome} ({loc.name}).', 'success')
     return url_for('materiais.app')
-
-
-@bp.post('/app/materiais/pedido')
-@login_required
-def app_pedido():
-    return redirect(acao_app_pedido(request.form, request.files))
 
 
 def acao_app_pedido(dados, arquivos):

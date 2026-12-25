@@ -54,10 +54,9 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
     try:
         pg = ctx.new_page()
         entrar(pg, base, 'ana@e2e.test')
-        if campo != '/app':
-            # O início da tela nova (o login leva ao de sempre).
-            pg.goto(base + campo + '/')
-            pg.wait_for_selector('[data-local]')
+        # O login leva ao início do aplicativo.
+        pg.goto(base + campo + '/')
+        pg.wait_for_selector('[data-local]')
         # O início: um cartão por local — o Armazém 2 pede o QR da entrada.
         assert pg.locator('[data-local][data-situacao="sem_chegada"]', has_text='GL Armazém 2').is_visible()
         assert pg.locator('[data-local][data-situacao="sem_entrada"]', has_text='GL Armazém 1').is_visible()

@@ -3,8 +3,9 @@ menu lateral no PC e a gaveta no celular, e nenhuma tela principal com
 rolagem lateral — nos dois formatos."""
 from conftest import abrir_contexto, entrar
 
-TELAS = ['/', '/painel', '/demandas/', '/chamados/', '/rotas/', '/materiais/', '/cadastros/',
-         '/passagem-de-turno/', '/cobrancas/', '/avisos']
+TELAS = ['/novo/', '/novo/painel', '/novo/demandas/', '/novo/chamados/', '/novo/rotas/',
+         '/novo/materiais/', '/novo/cadastros/', '/novo/passagem-de-turno/', '/novo/cobrancas/',
+         '/novo/avisos']
 
 
 def test_login_menu_e_telas_sem_rolagem_lateral(servidor, navegador, perfil):
@@ -19,21 +20,27 @@ def test_login_menu_e_telas_sem_rolagem_lateral(servidor, navegador, perfil):
         pg.click('[data-ver-senha]')
         assert pg.get_attribute('#password', 'type') == 'text'
         entrar(pg, servidor['base'], 'admin@e2e.test')
+        # Depois do login, o Início (a casca das telas, com o menu).
+        pg.wait_for_selector('[data-tela-pronta]', state='attached')
         menu = pg.locator('#fc-lateral')
+        botao = pg.locator('button.fc-barra-menu[aria-controls="fc-lateral"]')
+        assert botao.count() == 1
         if perfil == 'pc':
-            assert menu.is_visible() and not pg.locator('[data-menu-abrir]').is_visible()
+            assert menu.is_visible() and not botao.is_visible()
         else:
             caixa = menu.bounding_box()
             assert caixa['x'] + caixa['width'] <= 0       # fora da tela
-            pg.click('[data-menu-abrir]')
+            botao.click()
             pg.wait_for_timeout(350)
             assert menu.bounding_box()['x'] >= 0
-            assert pg.get_attribute('[data-menu-abrir]', 'aria-expanded') == 'true'
+            assert botao.get_attribute('aria-expanded') == 'true'
             pg.keyboard.press('Escape')
             pg.wait_for_timeout(350)
             assert menu.bounding_box()['x'] < 0
         for t in TELAS:
             pg.goto(servidor['base'] + t)
+            pg.wait_for_selector('[data-tela-pronta]', state='attached')
+            pg.wait_for_load_state('networkidle')
             largura = pg.evaluate('document.documentElement.scrollWidth')
             assert largura <= pg.viewport_size['width'], f'{t} rola de lado ({largura}px)'
             assert pg.locator('.fc-lat-item.ativo').count() <= 1
@@ -42,8 +49,8 @@ def test_login_menu_e_telas_sem_rolagem_lateral(servidor, navegador, perfil):
 
 
 def test_nova_passagem_sem_rolagem_lateral(servidor, navegador, perfil, passagem):
-    """A nova passagem (Fase 2a: antiga e nova) no menu da gestão: sem rolagem
-    lateral e com no máximo um item do menu marcado."""
+    """A nova passagem no menu da gestão: sem rolagem lateral e com no máximo
+    um item do menu marcado."""
     from conftest import abrir
     b, ctx = abrir_contexto(navegador, perfil)
     try:
@@ -61,8 +68,8 @@ def test_nova_passagem_sem_rolagem_lateral(servidor, navegador, perfil, passagem
 
 
 def test_gestao_da_passagem_sem_rolagem_lateral(servidor, navegador, perfil, passagem):
-    """O painel, o relatório mensal e a configuração (Fase 2b: antigas e
-    novas): sem rolagem lateral e com no máximo um item do menu marcado."""
+    """O painel, o relatório mensal e a configuração: sem rolagem lateral e
+    com no máximo um item do menu marcado."""
     from conftest import abrir
     b, ctx = abrir_contexto(navegador, perfil)
     try:

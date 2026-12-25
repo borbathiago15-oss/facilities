@@ -7,8 +7,7 @@ import io
 import uuid
 from datetime import datetime
 
-from flask import (Blueprint, abort, flash, jsonify, redirect, render_template, request,
-                   send_file, url_for)
+from flask import (Blueprint, abort, flash, send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
@@ -69,17 +68,11 @@ def _ordem_de_urgencia(agora):
     return (atrasado, prioridade, Chamado.prazo.is_(None), Chamado.prazo, Chamado.id)
 
 
-# As telas antiga e nova (React, Fase 4a: ``/novo/chamados/...`` e
-# ``/api/v1/chamados/...``) saem das MESMAS funções: ``contexto_*`` monta os
+# As telas (React, Fase 4a: ``/novo/chamados/...`` e
+# ``/api/v1/chamados/...``) saem destas funções: ``contexto_*`` monta os
 # dados da página; ``acao_*`` faz o envio (a regra, o commit e o recado) e
-# devolve o endereço de volta. As checagens de acesso moram nelas (os
-# decoradores ``module_required`` ficam nas duas rotas).
-
-@bp.get('/')
-@login_required
-@module_required(MODULO)
-def index():
-    return render_template('chamados/index.html', **contexto_index(request.args))
+# devolve o endereço de volta. As checagens de acesso moram nelas (o
+# decorador ``module_required`` fica nas rotas da tela e da API).
 
 
 def contexto_index(args):
@@ -148,13 +141,6 @@ def _areas_por_contrato(contratos):
     return saida
 
 
-@bp.get('/novo')
-@login_required
-@module_required(MODULO)
-def novo():
-    return render_template('chamados/novo.html', **contexto_novo(request.args))
-
-
 def contexto_novo(args):
     if not current_user.can_access(MODULO):
         abort(403)
@@ -162,13 +148,6 @@ def contexto_novo(args):
     return dict(contratos=contratos, areas=_areas_por_contrato(contratos),
                 client_id=args.get('client_id', type=int),
                 prioridades=PRIORIDADES, categorias=CATEGORIAS)
-
-
-@bp.post('/')
-@login_required
-@module_required(MODULO)
-def criar():
-    return redirect(acao_criar(request.form, request.files))
 
 
 def acao_criar(f, arquivos):
@@ -210,13 +189,6 @@ def acao_criar(f, arquivos):
     return url_for('chamados.ver', chamado_id=ch.id)
 
 
-@bp.get('/<int:chamado_id>')
-@login_required
-@module_required(MODULO)
-def ver(chamado_id):
-    return render_template('chamados/ver.html', **contexto_ver(chamado_id))
-
-
 def contexto_ver(chamado_id):
     ch = _chamado_autorizado(chamado_id)
     acoes = servico.acoes_disponiveis(current_user, ch)
@@ -235,22 +207,9 @@ def contexto_ver(chamado_id):
                 and ch.status not in ('fechado', 'cancelado'))
 
 
-@bp.post('/<int:chamado_id>/acao')
-@login_required
-@module_required(MODULO)
-def acao(chamado_id):
-    # O corpo é lido como na API das telas novas: formulário como está, JSON
-    # como o mesmo formulário (antes o JSON era ignorado e sempre recusado).
-    from facilities.telas.cadastros import _dados
-    destino = acao_executar(chamado_id, _dados(), request.files,
-                            recusa_em_json=request.is_json)
-    return redirect(destino) if isinstance(destino, str) else destino
-
-
-def acao_executar(chamado_id, dados, arquivos, recusa_em_json=False):
-    """A ação do chamado (``dados['acao']``). Devolve o endereço de volta;
-    com ``recusa_em_json`` (o corpo JSON da rota antiga), a recusa volta
-    como a resposta JSON de sempre."""
+def acao_executar(chamado_id, dados, arquivos):
+    """A ação do chamado (``dados['acao']``): faz, deixa o recado e devolve o
+    endereço de volta (o do chamado)."""
     arquivos = [a for a in arquivos.getlist('arquivo') if a and a.filename]
     lidos = subidos = None
     if arquivos:
@@ -264,8 +223,6 @@ def acao_executar(chamado_id, dados, arquivos, recusa_em_json=False):
         feito = servico.executar(current_user, ch, nome, dados)
     except servico.RecusaChamado as ex:
         db.session.rollback()               # apaga também as fotos já subidas
-        if recusa_em_json:
-            return jsonify({'error': ex.mensagem}), ex.status
         flash(ex.mensagem, 'danger')
         return url_for('chamados.ver', chamado_id=ch.id)
     erro = None
@@ -373,13 +330,6 @@ def _mensagem_dos_anexos(lidos, subidos):
     if lidos.demais:
         return f'só os {ANEXOS_POR_ENVIO} primeiros arquivos foram considerados.'
     return None
-
-
-@bp.post('/<int:chamado_id>/anexos')
-@login_required
-@module_required(MODULO)
-def anexar(chamado_id):
-    return redirect(acao_anexar(chamado_id, request.form, request.files))
 
 
 def acao_anexar(chamado_id, dados, arquivos):

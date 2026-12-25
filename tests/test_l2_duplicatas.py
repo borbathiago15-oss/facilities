@@ -6,9 +6,9 @@
   SQLite (banco temporário à parte) e no Postgres (dentro de uma transação
   desfeita no fim, sem tocar no banco da suíte);
 * a chave única no modelo;
-* o cadastro da mesma pessoa duas vezes: o segundo recebe o recado "Já existe
-  uma pessoa com este e-mail" (tela antiga) e 400 com a frase (tela nova),
-  nunca 500.
+* o cadastro da mesma pessoa duas vezes: o segundo recebe 400 com o recado
+  "Já existe uma pessoa com este e-mail" (pelo formulário da tela e em
+  JSON), nunca 500.
 
 As corridas de verdade (dois pedidos juntos) estão em
 ``test_auditoria_concorrencia.py`` (só no Postgres).
@@ -256,21 +256,36 @@ def _conferencia_cega(monkeypatch):
     monkeypatch.setattr(admin.User, 'por_email', classmethod(lambda cls, e: None))
 
 
-def test_cadastro_repetido_na_tela_antiga_mostra_o_recado_e_nao_da_500(app_module,
-                                                                       corrida_do_email,
-                                                                       monkeypatch):
+def test_cadastro_repetido_pelo_formulario_mostra_o_recado_e_nao_da_500(app_module,
+                                                                        corrida_do_email,
+                                                                        monkeypatch):
+    """O envio do formulário "Cadastrar pessoa" (os campos do formulário, como
+    a tela manda): o recado em vermelho e o endereço de volta, sem senha."""
     from app import User
     from tests.test_chamados import _entrar_admin
     adm = _entrar_admin(app_module)
     _conferencia_cega(monkeypatch)
-    r = adm.post('/admin/usuarios', data={'name': 'Outra', 'email': corrida_do_email,
-                                          'role': 'encarregado'})
+    r = adm.post('/api/v1/admin/usuarios', data={'name': 'Outra', 'email': corrida_do_email,
+                                                 'role': 'encarregado'})
     monkeypatch.undo()
-    assert r.status_code == 302
-    pagina = adm.get(r.headers['Location']).get_data(as_text=True)
-    assert 'Já existe uma pessoa com este e-mail.' in pagina
+    assert r.status_code == 400 and r.is_json, r.get_data(as_text=True)[:300]
+    corpo = r.get_json()
+    assert corpo['recados'] == [{'tipo': 'danger',
+                                 'texto': 'Já existe uma pessoa com este e-mail.'}]
+    assert corpo['error'] == 'Já existe uma pessoa com este e-mail.'
+    assert corpo['destino'] == '/novo/admin/usuarios' and 'senha' not in corpo
+    # O recado foi na resposta: não sobra para a próxima tela.
+    with adm.session_transaction() as sessao:
+        assert not sessao.get('_flashes')
     with app_module.app.app_context():
         assert User.query.filter_by(name='Outra').count() == 0
+        assert User.query.filter_by(email=corrida_do_email).count() == 1
+    # O envio antigo do formulário saiu com a tela: só a API cadastra.
+    r = adm.post('/admin/usuarios', data={'name': 'Outra', 'email': 'outra.l2@trino.com',
+                                          'role': 'encarregado'})
+    assert r.status_code == 405
+    with app_module.app.app_context():
+        assert User.por_email('outra.l2@trino.com') is None
 
 
 def test_cadastro_repetido_na_tela_nova_responde_400_com_a_frase(app_module, corrida_do_email,

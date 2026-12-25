@@ -11,16 +11,19 @@ no lugar do semáforo, e a pergunta passava a pesar na aderência.
 
 O que se prova:
 
-* o corpo que o editor manda (``saveConfig`` em diario_config.js), com o
+* o corpo que o editor manda (``salvar`` em frontend/src/passagem/
+  Configuracao.tsx, com as perguntas de ``perguntasParaSalvar``), com o
   modelo pronto aberto e nada mudado, devolve tipo, opções, obrigatoriedade
   e código de toda pergunta — e o resto do modelo;
-* o editor oferece todo tipo que os modelos prontos usam, manda as opções da
-  escolha e o código da pergunta que já existia;
+* o editor oferece todo tipo que os modelos prontos usam — a lista dele é a
+  mesma do servidor;
 * o corpo da tela ANTIGA (tipo vazio, sem opções — ainda guardada no
   navegador de alguém) não estraga mais a pergunta que já existia;
-* pergunta NOVA com tipo inválido é recusada, em vez de virar Sim/Não;
-* os exemplos do editor são de facilities, não de armazém;
-* salvar deixa o recado "Modelo salvo" para a tela que recarrega.
+* pergunta NOVA com tipo inválido é recusada, em vez de virar Sim/Não.
+
+O editor é a tela de React: o que é só dela (as opções e o código que a
+linha manda, os exemplos, o recado "Modelo salvo" depois de salvar) é
+conferido lá (vitest, ``frontend/src/passagem``).
 """
 import json
 import os
@@ -30,15 +33,20 @@ import pytest
 
 from facilities.passagem.models import DiarioConfiguracao
 from facilities.passagem.modelos_prontos import MODELOS, SEMAFORO
+from tests.fabrica import ler
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _js(nome):
-    """O JS sem as linhas de comentário — que citam o texto antigo de propósito."""
-    with open(os.path.join(RAIZ, 'facilities', 'static', 'js', nome), encoding='utf-8') as f:
-        return '\n'.join(l for l in f.read().splitlines()
-                         if not l.lstrip().startswith('//'))
+def _tipos_do_editor():
+    """Os tipos que o editor oferece no seletor: a lista ``TIPOS`` da tela
+    (``frontend/src/passagem/gestao.ts``)."""
+    with open(os.path.join(RAIZ, 'frontend', 'src', 'passagem', 'gestao.ts'),
+              encoding='utf-8') as f:
+        ts = f.read()
+    m = re.search(r'export const TIPOS\b[^=]*=\s*\[(.*?)\];', ts, re.S)
+    assert m, 'lista TIPOS não encontrada no editor'
+    return set(re.findall(r"\['([a-z_]+)'", m.group(1)))
 
 
 @pytest.fixture()
@@ -52,11 +60,12 @@ def contrato(app_module, auth_client):
     return cid
 
 
-def _configs_da_tela(html):
-    """O que o navegador lê: o ``data-configs`` do editor."""
-    m = re.search(r"data-configs='([^']*)'", html)
-    assert m, 'data-configs não encontrado na tela de configuração'
-    return json.loads(m.group(1))
+def _configs_da_tela(c, cid):
+    """O que o editor recebe: os modelos do contrato (``configs``)."""
+    assert c.get(f'/novo/passagem-de-turno/configuracao?client_id={cid}').status_code == 200
+    d = ler(c, f'/api/v1/passagem/configuracao?client_id={cid}')
+    assert d['client_id'] == cid
+    return d['configs']
 
 
 def _nome(item):
@@ -64,11 +73,11 @@ def _nome(item):
 
 
 def _corpo_do_editor(m):
-    """O corpo que ``saveConfig`` monta com o modelo ``m`` aberto e nada mudado.
+    """O corpo que o editor monta com o modelo ``m`` aberto e nada mudado.
 
-    Linha a linha, como o JS: cada pergunta leva nome, o código que a linha
-    guardou (``data-codigo``), o tipo do seletor, a obrigatoriedade e — na
-    escolha — as opções da caixa, uma por linha.
+    Linha a linha, como a tela (``salvar`` e ``perguntasParaSalvar``): cada
+    pergunta leva nome, o código que a linha guardou, o tipo do seletor, a
+    obrigatoriedade e — na escolha — as opções da caixa, uma por linha.
     """
     perguntas = []
     for x in m['perguntas']:
@@ -102,9 +111,7 @@ def _situacao_geral(cfg):
 
 def test_salvar_modelo_pronto_sem_mudar_nada_devolve_o_mesmo_modelo(
         app_module, auth_client, contrato):
-    html = auth_client.get(f'/passagem-de-turno/configuracao?client_id={contrato}'
-                           ).get_data(as_text=True)
-    modelos = _configs_da_tela(html)
+    modelos = _configs_da_tela(auth_client, contrato)
     assert len(modelos) == len(MODELOS)
     with app_module.app.app_context():
         antes = {c.id: _retrato(c) for c in
@@ -129,29 +136,17 @@ def test_salvar_modelo_pronto_sem_mudar_nada_devolve_o_mesmo_modelo(
                 a['nome'] for a in json.loads(cfg.atividades_json)]
 
 
-def test_o_editor_oferece_todo_tipo_que_os_modelos_prontos_usam():
+def test_o_editor_oferece_todo_tipo_que_os_modelos_prontos_usam(auth_client, contrato):
     """O seletor de tipo em branco era a raiz do defeito."""
-    js = _js('diario_config.js')
-    m = re.search(r'var TIPOS = \[(.*?)\];', js, re.S)
-    assert m, 'lista TIPOS não encontrada no editor'
-    oferecidos = set(re.findall(r"\['([a-z_]+)'", m.group(1)))
+    oferecidos = _tipos_do_editor()
     usados = {p['tipo'] for modelo in MODELOS.values() for p in modelo['perguntas']}
     assert usados <= oferecidos
     from facilities.passagem.rotas import TIPOS_DE_PERGUNTA
     assert oferecidos == set(TIPOS_DE_PERGUNTA)
-
-
-def test_o_editor_manda_as_opcoes_e_o_codigo_da_pergunta():
-    js = _js('diario_config.js')
-    salvar = js[js.index('function saveConfig'):]
-    salvar = salvar[:salvar.index('var caixaAreas')]
-    # A escolha leva as opções da caixa, uma por linha.
-    assert "tipo === 'escolha'" in salvar
-    assert 'p.opcoes =' in salvar and ".cfg-p-opcoes" in salvar
-    # O código da pergunta que já existia volta igual (se não foi renomeada).
-    assert 'linha.dataset.codigo' in salvar
-    # E a linha guarda opções e código ao abrir o modelo.
-    assert 'addCfgPergunta(x.nome, x.tipo, x.obrigatorio, x.opcoes, x.codigo)' in js
+    # E é com esses tipos que os modelos prontos chegam ao editor.
+    chegam = {p['tipo'] for m in _configs_da_tela(auth_client, contrato)
+              for p in m['perguntas']}
+    assert chegam == usados
 
 
 def test_o_corpo_da_tela_antiga_nao_estraga_a_escolha(app_module, auth_client, contrato):
@@ -208,29 +203,3 @@ def test_pergunta_sem_a_chave_tipo_continua_sendo_sim_nao(auth_client, contrato)
         'perguntas': [{'nome': 'Portaria aberta no horário', 'obrigatorio': True}]})
     assert r.status_code == 201
     assert r.get_json()['perguntas'][0]['tipo'] == 'sim_nao'
-
-
-# ── Os exemplos e o recado ───────────────────────────────────────────────
-
-LOGISTICA = ('Expedição', 'Almoxarifado', '5S', 'Devolução', 'Ex.: T1', ', CD')
-
-
-def test_os_exemplos_do_editor_sao_de_facilities(auth_client, contrato):
-    js = _js('diario_config.js')
-    for palavra in LOGISTICA:
-        assert palavra not in js, palavra
-    assert 'Limpeza, Portaria, Manutenção predial' in js
-    html = auth_client.get(f'/passagem-de-turno/configuracao?client_id={contrato}'
-                           ).get_data(as_text=True)
-    assert 'Passagem da Expedição' not in html
-    assert 'placeholder="Ex.: Limpeza — rotina do turno"' in html
-
-
-def test_salvar_o_modelo_deixa_o_recado_para_a_tela_que_recarrega():
-    """A tela voltava ao topo sem dizer se tinha salvo."""
-    js = _js('diario_config.js')
-    salvar = js[js.index('function saveConfig'):]
-    salvar = salvar[:salvar.index('var caixaAreas')]
-    aviso = salvar.index("sessionStorage.setItem('fc-aviso'")
-    assert "tipo: 'success'" in salvar[aviso:]
-    assert aviso < salvar.index("window.location = '/passagem-de-turno/configuracao")
