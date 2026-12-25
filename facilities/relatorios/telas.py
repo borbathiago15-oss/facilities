@@ -5,8 +5,7 @@ dois lados."""
 import io
 from datetime import timedelta
 
-from flask import (Blueprint, abort, flash, redirect, render_template, request, send_file,
-                   url_for)
+from flask import (Blueprint, abort, flash, send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
@@ -114,15 +113,10 @@ def arquivo(local, primeiro, formato, so_liberado=False):
 
 # ── Gestão ────────────────────────────────────────────────────────────────
 
-# As telas antiga e nova (React, Fase 4c: ``/novo/relatorios/...`` e
-# ``/api/v1/relatorios/...``) saem das MESMAS funções: ``contexto_*`` monta os
+# As telas (React, Fase 4c: ``/novo/relatorios/...`` e
+# ``/api/v1/relatorios/...``) saem destas funções: ``contexto_*`` monta os
 # dados da página; ``acao_agir`` faz o envio (a regra, o commit e o recado) e
 # devolve o endereço de volta. As checagens de acesso moram nelas.
-
-@bp.get('/')
-@login_required
-def inicio():
-    return render_template('relatorios/inicio.html', **contexto_inicio(request.args))
 
 
 def contexto_inicio(args):
@@ -138,12 +132,6 @@ def contexto_inicio(args):
                 seguinte=(rel.fim_do_mes(primeiro) + timedelta(days=1)).strftime('%Y-%m'))
 
 
-@bp.get('/cliente/<int:cid>/<mes>')
-@login_required
-def cliente(cid, mes):
-    return render_template('relatorios/cliente.html', **contexto_cliente(cid, mes))
-
-
 def contexto_cliente(cid, mes):
     _so_quem_le()
     loc = _local(cid)
@@ -156,12 +144,6 @@ def contexto_cliente(cid, mes):
                 mes=primeiro.strftime('%Y-%m'), pode_gerir=current_user.e_gestao(),
                 fotos_max=rel.FOTOS_MAX, mes_fechado=rel.fim_do_mes(primeiro) < tempo.hoje(),
                 mudou=mudou)
-
-
-@bp.post('/cliente/<int:cid>/<mes>/<acao>')
-@login_required
-def agir(cid, mes, acao):
-    return redirect(acao_agir(cid, mes, acao, request.form))
 
 
 def acao_agir(cid, mes, acao, dados):

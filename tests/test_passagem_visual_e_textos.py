@@ -17,19 +17,24 @@ Nada aqui muda conta nenhuma. O que se prova é o que quem usa lê:
   "slas críticos": cada um, sozinho, é pequeno; juntos dizem ao leitor que
   ninguém revisou a tela.
 
-O que é CSS/JS (menu do sino, cartões do relatório no celular, botão
-"Remover", a fila sem internet) foi conferido renderizando as telas em
-390×844; os testes de texto no fim deste arquivo só seguram as decisões que
-uma edição distraída desfaria.
+As telas são as de React (Fase 6b.2: as páginas do servidor saíram). O que
+elas ESCREVEM — o caminho no topo, o plural, o "agora", o rótulo do botão —
+é conferido lá (vitest, ``frontend/src/passagem``). Aqui fica o que o
+SERVIDOR entrega para a tela escrever certo: o endereço do PDF com a área
+escolhida, quem pode cada ação, os números com a casa decimal, as contagens
+— lidos na API das telas (``/api/v1/passagem/...``) — e o PDF, que continua
+saindo do servidor. Os testes de texto seguram o que é combinado entre a
+tela e um arquivo do servidor (o ``app.css``, o service worker, a fila sem
+internet): decisões que uma edição distraída de um dos lados desfaria.
 """
 import io
 import json
 import os
-import re
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 
+from tests import fabrica
 from tests.conftest import TEST_ADMIN_PASSWORD
 from facilities import tempo
 
@@ -144,60 +149,43 @@ def _codigo_js(nome):
                          if not l.lstrip().startswith('//'))
 
 
-def _ativo(html):
-    """O texto do item ATIVO do caminho no topo."""
-    m = re.search(r'<li class="breadcrumb-item active">(.*?)</li>', html, re.S)
-    return ' '.join(m.group(1).split()) if m else None
+def _codigo_da_tela(nome):
+    """A tela de React (``frontend/src/passagem``), sem os comentários de linha."""
+    with open(os.path.join(RAIZ, 'frontend', 'src', 'passagem', nome), encoding='utf-8') as f:
+        return '\n'.join(l for l in f.read().splitlines()
+                         if not l.lstrip().startswith('//'))
+
+
+def _css():
+    with open(os.path.join(RAIZ, 'facilities', 'static', 'css', 'app.css'),
+              encoding='utf-8') as f:
+        return f.read()
+
+
+def _painel(c, contrato, **recorte):
+    """O painel da gestão, como a tela o recebe (``/api/v1/passagem/painel``)."""
+    busca = ''.join(f'&{k}={v}' for k, v in recorte.items())
+    return fabrica.ler(c, f'/api/v1/passagem/painel?client_id={contrato["client_id"]}{busca}')
+
+
+def _relatorio(c, contrato, **recorte):
+    """O fechamento do mês (``/api/v1/passagem/relatorio-mensal``)."""
+    busca = ''.join(f'&{k}={v}' for k, v in recorte.items())
+    return fabrica.ler(c, '/api/v1/passagem/relatorio-mensal'
+                          f'?client_id={contrato["client_id"]}{busca}')
 
 
 # ── O caminho no topo ────────────────────────────────────────────────────
 
-def test_o_painel_diz_passagem_de_turno_no_caminho(mestre, contrato):
-    html = mestre.get(f'/passagem-de-turno/?client_id={contrato["client_id"]}'
-                      ).get_data(as_text=True)
-    assert _ativo(html) == 'Passagem de Turno'
-
-
-def test_a_nova_passagem_diz_nova_passagem(mestre, contrato):
-    html = mestre.get(f'/passagem-de-turno/turno?client_id={contrato["client_id"]}'
-                      ).get_data(as_text=True)
-    assert _ativo(html) == 'Nova passagem'
-    # E o nível de cima volta para o painel do MESMO contrato.
-    assert (f'href="/passagem-de-turno/?client_id={contrato["client_id"]}">'
-            'Passagem de Turno</a>') in html
-
-
-def test_a_passagem_aberta_diz_passagem_de_turno(app_module, mestre, contrato):
-    with app_module.app.app_context():
-        t = _turno(app_module, contrato, tempo.hoje())
-        app_module.db.session.commit()
-        tid = t.id
-    html = mestre.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert _ativo(html) == 'Passagem de turno'
-
-
-def test_o_relatorio_diz_relatorio_mensal(mestre, contrato):
-    html = mestre.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={contrato["client_id"]}').get_data(as_text=True)
-    assert _ativo(html) == 'Relatório mensal'
-    # O título da aba do navegador também larga o nome antigo.
-    assert 'Mensal do Diário' not in html
-
-
-def test_a_configuracao_diz_modelo_de_passagem(mestre, contrato):
-    html = mestre.get('/passagem-de-turno/configuracao'
-                      f'?client_id={contrato["client_id"]}').get_data(as_text=True)
-    assert _ativo(html) == 'Modelo de passagem'
+def test_a_nova_passagem_volta_para_o_painel_do_mesmo_contrato(mestre, contrato):
+    """O nível de cima do caminho ("Passagem de Turno") volta para o painel
+    do MESMO contrato: o endereço sai do servidor, a tela só o usa."""
+    d = fabrica.ler(mestre, f'/api/v1/passagem/turno?client_id={contrato["client_id"]}')
+    assert d['client_id'] == contrato['client_id']
+    assert d['links']['painel'] == f'/novo/passagem-de-turno/?client_id={contrato["client_id"]}'
 
 
 # ── O nome antigo ────────────────────────────────────────────────────────
-
-def test_a_nova_passagem_nao_usa_mais_o_nome_antigo(mestre, contrato):
-    html = mestre.get(f'/passagem-de-turno/turno?client_id={contrato["client_id"]}'
-                      ).get_data(as_text=True)
-    assert 'PASSAGEM DE TURNO</div>' in html
-    assert 'DIÁRIO OPERACIONAL' not in html
-
 
 @pytest.fixture()
 def contrato_cd_eletro(app_module, contrato):
@@ -259,11 +247,9 @@ def test_o_pdf_traz_passagem_de_turno_nas_faixas(app_module, mestre, contrato):
 
 # ── O PDF é do que está na tela ──────────────────────────────────────────
 
-def _href_do_pdf(html):
-    m = re.search(r'<a class="btn btn-primary"\s+href="([^"]+)">\s*'
-                  r'<i class="bi bi-file-earmark-pdf"></i> Baixar PDF', html)
-    assert m, 'botão Baixar PDF não encontrado'
-    return m.group(1).replace('&amp;', '&')
+def _endereco_do_pdf(c, contrato, **recorte):
+    """Para onde aponta o "Baixar PDF" da tela (``links.pdf`` do relatório)."""
+    return _relatorio(c, contrato, **recorte)['links']['pdf']
 
 
 def test_baixar_pdf_leva_a_area_escolhida(app_module, mestre, contrato):
@@ -274,12 +260,14 @@ def test_baixar_pdf_leva_a_area_escolhida(app_module, mestre, contrato):
         app_module.db.session.add(a)
         app_module.db.session.commit()
         area_id = a.id
-    html = mestre.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={contrato["client_id"]}&area_id={area_id}'
-                      ).get_data(as_text=True)
-    href = _href_do_pdf(html)
+    href = _endereco_do_pdf(mestre, contrato, area_id=area_id)
+    assert href.startswith('/passagem-de-turno/relatorio-mensal?')
     assert 'format=pdf' in href
     assert f'area_id={area_id}' in href
+    # E é o PDF da área que esse endereço entrega (o nome dela vai no arquivo).
+    r = mestre.get(href)
+    assert r.status_code == 200 and r.mimetype == 'application/pdf'
+    assert 'Expedi' in r.headers['Content-Disposition']
 
 
 def test_baixar_pdf_sem_area_nao_inventa_area(app_module, mestre, contrato):
@@ -288,9 +276,12 @@ def test_baixar_pdf_sem_area_nao_inventa_area(app_module, mestre, contrato):
         app_module.db.session.add(DiarioArea(client_id=contrato['client_id'],
                                              nome='Expedição', ativo=True))
         app_module.db.session.commit()
-    html = mestre.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={contrato["client_id"]}').get_data(as_text=True)
-    assert 'area_id' not in _href_do_pdf(html)
+    href = _endereco_do_pdf(mestre, contrato)
+    assert 'format=pdf' in href
+    assert 'area_id' not in href
+    r = mestre.get(href)
+    assert r.status_code == 200 and r.mimetype == 'application/pdf'
+    assert 'Expedi' not in r.headers['Content-Disposition']
 
 
 # ── O botão só aparece para quem pode usá-lo ─────────────────────────────
@@ -313,15 +304,16 @@ def painel_com_acao(app_module, contrato):
 
 def test_o_visualizador_nao_ve_abrir_pdca_nem_marcar_resolvida(
         visualizador, contrato, painel_com_acao):
-    r = visualizador.get(f'/passagem-de-turno/?client_id={contrato["client_id"]}')
-    assert r.status_code == 200
-    html = r.get_data(as_text=True)
+    d = _painel(visualizador, contrato)
     # O painel abre e mostra o que há para ver...
-    assert 'Palete tombado na doca 3.' in html
-    assert 'Doca 3 interditada' in html
-    # ...mas não oferece as duas ações que dariam 403 no clique.
-    assert 'Abrir PDCA' not in html
-    assert 'marcar resolvida' not in html
+    assert [o['descricao'] for o in d['dados']['ocorrencias']] == [
+        'Palete tombado na doca 3.']
+    assert [x['titulo'] for x in d['dados']['criticas']] == ['Doca 3 interditada']
+    # ...mas não oferece as duas ações que dariam 403 no clique: a tela só
+    # desenha "Abrir chamado" com ``pode_chamado`` e "marcar resolvida" com
+    # ``pode_gravar``.
+    assert d['pode_chamado'] is False
+    assert d['pode_gravar'] is False
 
 
 def test_e_o_403_que_o_botao_escondia_e_real(visualizador, painel_com_acao):
@@ -333,10 +325,13 @@ def test_e_o_403_que_o_botao_escondia_e_real(visualizador, painel_com_acao):
 
 
 def test_o_master_continua_vendo_as_duas_acoes(mestre, contrato, painel_com_acao):
-    html = mestre.get(f'/passagem-de-turno/?client_id={contrato["client_id"]}'
-                      ).get_data(as_text=True)
-    assert 'Abrir chamado' in html
-    assert 'marcar resolvida' in html
+    d = _painel(mestre, contrato)
+    assert d['pode_chamado'] is True
+    assert d['pode_gravar'] is True
+    # E há onde usá-las: a ocorrência ainda sem chamado ("Abrir chamado", e
+    # não "Ver OS") e a pendência crítica em aberto ("marcar resolvida").
+    assert [o['chamado'] for o in d['dados']['ocorrencias']] == [None]
+    assert [x['id'] for x in d['dados']['criticas']] == [painel_com_acao['pendencia_id']]
 
 
 # ── O painel sabe contar ─────────────────────────────────────────────────
@@ -349,10 +344,13 @@ def test_raio_x_mostra_uma_casa_decimal(app_module, mestre, contrato):
             _turno(app_module, contrato, hoje - timedelta(days=i),
                    cumpriu=(i != 0))
         app_module.db.session.commit()
-    html = mestre.get(f'/passagem-de-turno/?client_id={contrato["client_id"]}'
-                      '&periodo=30d').get_data(as_text=True)
-    celulas = re.findall(r'<div class="dop-rot-pct">\s*(.*?)\s*<', html, re.S)
-    assert celulas == ['94,7%']
+    [rotina] = _painel(mestre, contrato, periodo='30d')['dados']['rotinas']
+    assert (rotina['nome'], rotina['cumprida'], rotina['exigida']) == (
+        'Conferência da doca', 18, 19)
+    # O número vai com a casa decimal (a tela escreve "94,7%"), e a faixa é
+    # a do número real: abaixo da meta.
+    assert rotina['pct'] == 94.7
+    assert rotina['faixa'] == 'alerta'
 
 
 def test_pendencia_que_acabou_de_entrar_diz_agora(app_module, mestre, contrato):
@@ -360,13 +358,19 @@ def test_pendencia_que_acabou_de_entrar_diz_agora(app_module, mestre, contrato):
         _pendencia_da_gestao(app_module, contrato, 'Empilhadeira 4 parada',
                              prioridade='alta')
         app_module.db.session.commit()
-    html = mestre.get(f'/passagem-de-turno/?client_id={contrato["client_id"]}'
-                      ).get_data(as_text=True)
-    assert 'há 0h' not in html
-    assert re.search(r'<span class="dop-tag alerta">\s*agora</span>', html)
+    [p] = _painel(mestre, contrato)['dados']['criticas']
+    assert p['titulo'] == 'Empilhadeira 4 parada'
+    # Zero dia e zero hora: é com isto que a tela escreve "agora", e não
+    # "há 0h" (``idade`` em frontend/src/passagem/gestao.ts).
+    assert (p['dias'], p['horas']) == (0, 0)
+    # De prioridade alta e ainda não vencida: a etiqueta é a de alerta.
+    assert (p['alta'], p['vencida']) == (True, False)
 
 
-def test_o_painel_conta_no_singular_quando_e_um(app_module, mestre, contrato):
+def test_o_painel_conta_um_turno_uma_ocorrencia_e_uma_atividade(app_module, mestre,
+                                                               contrato):
+    """As contagens com que a tela escreve, no singular, "1 turno encerrado
+    no recorte", "1 ocorrência ÷ 1 turno" e "1 de 1 atividade"."""
     from facilities.passagem.models import DiarioOcorrencia
     with app_module.app.app_context():
         t = _turno(app_module, contrato, tempo.hoje())
@@ -374,88 +378,67 @@ def test_o_painel_conta_no_singular_quando_e_um(app_module, mestre, contrato):
             client_id=contrato['client_id'], turno_id=t.id, tipo='Avaria',
             descricao='Uma só.', status='aberta', created_by=contrato['user_id']))
         app_module.db.session.commit()
-    html = ' '.join(mestre.get(
-        f'/passagem-de-turno/?client_id={contrato["client_id"]}&periodo=hoje'
-    ).get_data(as_text=True).split())
-    assert '<strong>1</strong> turno encerrado no recorte' in html
-    assert '1 ocorrência ÷ 1 turno' in html
-    assert '1 de 1 atividade ·' in html
-    assert '(s)' not in html.split('id="dopHero"')[1].split('Pareto')[0]
+    d = _painel(mestre, contrato, periodo='hoje')['dados']
+    assert d['n_turnos'] == 1
+    assert (d['indice_ocorrencias']['ocorrencias'], d['indice_ocorrencias']['turnos']) == (1, 1)
+    assert (d['aderencia']['cumpridas'], d['aderencia']['exigidas']) == (1, 1)
 
 
 # ── O relatório sabe contar ──────────────────────────────────────────────
 
-_PASSOU = re.compile(r'passou por (\d+) (turnos?)\b')
-_PARADA = re.compile(r'data-rot="Parada">([^<]*)</td>')
-
-
-def test_o_relatorio_escreve_os_plurais_por_extenso(app_module, mestre, contrato):
+def test_o_relatorio_conta_os_turnos_e_os_dias_de_cada_pendencia(app_module, mestre,
+                                                                contrato):
+    """As contagens com que a tela escreve "passou por 2 turnos" / "passou
+    por 1 turno" e, na coluna Parada, "há 5 dias" / "hoje"."""
     hoje = tempo.hoje()
+    # Aberta ao meio-dia (de Brasília) de cinco dias atrás: hora fixa, para
+    # a conta dos dias não depender da hora em que o teste roda.
+    ha_cinco_dias = datetime.utcnow() - tempo.para_utc(hoje - timedelta(days=5),
+                                                       time(12, 0))
     with app_module.app.app_context():
         turnos = [_turno(app_module, contrato, hoje, nome)
                   for nome in ('T1', 'T2')]
         # Uma que atravessou dois turnos e uma que atravessou um só.
         velha = _pendencia_da_gestao(app_module, contrato, 'Rampa 2 quebrada',
-                                     criada_ha=timedelta(days=5))
+                                     criada_ha=ha_cinco_dias)
         _passou_por(app_module, velha, turnos)
         nova = _pendencia_da_gestao(app_module, contrato, 'Etiqueta faltando')
         _passou_por(app_module, nova, turnos[:1])
         app_module.db.session.commit()
-    html = mestre.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={contrato["client_id"]}').get_data(as_text=True)
-
-    assert 'turno(s)' not in html and 'dia(s)' not in html
-    passou = _PASSOU.findall(html)
-    assert passou, 'nenhuma linha "passou por N turnos" no relatório'
-    for n, palavra in passou:
-        assert palavra == ('turno' if int(n) == 1 else 'turnos'), (n, palavra)
-
-    paradas = [' '.join(p.split()) for p in _PARADA.findall(html)]
-    assert len(paradas) == 2
-    for p in paradas:
-        m = re.fullmatch(r'há (\d+) (dias?)', p)
-        assert p == 'hoje' or (m and m.group(2) == ('dia' if m.group(1) == '1'
-                                                    else 'dias')), p
-    # A aberta agora não é "0 dia(s)": é de hoje.
-    assert 'hoje' in paradas
-    assert any(p.startswith('há ') and p.endswith(' dias') for p in paradas)
+    linhas = {x['titulo']: x for x in
+              _relatorio(mestre, contrato)['rel']['pendencias']['lista_em_aberto']}
+    assert sorted(linhas) == ['Etiqueta faltando', 'Rampa 2 quebrada']
+    # Uma atravessou dois turnos; a outra, um só.
+    assert linhas['Rampa 2 quebrada']['passagens'] == 2
+    assert linhas['Etiqueta faltando']['passagens'] == 1
+    # A aberta agora não é "0 dia(s)": é de hoje (zero dia). A velha, há 5.
+    assert linhas['Etiqueta faltando']['dias'] == 0
+    assert linhas['Rampa 2 quebrada']['dias'] == 5
 
 
-def test_celulas_compostas_do_bloco_3_empilham_no_celular(app_module, mestre,
-                                                          contrato):
+def test_celulas_compostas_do_bloco_3_empilham_no_celular():
     """Pendência e Turno têm vários filhos; no cartão do celular eles
-    empilham (`cel-pilha`) em vez de virar colunas espremidas."""
-    with app_module.app.app_context():
-        _pendencia_da_gestao(app_module, contrato, 'Rampa 2 quebrada')
-        app_module.db.session.commit()
-    html = mestre.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={contrato["client_id"]}').get_data(as_text=True)
-    assert 'class="small cel-pilha" data-rot="Pendência"' in html
-    assert 'class="small cel-pilha" data-rot="Turno"' in html
-    css = open(os.path.join(RAIZ, 'facilities', 'static', 'css', 'app.css'),
-               encoding='utf-8').read()
-    assert '.tab-cartao td.cel-pilha { display: block; }' in css
+    empilham (`cel-pilha`) em vez de virar colunas espremidas. A tela marca
+    as duas células; a regra que as empilha é a do ``app.css`` do servidor."""
+    tela = _codigo_da_tela('Relatorio.tsx')
+    assert 'className="small cel-pilha" data-rot="Pendência"' in tela
+    assert 'className="small cel-pilha" data-rot="Turno"' in tela
+    assert '.tab-cartao td.cel-pilha { display: block; }' in _css()
 
 
 # ── Configuração ─────────────────────────────────────────────────────────
 
-def test_a_lista_de_modelos_escreve_os_plurais(mestre, contrato):
-    html = ' '.join(mestre.get('/passagem-de-turno/configuracao'
-                               f'?client_id={contrato["client_id"]}'
-                               ).get_data(as_text=True).split())
-    assert '1 pergunta · 2 turnos · 0 turnos lançados' in html
-    assert 'data-usos="0"' in html
-    assert '(s)' not in html.split('id="cfg-lista"')[1].split('</div> </div>')[0]
-
-
-def test_o_aviso_de_uso_le_o_numero_do_atributo_e_nao_do_texto():
-    """O JS pescava "N turno(s) lançado" do texto da linha com regex — o
-    plural certo quebraria o aviso sem ninguém ver."""
-    js = _codigo_js('diario_config.js')
-    assert 'dataset.usos' in js
-    assert r'turno\(s\) lançado' not in js
-    assert 'modelo(s)' not in js
-    assert "'<span class=\"ar-acoes\">'" in js
+def test_a_lista_de_modelos_recebe_as_contagens(mestre, contrato):
+    """As contagens com que a tela escreve "1 pergunta · 2 turnos · 0 turnos
+    lançados" — o número de usos vem como NÚMERO, por modelo (o aviso de
+    uso não o pesca mais do texto da linha)."""
+    d = fabrica.ler(mestre, f'/api/v1/passagem/configuracao?client_id={contrato["client_id"]}')
+    [m] = d['configs']
+    assert (m['id'], m['nome']) == (contrato['config_id'], 'Expedição — passagem')
+    assert [p['nome'] for p in m['perguntas']] == ['Conferência da doca']
+    assert m['turnos'] == [{'nome': 'T1'}, {'nome': 'T2'}]
+    # Nenhum turno lançado: o modelo não entra em ``usos`` (a tela lê zero).
+    assert d['usos'] == {}
 
 
 # ── Torre de Comando ─────────────────────────────────────────────────────
@@ -464,29 +447,25 @@ def test_o_aviso_de_uso_le_o_numero_do_atributo_e_nao_do_texto():
 # ── Sino ─────────────────────────────────────────────────────────────────
 
 
-# ── A nova passagem: nome de quem anota, contador e o "×" ────────────────
+# ── A nova passagem: nome de quem anota e o "×" ──────────────────────────
 
-def test_a_passagem_entrega_o_nome_de_quem_anota(mestre, contrato):
-    html = mestre.get(f'/passagem-de-turno/turno?client_id={contrato["client_id"]}'
-                      ).get_data(as_text=True)
-    assert re.search(r'id="diario-turno-app"[^>]*data-usuario="[^"]+"', html, re.S)
+def test_a_passagem_entrega_o_nome_de_quem_anota(app_module, mestre, contrato):
+    with app_module.app.app_context():
+        nome = app_module.User.query.filter_by(
+            email='admin@grupotrino.com.br').one().name
+    d = fabrica.ler(mestre, f'/api/v1/passagem/turno?client_id={contrato["client_id"]}')
+    assert nome and d['usuario']['nome'] == nome
 
 
-def test_o_js_da_passagem_mostra_nome_reconta_e_remove_sem_caixa_vermelha():
-    js = _codigo_js('diario_operacional.js')
-    # "— agora" ganhou o nome de quem anotou.
-    assert 'raiz.dataset.usuario' in js
-    # O cabeçalho "Pendências em aberto N" também é recontado.
-    reconta = js[js.index('function recontarPendencias'):]
-    reconta = reconta[:reconta.index('function resolverPendencia')]
-    assert 'contadorDoCartao()' in reconta
+def test_a_tela_da_passagem_mostra_o_nome_e_remove_sem_caixa_vermelha():
+    tela = _codigo_da_tela('Passagem.tsx')
+    # "— agora" ganhou o nome de quem anotou: o que o servidor entrega acima.
+    assert "(dados.usuario.nome || '').trim()" in tela
     # O "×" virou o link "Remover" no celular, nas duas listas.
-    assert js.count("botaoRemover('pending-row')") == 1
-    assert js.count("botaoRemover('occurrence-row')") == 1
-    assert '<span class="dt-remover-txt">Remover</span>' in js
-    css = open(os.path.join(RAIZ, 'facilities', 'static', 'css', 'app.css'),
-               encoding='utf-8').read()
-    assert '.dt-linha-remover .dt-remover-txt { display: inline; }' in css
+    assert tela.count('<BotaoRemover classeDaLinha="pending-row"') == 1
+    assert tela.count('<BotaoRemover classeDaLinha="occurrence-row"') == 1
+    assert '<span className="dt-remover-txt">Remover</span>' in tela
+    assert '.dt-linha-remover .dt-remover-txt { display: inline; }' in _css()
 
 
 # ── Sem internet: o que a tela promete ───────────────────────────────────
@@ -496,11 +475,11 @@ def test_a_caixa_de_guardado_nao_promete_envio_com_a_tela_fechada():
     com o sistema aberto. "Pode fechar a tela" era promessa falsa."""
     sw = open(os.path.join(RAIZ, 'facilities', 'static', 'pwa', 'sw.js'), encoding='utf-8').read()
     assert "'sync'" not in sw          # se um dia tiver, este texto pode mudar
-    js = _codigo_js('diario_operacional.js')
-    assert 'pode fechar a tela' not in js
-    assert 'com o sistema aberto neste' in js
+    tela = _codigo_da_tela('Passagem.tsx')
+    assert 'pode fechar a tela' not in tela
+    assert 'com o sistema aberto neste' in tela
     # E a caixa vira "Enviado" quando a fila confirma.
-    assert "addEventListener('trino-fila:enviado'" in js
+    assert "addEventListener('trino-fila:enviado'" in tela
 
 
 def test_a_fila_separa_falta_de_rede_de_falta_de_sessao():

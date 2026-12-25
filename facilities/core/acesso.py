@@ -90,8 +90,8 @@ def _pede_json():
 
 
 def _ao_inicio():
-    """De volta ao Início — na estreia das telas novas (Fase 6b.1), já o
-    novo, que mostra o aviso (``/api/v1/inicio``)."""
+    """De volta ao Início (a tela nova, que mostra o aviso:
+    ``/api/v1/inicio``)."""
     from facilities.telas.estreia import url_nova
     return redirect(url_nova('core.inicio'))
 

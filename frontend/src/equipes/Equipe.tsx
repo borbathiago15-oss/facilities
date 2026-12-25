@@ -1,4 +1,4 @@
-// A equipe do local e a grade do mês (Fase 4b; as telas antigas são
+// A equipe do local e a grade do mês (Fase 4b; as telas antigas eram
 // templates/equipes/local.html e mes.html, com os mesmos textos, campos e
 // classes). Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e
 // chamam a mesma ação (equipes.telas.acao_*).

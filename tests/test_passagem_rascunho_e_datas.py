@@ -27,6 +27,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.conftest import TEST_ADMIN_PASSWORD
+from tests.fabrica import ler
 from facilities import tempo
 from facilities.passagem.models import (
     OCORRENCIA_CRITICA, OCORRENCIA_NORMAL)
@@ -282,12 +283,12 @@ def test_o_painel_diz_o_dia_e_o_nome_do_turno_da_ocorrencia(app_module, operacao
                     descricao='Vazamento na casa de bombas')
         app_module.db.session.commit()
     seguinte = dia + timedelta(days=1)
-    html = mestre.get(f"/passagem-de-turno/?client_id={operacao['cid']}&periodo=custom"
-                      f"&de={dia.isoformat()}&ate={seguinte.isoformat()}"
-                      ).get_data(as_text=True)
-    assert 'Vazamento na casa de bombas' in html
-    assert '15/09 · 3º Turno' in html
-    assert '16/09 · 3º Turno' not in html
+    d = ler(mestre, f"/api/v1/passagem/painel?client_id={operacao['cid']}&periodo=custom"
+                    f"&de={dia.isoformat()}&ate={seguinte.isoformat()}")
+    [o] = d['dados']['ocorrencias']
+    assert o['descricao'] == 'Vazamento na casa de bombas'
+    # A tela escreve "15/09 · 3º Turno" — e não "16/09 · 3º Turno".
+    assert o['quando'] == {'dia': '15/09', 'turno': '3º Turno'}
 
 
 def test_ocorrencia_da_virada_do_mes_fica_no_mes_do_turno(app_module, operacao):
@@ -397,13 +398,19 @@ def test_bloco_4_mostra_o_dia_do_turno_na_tela_e_no_pdf(app_module, operacao,
                     criada=_utc(date(2025, 10, 1), 0, 50))
         app_module.db.session.commit()
 
-    url = (f'/passagem-de-turno/relatorio-mensal?client_id={operacao["cid"]}'
-           f'&mes=9&ano=2025')
-    tela = mestre.get(url).get_data(as_text=True)
-    assert re.search(r'30/09/2025\s*·\s*3º Turno', tela)
-    assert re.search(r'30/09\s*·\s*3º Turno', tela)        # pontos de atenção
-    assert '01/10/2025' not in tela
-    assert '01/10' not in re.sub(r'\s+', ' ', tela).split('4. Matriz')[1].split('5. Diário')[0]
+    busca = f'?client_id={operacao["cid"]}&mes=9&ano=2025'
+    url = '/passagem-de-turno/relatorio-mensal' + busca
+    resposta = mestre.get('/api/v1/passagem/relatorio-mensal' + busca)
+    assert resposta.status_code == 200
+    bloco_4 = resposta.get_json()['rel']['ocorrencias']
+    # A matriz: "30/09/2025 · 3º Turno".
+    [linha] = bloco_4['lista']
+    assert (linha['data'], linha['turno']) == ('30/09/2025', '3º Turno')
+    # Os pontos de atenção: "30/09 · 3º Turno".
+    [atencao] = bloco_4['atencao']
+    assert (atencao['dia'], atencao['turno']) == ('30/09', '3º Turno')
+    assert '01/10/2025' not in resposta.get_data(as_text=True)
+    assert '01/10' not in json.dumps(bloco_4)
 
     r = mestre.get(url + '&format=pdf')
     assert r.status_code == 200
@@ -435,10 +442,14 @@ def test_tela_e_capa_do_pdf_dizem_competencia_em_andamento(app_module, operacao,
     from pypdf import PdfReader
     hoje = tempo.hoje()
     base = f'/passagem-de-turno/relatorio-mensal?client_id={operacao["cid"]}'
+    api = f'/api/v1/passagem/relatorio-mensal?client_id={operacao["cid"]}'
 
-    tela = re.sub(r'\s+', ' ', mestre.get(base).get_data(as_text=True))
-    assert (f'Período apurado: {hoje.replace(day=1):%d/%m/%Y} a '
-            f'{hoje:%d/%m/%Y} (competência em andamento)') in tela
+    # A tela escreve "Período apurado: 01/MM/AAAA a DD/MM/AAAA (competência
+    # em andamento)" com estes três.
+    rel = ler(mestre, api)['rel']
+    assert rel['inicio'] == f'{hoje.replace(day=1):%d/%m/%Y}'
+    assert rel['fim_apurado'] == f'{hoje:%d/%m/%Y}'
+    assert rel['em_andamento'] is True
 
     pdf = mestre.get(base + '&format=pdf')
     texto = re.sub(r'\s+', ' ', '\n'.join(
@@ -448,10 +459,15 @@ def test_tela_e_capa_do_pdf_dizem_competencia_em_andamento(app_module, operacao,
 
     # Mês fechado: 01 ao último dia, sem o aviso.
     passado = date(hoje.year - 1, 9, 1)
-    url = base + f'&mes=9&ano={passado.year}'
-    tela = re.sub(r'\s+', ' ', mestre.get(url).get_data(as_text=True))
-    assert f'Período apurado: 01/09/{passado.year} a 30/09/{passado.year}' in tela
-    assert 'competência em andamento' not in tela
+    rel = ler(mestre, api + f'&mes=9&ano={passado.year}')['rel']
+    assert (rel['inicio'], rel['fim_apurado']) == (f'01/09/{passado.year}',
+                                                   f'30/09/{passado.year}')
+    assert rel['em_andamento'] is False
+    pdf = mestre.get(base + f'&mes=9&ano={passado.year}&format=pdf')
+    texto = re.sub(r'\s+', ' ', '\n'.join(
+        p.extract_text() or '' for p in PdfReader(io.BytesIO(pdf.data)).pages))
+    assert f'01/09/{passado.year} a 30/09/{passado.year}' in texto
+    assert 'competência em andamento' not in texto
 
 
 def test_competencia_futura_nao_tem_periodo_apurado(app_module, operacao, mestre):
@@ -465,11 +481,14 @@ def test_competencia_futura_nao_tem_periodo_apurado(app_module, operacao, mestre
         assert futuro['em_andamento'] is False
 
     ano = tempo.hoje().year + 1
-    url = (f'/passagem-de-turno/relatorio-mensal?client_id={operacao["cid"]}'
-           f'&mes=3&ano={ano}')
-    tela = re.sub(r'\s+', ' ', mestre.get(url).get_data(as_text=True))
-    assert 'Competência ainda não iniciada' in tela
-    assert 'Período apurado' not in tela
+    busca = f'?client_id={operacao["cid"]}&mes=3&ano={ano}'
+    url = '/passagem-de-turno/relatorio-mensal' + busca
+    # Sem ``fim_apurado`` a tela escreve "Competência ainda não iniciada", e
+    # não "Período apurado: …".
+    rel = ler(mestre, '/api/v1/passagem/relatorio-mensal' + busca)['rel']
+    assert rel['fim_apurado'] is None
+    assert rel['em_andamento'] is False
+    assert rel['inicio'] == f'01/03/{ano}'
     pdf = mestre.get(url + '&format=pdf')
     assert pdf.status_code == 200
     texto = re.sub(r'\s+', ' ', '\n'.join(
@@ -482,13 +501,15 @@ def test_seletor_de_ano_tem_o_ano_pedido(app_module, operacao, mestre):
     """O servidor aceita o ano seguinte, mas o seletor parava no atual: sem a
     opção, a tela mostrava o primeiro ano da lista, e a próxima troca de mês
     — que envia o formulário sozinha — levava o relatório cinco anos atrás."""
-    base = f'/passagem-de-turno/relatorio-mensal?client_id={operacao["cid"]}'
+    base = f'/api/v1/passagem/relatorio-mensal?client_id={operacao["cid"]}'
     seguinte = tempo.hoje().year + 1
-    tela = mestre.get(base + f'&mes=1&ano={seguinte}').get_data(as_text=True)
-    assert re.search(rf'<option value="{seguinte}"\s+selected', tela)
+    tela = ler(mestre, base + f'&mes=1&ano={seguinte}')
+    assert tela['ano'] == seguinte and seguinte in tela['anos']
     antigo = tempo.hoje().year - 9
-    tela = mestre.get(base + f'&mes=1&ano={antigo}').get_data(as_text=True)
-    assert re.search(rf'<option value="{antigo}"\s+selected', tela)
+    tela = ler(mestre, base + f'&mes=1&ano={antigo}')
+    assert tela['ano'] == antigo and antigo in tela['anos']
+    # As opções não se repetem nem saem de ordem por causa do ano pedido.
+    assert tela['anos'] == sorted(set(tela['anos']))
 
 
 # ── 4. Pareto ────────────────────────────────────────────────────────────

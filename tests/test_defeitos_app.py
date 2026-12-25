@@ -21,6 +21,12 @@ def _arquivo(*partes):
         return f.read()
 
 
+def _fonte(*partes):
+    """Um arquivo das telas novas (React), de onde elas são compiladas."""
+    with open(os.path.join(RAIZ, 'frontend', 'src', *partes), encoding='utf-8') as f:
+        return f.read()
+
+
 def test_service_worker_trata_o_push_uma_vez_so():
     sw = _arquivo('static', 'pwa', 'sw.js')
     assert sw.count("addEventListener('push'") == 1
@@ -30,19 +36,41 @@ def test_service_worker_trata_o_push_uma_vez_so():
 
 
 def test_fila_marca_enviada_so_a_tarefa_que_subiu():
-    js = _arquivo('static', 'js', 'rotas-turno.js')
-    bloco = re.search(r"addEventListener\('trino-fila:enviado'.*?\n  \}\);", js, re.S).group(0)
-    assert "f[ev.detail.tarefa_id] = 'Enviada'" in bloco
+    # A fila (servida pelo servidor) diz QUAL tarefa subiu…
+    assert "tarefa_id: it.tarefa_id" in _arquivo('static', 'js', 'fila-offline.js')
+    # …e o "Meu turno" (tela nova) marca só essa.
+    tsx = _fonte('campo', 'turno', 'Turno.tsx')
+    bloco = re.search(r"const subiu = \(ev: Event\) => \{.*?"
+                      r"addEventListener\('trino-fila:enviado', subiu\);", tsx, re.S).group(0)
+    assert "f[d.tarefa_id] = 'Enviada'" in bloco
     # Item guardado por uma versão anterior (sem tarefa_id) não fica preso.
     assert "f[k] === 'Guardada no aparelho'" in bloco
-    assert "tarefa_id: it.tarefa_id" in _arquivo('static', 'js', 'fila-offline.js')
     # E o servidor manda: tarefa já registrada apaga a marca local.
-    assert 'desmarcarFeita(t.id)' in js
+    assert ("if (t.status !== 'prevista') desmarcarFeita(dados.usuario, t.id)"
+            in _fonte('campo', 'turno', 'regras.ts'))
+    assert 'apagarMarcasVencidas(dados)' in tsx
 
 
 def test_chart_js_so_no_painel_da_passagem():
-    assert 'chart.umd' not in _arquivo('templates', 'base.html')
-    assert 'chart.umd' in _arquivo('templates', 'diario_operacional', 'dashboard.html')
+    # Nenhuma página do servidor carrega o Chart.js: nem a base, nem a casca
+    # das telas novas.
+    for pasta, _, nomes in os.walk(os.path.join(RAIZ, 'facilities', 'templates')):
+        for nome in nomes:
+            with open(os.path.join(pasta, nome), encoding='utf-8') as f:
+                assert 'chart.umd' not in f.read(), nome
+    # Quem carrega é o painel da passagem, só quando abre.
+    assert "s.src = '/static/vendor/chart/chart.umd.min.js';" in _fonte('passagem', 'graficos.ts')
+    assert os.path.isfile(os.path.join(RAIZ, 'facilities', 'static', 'vendor', 'chart',
+                                       'chart.umd.min.js'))
+    raiz = os.path.join(RAIZ, 'frontend', 'src')
+    usam = []
+    for pasta, _, nomes in os.walk(raiz):
+        for nome in nomes:
+            if nome.endswith(('.ts', '.tsx')) and '.test.' not in nome:
+                with open(os.path.join(pasta, nome), encoding='utf-8') as f:
+                    if 'carregarChart()' in f.read():
+                        usam.append(os.path.relpath(os.path.join(pasta, nome), raiz))
+    assert sorted(usam) == ['passagem/Painel.tsx', 'passagem/graficos.ts']
 
 
 def test_encarregado_nao_recebe_link_que_da_403(app_module):
@@ -56,12 +84,29 @@ def test_encarregado_nao_recebe_link_que_da_403(app_module):
         fabrica.pessoa(app_module, 'enc.def@trino.com', 'encarregado', locais=['Shopping Centro'])
         fabrica.pessoa(app_module, 'sup.def@trino.com', 'supervisor', locais=['Shopping Centro'])
         cid = ids['local']
+    aviso = 'Outro problema · Banheiro masculino 2º andar · Porta do banheiro'
+    hoje_do_local = f'/novo/rotas/locais/{cid}/dia'
     enc = fabrica.entrar(app_module, 'enc.def@trino.com')
-    for tela in ('/demandas/', '/'):
-        html = enc.get(tela).get_data(as_text=True)
-        assert 'Banheiro masculino 2º andar' in html, tela
-        assert f'/rotas/locais/{cid}/dia' not in html and 'href="/app/"' in html, tela
+    # A tela "Hoje" do local é da gestão: o encarregado não entra…
+    assert enc.get(hoje_do_local).status_code == 403
+    # …então o aviso do público leva ao aplicativo, que ele abre.
+    for api, lista in (('/api/v1/demandas/', 'itens'), ('/api/v1/inicio', 'primeiro')):
+        r = enc.get(api)
+        assert r.status_code == 200, api
+        assert [(i['titulo'], i['link']) for i in r.get_json()[lista]] == [(aviso, '/novo/app')]
+        assert f'/rotas/locais/{cid}/dia' not in r.get_data(as_text=True), api
+    assert enc.get('/novo/app').status_code == 200
+    # O supervisor, que abre a "Hoje", recebe o link dela.
     sup = fabrica.entrar(app_module, 'sup.def@trino.com')
-    html = sup.get(f'/rotas/locais/{cid}').get_data(as_text=True)
-    assert 'Pontos e QR do local' not in html
-    assert sup.get(f'/cadastros/locais/{cid}').status_code == 403
+    itens = fabrica.ler(sup, '/api/v1/demandas/')['itens']
+    assert [(i['titulo'], i['link']) for i in itens] == [(aviso, hoje_do_local)]
+    assert sup.get(hoje_do_local).status_code == 200
+    # "Pontos e QR do local" é do cadastro, que o supervisor não abre: a tela
+    # das rotas do local não mostra o link (``ve_estrutura``).
+    d = fabrica.ler(sup, f'/api/v1/rotas/locais/{cid}')
+    assert d['ve_estrutura'] is False
+    assert sup.get(f'/novo/cadastros/locais/{cid}').status_code == 403
+    assert sup.get(f'/api/v1/cadastros/locais/{cid}').status_code == 403
+    linhas = [l.strip() for l in _fonte('rotas', 'Inicio.tsx').splitlines()
+              if 'Pontos e QR do local' in l]
+    assert len(linhas) == 1 and linhas[0].startswith('{dados.ve_estrutura && ')

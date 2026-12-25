@@ -14,7 +14,7 @@ from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
 from facilities.extensions import db
-from facilities.core.acesso import admin_required, clientes_visiveis, require_client
+from facilities.core.acesso import clientes_visiveis, require_client
 from facilities.core.models import PERFIS_DE_GESTAO, Client
 from facilities.cadastros import servico
 from facilities.cadastros.models import (ACOES, ENTIDADES, Contratante, Empresa, Estado)
@@ -49,9 +49,8 @@ def _local_para_alterar(cid):
 
 def _gravar(funcao, *args, sucesso=None, destino):
     """Roda a regra e deixa o recado (``flash``); erro de cadastro vira o
-    recado em vermelho. Devolve o endereço de volta: a tela antiga redireciona
-    para ele; a API das telas novas (``telas/cadastros.py``) devolve o recado
-    e o endereço em JSON."""
+    recado em vermelho. Devolve o endereço de volta: a API das telas
+    (``telas/cadastros.py``) devolve o recado e o endereço em JSON."""
     try:
         obj = funcao(*args)
         db.session.commit()
@@ -72,38 +71,18 @@ def exigir_consulta():
 
 
 def contexto_inicio():
-    """O que a tela "Cadastros" mostra: a antiga (``inicio.html``) e a nova
-    (React, ``/api/v1/cadastros/inicio``) saem daqui."""
+    """O que a tela "Cadastros" mostra (React, ``/api/v1/cadastros/inicio``)."""
     exigir_consulta()
     return dict(locais=clientes_visiveis(), e_admin=_perfil() == 'master',
                 n_empresas=Empresa.query.count(), n_clientes=Contratante.query.count(),
                 n_estados=Estado.query.filter_by(is_active=True).count())
 
 
-@bp.get('/cadastros/')
-@login_required
-def inicio():
-    return render_template('cadastros/inicio.html', **contexto_inicio())
-
-
 # ── Empresas ──────────────────────────────────────────────────────────────
-
-@bp.get('/cadastros/empresas')
-@login_required
-@admin_required
-def empresas():
-    return render_template('cadastros/empresas.html', **contexto_empresas())
 
 
 def contexto_empresas():
     return dict(empresas=Empresa.query.order_by(Empresa.is_active.desc(), Empresa.nome).all())
-
-
-@bp.post('/cadastros/empresas')
-@login_required
-@admin_required
-def criar_empresa():
-    return redirect(acao_criar_empresa(request.form))
 
 
 def acao_criar_empresa(dados):
@@ -112,24 +91,10 @@ def acao_criar_empresa(dados):
                    destino=url_for('cadastros.empresas'))
 
 
-@bp.post('/cadastros/empresas/<int:eid>')
-@login_required
-@admin_required
-def editar_empresa(eid):
-    return redirect(acao_editar_empresa(eid, request.form))
-
-
 def acao_editar_empresa(eid, dados):
     e = db.get_or_404(Empresa, eid)
     return _gravar(servico.salvar_empresa, e, dados, current_user,
                    sucesso='Empresa atualizada.', destino=url_for('cadastros.empresas'))
-
-
-@bp.post('/cadastros/empresas/<int:eid>/ativo')
-@login_required
-@admin_required
-def ativo_empresa(eid):
-    return redirect(acao_ativo_empresa(eid, request.form))
 
 
 def acao_ativo_empresa(eid, dados):
@@ -141,12 +106,6 @@ def acao_ativo_empresa(eid, dados):
 
 
 # ── Clientes (contratantes) ───────────────────────────────────────────────
-
-@bp.get('/cadastros/clientes')
-@login_required
-@admin_required
-def clientes():
-    return render_template('cadastros/clientes.html', **contexto_clientes())
 
 
 def contexto_clientes():
@@ -162,13 +121,6 @@ def contexto_clientes():
                               for k, v in PRAZO_POR_PRIORIDADE.items()})
 
 
-@bp.post('/cadastros/clientes')
-@login_required
-@admin_required
-def criar_cliente():
-    return redirect(acao_criar_cliente(request.form))
-
-
 def acao_criar_cliente(dados):
     return _gravar(servico.salvar_contratante, None, dados, current_user,
                    sucesso=lambda c: (f'Cliente {c.nome} cadastrado. Agora ligue os locais '
@@ -176,24 +128,10 @@ def acao_criar_cliente(dados):
                    destino=url_for('cadastros.clientes'))
 
 
-@bp.post('/cadastros/clientes/<int:cid>')
-@login_required
-@admin_required
-def editar_cliente(cid):
-    return redirect(acao_editar_cliente(cid, request.form))
-
-
 def acao_editar_cliente(cid, dados):
     c = db.get_or_404(Contratante, cid)
     return _gravar(servico.salvar_contratante, c, dados, current_user,
                    sucesso='Cliente atualizado.', destino=url_for('cadastros.clientes'))
-
-
-@bp.post('/cadastros/clientes/<int:cid>/ativo')
-@login_required
-@admin_required
-def ativo_cliente(cid):
-    return redirect(acao_ativo_cliente(cid, request.form))
 
 
 def acao_ativo_cliente(cid, dados):
@@ -206,22 +144,9 @@ def acao_ativo_cliente(cid, dados):
 
 # ── Estados ───────────────────────────────────────────────────────────────
 
-@bp.get('/cadastros/estados')
-@login_required
-@admin_required
-def estados():
-    return render_template('cadastros/estados.html', **contexto_estados())
-
 
 def contexto_estados():
     return dict(estados=Estado.query.order_by(Estado.is_active.desc(), Estado.nome).all())
-
-
-@bp.post('/cadastros/estados/<int:eid>/ativo')
-@login_required
-@admin_required
-def ativo_estado(eid):
-    return redirect(acao_ativo_estado(eid, request.form))
 
 
 def acao_ativo_estado(eid, dados):
@@ -233,12 +158,6 @@ def acao_ativo_estado(eid, dados):
 
 
 # ── Estrutura do local ────────────────────────────────────────────────────
-
-@bp.get('/cadastros/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('cadastros/local.html',
-                           **contexto_local(cid, request.args.get('inativos') == '1'))
 
 
 def contexto_local(cid, com_inativos):
@@ -263,12 +182,6 @@ def _destino_local(loc, dados):
     return url_for('cadastros.local', cid=loc.id) + sufixo
 
 
-@bp.post('/cadastros/locais/<int:cid>/<entidade>')
-@login_required
-def criar_item(cid, entidade):
-    return redirect(acao_criar_item(cid, entidade, request.form))
-
-
 def acao_criar_item(cid, entidade, dados):
     loc = _local_para_alterar(cid)
     if entidade not in _SALVAR:
@@ -276,12 +189,6 @@ def acao_criar_item(cid, entidade, dados):
     return _gravar(_SALVAR[entidade], loc, None, dados, current_user,
                    sucesso=lambda o: f'{ENTIDADES[entidade]} "{o.nome}" cadastrado.',
                    destino=_destino_local(loc, dados))
-
-
-@bp.post('/cadastros/locais/<int:cid>/<entidade>/<int:oid>')
-@login_required
-def editar_item(cid, entidade, oid):
-    return redirect(acao_editar_item(cid, entidade, oid, request.form))
 
 
 def acao_editar_item(cid, entidade, oid, dados):
@@ -295,12 +202,6 @@ def acao_editar_item(cid, entidade, oid, dados):
     return _gravar(_SALVAR[entidade], loc, obj, dados, current_user,
                    sucesso=f'{ENTIDADES[entidade]} atualizado.',
                    destino=_destino_local(loc, dados))
-
-
-@bp.post('/cadastros/locais/<int:cid>/<entidade>/<int:oid>/ativo')
-@login_required
-def ativo_item(cid, entidade, oid):
-    return redirect(acao_ativo_item(cid, entidade, oid, request.form))
 
 
 def acao_ativo_item(cid, entidade, oid, dados):
@@ -327,8 +228,9 @@ def etiquetas(cid):
     pontos = [p for s in servico.arvore(loc) for a in s.ambientes if a.is_active
               for p in a.pontos if p.is_active and (not ids or p.id in ids)]
     if not pontos:
+        from facilities.telas.estreia import url_nova
         flash('Não há ponto ativo para imprimir. Cadastre os pontos nos ambientes.', 'warning')
-        return redirect(url_for('cadastros.local', cid=loc.id))
+        return redirect(url_nova('cadastros.local', cid=loc.id))
     from facilities.cadastros.montagem import logo_de, numeros_dos_pontos
     numeros = numeros_dos_pontos(loc.id)
     # A entrada primeiro (é a primeira etiqueta a colar); depois, pelo número.
@@ -347,13 +249,6 @@ def etiquetas(cid):
 
 # ── Trilha ────────────────────────────────────────────────────────────────
 
-@bp.get('/cadastros/trilha')
-@login_required
-@admin_required
-def trilha():
-    return render_template('cadastros/trilha.html',
-                           **contexto_trilha(request.args.get('entidade') or None))
-
 
 def contexto_trilha(entidade=None, cid=None):
     """O histórico do grupo (só o administrador, com o filtro por tipo) ou o
@@ -364,12 +259,6 @@ def contexto_trilha(entidade=None, cid=None):
     lista = servico.eventos(client_id=loc.id) if loc else servico.eventos(entidade=entidade)
     return dict(eventos=lista, local=loc, entidade=entidade, entidades=ENTIDADES, acoes=ACOES,
                 diferencas=servico.diferencas)
-
-
-@bp.get('/cadastros/locais/<int:cid>/trilha')
-@login_required
-def trilha_local(cid):
-    return render_template('cadastros/trilha.html', **contexto_trilha(cid=cid))
 
 
 # ── O endereço do QR ──────────────────────────────────────────────────────
@@ -394,7 +283,6 @@ def qr(codigo):
         return pagina_publica(ponto)
     require_client(ponto.client_id)
     if _perfil() in PERFIS_DO_CAMPO and ponto.is_active:
-        # Na estreia das telas novas (Fase 6b.1), já o turno novo.
         from facilities.telas.estreia import url_nova
         return redirect(url_nova('rotas.turno', ponto=ponto.codigo_qr))
     from facilities import tempo

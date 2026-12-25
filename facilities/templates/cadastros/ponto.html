@@ -16,7 +16,7 @@
   {% for t in tarefas or [] %}
   <div class="d-flex flex-wrap gap-2 border-top py-1 small">
     <span class="fw-bold">{{ t.previsto_para|hora_local('%H:%M') }}</span><span>{{ t.versao.modelo.nome }}</span>
-    <span class="ms-auto">{% if t.execucoes %}<a href="{{ url_for('rotas.execucao', eid=t.execucoes[0].id) }}">{{ t.execucoes[0].pessoa.name }} · {{ t.execucoes[0].concluida_em|hora_local('%H:%M') }}</a>{% else %}{{ t.status.replace('_', ' ') }}{% endif %}</span>
+    <span class="ms-auto">{% if t.execucoes %}<a href="{{ url_nova('rotas.execucao', eid=t.execucoes[0].id) }}">{{ t.execucoes[0].pessoa.name }} · {{ t.execucoes[0].concluida_em|hora_local('%H:%M') }}</a>{% else %}{{ t.status.replace('_', ' ') }}{% endif %}</span>
   </div>
   {% else %}
   <p class="small text-muted mb-0">Nenhuma tarefa de rota hoje.</p>

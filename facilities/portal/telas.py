@@ -5,8 +5,8 @@ O portal só abre para a conta de cliente (a porta em ``facilities/__init__``
 segura o cliente aqui dentro e barra o resto). Cada rota confere o local
 contra os locais do cliente: id de outro cliente dá 404, sem dizer se existe.
 
-As telas antiga e nova (React, Fase 5: ``/novo/cliente/...``,
-``/novo/cobrancas/...`` e ``/api/v1/...``) saem das MESMAS funções:
+As telas (React, Fase 5: ``/novo/cliente/...``, ``/novo/cobrancas/...`` e
+``/api/v1/...``) saem destas funções:
 ``contexto_*`` monta os dados da página; ``acao_*`` faz o envio (a regra, o
 commit e o recado) e devolve o endereço de volta. As checagens de acesso
 moram nelas. As fotos, os POP/FIT e o PDF/Excel continuam só aqui.
@@ -14,11 +14,11 @@ moram nelas. As fotos, os POP/FIT e o PDF/Excel continuam só aqui.
 import io
 from datetime import datetime
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, flash, request, send_file, url_for
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
-from facilities.extensions import db, limiter
+from facilities.extensions import db
 from facilities.core.acesso import allowed_client_ids_or_none, require_client
 from facilities.portal import servico
 from facilities.portal.models import ABERTA, FECHADA, RESPONDIDA, STATUS, Cobranca
@@ -26,8 +26,8 @@ from facilities.portal.servico import RegraDaCobranca
 
 bp = Blueprint('portal', __name__, url_prefix='/cliente')
 
-# Abrir cobrança: 30 por hora, contadas JUNTAS na tela antiga e na nova
-# (``shared_limit`` com o mesmo escopo) — duas telas não dobram o limite.
+# Abrir cobrança: 30 por hora, contadas JUNTAS em todas as rotas que abrem
+# (``shared_limit`` com o mesmo escopo).
 LIMITE_DE_COBRANCAS = '30 per hour'
 ESCOPO_DO_LIMITE_DE_COBRANCAS = 'portal-abrir-cobranca'
 bp_interno = Blueprint('cobrancas', __name__, url_prefix='/cobrancas')
@@ -58,11 +58,6 @@ def _periodo():
 
 # ── Portal do cliente ─────────────────────────────────────────────────────
 
-@bp.get('/')
-@login_required
-def inicio():
-    return render_template('portal/inicio.html', **contexto_inicio())
-
 
 def contexto_inicio():
     from facilities.chamados.models import STATUS_EM_ABERTO, Chamado
@@ -77,12 +72,6 @@ def contexto_inicio():
     cobrancas = [c for c in servico.cobrancas_do_cliente(current_user) if c.status != FECHADA]
     return dict(linhas=notas(locais, de, ate), de=de, ate=ate, faixas=FAIXAS, abertos=abertos,
                 cobrancas=cobrancas, agora=datetime.utcnow())
-
-
-@bp.get('/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('portal/local.html', **contexto_local(cid))
 
 
 def contexto_local(cid):
@@ -121,12 +110,6 @@ def documento(did):
             _local(doc.modelo.client_id).id):
         abort(404)
     return enviar_documento(doc)
-
-
-@bp.get('/chamados/<int:chamado_id>')
-@login_required
-def chamado(chamado_id):
-    return render_template('portal/chamado.html', **contexto_chamado(chamado_id))
 
 
 def contexto_chamado(chamado_id):
@@ -186,12 +169,6 @@ def foto_visita(vfid):
     return _imagem(f.storage_key, f.mime or 'image/jpeg')
 
 
-@bp.get('/relatorios')
-@login_required
-def relatorios():
-    return render_template('portal/relatorios.html', **contexto_relatorios())
-
-
 def contexto_relatorios():
     from facilities.relatorios.cliente import liberados, nome_do_mes
     _so_cliente()
@@ -207,12 +184,6 @@ def _relatorio_liberado(cid, mes):
     if registro is None or registro.liberado_em is None:
         abort(404)
     return loc, primeiro
-
-
-@bp.get('/relatorios/<int:cid>/<mes>')
-@login_required
-def relatorio(cid, mes):
-    return render_template('portal/relatorio.html', **contexto_relatorio(cid, mes))
 
 
 def contexto_relatorio(cid, mes):
@@ -247,15 +218,6 @@ def _avisos_do_qr(client_ids, args):
             'atrasada': ocorrencias.atrasada}
 
 
-@bp.get('/cobrancas')
-@login_required
-def cobrancas():
-    c = contexto_cobrancas(request.args)
-    if c['aba'] == 'qr':
-        return render_template('portal/avisos_qr.html', **c)
-    return render_template('portal/cobrancas.html', **c)
-
-
 def contexto_cobrancas(args):
     """As duas abas: ``aba=qr`` (os avisos pelo QR) ou a das cobranças."""
     _so_cliente()
@@ -266,13 +228,6 @@ def contexto_cobrancas(args):
                 locais=servico.locais_do_cliente(current_user),
                 minimo=servico.prazo_minimo(), status=STATUS,
                 local_escolhido=args.get('local', type=int), agora=datetime.utcnow())
-
-
-@bp.post('/cobrancas')
-@login_required
-@limiter.shared_limit(LIMITE_DE_COBRANCAS, scope=ESCOPO_DO_LIMITE_DE_COBRANCAS)
-def abrir_cobranca():
-    return redirect(acao_abrir_cobranca(request.form))
 
 
 def acao_abrir_cobranca(dados):
@@ -294,12 +249,6 @@ def _cobranca_do_cliente(cobid):
     return cob
 
 
-@bp.get('/cobrancas/<int:cobid>')
-@login_required
-def cobranca(cobid):
-    return render_template('portal/cobranca.html', **contexto_cobranca(cobid))
-
-
 def contexto_cobranca(cobid):
     _so_cliente()
     cob = _cobranca_do_cliente(cobid)
@@ -307,14 +256,8 @@ def contexto_cobranca(cobid):
                 respondida=cob.status == RESPONDIDA, agora=datetime.utcnow())
 
 
-@bp.post('/cobrancas/<int:cobid>/<acao>')
-@login_required
-def acao_cobranca(cobid, acao):
-    return redirect(acao_na_cobranca(cobid, acao, request.form))
-
-
 def acao_na_cobranca(cobid, acao, dados):
-    """Confirmar ou reabrir (o nome ``acao_cobranca`` é o da rota antiga)."""
+    """Confirmar ou reabrir (o nome ``acao_cobranca`` vem da rota antiga)."""
     _so_cliente()
     cob = _cobranca_do_cliente(cobid)
     destino = url_for('portal.cobranca', cobid=cob.id)
@@ -337,15 +280,6 @@ def acao_na_cobranca(cobid, acao, dados):
 def _ve_cobrancas():
     if not current_user.can_view('chamados'):
         raise Forbidden('Sem acesso às cobranças.')
-
-
-@bp_interno.get('/')
-@login_required
-def lista():
-    c = contexto_lista(request.args)
-    if c['aba'] == 'qr':
-        return render_template('portal/interno_avisos_qr.html', **c)
-    return render_template('portal/interno_lista.html', **c)
 
 
 def contexto_lista(args):
@@ -372,23 +306,11 @@ def _cobranca_interna(cobid):
     return cob
 
 
-@bp_interno.get('/<int:cobid>')
-@login_required
-def ver(cobid):
-    return render_template('portal/interno_ver.html', **contexto_ver(cobid))
-
-
 def contexto_ver(cobid):
     _ve_cobrancas()
     cob = _cobranca_interna(cobid)
     return dict(cob=cob, pode_responder=servico.pode_responder(current_user, cob)
                 and cob.status == ABERTA, agora=datetime.utcnow())
-
-
-@bp_interno.post('/<int:cobid>/responder')
-@login_required
-def responder(cobid):
-    return redirect(acao_responder(cobid, request.form))
 
 
 def acao_responder(cobid, dados):

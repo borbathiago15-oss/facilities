@@ -14,8 +14,8 @@ import io
 import json
 from datetime import datetime, timedelta
 
-from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, render_template,
-                   request, send_file, url_for)
+from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, request,
+                   send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
@@ -81,9 +81,8 @@ def _rota(rid, montar=False):
 
 
 def _gravar(funcao, *args, sucesso=None, destino, replanejar=None):
-    """Grava, deixa o recado e devolve o endereço de volta. A tela antiga
-    redireciona para ele; a API das telas novas (``telas/rotas.py``) devolve
-    o recado e o endereço em JSON (Fase 3b)."""
+    """Grava, deixa o recado e devolve o endereço de volta. A API das telas
+    (``telas/rotas.py``) devolve o recado e o endereço em JSON (Fase 3b)."""
     try:
         obj = funcao(*args)
         db.session.commit()
@@ -123,29 +122,18 @@ def _replanejar(rota):
               'feito ficou como estava.', 'info')
 
 
-# As telas antiga e nova (React, Fase 3b: ``/novo/rotas/...`` e
-# ``/api/v1/rotas/...``) saem das MESMAS funções: ``contexto_*`` monta os
+# As telas (React, Fase 3b: ``/novo/rotas/...`` e
+# ``/api/v1/rotas/...``) saem destas funções: ``contexto_*`` monta os
 # dados da página; ``acao_*`` faz o envio (a regra, o commit e o recado) e
 # devolve o endereço de volta.
 
 # ── Início e local ────────────────────────────────────────────────────────
-
-@bp.get('/rotas/')
-@login_required
-def inicio():
-    return render_template('rotas/inicio.html', **contexto_inicio())
 
 
 def contexto_inicio():
     if not _pode_acompanhar():
         raise Forbidden('As rotas são acompanhadas pela gestão.')
     return dict(locais=clientes_visiveis(), pode_montar=_pode_montar())
-
-
-@bp.get('/rotas/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('rotas/local.html', **contexto_local(cid))
 
 
 def contexto_local(cid):
@@ -191,13 +179,6 @@ def _checklists_da_biblioteca():
                         .order_by(ChecklistModelo.nome)) if m.versao_atual]
 
 
-@bp.get('/rotas/biblioteca/rotas/nova')
-@bp.get('/rotas/biblioteca/rotas/<int:rmid>')
-@login_required
-def rota_pronta(rmid=None):
-    return render_template('rotas/rota_pronta.html', **contexto_rota_pronta(rmid))
-
-
 def contexto_rota_pronta(rmid=None):
     if rmid is None and _perfil() != 'master':
         raise Forbidden('A biblioteca da Trino é mantida pelo administrador.')
@@ -209,13 +190,6 @@ def contexto_rota_pronta(rmid=None):
     return dict(modelo=m, linhas=linhas + [{}] * LINHAS_EM_BRANCO_ROTA,
                 checklists=_checklists_da_biblioteca(), dias=servico.DIAS_DA_SEMANA,
                 pode_montar=_perfil() == 'master')
-
-
-@bp.post('/rotas/biblioteca/rotas/nova')
-@bp.post('/rotas/biblioteca/rotas/<int:rmid>')
-@login_required
-def salvar_rota_pronta(rmid=None):
-    return redirect(acao_salvar_rota_pronta(rmid, request.form))
 
 
 def acao_salvar_rota_pronta(rmid, dados):
@@ -235,12 +209,6 @@ def acao_salvar_rota_pronta(rmid, dados):
     return url_for('rotas.rota_pronta', rmid=m.id)
 
 
-@bp.post('/rotas/biblioteca/rotas/<int:rmid>/ativo')
-@login_required
-def ativo_rota_pronta(rmid):
-    return redirect(acao_ativo_rota_pronta(rmid))
-
-
 def acao_ativo_rota_pronta(rmid):
     if _perfil() != 'master':
         raise Forbidden('A biblioteca da Trino é mantida pelo administrador.')
@@ -252,13 +220,6 @@ def acao_ativo_rota_pronta(rmid):
     return url_for('rotas.biblioteca')
 
 
-@bp.get('/rotas/locais/<int:cid>/rota-pronta')
-@login_required
-def aplicar_rota_pronta(cid):
-    return render_template('rotas/aplicar_rota_pronta.html',
-                           **contexto_aplicar_rota_pronta(cid, request.args.get('modelo', '')))
-
-
 def contexto_aplicar_rota_pronta(cid, bruto):
     from facilities.rotas import rotas_prontas
     from facilities.rotas.models import RotaModelo
@@ -268,12 +229,6 @@ def contexto_aplicar_rota_pronta(cid, bruto):
     escolhido = next((o for o in opcoes if str(o.id) == bruto), None)
     return dict(local=loc, opcoes=opcoes, modelo=escolhido, dias=servico.DIAS_DA_SEMANA,
                 linhas=rotas_prontas.linhas_da_previa(escolhido) if escolhido else [])
-
-
-@bp.post('/rotas/locais/<int:cid>/rota-pronta/<int:rmid>')
-@login_required
-def aplicar_rota_pronta_post(cid, rmid):
-    return redirect(acao_aplicar_rota_pronta(cid, rmid, request.form))
 
 
 def acao_aplicar_rota_pronta(cid, rmid, dados):
@@ -304,30 +259,15 @@ def acao_aplicar_rota_pronta(cid, rmid, dados):
 
 # ── Plano de limpeza do cliente (planilha) ────────────────────────────────
 
-@bp.get('/rotas/locais/<int:cid>/importar-plano')
-@login_required
-def importar_plano(cid):
-    return render_template('rotas/importar_plano.html', **contexto_importar_plano(cid))
-
 
 def contexto_importar_plano(cid):
     loc = _local(cid, montar=True)
     return dict(local=loc, previa=None, dias=servico.DIAS_DA_SEMANA)
 
 
-@bp.post('/rotas/locais/<int:cid>/importar-plano')
-@login_required
-def importar_plano_previa(cid):
-    """Recebe a planilha, guarda e mostra a prévia (nada é criado ainda)."""
-    destino, contexto = acao_importar_plano_previa(cid, request.files)
-    if destino:
-        return redirect(destino)
-    return render_template('rotas/importar_plano.html', **contexto)
-
-
 def acao_importar_plano_previa(cid, arquivos):
     """→ (endereço de volta, None) na recusa; (None, a página da prévia) no
-    sucesso: a prévia é a resposta do envio, como na tela antiga."""
+    sucesso: a prévia é a resposta do envio."""
     from facilities.rotas import plano_limpeza
     loc = _local(cid, montar=True)
     try:
@@ -338,13 +278,6 @@ def acao_importar_plano_previa(cid, arquivos):
         return url_for('rotas.importar_plano', cid=loc.id), None
     return None, dict(local=loc, previa=previa, chave=chave, dias=servico.DIAS_DA_SEMANA,
                       ja_existem=plano_limpeza.rotas_que_ja_existem(previa, loc))
-
-
-@bp.post('/rotas/locais/<int:cid>/importar-plano/criar')
-@login_required
-def importar_plano_criar(cid):
-    """Cria no local o que a prévia mostrou (a planilha guardada pela chave)."""
-    return redirect(acao_importar_plano_criar(cid, request.form))
 
 
 def acao_importar_plano_criar(cid, dados):
@@ -374,11 +307,6 @@ def acao_importar_plano_criar(cid, dados):
 
 # ── Checklists ────────────────────────────────────────────────────────────
 
-@bp.get('/rotas/biblioteca')
-@login_required
-def biblioteca():
-    return render_template('rotas/biblioteca.html', **contexto_biblioteca())
-
 
 def contexto_biblioteca():
     if not _pode_acompanhar():
@@ -391,12 +319,6 @@ def contexto_biblioteca():
     return dict(modelos=modelos, rotas_prontas=rotas_prontas, pode_montar=_perfil() == 'master')
 
 
-@bp.post('/rotas/biblioteca/modelos-prontos')
-@login_required
-def instalar_modelos_prontos():
-    return redirect(acao_instalar_modelos_prontos())
-
-
 def acao_instalar_modelos_prontos():
     from facilities.rotas.biblioteca_pronta import semear
     if _perfil() != 'master':
@@ -406,12 +328,6 @@ def acao_instalar_modelos_prontos():
     flash(f'{len(criados)} modelo(s) instalado(s): {", ".join(criados)}.' if criados
           else 'Os modelos prontos já estavam na biblioteca.', 'success')
     return url_for('rotas.biblioteca')
-
-
-@bp.post('/rotas/biblioteca')
-@login_required
-def criar_na_biblioteca():
-    return redirect(acao_criar_na_biblioteca(request.form))
 
 
 def acao_criar_na_biblioteca(dados):
@@ -427,12 +343,6 @@ def acao_criar_na_biblioteca(dados):
     return url_for('rotas.modelo', mid=m.id)
 
 
-@bp.post('/rotas/locais/<int:cid>/modelos')
-@login_required
-def criar_modelo(cid):
-    return redirect(acao_criar_modelo(cid, request.form))
-
-
 def acao_criar_modelo(cid, dados):
     loc = _local(cid, montar=True)
     try:
@@ -445,12 +355,6 @@ def acao_criar_modelo(cid, dados):
     return url_for('rotas.modelo', mid=m.id)
 
 
-@bp.post('/rotas/locais/<int:cid>/copiar')
-@login_required
-def copiar(cid):
-    return redirect(acao_copiar(cid, request.form))
-
-
 def acao_copiar(cid, dados):
     loc = _local(cid, montar=True)
     # O id vem do seletor da tela; vazio, inexistente ou que não é número
@@ -461,12 +365,6 @@ def acao_copiar(cid, dados):
                    sucesso=lambda m: f'"{m.nome}" copiado para este local. Ajuste o que '
                                      'precisar e publique.',
                    destino=url_for('rotas.local', cid=loc.id))
-
-
-@bp.get('/rotas/modelos/<int:mid>')
-@login_required
-def modelo(mid):
-    return render_template('rotas/modelo.html', **contexto_modelo(mid))
 
 
 def contexto_modelo(mid):
@@ -503,12 +401,6 @@ def _itens_do_formulario(form, arquivos=None, modelo=None):
     return [linha for _i, linha in sorted(enumerate(linhas), key=ordem)]
 
 
-@bp.post('/rotas/modelos/<int:mid>')
-@login_required
-def publicar(mid):
-    return redirect(acao_publicar(mid, request.form, request.files))
-
-
 def acao_publicar(mid, dados, arquivos):
     m = _modelo(mid, montar=True)
     try:
@@ -528,11 +420,6 @@ def acao_publicar(mid, dados, arquivos):
 
 # ── POP / FIT do checklist ────────────────────────────────────────────────
 
-@bp.post('/rotas/modelos/<int:mid>/documentos')
-@login_required
-def anexar_documento(mid):
-    return redirect(acao_anexar_documento(mid, request.files))
-
 
 def acao_anexar_documento(mid, arquivos):
     m = _modelo(mid, montar=True)
@@ -540,12 +427,6 @@ def acao_anexar_documento(mid, arquivos):
                    sucesso=lambda d: f'"{d.nome}" guardado. Quem faz o checklist vê o resumo '
                    'e pode abrir o documento completo.',
                    destino=url_for('rotas.modelo', mid=m.id))
-
-
-@bp.post('/rotas/documentos/<int:did>/<acao>')
-@login_required
-def acao_documento(did, acao):
-    return redirect(acao_mudar_documento(did, acao))
 
 
 def acao_mudar_documento(did, acao):
@@ -596,12 +477,6 @@ def documento(did):
 
 # ── Feriados do local ─────────────────────────────────────────────────────
 
-@bp.get('/rotas/locais/<int:cid>/feriados')
-@login_required
-def feriados(cid):
-    return render_template('rotas/feriados.html',
-                           **contexto_feriados(cid, request.args.get('ano')))
-
 
 def contexto_feriados(cid, bruto):
     from facilities.rotas import feriados as fer
@@ -615,12 +490,6 @@ def contexto_feriados(cid, bruto):
                                         funciona_em_feriado=False).order_by(Rota.nome).all())
     return dict(local=loc, ano=ano, lista=fer.do_ano(loc.id, ano), hoje=tempo.hoje(),
                 rotas_param=rotas_param, pode_montar=_pode_montar())
-
-
-@bp.post('/rotas/locais/<int:cid>/feriados')
-@login_required
-def criar_feriado(cid):
-    return redirect(acao_criar_feriado(cid, request.form))
 
 
 def acao_criar_feriado(cid, dados):
@@ -637,12 +506,6 @@ def acao_criar_feriado(cid, dados):
           'feriado não geram tarefa nesse dia.', 'success')
     _replanejar_local(loc)
     return url_for('rotas.feriados', cid=loc.id, ano=f.data.year)
-
-
-@bp.post('/rotas/locais/<int:cid>/feriados/<int:fid>/remover')
-@login_required
-def remover_feriado(cid, fid):
-    return redirect(acao_remover_feriado(cid, fid))
 
 
 def acao_remover_feriado(cid, fid):
@@ -670,11 +533,6 @@ def _replanejar_local(loc):
 
 # ── Rotas, itens e escala ─────────────────────────────────────────────────
 
-@bp.post('/rotas/locais/<int:cid>/rotas')
-@login_required
-def criar_rota(cid):
-    return redirect(acao_criar_rota(cid, request.form))
-
 
 def acao_criar_rota(cid, dados):
     loc = _local(cid, montar=True)
@@ -698,12 +556,6 @@ def _com_dias(form):
     return dados
 
 
-@bp.get('/rotas/<int:rid>')
-@login_required
-def rota(rid):
-    return render_template('rotas/rota.html', **contexto_rota(rid))
-
-
 def contexto_rota(rid):
     r = _rota(rid)
     pontos = (PontoInspecao.query.filter_by(client_id=r.client_id, is_active=True)
@@ -717,23 +569,11 @@ def contexto_rota(rid):
                 horarios=lambda it: servico.horarios_do_item(r, it, tempo.hoje()))
 
 
-@bp.post('/rotas/<int:rid>')
-@login_required
-def editar_rota(rid):
-    return redirect(acao_editar_rota(rid, request.form))
-
-
 def acao_editar_rota(rid, dados):
     r = _rota(rid, montar=True)
     return _gravar(servico.salvar_rota, r.local, r, _com_dias(dados),
                    sucesso='Rota atualizada. Vale a partir de agora.',
                    destino=url_for('rotas.rota', rid=r.id), replanejar=r)
-
-
-@bp.post('/rotas/<int:rid>/ativo')
-@login_required
-def ativo_rota(rid):
-    return redirect(acao_ativo_rota(rid, request.form))
 
 
 def acao_ativo_rota(rid, dados):
@@ -744,12 +584,6 @@ def acao_ativo_rota(rid, dados):
           'Rota desativada: não gera mais tarefas (o histórico fica).', 'success')
     _replanejar(r)
     return url_for('rotas.rota', rid=r.id)
-
-
-@bp.post('/rotas/<int:rid>/itens')
-@login_required
-def criar_item(rid):
-    return redirect(acao_criar_item(rid, request.form))
 
 
 def acao_criar_item(rid, dados):
@@ -763,12 +597,6 @@ def acao_criar_item(rid, dados):
     return _gravar(servico.salvar_item, r, None, _com_dias(dados),
                    sucesso='Atividade incluída na rota.', destino=url_for('rotas.rota', rid=r.id),
                    replanejar=r)
-
-
-@bp.post('/rotas/<int:rid>/itens/<int:iid>')
-@login_required
-def editar_item(rid, iid):
-    return redirect(acao_editar_item(rid, iid, request.form))
 
 
 def acao_editar_item(rid, iid, dados):
@@ -787,23 +615,11 @@ def acao_editar_item(rid, iid, dados):
                    replanejar=r)
 
 
-@bp.post('/rotas/<int:rid>/escalas')
-@login_required
-def criar_escala(rid):
-    return redirect(acao_criar_escala(rid, request.form))
-
-
 def acao_criar_escala(rid, dados):
     r = _rota(rid, montar=True)
     return _gravar(servico.salvar_escala, r, _com_dias(dados),
                    sucesso=lambda e: f'{e.pessoa.name} escalado(a) nesta rota.',
                    destino=url_for('rotas.rota', rid=r.id), replanejar=r)
-
-
-@bp.post('/rotas/<int:rid>/escalas/<int:eid>/encerrar')
-@login_required
-def encerrar_escala(rid, eid):
-    return redirect(acao_encerrar_escala(rid, eid))
 
 
 def acao_encerrar_escala(rid, eid):
@@ -820,11 +636,6 @@ def acao_encerrar_escala(rid, eid):
 
 
 # ── Acompanhamento ────────────────────────────────────────────────────────
-
-@bp.get('/rotas/locais/<int:cid>/dia')
-@login_required
-def dia(cid):
-    return render_template('rotas/dia.html', **contexto_dia(cid, request.args.get('data')))
 
 
 def contexto_dia(cid, bruto):
@@ -880,7 +691,8 @@ def liberar_chegada(cid):
             if dados.get('data') else None
     except ValueError:
         uid, dia = 0, None
-    destino = url_for('rotas.dia', cid=loc.id, data=dia.isoformat() if dia else None)
+    from facilities.telas.estreia import url_nova
+    destino = url_nova('rotas.dia', cid=loc.id, data=dia.isoformat() if dia else None)
     try:
         c, nova = chegadas.liberar(current_user, uid, loc, dia)
         db.session.commit()
@@ -904,12 +716,6 @@ def _execucao(eid):
     return ex
 
 
-@bp.get('/rotas/execucoes/<int:eid>')
-@login_required
-def execucao(eid):
-    return render_template('rotas/execucao.html', **contexto_execucao(eid))
-
-
 def contexto_execucao(eid):
     ex = _execucao(eid)
     return dict(ex=ex, itens=servico.itens_da_versao(ex.versao),
@@ -918,24 +724,12 @@ def contexto_execucao(eid):
                 pode_corrigir=current_user.e_gestao(), motivos_troca=MOTIVOS_TROCA)
 
 
-@bp.post('/rotas/execucoes/<int:eid>/corrigir')
-@login_required
-def corrigir(eid):
-    return redirect(acao_corrigir(eid, request.form))
-
-
 def acao_corrigir(eid, dados):
     ex = _execucao(eid)
     novas = {k[len('r_'):]: v for k, v in dados.items() if k.startswith('r_')}
     return _gravar(servico.corrigir, ex, current_user, dados.get('motivo'), novas,
                    sucesso='Correção registrada. A resposta original continua na trilha.',
                    destino=url_for('rotas.execucao', eid=ex.id))
-
-
-@bp.post('/rotas/nao-conformidades/<int:nid>/chamado')
-@login_required
-def chamado_da_nc(nid):
-    return redirect(acao_chamado_da_nc(nid))
 
 
 def acao_chamado_da_nc(nid):
@@ -1158,13 +952,6 @@ def referencia(vid, codigo):
     tipo = {'jpg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}.get(ext, 'image/jpeg')
     resp = send_file(io.BytesIO(dados), mimetype=tipo)
     return resp
-
-
-@bp.get('/app/turno')
-@login_required
-def turno():
-    locais = clientes_visiveis()
-    return render_template('campo/turno.html', dados=_dados_do_turno(locais))
 
 
 def _api_erro(erro):

@@ -16,6 +16,7 @@ import pytest
 
 from facilities import tempo
 from facilities.passagem import analitico as an
+from tests.fabrica import ler
 
 ATIVIDADES = [
     {'nome': 'DTS direcionados', 'codigo': 'dts', 'obrigatorio': True},
@@ -269,6 +270,15 @@ def test_matriz_de_ocorrencias_liga_cada_desvio_ao_turno(app_module, contrato):
 
 
 # ── A rota: RBAC, tela e PDF ─────────────────────────────────────────────
+#
+# A tela é a nova (React): ``/novo/passagem-de-turno/relatorio-mensal`` é a
+# casca, e os números dela saem de ``/api/v1/passagem/relatorio-mensal``. O
+# PDF continua no endereço de sempre, com ``?format=pdf``.
+
+TELA = '/novo/passagem-de-turno/relatorio-mensal'
+API = '/api/v1/passagem/relatorio-mensal'
+ANTIGO = '/passagem-de-turno/relatorio-mensal'
+
 
 def test_a_tela_do_relatorio_abre_e_mostra_os_numeros(auth_client, app_module,
                                                       contrato):
@@ -277,20 +287,38 @@ def test_a_tela_do_relatorio_abre_e_mostra_os_numeros(auth_client, app_module,
         _mes_cheio(app_module, contrato, dias=3)
         app_module.db.session.commit()
 
-    r = auth_client.get('/passagem-de-turno/relatorio-mensal'
-                        f'?client_id={contrato["client_id"]}')
-    assert r.status_code == 200
-    html = r.data.decode('utf8')
-    assert 'Relatório Executivo Mensal' in html
-    assert contrato['nome'] in html
+    busca = f'?client_id={contrato["client_id"]}'
+    assert auth_client.get(TELA + busca).status_code == 200
+    # O endereço antigo da tela (favorito, link de e-mail) leva à nova, com a
+    # busca como veio.
+    r = auth_client.get(ANTIGO + busca)
+    assert r.status_code == 302 and r.headers['Location'] == TELA + busca
+
+    d = ler(auth_client, API + busca)
+    assert d['cliente'] == {'id': contrato['client_id'], 'nome': contrato['nome']}
+    assert (d['mes'], d['ano']) == (hoje.month, hoje.year)
+    rel = d['rel']
     # Os cinco blocos da especificação.
-    assert 'Scorecard consolidado do mês' in html
-    assert 'Mapa de aderência às rotinas obrigatórias' in html
-    assert 'Gestão de pendências da operação' in html
-    assert 'Matriz de ocorrências e não conformidades' in html
-    assert 'Diário de bordo' in html
-    # O número que o fechamento calculou chega à tela.
-    assert '66,7%' in html
+    # 1. Scorecard consolidado do mês — o número que o fechamento calculou
+    #    chega à tela (ela escreve "66,7%").
+    assert rel['turnos'] == {'total': 9,
+                             'por_turno': [['T1', 3], ['T2', 3], ['T3', 3]]}
+    assert rel['aderencia']['pct'] == 66.7
+    assert (rel['aderencia']['cumpridas'], rel['aderencia']['exigidas']) == (18, 27)
+    assert rel['aderencia']['faixa'] == 'critico'
+    # 2. Mapa de aderência às rotinas obrigatórias.
+    assert {x['nome']: x['pct'] for x in rel['rotinas']} == {
+        'DTS direcionados': 100.0, 'Reconferência de DTS': 66.7, '5S': 33.3}
+    # 3. Gestão de pendências da operação.
+    assert rel['pendencias']['lista_resolvidas'] == []
+    assert rel['pendencias']['lista_em_aberto'] == []
+    assert rel['pendencias']['pct'] is None
+    # 4. Matriz de ocorrências e não conformidades.
+    assert rel['ocorrencias'] == {'total': 0, 'mais_frequente': None,
+                                  'lista': [], 'atencao': []}
+    # 5. Diário de bordo.
+    assert len(rel['bordo']) == 6
+    assert all('Empilhadeira' in f['texto'] for f in rel['bordo'])
 
 
 def test_a_tela_e_o_pdf_contam_a_mesma_historia(auth_client, app_module,
@@ -302,17 +330,31 @@ def test_a_tela_e_o_pdf_contam_a_mesma_historia(auth_client, app_module,
         app_module.db.session.commit()
         rel = an.fechamento_mensal(contrato['client_id'], hoje.year, hoje.month)
 
-    tela = auth_client.get('/passagem-de-turno/relatorio-mensal'
-                           f'?client_id={contrato["client_id"]}')
-    pdf = auth_client.get('/passagem-de-turno/relatorio-mensal'
-                          f'?client_id={contrato["client_id"]}&format=pdf')
-    assert tela.status_code == 200 and pdf.status_code == 200
+    tela = ler(auth_client, API + f'?client_id={contrato["client_id"]}')
+    # O "Baixar PDF" da tela é o endereço de sempre, na mesma competência.
+    assert tela['links']['pdf'] == (
+        f'{ANTIGO}?client_id={contrato["client_id"]}'
+        f'&mes={hoje.month}&ano={hoje.year}&format=pdf')
+    pdf = auth_client.get(tela['links']['pdf'])
+    assert pdf.status_code == 200
     assert pdf.data[:4] == b'%PDF'
     assert pdf.headers['Content-Type'].startswith('application/pdf')
     assert 'attachment' in pdf.headers.get('Content-Disposition', '')
     # A mesma aderência aparece nos dois — vinda do mesmo fechamento.
-    esperado = f"{rel['aderencia']['pct']:.1f}".replace('.', ',') + '%'
-    assert esperado in tela.data.decode('utf8')
+    assert rel['aderencia']['pct'] == 66.7
+    assert tela['rel']['aderencia']['pct'] == rel['aderencia']['pct']
+    assert (tela['rel']['aderencia']['cumpridas'],
+            tela['rel']['aderencia']['exigidas']) == (
+        rel['aderencia']['cumpridas'], rel['aderencia']['exigidas'])
+    assert _texto_do_pdf(pdf.data).count('66,7%') >= 1
+
+
+def _texto_do_pdf(dados):
+    """O texto do PDF, para conferir o número que foi para o papel."""
+    import io
+
+    from pypdf import PdfReader
+    return '\n'.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(dados)).pages)
 
 
 def test_pdf_de_competencia_vazia_ainda_e_um_pdf(auth_client, contrato):
@@ -333,28 +375,31 @@ def test_competencia_escolhida_e_respeitada(auth_client, app_module, contrato):
                    mes=anterior.month)
         app_module.db.session.commit()
 
-    r = auth_client.get('/passagem-de-turno/relatorio-mensal'
-                        f'?client_id={contrato["client_id"]}'
-                        f'&mes={anterior.month}&ano={anterior.year}')
-    assert r.status_code == 200
-    assert an.MESES[anterior.month - 1] in r.data.decode('utf8')
+    d = ler(auth_client, API + f'?client_id={contrato["client_id"]}'
+                               f'&mes={anterior.month}&ano={anterior.year}')
+    assert (d['mes'], d['ano']) == (anterior.month, anterior.year)
+    assert an.MESES[anterior.month - 1] in d['rel']['competencia']
+    assert d['rel']['turnos']['total'] == 6
 
-    # A competência corrente, sem lançamento, não herda os números da outra.
-    atual = auth_client.get('/passagem-de-turno/relatorio-mensal'
-                            f'?client_id={contrato["client_id"]}')
-    assert 'Nenhum turno encerrado na competência' in atual.data.decode('utf8')
+    # A competência corrente, sem lançamento, não herda os números da outra
+    # (a tela diz "Nenhum turno encerrado na competência").
+    atual = ler(auth_client, API + f'?client_id={contrato["client_id"]}')
+    assert (atual['mes'], atual['ano']) == (hoje.month, hoje.year)
+    assert atual['rel']['turnos'] == {'total': 0, 'por_turno': []}
+    assert atual['rel']['aderencia']['pct'] is None
 
 
 def test_competencia_invalida_e_recusada(auth_client, contrato):
     for query in ('&mes=13', '&mes=0', '&ano=1999', '&ano=3000'):
-        r = auth_client.get('/passagem-de-turno/relatorio-mensal'
-                            f'?client_id={contrato["client_id"]}{query}')
-        assert r.status_code == 400, query
+        busca = f'?client_id={contrato["client_id"]}{query}'
+        assert ler(auth_client, API + busca, 400)['error'] == 'Competência inválida.', query
+        # O PDF também: não sai o documento de outra competência.
+        assert auth_client.get(ANTIGO + busca + '&format=pdf').status_code == 400, query
 
 
 def test_sem_contrato_informado_e_recusado(auth_client):
-    assert auth_client.get(
-        '/passagem-de-turno/relatorio-mensal').status_code == 400
+    assert ler(auth_client, API, 400)['error'] == 'Informe o contrato (client_id).'
+    assert auth_client.get(ANTIGO + '?format=pdf').status_code == 400
 
 
 def test_contrato_fora_da_carteira_da_403(app_module, client, contrato):
@@ -376,20 +421,20 @@ def test_contrato_fora_da_carteira_da_403(app_module, client, contrato):
         alvo = contrato['client_id']
 
     _login(client, email)
-    assert client.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={alvo}').status_code == 403
+    # Na leitura da tela e no PDF.
+    ler(client, API + f'?client_id={alvo}', 403)
+    assert client.get(ANTIGO + f'?client_id={alvo}&format=pdf').status_code == 403
     # No contrato dele, abre normalmente.
-    assert client.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={seu}').status_code == 200
+    assert ler(client, API + f'?client_id={seu}')['cliente']['id'] == seu
+    pdf = client.get(ANTIGO + f'?client_id={seu}&format=pdf')
+    assert pdf.status_code == 200 and pdf.data[:4] == b'%PDF'
 
     with app_module.app.app_context():
         _cleanup_users(app_module, email)
 
 
-def test_o_dashboard_oferece_o_atalho_do_relatorio(auth_client, contrato):
-    r = auth_client.get('/passagem-de-turno/'
-                        f'?client_id={contrato["client_id"]}')
-    assert r.status_code == 200
-    html = r.data.decode('utf8')
-    assert 'Relatório mensal' in html
-    assert f'/passagem-de-turno/relatorio-mensal?client_id={contrato["client_id"]}' in html
+def test_o_painel_oferece_o_atalho_do_relatorio(auth_client, contrato):
+    d = ler(auth_client, f'/api/v1/passagem/painel?client_id={contrato["client_id"]}')
+    # O "Relatório mensal" do painel: o endereço da tela, já no contrato.
+    assert d['links']['relatorio'] == f'{TELA}?client_id={contrato["client_id"]}'
+    assert auth_client.get(d['links']['relatorio']).status_code == 200

@@ -97,18 +97,22 @@ def test_prazo_vem_do_cliente(app_module, cena, auth_client):
         from facilities.cadastros.models import Contratante
         cli = Contratante.query.one()
         cid, eid, nome = cli.id, cli.empresa_id, cli.nome
-    r = auth_client.post(f'/cadastros/clientes/{cid}', data={'nome': nome, 'empresa_id': eid,
-                                                             'prazo_sujo': '30'})
-    assert r.status_code == 302
+    url = f'/api/v1/cadastros/clientes/{cid}'
+    j = fabrica.enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '30'})
+    assert fabrica.frases(j) == ['Cliente atualizado.']
     _enviar(app_module, cena['qr'])
     with app_module.app.app_context():
         from facilities.rotas.models import OcorrenciaPublica
         oc = OcorrenciaPublica.query.one()
         assert round((oc.prazo - oc.criada_em).total_seconds() / 60) == 30
-    r = auth_client.post(f'/cadastros/clientes/{cid}', data={'nome': nome, 'empresa_id': eid,
-                                                             'prazo_sujo': '1'},
-                         follow_redirects=True)
-    assert 'de 5 a 10080' in r.get_data(as_text=True)
+    j = fabrica.enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '1'},
+                       status=400)
+    assert j['error'] == 'Prazo de "Local sujo": em minutos, de 5 a 10080 (7 dias).'
+    # O prazo recusado não foi gravado: continua o de 30 minutos.
+    with app_module.app.app_context():
+        import json
+        from app import db
+        assert json.loads(db.session.get(Contratante, cid).prazos_ocorrencia_json) == {'sujo': 30}
 
 
 def test_equipe_atende_e_resolve_e_quem_e_de_fora_nao(app_module, cena):
@@ -133,10 +137,13 @@ def test_equipe_atende_e_resolve_e_quem_e_de_fora_nao(app_module, cena):
 def test_ocorrencia_aparece_no_app_e_no_site(app_module, cena, auth_client):
     _enviar(app_module, cena['qr'], tipo='lixo', texto='')
     ana = fabrica.entrar(app_module, 'ana.qr@trino.com')
-    assert 'Lixeira cheia' in ana.get('/app/').get_data(as_text=True)
-    assert 'Lixeira cheia' in ana.get('/app/turno').get_data(as_text=True)
-    assert 'Lixeira cheia' in auth_client.get(f"/rotas/locais/{cena['local']}/dia").get_data(
-        as_text=True)
+    # No início e no turno do aplicativo de campo, e no dia do local.
+    [o] = fabrica.ler(ana, '/api/v1/campo/inicio')['ocorrencias']
+    assert o['titulo'] == 'Lixeira cheia'
+    [o] = fabrica.ler(ana, '/api/v1/campo/turno')['dados']['ocorrencias']
+    assert o['tipo'] == 'Lixeira cheia'
+    [o] = fabrica.ler(auth_client, f"/api/v1/rotas/locais/{cena['local']}/dia")['ocorrencias']
+    assert (o['titulo'], o['situacao']) == ('Lixeira cheia', 'Recebida')
 
 
 def test_robos_e_lixo_sao_recusados(app_module, cena):

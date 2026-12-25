@@ -1,5 +1,5 @@
 // A rota: as atividades (onde, o quê e quando), a escala (quem executa) e o
-// turno (Fase 3b; a tela antiga é templates/rotas/rota.html com
+// turno (Fase 3b; a tela antiga era templates/rotas/rota.html com
 // _campos_item.html e _campos_rota.html).
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { API, CamposRota, nomesDosDias } from './comum';

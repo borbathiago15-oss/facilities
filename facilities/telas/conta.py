@@ -12,8 +12,7 @@ As telas, nos mesmos endereços das antigas, abaixo de ``/novo``:
 
 Cada página tem a mesma porta da antiga (``login_required`` e as travas da
 sessão: quem ainda precisa trocar a senha ou ativar a segunda etapa é levado
-à tela disso — a nova, desde a estreia da Fase 6b.1; a antiga, com a estreia
-desligada — ver ``docs/REACT.md``). Os
+à tela disso — ver ``docs/REACT.md``). Os
 dados vêm da MESMA função que monta a tela antiga (``core.rotas.contexto_*``
 e ``core.auth.preparar_codigo``); os envios chamam a MESMA ação
 (``acao_*``: a regra, o commit, a rotação da sessão e o recado).

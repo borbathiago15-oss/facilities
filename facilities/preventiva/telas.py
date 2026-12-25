@@ -1,7 +1,7 @@
 """Telas da preventiva: a gestão cadastra os planos no site; o técnico faz o
 checklist no aplicativo (``/app/turno``, pelo QR do ponto)."""
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask import Blueprint, abort, flash, url_for
+from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
@@ -28,15 +28,10 @@ def _local(cid, montar=False):
     return loc
 
 
-# As telas antiga e nova (React, Fase 4a: ``/novo/preventiva/locais/<id>``
-# e ``/api/v1/preventiva/...``) saem das MESMAS funções: ``contexto_local``
+# As telas (React, Fase 4a: ``/novo/preventiva/locais/<id>``
+# e ``/api/v1/preventiva/...``) saem destas funções: ``contexto_local``
 # monta os dados; ``acao_*`` faz o envio (a regra, o commit e o recado) e
 # devolve o endereço de volta.
-
-@bp.get('/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('preventiva/local.html', **contexto_local(cid))
 
 
 def contexto_local(cid):
@@ -83,24 +78,12 @@ def _gravar(funcao, *args, destino, sucesso):
     return destino
 
 
-@bp.post('/locais/<int:cid>')
-@login_required
-def criar(cid):
-    return redirect(acao_criar(cid, request.form))
-
-
 def acao_criar(cid, dados):
     loc = _local(cid, montar=True)
     return _gravar(servico.salvar_plano, loc, None, dados, current_user,
                    destino=url_for('preventiva.local', cid=loc.id),
                    sucesso='Plano preventivo cadastrado. A ordem de serviço abre sozinha '
                            'na data.')
-
-
-@bp.post('/<int:pid>')
-@login_required
-def editar(pid):
-    return redirect(acao_editar(pid, request.form))
 
 
 def acao_editar(pid, dados):

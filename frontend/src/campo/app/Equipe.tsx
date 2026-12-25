@@ -1,4 +1,4 @@
-// A equipe do dia no aplicativo de campo (Fase 1d; a tela antiga é
+// A equipe do dia no aplicativo de campo (Fase 1d; a tela antiga era
 // templates/equipes/app_equipe.html, com os mesmos textos, campos e classes).
 // Os envios vão a /api/v1/campo/equipe/... e chamam a mesma ação da antiga
 // (equipes.telas.acao_app_presenca e acao_app_cobertura).

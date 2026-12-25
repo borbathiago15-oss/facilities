@@ -108,6 +108,11 @@ def test_tela_logada_sem_cache_e_estatico_com_cache(app_module):
     with app_module.app.app_context():
         fabrica.pessoa(app_module, 'cache@trino.com', 'pleno', locais=['Shopping Centro'])
     c = fabrica.entrar(app_module, 'cache@trino.com')
+    # A tela (a casca das telas), a leitura dela na API e o endereço antigo que
+    # só leva à tela: nada disso fica guardado no navegador.
+    tela = c.get('/novo/')
+    assert tela.status_code == 200 and tela.headers.get('Cache-Control') == 'no-store'
+    assert c.get('/api/v1/eu').headers.get('Cache-Control') == 'no-store'
     assert c.get('/').headers.get('Cache-Control') == 'no-store'
     r = c.get('/static/pwa/icone-192.png')
     assert r.headers.get('Cache-Control') != 'no-store'

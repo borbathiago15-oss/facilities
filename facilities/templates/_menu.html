@@ -1,11 +1,13 @@
-{#- Menu do site — o mesmo desenho do Trino Intelligence: moldura preta à
-    esquerda, grupos que abrem e fecham, faixa de quatro cores sob a marca e a
-    tela de trabalho clara à direita. No celular o menu vira uma gaveta (botão
-    "Menu"; static/js/base.js). Os grupos são <details>: abrem e fecham sem
-    script, pelo teclado também.
+{#- Menu das páginas que ficaram no servidor (o erro, a ficha do ponto do
+    QR, instalar o aplicativo) — o mesmo desenho da casca das telas novas:
+    moldura preta à esquerda, grupos que abrem e fecham, faixa de quatro cores
+    sob a marca e a tela de trabalho clara à direita. No celular o menu vira
+    uma gaveta (botão "Menu"; static/js/base.js). Os grupos são <details>:
+    abrem e fecham sem script, pelo teclado também.
 
     Quem vê cada item: ``facilities/core/menu.py`` — a mesma fonte da casca
-    das telas novas (React). Esconder não é a trava; a trava é a rota. -#}
+    (React). Os links já são os das telas novas (``url_nova``). Esconder não
+    é a trava; a trava é a rota. -#}
 {% set r = current_user._effective_role() %}
 {% set cliente = r == 'cliente' %}
 {% set menu = menu_do_sistema(current_user, request.endpoint) %}
@@ -18,7 +20,7 @@
 
 <a class="fc-pular" href="#conteudo">Pular para o conteúdo</a>
 <aside class="fc-lateral" id="fc-lateral" aria-label="Menu do sistema">
-  <a class="fc-lat-marca" href="{{ url_for('portal.inicio' if cliente else 'core.inicio') }}">
+  <a class="fc-lat-marca" href="{{ url_nova('portal.inicio' if cliente else 'core.inicio') }}">
     <img src="{{ url_for('static', filename='pwa/icone-192.png') }}" alt="" width="36" height="36">
     <span><b>Trino</b> Facilities<small>{{ 'Portal do cliente' if cliente else 'Grupo Trino' }}</small></span>
   </a>
@@ -45,12 +47,12 @@
   <button class="fc-barra-menu" type="button" data-menu-abrir aria-controls="fc-lateral" aria-expanded="false" aria-label="Menu">
     <i class="bi bi-list" aria-hidden="true"></i><span>Menu</span>
   </button>
-  <a class="fc-barra-marca" href="{{ url_for('portal.inicio' if cliente else 'core.inicio') }}">
+  <a class="fc-barra-marca" href="{{ url_nova('portal.inicio' if cliente else 'core.inicio') }}">
     <img src="{{ url_for('static', filename='pwa/icone-192.png') }}" alt="" width="28" height="28">
     <span>Trino Facilities</span>
   </a>
   <div class="fc-direita">
-    <a class="fc-sino" href="{{ url_for('core.avisos') }}" aria-label="Avisos{% if avisos_nao_lidos %}: {{ avisos_nao_lidos }} não lido(s){% endif %}">
+    <a class="fc-sino" href="{{ url_nova('core.avisos') }}" aria-label="Avisos{% if avisos_nao_lidos %}: {{ avisos_nao_lidos }} não lido(s){% endif %}">
       <i class="bi bi-bell" aria-hidden="true"></i>{% if avisos_nao_lidos %}<span class="n">{{ avisos_nao_lidos if avisos_nao_lidos < 100 else '99+' }}</span>{% endif %}
     </a>
     <div class="dropdown fc-usuario">
@@ -61,8 +63,8 @@
       <ul class="dropdown-menu dropdown-menu-end">
         <li><span class="dropdown-item-text small text-muted">{{ current_user.name }}<br>{{ current_user.perfil_rotulo }}</span></li>
         <li><hr class="dropdown-divider"></li>
-        <li><a class="dropdown-item" href="{{ url_for('auth.trocar_senha') }}"><i class="bi bi-key"></i> Trocar senha</a></li>
-        <li><a class="dropdown-item" href="{{ url_for('auth.seguranca') }}"><i class="bi bi-shield-lock"></i> Segurança da conta</a></li>
+        <li><a class="dropdown-item" href="{{ url_nova('auth.trocar_senha') }}"><i class="bi bi-key"></i> Trocar senha</a></li>
+        <li><a class="dropdown-item" href="{{ url_nova('auth.seguranca') }}"><i class="bi bi-shield-lock"></i> Segurança da conta</a></li>
         <li><hr class="dropdown-divider"></li>
         <li>
           <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">

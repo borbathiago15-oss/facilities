@@ -1,5 +1,5 @@
 // As rotas prontas da biblioteca: a edição (só o administrador) e o
-// "Aplicar rota pronta" num local (Fase 3b; as telas antigas são
+// "Aplicar rota pronta" num local (Fase 3b; as telas antigas eram
 // templates/rotas/rota_pronta.html e aplicar_rota_pronta.html).
 import { useNavigate } from 'react-router';
 import { Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';

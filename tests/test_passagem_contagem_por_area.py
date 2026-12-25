@@ -31,6 +31,7 @@ from facilities.passagem.models import (
 from facilities.core.models import Notification
 from facilities.passagem import analitico as an
 from facilities.passagem.rotas import TURNOS_PARA_AVISAR_PARADA
+from tests.fabrica import ler
 
 TITULO = 'Devolução 9917 sem processo'
 
@@ -281,10 +282,9 @@ def test_passou_por_conta_so_os_turnos_da_area_de_origem(app_module, piso, contr
         # O relatório mensal lê a mesma conta.
         assert an._resumo_das_trilhas([pid])[pid]['passagens'] == 2
         assert an.passagens_das_pendencias([DiarioPendencia.query.get(pid)]) == {pid: 2}
-    tela = piso.get(f"/passagem-de-turno/turno?client_id={contrato['cid']}")
-    corpo = tela.get_data(as_text=True)
-    assert 'passou por 2 turnos' in corpo
-    assert 'passou por 4 turnos' not in corpo
+    # A tela da nova passagem escreve "passou por N turnos" com este número.
+    tela = _tela(piso, contrato)
+    assert [(p['id'], p['passagens']) for p in tela['pendencias']] == [(pid, 2)]
 
 
 def test_o_aviso_de_parada_conta_por_area(app_module, piso, contrato):
@@ -369,12 +369,13 @@ def test_resolvida_de_outra_area_aparece_na_trilha(app_module, piso, contrato):
 
 # ── O contrato misto e a área desativada ─────────────────────────────────
 
-def _configs_da_tela(corpo):
-    import html
-    import json
-    import re
-    bruto = re.search(r"data-configs='([^']*)'", corpo).group(1)
-    return {c['nome']: c for c in json.loads(html.unescape(bruto))}
+def _tela(cl, contrato):
+    """O que a tela da nova passagem recebe (``/api/v1/passagem/turno``)."""
+    return ler(cl, f"/api/v1/passagem/turno?client_id={contrato['cid']}")
+
+
+def _configs_da_tela(tela):
+    return {c['nome']: c for c in tela['configs']}
 
 
 def test_contrato_misto_oferece_os_modelos_sem_area(app_module, piso, contrato):
@@ -382,24 +383,33 @@ def test_contrato_misto_oferece_os_modelos_sem_area(app_module, piso, contrato):
     seletor só oferecia as áreas, e ninguém conseguia lançar a passagem
     desses modelos. Agora eles têm a opção "Geral (sem área)"."""
     import os
-    corpo = piso.get(f"/passagem-de-turno/turno?client_id={contrato['cid']}"
-                     ).get_data(as_text=True)
-    assert '<option value="sem-area">Geral (sem área)</option>' in corpo
-    configs = _configs_da_tela(corpo)
+    from facilities.passagem.rotas import AREA_SEM_CADASTRO
+    tela = _tela(piso, contrato)
+    assert tela['areas'] == [
+        {'id': contrato['area_b'], 'nome': 'Almoxarifado'},
+        {'id': contrato['area_a'], 'nome': 'Expedição'},
+        {'id': AREA_SEM_CADASTRO, 'nome': 'Geral (sem área)'}]
+    assert AREA_SEM_CADASTRO == 'sem-area'
+    configs = _configs_da_tela(tela)
     assert configs['Portaria']['area_id'] is None
     assert configs['Expedição']['area_id'] == contrato['area_a']
     # O bloco "o turno anterior deixou" dessa opção é o da área do contrato.
+    assert tela['anteriores'] == []         # ninguém encerrou nada ainda
     _encerra(piso, contrato, 'S1', 0)
-    corpo = piso.get(f"/passagem-de-turno/turno?client_id={contrato['cid']}"
-                     ).get_data(as_text=True)
-    assert 'data-area="contrato-0"' in corpo
-    # E o JS sabe o que fazer com a opção.
+    blocos = {b['chave']: b['turno'] for b in _tela(piso, contrato)['anteriores']}
+    assert blocos['contrato-0'] == {'turno': 'T1', 'data': DIA0.strftime('%d/%m'),
+                                    'observacao': ''}
+    # As áreas que ninguém encerrou vêm com o bloco vazio.
+    assert blocos[f"area-{contrato['area_a']}"] is None
+    assert blocos[f"area-{contrato['area_b']}"] is None
+    # E a tela sabe o que fazer com a opção (a regra é do React, com o mesmo
+    # valor do servidor).
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(raiz, 'facilities', 'static', 'js', 'diario_operacional.js'),
+    with open(os.path.join(raiz, 'frontend', 'src', 'passagem', 'regras.ts'),
               encoding='utf-8') as f:
-        js = f.read()
-    from facilities.passagem.rotas import AREA_SEM_CADASTRO
-    assert f"area === '{AREA_SEM_CADASTRO}'" in js
+        ts = f.read()
+    assert f"export const AREA_SEM_CADASTRO = '{AREA_SEM_CADASTRO}';" in ts
+    assert 'area === AREA_SEM_CADASTRO' in ts
 
 
 def test_contrato_sem_modelo_sem_area_nao_ganha_a_opcao(app_module, piso, contrato):
@@ -408,9 +418,10 @@ def test_contrato_sem_modelo_sem_area_nao_ganha_a_opcao(app_module, piso, contra
         for m in ('S1', 'S2'):
             DiarioConfiguracao.query.get(contrato[m]).ativo = False
         db.session.commit()
-    corpo = piso.get(f"/passagem-de-turno/turno?client_id={contrato['cid']}"
-                     ).get_data(as_text=True)
-    assert 'sem-area' not in corpo.split('id="diario-area"')[1].split('</select>')[0]
+    # O seletor de área oferece só as duas áreas.
+    assert _tela(piso, contrato)['areas'] == [
+        {'id': contrato['area_b'], 'nome': 'Almoxarifado'},
+        {'id': contrato['area_a'], 'nome': 'Expedição'}]
 
 
 def test_area_desativada_vira_area_do_contrato(app_module, piso, contrato):
@@ -426,10 +437,10 @@ def test_area_desativada_vira_area_do_contrato(app_module, piso, contrato):
         assert an.area_do_turno(DiarioTurno.query.get(t_b)) == an.AREA_DO_CONTRATO
         assert an.chaves_dos_modelos(contrato['cid'])[contrato['B']] == \
             an.AREA_DO_CONTRATO
-    corpo = piso.get(f"/passagem-de-turno/turno?client_id={contrato['cid']}"
-                     ).get_data(as_text=True)
-    assert _configs_da_tela(corpo)['Almoxarifado']['area_id'] is None
-    assert '>Almoxarifado</option>' not in corpo
+    tela = _tela(piso, contrato)
+    assert _configs_da_tela(tela)['Almoxarifado']['area_id'] is None
+    # A área desativada sai do seletor.
+    assert [a['nome'] for a in tela['areas']] == ['Expedição', 'Geral (sem área)']
     t = _encerra(piso, contrato, 'S1', 1)
     with app_module.app.app_context():
         assert _eventos(pid) == [('recebida', t)]

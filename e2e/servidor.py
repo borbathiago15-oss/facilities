@@ -47,10 +47,6 @@ def montar(caminho_db, semear=True):
                       ARQUIVO_FOTOS_PASTA=tempfile.mkdtemp(),
                       CLIENTE_EXTERNO_LIBERADO='1',
                       FIELD_ENCRYPTION_KEY=CHAVE_CAMPOS)
-    # A estreia das telas novas (Fase 6b.1) desligada, salvo se quem sobe o
-    # servidor pedir (a fixture ``servidor_na_estreia``): os testes rodam nas
-    # telas antigas e nas novas, cada uma no seu endereço.
-    os.environ.setdefault('TELAS_NOVAS_PADRAO', '0')
     from facilities import create_app
     from facilities.extensions import db
     app = create_app()

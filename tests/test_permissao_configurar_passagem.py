@@ -19,6 +19,7 @@ import json
 import pytest
 
 from tests.conftest import TEST_ADMIN_PASSWORD
+from tests.fabrica import enviar, frases, ler
 from facilities.passagem.models import (
     DiarioConfiguracao)
 
@@ -75,41 +76,55 @@ def mestre(app_module):
 
 # ── Abrir a tela ─────────────────────────────────────────────────────────
 
+def _entra(c, cid):
+    """A porta da configuração aberta: a tela (a casca) e a leitura dela, já
+    no contrato pedido."""
+    assert c.get(f'/novo/passagem-de-turno/configuracao?client_id={cid}').status_code == 200
+    d = ler(c, f'/api/v1/passagem/configuracao?client_id={cid}')
+    assert d['client_id'] == cid
+    return d
+
+
 def test_o_master_continua_entrando_sem_marcacao(mestre, cena):
-    r = mestre.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}")
-    assert r.status_code == 200
-    assert 'Modelo de passagem de turno' in r.get_data(as_text=True)
+    _entra(mestre, cena['cid'])
 
 
 @pytest.mark.parametrize('email', ['coord.sem@trino.com', 'tecnico.sem@trino.com'])
 def test_encarregado_e_tecnico_sem_a_permissao_sao_barrados(app_module, cena, email):
     """O contraexemplo: alcançar o módulo não é poder configurá-lo."""
     c = _cliente(app_module, email)
-    r = c.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}",
+    # Alcança o módulo…
+    assert c.get('/novo/passagem-de-turno/').status_code == 200
+    # …mas a tela da configuração devolve ao Início, e a leitura dela recusa.
+    r = c.get(f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}",
               follow_redirects=False)
-    assert r.status_code == 302
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/'
+    recusa = ler(c, f"/api/v1/passagem/configuracao?client_id={cena['cid']}", 403)
+    assert 'não tem permissão' in recusa['error']
+    assert 'configs' not in recusa
 
 
 def test_o_gestor_entra_sem_marcacao(app_module, cena):
     c = _cliente(app_module, 'coord.com@trino.com')
-    r = c.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}")
-    assert r.status_code == 200
-    assert 'Modelo de passagem de turno' in r.get_data(as_text=True)
+    _entra(c, cena['cid'])
 
 
 def test_o_encarregado_tambem_pode_receber(app_module, cena):
     """O caso que motivou o recurso: quem conhece a rotina é o piso."""
     c = _cliente(app_module, 'piso.cfg@trino.com')
-    r = c.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}")
-    assert r.status_code == 200
+    _entra(c, cena['cid'])
 
 
 def test_quem_e_barrado_recebe_instrucao_do_que_fazer(app_module, cena):
-    """"Acesso negado" seco deixa a pessoa sem próximo passo."""
+    """"Acesso negado" seco deixa a pessoa sem próximo passo: o Início, para
+    onde ela é devolvida, mostra o recado com o que fazer."""
     c = _cliente(app_module, 'coord.sem@trino.com')
-    corpo = c.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}",
-                  follow_redirects=True).get_data(as_text=True)
-    assert 'permissão do administrador' in corpo
+    r = c.get(f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}")
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/'
+    recados = ler(c, '/api/v1/inicio')['recados']
+    assert [x['tipo'] for x in recados] == ['warning']
+    assert 'permissão do administrador' in recados[0]['texto']
+    assert 'Peça a ele para liberar no seu cadastro' in recados[0]['texto']
 
 
 # ── Escrever, que é o que de fato importa ────────────────────────────────
@@ -157,35 +172,40 @@ def _form_de(app_module, uid, **extra):
 
 def test_o_administrador_concede_a_permissao_pelo_cadastro(app_module, mestre, cena):
     """O caminho de verdade: o administrador marca a caixa e a pessoa passa a poder."""
-    r = mestre.post(f"/admin/usuarios/{cena['sem']}",
-                    data=_form_de(app_module, cena['sem'], permissoes=['diario_config']))
-    assert r.status_code == 302, r.get_data(as_text=True)
+    corpo = enviar(mestre, f"/api/v1/admin/usuarios/{cena['sem']}",
+                   _form_de(app_module, cena['sem'], permissoes=['diario_config']))
+    assert frases(corpo) == ['Cadastro de Encarregado sem permissão atualizado.']
+    assert corpo['destino'] == '/novo/admin/usuarios'
     with app_module.app.app_context():
         u = app_module.User.query.get(cena['sem'])
         assert 'diario_config' in u.permissions
         assert u.pode('diario_config') is True
 
     c = _cliente(app_module, 'coord.sem@trino.com')
-    assert c.get(f"/passagem-de-turno/configuracao?client_id={cena['cid']}"
-                 ).status_code == 200
+    _entra(c, cena['cid'])
 
 
 def test_permissao_inventada_pelo_navegador_e_descartada(app_module, mestre,
                                                          cena):
     """O contraexemplo do cadastro: a lista é livre, a validação não."""
-    r = mestre.post(f"/admin/usuarios/{cena['sem']}",
-                    data=_form_de(app_module, cena['sem'],
-                                  permissoes=['diario_config', 'virar_master']))
-    assert r.status_code == 302
+    enviar(mestre, f"/api/v1/admin/usuarios/{cena['sem']}",
+           _form_de(app_module, cena['sem'],
+                    permissoes=['diario_config', 'virar_master']))
     with app_module.app.app_context():
         u = app_module.User.query.get(cena['sem'])
         assert u.permissions == ['diario_config']
 
 
-def test_a_tela_de_usuarios_oferece_a_caixa(mestre):
-    corpo = mestre.get('/admin/usuarios').get_data(as_text=True)
-    assert 'name="permissoes" value="diario_config"' in corpo
-    assert 'Configurar o modelo de passagem de turno' in corpo
+def test_a_tela_de_usuarios_oferece_a_caixa(mestre, cena):
+    """A caixa que a tela de pessoas desenha vem da lista do servidor (o
+    campo ``permissoes`` do envio), com o rótulo que diz o que ela libera."""
+    d = ler(mestre, '/api/v1/admin/usuarios')
+    [[chave, rotulo]] = [x for x in d['permissoes'] if x[0] == 'diario_config']
+    assert rotulo.startswith('Configurar o modelo de passagem de turno')
+    # E a tela sabe quem já a tem marcada.
+    marcadas = {x['id']: x['permissoes'] for x in d['pessoas']}
+    assert marcadas[cena['piso']] == ['diario_config']
+    assert marcadas[cena['sem']] == []
 
 
 def test_a_permissao_fina_nao_abre_modulo(app_module, cena):
@@ -211,11 +231,17 @@ def test_o_botao_acompanha_a_permissao_e_nao_o_perfil(app_module, cena):
     nenhum para clicar, e a pessoa concluía que não tinha permissão.
     """
     com = _cliente(app_module, 'coord.com@trino.com')
-    corpo = com.get(f"/passagem-de-turno/?client_id={cena['cid']}").get_data(
-        as_text=True)
-    assert '/passagem-de-turno/configuracao' in corpo
+    d = ler(com, f"/api/v1/passagem/painel?client_id={cena['cid']}")
+    # É com o ``pode_configurar`` que o painel desenha o "Configurar".
+    assert d['pode_configurar'] is True
+    assert d['links']['configurar'] == (
+        f"/novo/passagem-de-turno/configuracao?client_id={cena['cid']}")
 
     sem = _cliente(app_module, 'coord.sem@trino.com')
-    corpo = sem.get(f"/passagem-de-turno/?client_id={cena['cid']}").get_data(
-        as_text=True)
-    assert '/passagem-de-turno/configuracao' not in corpo
+    d = ler(sem, f"/api/v1/passagem/painel?client_id={cena['cid']}")
+    assert d['pode_configurar'] is False
+
+    # O encarregado que recebeu a concessão ganha a porta — não é o perfil.
+    piso = _cliente(app_module, 'piso.cfg@trino.com')
+    d = ler(piso, f"/api/v1/passagem/painel?client_id={cena['cid']}")
+    assert d['pode_configurar'] is True

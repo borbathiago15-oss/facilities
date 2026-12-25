@@ -21,6 +21,20 @@ Defeito já conhecido fica em ``CONHECIDOS`` (endpoint → motivo) e tem um
 teste próprio marcado ``xfail(strict=True)`` em ``test_auditoria_entradas.py``;
 qualquer 500 NOVO reprova esta varredura. ``AUDITORIA_RELATORIO=<arquivo>``
 grava o detalhe de cada achado em JSON (para o relatório da auditoria).
+
+Fase 6b.2 (as telas do servidor saíram):
+
+* os envios dos formulários antigos não existem mais — quem grava são os
+  gêmeos de ``/api/v1`` (a mesma ``acao_*``), que já estavam nesta varredura
+  e continuam, com os mesmos corpos hostis. As chaves de ``CONHECIDOS`` das
+  rotas que saíram foram tiradas; a de cada gêmeo ficou;
+* o endereço de cada tela antiga só redireciona (``estreia.ANTIGAS``). Eles
+  continuam DENTRO das varreduras de id e de consulta (a regra "nunca 500"
+  vale para eles, e nenhum pode estar em ``CONHECIDOS``) e têm a conferência
+  própria deles: com a entrada hostil, 302 para ``/novo`` e mais nada
+  (``test_endereco_antigo_com_entrada_hostil_so_redireciona``);
+* o PDF do mês da Passagem sai do endereço antigo com ``?format=pdf``: a
+  varredura de consulta pede também o arquivo (``ARQUIVO_PELA_BUSCA``).
 """
 import json
 import os
@@ -32,9 +46,11 @@ import pytest
 from flask import got_request_exception
 
 from facilities import tempo
+from facilities.telas import estreia
 from tests import fabrica
 from tests.conftest import ADMIN_EMAIL, TEST_ADMIN_PASSWORD
-from tests.test_isolamento_varredura import _valor_do_parametro, local_a  # noqa: F401
+from tests.test_isolamento_varredura import (  # noqa: F401
+    ARQUIVO_PELA_BUSCA, _valor_do_parametro, local_a)
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,20 +58,19 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORA = {
     'static': 'arquivos estáticos',
     'auth.logout': 'derrubaria a sessão no meio da varredura',
-    # Senha errada conta no bloqueio da conta de quem chama: a varredura
-    # bloquearia o próprio perfil. Os quatro estão em test_auditoria_entradas
-    # (senha errada, vazia, de outro tipo) e em test_telas_conta.py.
+    # Senha errada conta no bloqueio da conta de quem chama: a varredura (51
+    # corpos por rota) bloquearia o próprio perfil. Os três têm os testes
+    # deles (senha errada, vazia, de outro tipo) em test_telas_conta.py. Os
+    # envios antigos das mesmas telas (``POST /trocar-senha``, ``/conta/
+    # seguranca/ativar`` e ``/desativar``), que ficavam aqui pelo mesmo
+    # motivo, saíram do servidor.
     'api_v1.api_trocar_senha': 'conta erro de senha (bloqueio)',
     'api_v1.api_desativar_codigo': 'conta erro de senha (bloqueio)',
-    'auth.ativar_codigo': 'conta erro de senha (bloqueio)',
     'api_v1.api_ativar_codigo': 'conta erro de senha (bloqueio)',
-    'auth.trocar_senha': 'conta erro de senha (bloqueio)',
-    'auth.desativar_codigo': 'conta erro de senha (bloqueio)',
     # Gerar senha nova e desligar o código de outra pessoa pedem a senha do
     # administrador; errada, conta no bloqueio DELE e a sessão cai (por
-    # desenho: test_telas_conta.py e test_nucleo.py).
-    'admin.nova_senha': 'senha do administrador conta no bloqueio',
-    'admin.desligar_codigo': 'senha do administrador conta no bloqueio',
+    # desenho: test_telas_conta.py e test_nucleo.py). Os envios antigos
+    # (``admin.nova_senha`` e ``admin.desligar_codigo``) também saíram.
     'api_v1.api_admin_nova_senha': 'senha do administrador conta no bloqueio',
     'api_v1.api_admin_desligar_codigo': 'senha do administrador conta no bloqueio',
 }
@@ -74,13 +89,14 @@ FORA = {
 #   E6 texto maior que a coluna varchar — só Postgres
 #   E7 id do caminho/consulta > 2^63 — só SQLite (dev/testes)
 #   E9 contrato que não existe aceito para o administrador na Passagem (FK) — Postgres
+# Fase 6b.2: saíram daqui 141 chaves — 113 de rotas que não existem mais (os
+# envios dos formulários antigos; a chave do gêmeo ``api_v1.*`` de cada um,
+# da mesma classe, já estava e ficou) e 28 de endereços que só redirecionam
+# (``chamados.ver``, ``cadastros.local``…: não leem mais o banco, não têm
+# defeito conhecido a desculpar).
+# ``test_conhecidos_e_fora_so_citam_rota_que_atende`` não deixa voltar.
 ASSINATURAS_CONHECIDAS = ('cannot contain NUL (0x00)', 'StringDataRightTruncation')
 CONHECIDOS = {
-    ('admin.criar_contrato', 'texto'): 'E5',
-    ('admin.editar_contrato', 'id'): 'E7',
-    ('admin.editar_contrato', 'texto'): 'E5',
-    ('admin.editar_usuario', 'id'): 'E7',
-    ('admin.editar_usuario', 'texto'): 'E5',
     ('api_v1.api_abrir_aviso', 'id'): 'E7',
     ('api_v1.api_admin_criar_contrato', 'texto'): 'E5',
     ('api_v1.api_admin_editar_contrato', 'id'): 'E7',
@@ -219,46 +235,8 @@ CONHECIDOS = {
     ('api_v1.api_visitas_local', 'id'): 'E7',
     ('api_v1.armazenamento_arquivar', 'raiz'): 'E1',
     ('api_v1.armazenamento_prazo', 'raiz'): 'E1',
-    ('cadastros.ativo_cliente', 'id'): 'E7',
-    ('cadastros.ativo_empresa', 'id'): 'E7',
-    ('cadastros.ativo_estado', 'id'): 'E7',
-    ('cadastros.ativo_item', 'id'): 'E7',
-    ('cadastros.criar_cliente', 'numero'): 'E3',
-    ('cadastros.criar_empresa', 'texto'): 'E5',
-    ('cadastros.criar_item', 'id'): 'E7',
-    ('cadastros.criar_item', 'texto'): 'E5',
-    ('cadastros.editar_cliente', 'id'): 'E7',
-    ('cadastros.editar_cliente', 'numero'): 'E3',
-    ('cadastros.editar_empresa', 'id'): 'E7',
-    ('cadastros.editar_empresa', 'texto'): 'E5',
-    ('cadastros.editar_item', 'id'): 'E7',
-    ('cadastros.editar_item', 'texto'): 'E5',
     ('cadastros.etiquetas', 'id'): 'E7',
-    ('cadastros.local', 'id'): 'E7',
-    ('cadastros.trilha_local', 'id'): 'E7',
-    ('centros.adicionar_linhas', 'id'): 'E7',
-    ('centros.centro', 'id'): 'E7',
-    ('centros.cliente', 'id'): 'E7',
-    ('centros.criar_areas', 'id'): 'E7',
-    ('centros.criar_centro', 'id'): 'E7',
-    ('centros.criar_rota', 'id'): 'E7',
-    ('centros.criar_rota', 'texto'): 'E5',
-    ('centros.escalar', 'id'): 'E7',
-    ('centros.escalar', 'numero'): 'E3+E4',
-    ('centros.marcar_posicao', 'id'): 'E7',
-    ('centros.remover_linha', 'id'): 'E7',
-    ('centros.rota', 'id'): 'E7',
-    ('centros.trocar_checklist', 'id'): 'E7',
-    ('centros.trocar_checklist', 'numero'): 'E3',
-    ('chamados.acao', 'id'): 'E7',
-    ('chamados.anexar', 'id'): 'E7',
     ('chamados.baixar_anexo', 'id'): 'E7',
-    ('chamados.criar', 'numero'): 'E3',
-    ('chamados.criar', 'texto'): 'E5',
-    ('chamados.ver', 'id'): 'E7',
-    ('cobrancas.responder', 'id'): 'E7',
-    ('cobrancas.ver', 'id'): 'E7',
-    ('core.abrir_aviso', 'id'): 'E7',
     ('diario_operacional.abrir_chamado', 'id'): 'E7',
     ('diario_operacional.anexar_no_turno', 'id'): 'E7',
     ('diario_operacional.anotar_na_pendencia', 'id'): 'E7',
@@ -296,69 +274,17 @@ CONHECIDOS = {
     ('diario_operacional.salvar_turno', 'numero'): 'E3',
     ('diario_operacional.salvar_turno', 'raiz'): 'E1',
     ('diario_operacional.salvar_turno', 'texto'): 'E2+E5+E6',
-    ('diario_operacional.ver_turno', 'id'): 'E7',
-    ('equipes.app_cobertura', 'id'): 'E7',
-    ('equipes.criar_escala', 'id'): 'E7',
-    ('equipes.criar_funcionario', 'id'): 'E7',
-    ('equipes.criar_posto', 'id'): 'E7',
-    ('equipes.criar_posto', 'texto'): 'E5',
-    ('equipes.editar_funcionario', 'id'): 'E7',
-    ('equipes.editar_posto', 'id'): 'E7',
-    ('equipes.editar_posto', 'texto'): 'E5',
-    ('equipes.encerrar_escala', 'id'): 'E7',
-    ('equipes.local', 'id'): 'E7',
-    ('equipes.mes', 'id'): 'E7',
-    ('integracao.criar', 'numero'): 'E3',
-    ('integracao.criar', 'texto'): 'E5',
-    ('integracao.revogar', 'id'): 'E7',
-    ('materiais.app_consumo', 'numero'): 'E3',
-    ('materiais.app_consumo', 'texto'): 'E5',
-    ('materiais.app_pedido', 'numero'): 'E3',
-    ('materiais.app_pedido', 'texto'): 'E5',
-    ('materiais.consumo', 'id'): 'E7',
-    ('materiais.consumo', 'numero'): 'E3',
-    ('materiais.consumo', 'texto'): 'E5',
-    ('materiais.criar_material', 'texto'): 'E5',
-    ('materiais.editar_material', 'id'): 'E7',
-    ('materiais.editar_material', 'texto'): 'E5',
     ('materiais.foto', 'id'): 'E7',
-    ('materiais.local', 'id'): 'E7',
-    ('materiais.mes', 'id'): 'E7',
-    ('materiais.movimento', 'id'): 'E7',
-    ('materiais.visto', 'id'): 'E7',
-    ('montagem.cancelar_convite', 'id'): 'E7',
-    ('montagem.convidar', 'id'): 'E7',
-    ('montagem.convidar', 'numero'): 'E3',
-    ('montagem.criar_cliente', 'numero'): 'E3',
-    ('montagem.criar_estrutura', 'id'): 'E7',
-    ('montagem.criar_estrutura', 'numero'): 'E3',
-    ('montagem.criar_local', 'id'): 'E7',
-    ('montagem.equipe', 'id'): 'E7',
-    ('montagem.estrutura', 'id'): 'E7',
     ('montagem.logo', 'id'): 'E7',
-    ('montagem.novo_link', 'id'): 'E7',
-    ('montagem.novo_local', 'id'): 'E7',
-    ('montagem.trocar_logo', 'id'): 'E7',
-    ('preventiva.criar', 'id'): 'E7',
-    ('preventiva.criar', 'numero'): 'E3',
-    ('preventiva.editar', 'id'): 'E7',
-    ('preventiva.editar', 'numero'): 'E3',
-    ('preventiva.local', 'id'): 'E7',
     ('publico.api_ocorrencia', 'id'): 'E7',
     ('publico.api_ocorrencia', 'raiz'): 'E1',
     ('publico.foto_da_ocorrencia', 'id'): 'E7',
-    ('publico.ocorrencia_no_site', 'id'): 'E7',
-    ('publico.ocorrencia_no_site', 'raiz'): 'E1',
     ('publico.presenca_confirmar', 'id'): 'E7',
     ('publico.push_inscrever', 'raiz'): 'E1',
     ('publico.push_inscrever', 'texto'): 'E2',
     ('publico.push_sair', 'raiz'): 'E1',
     ('publico.push_sair', 'texto'): 'E5',
-    ('relatorios.agir', 'id'): 'E7',
     ('relatorios.baixar', 'id'): 'E7',
-    ('relatorios.cliente', 'id'): 'E7',
-    ('rotas.acao_documento', 'id'): 'E7',
-    ('rotas.anexar_documento', 'id'): 'E7',
     ('rotas.api_chegada', 'raiz'): 'E1',
     ('rotas.api_chegada', 'texto'): 'E5',
     ('rotas.api_leitura', 'raiz'): 'E1',
@@ -367,49 +293,12 @@ CONHECIDOS = {
     ('rotas.api_nao_realizada', 'id'): 'E7',
     ('rotas.api_nao_realizada', 'raiz'): 'E1',
     ('rotas.api_turno', 'consulta'): 'E7',
-    ('rotas.aplicar_rota_pronta', 'id'): 'E7',
-    ('rotas.aplicar_rota_pronta_post', 'id'): 'E7',
-    ('rotas.ativo_rota', 'id'): 'E7',
-    ('rotas.ativo_rota_pronta', 'id'): 'E7',
-    ('rotas.chamado_da_nc', 'id'): 'E7',
-    ('rotas.copiar', 'id'): 'E7',
-    ('rotas.copiar', 'numero'): 'E3',
-    ('rotas.corrigir', 'id'): 'E7',
-    ('rotas.criar_escala', 'id'): 'E7',
-    ('rotas.criar_escala', 'numero'): 'E3+E4',
-    ('rotas.criar_feriado', 'id'): 'E7',
-    ('rotas.criar_item', 'id'): 'E7',
-    ('rotas.criar_item', 'numero'): 'E3+E4',
-    ('rotas.criar_modelo', 'id'): 'E7',
-    ('rotas.criar_modelo', 'texto'): 'E5',
-    ('rotas.criar_na_biblioteca', 'texto'): 'E5',
-    ('rotas.criar_rota', 'id'): 'E7',
-    ('rotas.criar_rota', 'texto'): 'E5',
-    ('rotas.dia', 'id'): 'E7',
     ('rotas.documento', 'id'): 'E7',
-    ('rotas.editar_item', 'id'): 'E7',
-    ('rotas.editar_item', 'numero'): 'E3+E4',
-    ('rotas.editar_rota', 'id'): 'E7',
-    ('rotas.editar_rota', 'texto'): 'E5',
-    ('rotas.encerrar_escala', 'id'): 'E7',
-    ('rotas.execucao', 'id'): 'E7',
-    ('rotas.feriados', 'id'): 'E7',
     ('rotas.foto', 'id'): 'E7',
-    ('rotas.importar_plano', 'id'): 'E7',
-    ('rotas.importar_plano_criar', 'id'): 'E7',
-    ('rotas.importar_plano_previa', 'id'): 'E7',
     ('rotas.liberar_chegada', 'id'): 'E7',
     ('rotas.liberar_chegada', 'numero'): 'E3',
     ('rotas.liberar_chegada', 'raiz'): 'E1',
-    ('rotas.local', 'id'): 'E7',
-    ('rotas.modelo', 'id'): 'E7',
-    ('rotas.publicar', 'id'): 'E7',
     ('rotas.referencia', 'id'): 'E7',
-    ('rotas.remover_feriado', 'id'): 'E7',
-    ('rotas.rota', 'id'): 'E7',
-    ('rotas.rota_pronta', 'id'): 'E7',
-    ('rotas.salvar_rota_pronta', 'id'): 'E7',
-    ('rotas.salvar_rota_pronta', 'texto'): 'E5',
     ('telas.cadastros_local', 'id'): 'E7',
     ('telas.centros_centro', 'id'): 'E7',
     ('telas.centros_cliente', 'id'): 'E7',
@@ -430,18 +319,9 @@ CONHECIDOS = {
     ('telas.rotas_rota', 'id'): 'E7',
     ('telas.rotas_rota_pronta', 'id'): 'E7',
     ('telas.visitas_local', 'id'): 'E7',
-    ('visitas.criar', 'id'): 'E7',
-    ('visitas.criar', 'numero'): 'E3',
-    ('visitas.criar', 'texto'): 'E5',
-    ('visitas.editar', 'id'): 'E7',
-    ('visitas.editar', 'numero'): 'E3',
-    ('visitas.editar', 'texto'): 'E5',
-    ('visitas.fazer', 'id'): 'E7',
     ('visitas.foto', 'id'): 'E7',
-    ('visitas.local', 'id'): 'E7',
-    ('visitas.ver', 'id'): 'E7',
     # Fase 1d: as telas novas do aplicativo de campo chamam as MESMAS funções
-    # das antigas (equipes.app_cobertura, materiais.app_*, visitas.ver/fazer).
+    # que as antigas chamavam (cobertura, consumo e pedido de material, visita).
     ('api_v1.api_equipes_app_cobertura', 'id'): 'E7',
     ('api_v1.api_materiais_app_consumo', 'numero'): 'E3',
     ('api_v1.api_materiais_app_consumo', 'texto'): 'E5',
@@ -585,8 +465,16 @@ def _caminho(regra, ids, extra, ent=None, inteiro=None):
     return caminho
 
 
+def _so_redireciona(app, regra):
+    """O endereço de uma tela antiga (``estreia.ANTIGAS``): a rota existe só
+    para levar à tela nova."""
+    return app.view_functions[regra.endpoint] is estreia.leva_a_nova
+
+
 def rotas(app_module, ids, extra, so_escrita=True, inteiro=None):
-    """(endpoint, método, caminho) de cada rota do ``url_map``."""
+    """(endpoint, método, caminho) de cada rota do ``url_map`` — os endereços
+    antigos (só GET) inclusive: entram nas varreduras de leitura como
+    qualquer rota."""
     for regra in app_module.app.url_map.iter_rules():
         if regra.endpoint in FORA:
             continue
@@ -771,8 +659,8 @@ def _restaurar(app_module, foto):
 def _sessao_viva(c, quem, senha=fabrica.SENHA):
     """Se a varredura derrubou a sessão (ex.: desativou a pessoa), entra de
     novo — e conta: derrubar a própria sessão por entrada hostil é achado."""
-    # Os recados (flash) das rotas antigas ficam no cookie até uma página
-    # ser desenhada; a varredura não desenha nenhuma.
+    # Recado (flash) que nenhuma resposta levou fica no cookie até uma página
+    # do servidor ser desenhada; a varredura não desenha nenhuma.
     with c.session_transaction() as sessao:
         sessao.pop('_flashes', None)
     if c.get('/api/v1/eu').status_code == 200:
@@ -896,6 +784,7 @@ def test_consulta_hostil_nas_telas_e_apis_de_leitura(app_module, cena_fuzz):
     ids, extra = cena_fuzz
     nomes = _nomes_da_consulta()
     reg = Registro(app_module.app)
+    arquivos = 0
     try:
         for perfil in ('encarregado', 'administrador'):
             if perfil == 'administrador':
@@ -913,8 +802,96 @@ def test_consulta_hostil_nas_telas_e_apis_de_leitura(app_module, cena_fuzz):
                     q = urlencode({n: val for n in nomes})
                     reg.chamar(c, perfil, regra.endpoint, 'GET', f'{url}?{q}', f'consulta:{k}',
                                'get', None)
+                    arquivo = ARQUIVO_PELA_BUSCA.get(regra.endpoint)
+                    if arquivo:
+                        # O endereço que entrega arquivo conforme a busca (o
+                        # PDF do mês, ``?format=pdf``): a mesma consulta
+                        # hostil, pedindo o arquivo — sem isto a varredura só
+                        # veria o redirecionamento da tela.
+                        chave, _, valor = arquivo.partition('=')
+                        q = urlencode({**{n: val for n in nomes}, chave: valor})
+                        r = reg.chamar(c, perfil, regra.endpoint, 'GET', f'{url}?{q}',
+                                       f'consulta:{k}+{arquivo}', 'get', None)
+                        assert r.status_code != 302, \
+                            f'{regra.endpoint}: com {arquivo} era para sair o arquivo (ou a recusa)'
+                        arquivos += 1
     finally:
         reg.fechar()
         reg.gravar('consulta')
     novos = reg.novos()
     assert not novos, 'Consulta hostil quebrou o servidor:\n' + _resumo(novos)
+    assert arquivos == 2 * len(CONSULTAS_HOSTIS) * len(ARQUIVO_PELA_BUSCA)
+
+
+def test_conhecidos_e_fora_so_citam_rota_que_atende(app_module):
+    """A lista de defeitos conhecidos desculpa um 500: não pode guardar rota
+    que saiu, endereço que só redireciona, nem classe de entrada que a rota
+    não recebe mais — um 500 novo ali passaria calado."""
+    app = app_module.app
+    regras = {}
+    for regra in app.url_map.iter_rules():
+        regras.setdefault(regra.endpoint, []).append(regra)
+    for endpoint in FORA:
+        assert endpoint in regras, f'FORA cita {endpoint}, que não existe mais'
+        assert not _so_redireciona(app, regras[endpoint][0]), \
+            f'FORA cita {endpoint}, que só redireciona'
+    for endpoint, classe in CONHECIDOS:
+        assert endpoint in regras, f'CONHECIDOS cita {endpoint}, que não existe mais'
+        suas = regras[endpoint]
+        assert not _so_redireciona(app, suas[0]), \
+            f'CONHECIDOS desculpa {endpoint}, que só redireciona'
+        if classe == 'consulta':                      # só a varredura de leitura manda
+            assert any('GET' in r.methods for r in suas), (endpoint, classe)
+        elif classe == 'id':                          # o id grande vai no caminho
+            assert any('<int:' in r.rule for r in suas), (endpoint, classe)
+        else:                                         # as classes dos corpos: só em envio
+            assert any(r.methods - {'GET', 'HEAD', 'OPTIONS'} for r in suas), (endpoint, classe)
+
+
+def test_endereco_antigo_com_entrada_hostil_so_redireciona(app_module, cena_fuzz):
+    """Os endereços das telas antigas: com o id que não cabe na coluna e com
+    a consulta hostil, a resposta é a de sempre — 302 para a tela nova, com a
+    busca como veio, e nenhuma exceção no servidor. Sem login, como
+    encarregado e como administrador (a porta fica na tela nova e na API
+    dela, que as outras varreduras deste arquivo percorrem)."""
+    from urllib.parse import urlencode
+    ids, extra = cena_fuzz
+    app = app_module.app
+    nomes = _nomes_da_consulta()
+    consultas = dict(CONSULTAS_HOSTIS, codigo='"><script>alert(1)</script>')
+    adm = app.test_client()
+    adm.post('/login', data={'email': ADMIN_EMAIL, 'password': TEST_ADMIN_PASSWORD})
+    perfis = (('anonimo', app.test_client()),
+              ('encarregado', fabrica.entrar(app_module, 'fuzz.encarregado@trino.com')),
+              ('administrador', adm))
+    reg = Registro(app)
+    vistas = set()
+    try:
+        for regra in app.url_map.iter_rules():
+            if not _so_redireciona(app, regra):
+                continue
+            assert sorted(regra.methods - {'HEAD', 'OPTIONS'}) == ['GET'], regra.rule
+            vistas.add((regra.endpoint, regra.rule))
+            ent = 'setor' if 'entidade' in regra.arguments else None
+            inteiros = (None, 2 ** 31, 10 ** 20) if '<int:' in regra.rule else (None,)
+            for inteiro in inteiros:
+                url = _caminho(regra, ids, extra, ent, inteiro)
+                nova = '/novo/app' if regra.rule == '/app/' else '/novo' + url
+                for k, val in consultas.items():
+                    q = urlencode({n: val for n in nomes})
+                    for perfil, c in perfis:
+                        r = reg.chamar(c, perfil, regra.endpoint, 'GET', f'{url}?{q}',
+                                       f'consulta:{k}', 'get', None)
+                        onde = (perfil, regra.endpoint, inteiro, k)
+                        assert reg._exc is None, (onde, reg._exc)
+                        assert r.status_code == 302, (onde, r.status_code)
+                        assert r.headers['Location'] == f'{nova}?{q}', onde
+                        corpo = r.get_data(as_text=True)
+                        assert corpo.startswith('<!doctype html>\n<html lang=en>\n'
+                                                '<title>Redirecting...</title>'), onde
+                        assert '<script>' not in corpo, onde
+    finally:
+        reg.fechar()
+    assert not reg.achados, _resumo(reg.achados)
+    # Todos os da estreia, e só eles.
+    assert sorted(vistas) == sorted(estreia.ANTIGAS)

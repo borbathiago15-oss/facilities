@@ -1,5 +1,5 @@
 // O Início da gestão, os avisos, a segurança da conta e a troca de senha
-// (Fase 6a; as telas antigas são templates/core/inicio.html, avisos.html,
+// (Fase 6a; as telas antigas eram templates/core/inicio.html, avisos.html,
 // seguranca.html e trocar_senha.html, com os mesmos textos, campos e
 // classes). Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e
 // chamam a mesma ação (core.rotas.acao_* e core.auth.acao_*).

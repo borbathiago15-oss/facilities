@@ -3,19 +3,21 @@
 // Fase 1: quando a navegação não chega ao servidor, mostra a página "Sem
 // conexão" em vez do erro do navegador.
 //
-// Fase 3: duas telas funcionam SEM internet — a nova passagem de turno e a
-// auditoria AGL já aberta. Para isso, e só para isso, este arquivo guarda uma
-// cópia delas no aparelho a cada abertura com conexão. Tudo o mais continua
-// sem cópia: as outras páginas trazem dado de cliente, folha e financeiro, e
-// o celular do galpão é compartilhado.
+// Fase 3: algumas telas funcionam SEM internet — o início, o turno e o
+// leitor do aplicativo de campo e a nova passagem de turno. Para isso, e só
+// para isso, este arquivo guarda uma cópia delas no aparelho a cada abertura
+// com conexão. Tudo o mais continua sem cópia: as outras páginas trazem dado
+// de cliente, folha e financeiro, e o celular do galpão é compartilhado.
 //
-// Telas novas (React, Fase 1c): o início, o turno e o leitor do campo em
-// /novo/app… têm cópia da casca e dos dados que buscam (/api/v1/eu e
-// /api/v1/campo/…), com as mesmas regras: o mesmo cache, a mesma idade
-// máxima, e só para as próprias telas do campo. Fase 2a: a nova passagem
-// de turno em React (/novo/passagem-de-turno/turno) também, como a antiga —
-// a casca e os dados dela (/api/v1/eu e /api/v1/passagem/turno), sem idade
-// máxima (a antiga não tem) e só quando quem pede é ela.
+// As telas são as de React (/novo/app…, /novo/passagem-de-turno/turno): a
+// cópia é da casca e dos dados que elas buscam (/api/v1/eu, /api/v1/campo/…
+// e /api/v1/passagem/turno), no mesmo cache, e cada dado só para a tela que
+// o usa. As do campo têm idade máxima; a passagem, não.
+//
+// Os endereços antigos dessas telas (/app/, /app/turno, /app/ler-qr,
+// /passagem-de-turno/turno) não têm mais tela (Fase 6b.2): o servidor só os
+// leva às novas. Sem sinal, quem leva é este arquivo — o aplicativo
+// instalado antes da troca (e o favorito) continua abrindo.
 //
 // As cópias guardadas moram num cache à parte (TELAS) e são APAGADAS ao sair
 // do sistema e ao abrir a tela de login (static/js/fila-offline.js e
@@ -36,28 +38,37 @@
 // v10: a estreia das telas novas (Fase 6b.1) — sem sinal, o endereço antigo
 //      (o do aplicativo instalado) abre a cópia da tela nova quando ela é a
 //      mais recente das duas.
-const VERSAO = 'facilities-app-v10';
+// v11: a saída das telas antigas (Fase 6b.2) — só as telas novas têm cópia;
+//      as cópias das antigas (e os scripts delas) saem do aparelho, e o
+//      endereço antigo, sem sinal, leva sempre à cópia da nova.
+const VERSAO = 'facilities-app-v11';
 const TELAS = 'trino-telas';
 const ESTATICOS = 'trino-estaticos-v3';
 const OFFLINE = '/static/pwa/offline.html';
 const GUARDAR = [OFFLINE, '/static/pwa/icone-192.png'];
 // As únicas telas que ganham cópia no aparelho.
+// A página é só a casca; o que ela mostra vem dos DADOS_SEM_INTERNET abaixo.
 const TELAS_SEM_INTERNET = [
-  /^\/passagem-de-turno\/turno\/?$/,   // nova passagem de turno
-  /^\/app\/?$/,                         // início do aplicativo de campo
-  /^\/app\/ler-qr\/?$/,                 // leitor de QR (não tem dado de ninguém)
-  /^\/app\/turno\/?$/,                  // meu turno: tarefas e checklists do dia
-  // As mesmas três, nas telas novas (React, Fase 1c). A página é só a casca;
-  // o que ela mostra vem dos DADOS_SEM_INTERNET abaixo.
-  /^\/novo\/app\/?$/,
-  /^\/novo\/app\/ler-qr\/?$/,
-  /^\/novo\/app\/turno\/?$/,
-  /^\/novo\/passagem-de-turno\/turno\/?$/,   // a nova passagem, na tela nova (Fase 2a)
+  /^\/novo\/app\/?$/,                    // início do aplicativo de campo
+  /^\/novo\/app\/ler-qr\/?$/,            // leitor de QR (não tem dado de ninguém)
+  /^\/novo\/app\/turno\/?$/,             // meu turno: tarefas e checklists do dia
+  /^\/novo\/passagem-de-turno\/turno\/?$/,   // nova passagem de turno
 ];
-// Os dados que essas telas novas buscam (GET). Ganham cópia no mesmo cache
-// das telas (TELAS: apagado ao sair e na tela de login), e SÓ quando quem
-// pede é uma das telas novas do campo: a mesma chamada vinda de outra tela
-// (a da gestão, por exemplo) passa direto, sem cópia.
+// Os endereços antigos dessas telas: no servidor, só redirecionam para a
+// nova (o mesmo caminho abaixo de /novo).
+const ENDERECOS_ANTIGOS = [
+  /^\/app\/?$/,
+  /^\/app\/ler-qr\/?$/,
+  /^\/app\/turno\/?$/,
+  /^\/passagem-de-turno\/turno\/?$/,
+];
+// Os scripts das telas antigas, que saíram do sistema: a cópia deles sai do
+// aparelho quando esta versão entra.
+const ESTATICOS_ANTIGOS = /^\/static\/js\/(chamados_novo|diario_config|diario_dashboard|diario_operacional|diario_ver_turno|leitor-qr|novo-contrato|posicao-local|rotas-turno|tsel)\.js$/;
+// Os dados que essas telas buscam (GET). Ganham cópia no mesmo cache das
+// telas (TELAS: apagado ao sair e na tela de login), e SÓ quando quem pede é
+// uma dessas telas: a mesma chamada vinda de outra tela (a da gestão, por
+// exemplo) passa direto, sem cópia.
 const DADOS_SEM_INTERNET = [
   /^\/api\/v1\/eu$/,                     // quem está logado (nome, menu)
   /^\/api\/v1\/campo\/(inicio|turno|links)$/,
@@ -82,11 +93,25 @@ self.addEventListener('install', (evento) => {
   );
 });
 
+// Apaga de um cache o que ``sai`` diz que sai (pelo caminho).
+function limpar(nome, sai) {
+  return caches.open(nome)
+    .then((cache) => cache.keys()
+      .then((pedidos) => Promise.all(pedidos
+        .filter((p) => sai(new URL(p.url).pathname))
+        .map((p) => cache.delete(p)))))
+    .catch(() => {});
+}
+
 self.addEventListener('activate', (evento) => {
   const manter = [VERSAO, TELAS, ESTATICOS];
   evento.waitUntil(
     caches.keys()
       .then((nomes) => Promise.all(nomes.filter((n) => !manter.includes(n)).map((n) => caches.delete(n))))
+      // Fase 6b.2: as cópias das telas antigas e dos scripts delas. O resto
+      // do cache fica: as telas novas abrem sem sinal logo depois da troca.
+      .then(() => limpar(TELAS, (caminho) => ENDERECOS_ANTIGOS.some((re) => re.test(caminho))))
+      .then(() => limpar(ESTATICOS, (caminho) => ESTATICOS_ANTIGOS.test(caminho)))
       .then(() => self.clients.claim()),
   );
 });
@@ -103,6 +128,11 @@ function eTelaSemInternet(url) {
     && TELAS_SEM_INTERNET.some((re) => re.test(url.pathname));
 }
 
+function eEnderecoAntigo(url) {
+  return url.origin === self.location.origin
+    && ENDERECOS_ANTIGOS.some((re) => re.test(url.pathname));
+}
+
 // Rede primeiro; com resposta boa, guarda a cópia. Sem rede, a cópia; sem
 // cópia, a página "Sem conexão". Só guarda 200 de verdade da própria tela —
 // nunca o login para onde uma sessão vencida redirecionaria.
@@ -114,8 +144,8 @@ function eTelaSemInternet(url) {
 // não prende a tela: depois de ESPERA_DA_REDE, vale a cópia.
 const IDADE_MAXIMA_MS = 20 * 60 * 60 * 1000;
 const ESPERA_DA_REDE_MS = 8000;
-const COM_IDADE_MAXIMA = [/^\/app\/?$/, /^\/app\/turno\/?$/,
-  /^\/novo\/app\/?$/, /^\/novo\/app\/turno\/?$/, /^\/api\/v1\/campo\/(inicio|turno)$/];
+const COM_IDADE_MAXIMA = [/^\/novo\/app\/?$/, /^\/novo\/app\/turno\/?$/,
+  /^\/api\/v1\/campo\/(inicio|turno)$/];
 
 function chaveDaTela(url) {
   return url.origin + url.pathname;
@@ -125,20 +155,16 @@ function guardadaEm(copia) {
   return Number(copia.headers.get('x-guardada-em') || 0);
 }
 
-// Fase 6b.1 (a estreia das telas novas): o servidor leva a tela antiga à
-// nova, no mesmo endereço abaixo de /novo. O aplicativo instalado continua
-// abrindo no endereço de sempre (/app/); sem sinal, quem responde é a cópia
-// da tela nova — quando ela é mais recente que a da antiga (``antiga``), ou
-// a antiga não tem cópia boa. É a última tela que o servidor entregou com
-// sinal: com a estreia ligada, a nova (a cópia da antiga parou de se
-// renovar); se a estreia for desligada, a antiga volta a se renovar e volta
-// a valer. Devolve a resposta que leva à nova (com a mesma busca), ou nada.
-async function paraACopiaDaNova(url, cache, antiga) {
-  if (url.pathname.startsWith('/novo/')) return null;
+// O endereço antigo de uma tela (o do aplicativo instalado antes da Fase
+// 6b.2, um favorito): o servidor o leva à tela nova, no mesmo caminho abaixo
+// de /novo. Sem sinal, esta função faz o mesmo quando a tela nova tem cópia
+// no aparelho — com a mesma busca; quem decide se a cópia ainda vale (a
+// idade) é a própria tela nova, ao abrir. Devolve a resposta que leva à
+// nova, ou nada.
+async function paraACopiaDaNova(url, cache) {
   const nova = '/novo' + url.pathname.replace(/\/$/, '');
   for (const caminho of [nova, nova + '/']) {
-    const copia = await cache.match(url.origin + caminho);
-    if (copia && (!antiga || guardadaEm(copia) > guardadaEm(antiga))) {
+    if (await cache.match(url.origin + caminho)) {
       return Response.redirect(url.origin + caminho + url.search, 302);
     }
   }
@@ -176,12 +202,23 @@ async function telaSemInternet(pedido, semCopia = PAGINA_SEM_CONEXAO) {
     const guardada = await cache.match(chaveDaTela(url));
     const idade = guardada ? Date.now() - guardadaEm(guardada) : 0;
     const velha = COM_IDADE_MAXIMA.some((re) => re.test(url.pathname)) && idade > IDADE_MAXIMA_MS;
-    const boa = guardada && !velha ? guardada : null;
-    const nova = pedido.mode === 'navigate' ? await paraACopiaDaNova(url, cache, boa) : null;
-    if (nova) return nova;
-    if (boa) return boa;
+    if (guardada && !velha) return guardada;
     // Rede só lenta (não caída) e sem cópia boa: espera a rede mesmo.
     try { return await rede; } catch (e2) { return semCopia(); }
+  }
+}
+
+// Com rede, o servidor redireciona (a resposta passa como veio). Sem rede
+// (ou com a rede presa), a cópia da tela nova, se houver.
+async function enderecoAntigo(pedido) {
+  const url = new URL(pedido.url);
+  const rede = fetch(pedido);
+  try {
+    return await comLimite(rede, ESPERA_DA_REDE_MS);
+  } catch (e) {
+    const nova = await paraACopiaDaNova(url, await caches.open(TELAS));
+    if (nova) return nova;
+    try { return await rede; } catch (e2) { return PAGINA_SEM_CONEXAO(); }
   }
 }
 
@@ -189,8 +226,8 @@ function eDadoSemInternet(url) {
   return DADOS_SEM_INTERNET.some((re) => re.test(url.pathname));
 }
 
-// Um dado das telas novas: com cópia só se quem pede é a tela nova que usa
-// aquele dado (``podeGuardar``); qualquer outra tela recebe a rede, como sempre.
+// Um dado dessas telas: com cópia só se quem pede é a tela que usa aquele
+// dado (``podeGuardar``); qualquer outra tela recebe a rede, como sempre.
 async function dadoSemInternet(evento) {
   const cliente = evento.clientId ? await self.clients.get(evento.clientId) : null;
   const daTela = cliente && podeGuardar(new URL(cliente.url).pathname,
@@ -233,6 +270,10 @@ self.addEventListener('fetch', (evento) => {
       evento.respondWith(telaSemInternet(pedido));
       return;
     }
+    if (eEnderecoAntigo(url)) {
+      evento.respondWith(enderecoAntigo(pedido));
+      return;
+    }
     evento.respondWith(
       fetch(pedido).catch(() => caches.match(OFFLINE, { cacheName: VERSAO })),
     );
@@ -261,7 +302,7 @@ self.addEventListener('push', (evento) => {
     renotify: !!d.marca,
     icon: '/static/pwa/icone-192.png',
     badge: '/static/pwa/icone-192.png',
-    data: { link: d.link || '/app/' },
+    data: { link: d.link || '/novo/app' },
   }));
 });
 
@@ -269,8 +310,8 @@ self.addEventListener('push', (evento) => {
 // Só caminho interno: um link que não começa com "/" vira o início do app.
 self.addEventListener('notificationclick', (evento) => {
   evento.notification.close();
-  let link = (evento.notification.data && evento.notification.data.link) || '/app/';
-  if (typeof link !== 'string' || !link.startsWith('/') || link.startsWith('//')) link = '/app/';
+  let link = (evento.notification.data && evento.notification.data.link) || '/novo/app';
+  if (typeof link !== 'string' || !link.startsWith('/') || link.startsWith('//')) link = '/novo/app';
   evento.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     .then((janelas) => {
       for (const j of janelas) {

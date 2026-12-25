@@ -34,38 +34,40 @@ from facilities.object_storage import ComArquivo, arquivo_do_ambiente, get_stora
 
 log = logging.getLogger(__name__)
 
-# Endpoints que quem precisa trocar a senha ainda pode abrir.
-_LIVRES_NA_TROCA = {'auth.trocar_senha', 'auth.logout', 'static', 'core.healthz',
-                    'app_instalavel.service_worker', 'app_instalavel.manifesto',
-                    'app_instalavel.versao', 'app_instalavel.sessao',
-                    'campo.manifesto', 'campo.instalar'}
+# As travas da sessão (trocar a senha, ativar a segunda etapa, a porta do
+# cliente) levam às telas novas (React, ``/novo``) e abrem, a quem está com a
+# sessão pela metade, a página da trava, o que ela busca e envia, e o
+# ``/api/v1/eu`` da casca (o nome, o perfil e o menu). Os nomes ``auth.*`` e
+# ``core.avisos`` são os endereços antigos dessas telas, que só redirecionam
+# para as novas (``telas/estreia.py``). O "desativar" da segunda etapa fica
+# de fora.
+_TELA_DA_TROCA = frozenset({'auth.trocar_senha', 'telas.conta_trocar_senha', 'api_v1.eu',
+                            'api_v1.api_trocar_senha_dados', 'api_v1.api_trocar_senha'})
 
+# Endpoints que quem precisa trocar a senha ainda pode abrir.
+_LIVRES_NA_TROCA = _TELA_DA_TROCA | {'auth.logout', 'static', 'core.healthz',
+                                     'app_instalavel.service_worker',
+                                     'app_instalavel.manifesto', 'app_instalavel.versao',
+                                     'app_instalavel.sessao', 'campo.manifesto',
+                                     'campo.instalar'}
 
 # Fase 9B: o que a conta de cliente abre fora do portal (``portal.*``) — e,
-# antes de ativar a segunda etapa, só isto mais a tela de segurança.
-_LIVRES_SEM_SEGUNDA_ETAPA = {'auth.logout', 'auth.trocar_senha', 'auth.seguranca',
-                             'auth.ativar_codigo', 'static', 'core.healthz',
-                             'app_instalavel.service_worker', 'app_instalavel.manifesto',
-                             'app_instalavel.versao', 'app_instalavel.sessao'}
-_LIVRES_DO_CLIENTE = _LIVRES_SEM_SEGUNDA_ETAPA | {'core.avisos', 'core.abrir_aviso',
-                                                 'core.ler_todos',
+# antes de ativar a segunda etapa, só isto: a tela de segurança (e a troca
+# de senha, sair).
+_LIVRES_SEM_SEGUNDA_ETAPA = _TELA_DA_TROCA | {'auth.logout', 'auth.seguranca',
+                                              'telas.conta_seguranca', 'api_v1.api_seguranca',
+                                              'api_v1.api_seguranca_codigo_novo',
+                                              'api_v1.api_ativar_codigo',
+                                              'static', 'core.healthz',
+                                              'app_instalavel.service_worker',
+                                              'app_instalavel.manifesto',
+                                              'app_instalavel.versao', 'app_instalavel.sessao'}
+_LIVRES_DO_CLIENTE = _LIVRES_SEM_SEGUNDA_ETAPA | {'core.avisos',
                                                  # O QR público (D47) é de qualquer pessoa no
                                                  # local; o cliente logado abre e fica como autor.
                                                  'cadastros.qr', 'publico.abrir_ocorrencia',
                                                  'publico.acompanhar', 'publico.elogio'}
 MSG_SO_DA_EQUIPE = 'Esta parte do sistema é da equipe da Trino. Use o portal do cliente.'
-
-# Fase 6b.1 (a estreia das telas novas): as travas levam às telas novas — e
-# abrem nelas o MESMO que abrem nas antigas: a página, o que ela busca e
-# envia, e o ``/api/v1/eu`` da casca (o nome, o perfil e o menu, que o
-# ``base.html`` das antigas já mostra a quem está com a sessão pela metade).
-# Só valem com a estreia ligada; sem ela, tudo como antes. O "desativar" da
-# segunda etapa fica de fora, como nas antigas.
-_NOVAS_NA_TROCA = frozenset({'telas.conta_trocar_senha', 'api_v1.eu',
-                             'api_v1.api_trocar_senha_dados', 'api_v1.api_trocar_senha'})
-_NOVAS_SEM_SEGUNDA_ETAPA = _NOVAS_NA_TROCA | {'telas.conta_seguranca', 'api_v1.api_seguranca',
-                                             'api_v1.api_seguranca_codigo_novo',
-                                             'api_v1.api_ativar_codigo'}
 MSG_SEGUNDA_ETAPA_DO_CLIENTE = ('Para usar o portal, ative antes a segunda etapa do login (o '
                                 'código do aplicativo autenticador).')
 MSG_SEGUNDA_ETAPA_DA_EQUIPE = ('Para continuar, ative a segunda etapa do login: o código do '
@@ -269,11 +271,6 @@ def create_app(config=None):
         # Fase 9B: o portal do cliente. Desligado até o jurídico entregar os
         # termos (Grupo C): a conta de cliente não entra.
         CLIENTE_EXTERNO_LIBERADO=_flag('CLIENTE_EXTERNO_LIBERADO', False),
-        # Fase 6b.1: as telas novas (React, ``/novo``) como padrão — o menu, o
-        # sino, o depois do login, as travas e as telas antigas levam a elas.
-        # ``TELAS_NOVAS_PADRAO=0`` volta às antigas na hora, sem deploy (o
-        # código delas continua aqui). Ver ``facilities/telas/estreia.py``.
-        TELAS_NOVAS_PADRAO=_flag('TELAS_NOVAS_PADRAO', True),
     )
     if config:
         app.config.update(config)
@@ -374,6 +371,9 @@ def _rotas(app):
                integracao_bp, portal_bp, cobrancas_bp, relatorios_bp, montagem_bp,
                centros_bp, telas_bp, api_v1_bp):
         app.register_blueprint(bp)
+    # Os endereços das telas antigas (Fase 6b.2): só levam às novas.
+    from facilities.telas import estreia
+    estreia.registrar(app)
 
 
 # As sondas da hospedagem (``/healthz``, ``/readyz``): não carregam a pessoa
@@ -393,21 +393,15 @@ def _quer_json():
 
 
 def _ate_a_seguranca(msg, quer_json):
-    """A trava da segunda etapa: JSON a quem não navega; quem navega vai à
-    tela de segurança. Na estreia (Fase 6b.1), a tela nova — que mostra o
-    aviso ela mesma (``/api/v1/conta/seguranca``): a casca não tem os recados
-    do ``base.html``, e um recado guardado apareceria depois, noutra tela."""
+    """A trava da segunda etapa: JSON (com o ``destino``) a quem não navega;
+    quem navega vai à tela de segurança, que mostra o aviso ela mesma
+    (``/api/v1/conta/seguranca``): a casca não lê os recados da sessão, e um
+    recado guardado apareceria depois, noutra tela."""
     from facilities.telas import estreia
-    nova = estreia.ativa()
+    destino = estreia.url_nova('auth.seguranca')
     if quer_json:
-        corpo = {'error': msg}
-        if nova:
-            corpo['destino'] = estreia.url_nova('auth.seguranca')
-        return jsonify(corpo), 403
-    if nova:
-        return redirect(estreia.url_nova('auth.seguranca'))
-    flash(msg, 'warning')
-    return redirect(url_for('auth.seguranca'))
+        return jsonify({'error': msg, 'destino': destino}), 403
+    return redirect(destino)
 
 
 def _sessao(app):
@@ -457,8 +451,6 @@ def _sessao(app):
         if not current_user.totp_ativo:
             if ep in _LIVRES_SEM_SEGUNDA_ETAPA:
                 return None
-            if estreia.ativa() and ep in _NOVAS_SEM_SEGUNDA_ETAPA:
-                return None
             return _ate_a_seguranca(MSG_SEGUNDA_ETAPA_DO_CLIENTE, quer_json)
         if ep.startswith('portal.') or ep in _LIVRES_DO_CLIENTE:
             return None
@@ -467,9 +459,8 @@ def _sessao(app):
         from facilities.telas.portal import ENDPOINTS_DO_CLIENTE
         if ep in ENDPOINTS_DO_CLIENTE:
             return None
-        # Fase 6a: a segurança, a troca de senha e os avisos nas telas novas
-        # (os mesmos que ela abre nas antigas); o Início novo leva ao portal
-        # novo, como o antigo leva ao antigo.
+        # Fase 6a: a segurança, a troca de senha e os avisos nas telas novas;
+        # o Início (o endereço antigo e o novo) leva ao portal.
         from facilities.telas.conta import ENDPOINTS_DO_CLIENTE as DA_CONTA
         if ep in DA_CONTA:
             return None
@@ -498,9 +489,6 @@ def _sessao(app):
         ep = request.endpoint or ''
         if ep in _LIVRES_SEM_SEGUNDA_ETAPA:
             return None
-        from facilities.telas import estreia
-        if estreia.ativa() and ep in _NOVAS_SEM_SEGUNDA_ETAPA:
-            return None
         return _ate_a_seguranca(MSG_SEGUNDA_ETAPA_DA_EQUIPE, _quer_json())
 
     @app.before_request
@@ -510,29 +498,10 @@ def _sessao(app):
         if (current_user.is_authenticated and current_user.must_change_password
                 and request.endpoint not in _LIVRES_NA_TROCA):
             from facilities.telas import estreia
-            nova = estreia.ativa()
-            if nova and request.endpoint in _NOVAS_NA_TROCA:
-                return None
+            destino = estreia.url_nova('auth.trocar_senha')
             if _quer_json():
-                corpo = {'error': MSG_TROCAR_A_SENHA}
-                if nova:
-                    corpo['destino'] = estreia.url_nova('auth.trocar_senha')
-                return jsonify(corpo), 403
-            return redirect(estreia.url_nova('auth.trocar_senha'))
-
-    @app.before_request
-    def _estreia_das_telas_novas():
-        """Fase 6b.1: a tela antiga que já tem tela nova leva à nova, com os
-        mesmos parâmetros e a mesma busca. Depois das travas acima (quem está
-        com a sessão pela metade já foi para a tela dela) e sem perguntar quem
-        é: a porta é a da tela nova, igual à da antiga. ``302``, nunca
-        permanente nem guardado: desligar a estreia volta às antigas na hora."""
-        from facilities.telas import estreia
-        destino = estreia.destino_do_pedido()
-        if destino:
-            resp = redirect(destino)
-            resp.headers['Cache-Control'] = 'no-store'
-            return resp
+                return jsonify({'error': MSG_TROCAR_A_SENHA, 'destino': destino}), 403
+            return redirect(destino)
 
     @app.after_request
     def _cabecalhos(resp):
@@ -584,15 +553,16 @@ def _hora_local(dt, fmt='%d/%m/%Y %H:%M'):
 
 
 def _jinja(app):
+    # O que as páginas que ficaram no servidor usam (o login, o convite, o
+    # erro, o QR público, instalar o aplicativo) — e a casca das telas novas.
     app.jinja_env.filters['hora_local'] = _hora_local
-    app.jinja_env.filters['fmt'] = tempo.fmt
-    app.jinja_env.filters['local'] = tempo.local
-    app.jinja_env.globals['tempo'] = tempo
     app.jinja_env.globals['NOME_DO_SISTEMA'] = 'Trino Facilities'
-    from facilities.rotas.gps import texto as texto_gps
-    app.jinja_env.globals['texto_gps'] = texto_gps
     from facilities.core.menu import montar as menu_do_sistema
     app.jinja_env.globals['menu_do_sistema'] = menu_do_sistema
+    # ``url_for`` que já dá a tela nova: os links dessas páginas para o
+    # resto do sistema (a marca, o sino, a conta, a barra do aplicativo).
+    from facilities.telas.estreia import url_nova
+    app.jinja_env.globals['url_nova'] = url_nova
 
 
 def _comandos(app):

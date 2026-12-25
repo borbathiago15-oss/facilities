@@ -1,10 +1,15 @@
 """POP/FIT do checklist (decisões do dono, 18/10/2026): a gestão escreve o
 resumo (o procedimento do checklist) e guarda o documento completo no próprio
-checklist; o cliente só vê o documento que a gestão marcar."""
+checklist; o cliente só vê o documento que a gestão marcar. Os envios da tela
+vão pela API (``/api/v1/rotas/...``); o arquivo continua saindo do servidor
+(``/rotas/documentos/<id>`` e, para o cliente, ``/cliente/documentos/<id>``)."""
 import pytest
 
 from tests import fabrica
+from tests.fabrica import enviar, frases, ler
 from tests.test_rotas_servico import Arquivo
+
+API = '/api/v1/rotas'
 
 PDF = b'%PDF-1.4 POP do banheiro'
 XLSX = b'PK\x03\x04 planilha da FIT'
@@ -38,29 +43,43 @@ def _documento(app_module, mid):
 
 def test_gestao_guarda_e_asg_abre_pelo_aplicativo(app_module, cena):
     coord = fabrica.entrar(app_module, 'coord.pop@trino.com')
-    url = f"/rotas/modelos/{cena['modelo']}"
-    r = coord.post(url + '/documentos', data={'arquivo': (Arquivo(PDF, 'POP Banheiro.pdf'),
-                                                          'POP Banheiro.pdf')},
-                   content_type='multipart/form-data', follow_redirects=True)
-    pag = r.get_data(as_text=True)
-    assert 'POP Banheiro.pdf' in pag and 'Só a equipe' in pag
-    assert 'Resumo do procedimento (POP/FIT)' in pag
+    url = f"{API}/modelos/{cena['modelo']}"
+    corpo = enviar(coord, url + '/documentos',
+                   {'arquivo': (Arquivo(PDF, 'POP Banheiro.pdf'), 'POP Banheiro.pdf')},
+                   content_type='multipart/form-data')
+    assert frases(corpo) == ['"POP Banheiro.pdf" guardado. Quem faz o checklist vê o resumo e '
+                             'pode abrir o documento completo.']
+    assert corpo['destino'] == f"/novo/rotas/modelos/{cena['modelo']}"
     doc = _documento(app_module, cena['modelo'])
     assert doc.mime == 'application/pdf' and not doc.visivel_cliente
+    # A tela do checklist: o documento guardado (só da equipe) e o resumo do
+    # procedimento, que a gestão edita ali.
+    tela = ler(coord, url)
+    assert [(d['id'], d['nome'], d['visivel_cliente'], d['url']) for d in tela['documentos']] == \
+        [(doc.id, 'POP Banheiro.pdf', False, f'/rotas/documentos/{doc.id}')]
+    assert tela['pode_montar'] is True
+    assert tela['modelo']['descricao'] == 'Luva e placa de piso molhado.'
 
     asg = fabrica.entrar(app_module, 'asg.pop@trino.com')
     r = asg.get(f'/rotas/documentos/{doc.id}')
     assert r.status_code == 200 and r.data == PDF
     assert 'attachment' in r.headers['Content-Disposition']
-    turno = asg.get('/app/turno').get_data(as_text=True)
-    assert f'/rotas/documentos/{doc.id}' in turno and 'Luva e placa' in turno
+    # O aplicativo ("Meu turno") leva o resumo e o endereço do documento.
+    [versao] = ler(asg, '/api/v1/campo/turno')['dados']['versoes'].values()
+    assert versao['documentos'] == [{'nome': 'POP Banheiro.pdf',
+                                     'url': f'/rotas/documentos/{doc.id}'}]
+    assert versao['procedimento'] == 'Luva e placa de piso molhado.'
 
     # Quem é de outro local não abre; e o ASG não envia nem retira.
     fora = fabrica.entrar(app_module, 'fora.pop@trino.com')
     assert fora.get(f'/rotas/documentos/{doc.id}').status_code == 403
-    assert asg.post(f'/rotas/documentos/{doc.id}/retirar').status_code == 403
-    assert asg.post(url + '/documentos', data={'arquivo': (Arquivo(PDF, 'x.pdf'), 'x.pdf')},
-                    content_type='multipart/form-data').status_code == 403
+    enviar(asg, f'{API}/documentos/{doc.id}/retirar', status=403)
+    enviar(asg, url + '/documentos', {'arquivo': (Arquivo(PDF, 'x.pdf'), 'x.pdf')},
+           status=403, content_type='multipart/form-data')
+    with app_module.app.app_context():
+        from facilities.rotas.models import ChecklistDocumento
+        [unico] = ChecklistDocumento.query.filter_by(modelo_id=cena['modelo']).all()
+        assert unico.id == doc.id and unico.is_active
 
 
 @pytest.mark.parametrize('nome,dados', [('falso.pdf', b'MZ executavel'), ('lista.csv', b'a;b'),
@@ -92,7 +111,8 @@ def test_limite_e_retirar_sem_perder(app_module, cena):
         db.session.commit()
         primeiro = ChecklistDocumento.query.filter_by(modelo_id=m.id).first().id
     coord = fabrica.entrar(app_module, 'coord.pop@trino.com')
-    coord.post(f'/rotas/documentos/{primeiro}/retirar')
+    corpo = enviar(coord, f'{API}/documentos/{primeiro}/retirar')
+    assert frases(corpo) == ['"POP 0.pdf" retirado do checklist.']
     with app_module.app.app_context():
         d = db.session.get(ChecklistDocumento, primeiro)
         assert d is not None and d.is_active is False
@@ -113,17 +133,22 @@ def test_cliente_so_ve_o_que_a_gestao_marcar(app_module, cena):
     with app_module.app.app_context():
         fabrica.cliente(app_module, 'cli.pop@gl.com', cena['cliente'])
     cli = fabrica.entrar_com_codigo(app_module, 'cli.pop@gl.com')
-    pagina = f"/cliente/locais/{cena['local']}"
-    assert 'POP Banheiro.pdf' not in cli.get(pagina).get_data(as_text=True)
+    pagina = f"/api/v1/cliente/locais/{cena['local']}"
+    assert ler(cli, pagina)['documentos'] == []
     assert cli.get(f'/cliente/documentos/{did}').status_code == 404
 
     coord = fabrica.entrar(app_module, 'coord.pop@trino.com')
-    coord.post(f'/rotas/documentos/{did}/cliente')
-    assert 'POP Banheiro.pdf' in cli.get(pagina).get_data(as_text=True)
+    corpo = enviar(coord, f'{API}/documentos/{did}/cliente')
+    assert frases(corpo) == ['"POP Banheiro.pdf" agora aparece no portal do cliente.']
+    assert ler(cli, pagina)['documentos'] == [
+        {'id': did, 'modelo': 'Banheiro', 'nome': 'POP Banheiro.pdf',
+         'url': f'/cliente/documentos/{did}'}]
     r = cli.get(f'/cliente/documentos/{did}')
     assert r.status_code == 200 and r.data == PDF
 
-    coord.post(f'/rotas/documentos/{did}/interno')
+    corpo = enviar(coord, f'{API}/documentos/{did}/interno')
+    assert frases(corpo) == ['"POP Banheiro.pdf" voltou a ser só da equipe.']
+    assert ler(cli, pagina)['documentos'] == []
     assert cli.get(f'/cliente/documentos/{did}').status_code == 404
 
 
@@ -146,4 +171,7 @@ def test_copiar_da_biblioteca_leva_o_documento(app_module, cena):
         lib_doc = s.documentos_ativos(lib)[0].id
         fabrica.pessoa(app_module, 'master.pop@trino.com', 'master')
     admin = fabrica.entrar(app_module, 'master.pop@trino.com')
-    assert admin.post(f'/rotas/documentos/{lib_doc}/cliente').status_code == 404
+    enviar(admin, f'{API}/documentos/{lib_doc}/cliente', status=404)
+    # ...e a recusa não é do endereço: retirar o mesmo documento funciona.
+    assert frases(enviar(admin, f'{API}/documentos/{lib_doc}/retirar')) == \
+        ['"POP Copa.pdf" retirado do checklist.']

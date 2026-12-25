@@ -29,6 +29,7 @@ import pytest
 from tests.conftest import TEST_ADMIN_PASSWORD
 from facilities import tempo
 from facilities.passagem.models import DiarioAnexo, DiarioOcorrencia, DiarioTurno
+from tests.fabrica import ler
 
 
 def _png():
@@ -153,11 +154,14 @@ def test_a_gestao_anexa_e_a_tela_diz_quem_anexou(app_module, cena, pessoas):
     tid = _passagem(autora, cena, finalizar=True)
     assert _anexar(autora, tid, 'da-autora.png').status_code == 201
     assert _anexar(gestora, tid, 'da-gestora.png').status_code == 201
-    html = autora.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'da-gestora.png' in html and 'da-autora.png' in html
-    # Só a foto que NÃO é da autora leva o nome de quem a prendeu.
-    assert html.count('anexado por') == 1
-    assert 'anexado por Gabriela Gestora' in html
+    leitura = ler(autora, f'/api/v1/passagem/turno/{tid}')
+    assert leitura['autor'] == 'Ana Porteira'
+    # As duas fotos estão na rotina a que foram presas, e só a que NÃO é da
+    # autora leva o nome de quem a prendeu (o "anexado por" da tela).
+    assert [x['codigo'] for x in leitura['linhas']] == ['rondas']
+    assert [(a['nome'], a['anexado_por']) for a in leitura['linhas'][0]['anexos']] == [
+        ('da-autora.png', None), ('da-gestora.png', 'Gabriela Gestora')]
+    assert leitura['anexos_gerais'] == []
 
 
 # ── Quem exclui ──────────────────────────────────────────────────────────
@@ -198,6 +202,16 @@ def _ocorrencia_encerrada(app_module, mestre, cena, descricao):
         return DiarioOcorrencia.query.filter_by(turno_id=tid, descricao=descricao).one().id
 
 
+def _painel(cliente_http, cena):
+    """O que o painel da gestão recebe (``/api/v1/passagem/painel``)."""
+    return ler(cliente_http, f'/api/v1/passagem/painel?client_id={cena["cid"]}')
+
+
+def _chamados_do_painel(painel):
+    """``{ocorrência: chamado}`` da lista "Ocorrências do período"."""
+    return {o['id']: o['chamado'] for o in painel['dados']['ocorrencias']}
+
+
 def test_o_painel_mostra_a_os_no_lugar_do_botao(app_module, mestre, cena):
     com_os = _ocorrencia_encerrada(app_module, mestre, cena, 'Alarme do bloco B às 03h')
     r = mestre.post(f'/passagem-de-turno/api/ocorrencias/{com_os}/chamado')
@@ -211,20 +225,22 @@ def test_o_painel_mostra_a_os_no_lugar_do_botao(app_module, mestre, cena):
         app_module.db.session.add(outra)
         app_module.db.session.commit()
         sem_os = outra.id
-    html = mestre.get(f'/passagem-de-turno/?client_id={cena["cid"]}').get_data(as_text=True)
-    assert f'href="/chamados/{chamado_id}"' in html
-    assert f'Ver {numero}' in html
-    assert f'data-acao="dopAbrirChamado" data-args="[{sem_os}]"' in html
-    assert f'data-acao="dopAbrirChamado" data-args="[{com_os}]"' not in html
+    painel = _painel(mestre, cena)
+    # Quem abre chamado vê o botão — menos na linha que já tem OS: ali a tela
+    # escreve "Ver OS-… (situação)", com o endereço do chamado.
+    assert painel['pode_chamado'] is True and painel['pode_ver_chamado'] is True
+    chamados = _chamados_do_painel(painel)
+    assert chamados[com_os] == {'id': chamado_id, 'numero': numero,
+                                'status_rotulo': 'Aberto',
+                                'url': f'/novo/chamados/{chamado_id}'}
+    assert chamados[sem_os] is None
 
     # Chamado cancelado não prende a ocorrência: o botão volta.
     with app_module.app.app_context():
         from facilities.chamados.models import Chamado
         app_module.db.session.get(Chamado, chamado_id).status = 'cancelado'
         app_module.db.session.commit()
-    html = mestre.get(f'/passagem-de-turno/?client_id={cena["cid"]}').get_data(as_text=True)
-    assert f'Ver {numero}' not in html
-    assert f'data-acao="dopAbrirChamado" data-args="[{com_os}]"' in html
+    assert _chamados_do_painel(_painel(mestre, cena)) == {com_os: None, sem_os: None}
 
 
 def test_a_diretoria_ve_a_os_mas_nao_abre_chamado(app_module, mestre, cena, pessoas):
@@ -232,9 +248,12 @@ def test_a_diretoria_ve_a_os_mas_nao_abre_chamado(app_module, mestre, cena, pess
     numero = mestre.post(f'/passagem-de-turno/api/ocorrencias/{com_os}/chamado'
                          ).get_json()['numero']
     diretora = pessoas('Diretora', 'visualizador', [cena['cid']])
-    html = diretora.get(f'/passagem-de-turno/?client_id={cena["cid"]}').get_data(as_text=True)
-    assert f'Ver {numero}' in html
-    assert 'Abrir chamado</button>' not in html
+    painel = _painel(diretora, cena)
+    assert _chamados_do_painel(painel)[com_os]['numero'] == numero
+    # Ler a OS é consulta; abrir chamado e baixar pendência, não.
+    assert painel['pode_ver_chamado'] is True
+    assert painel['pode_chamado'] is False
+    assert painel['pode_gravar'] is False
 
 
 # ── A rota responde em JSON ──────────────────────────────────────────────
@@ -262,19 +281,3 @@ def test_ocorrencia_que_nao_existe_e_404_em_json(mestre):
     r = mestre.post('/passagem-de-turno/api/ocorrencias/987654/chamado')
     assert r.status_code == 404
     assert r.is_json and 'recarregue' in r.get_json()['error']
-
-
-def test_o_botao_do_painel_nao_trava_sem_resposta_json(mestre, cena):
-    html = mestre.get(f'/passagem-de-turno/?client_id={cena["cid"]}').get_data(as_text=True)
-    assert 'js/diario_dashboard.js' in html
-    import os
-    caminho = os.path.join(os.path.dirname(__file__), '..', 'facilities', 'static', 'js',
-                           'diario_dashboard.js')
-    html = open(caminho, encoding='utf-8').read()
-    funcao = html[html.index('window.dopAbrirChamado'):]
-    funcao = funcao[:funcao.index('if (typeof Chart')]
-    # A leitura do JSON tem saída de falha, e a falha de rede também: nos
-    # dois casos o botão volta a funcionar e a pessoa lê o que houve.
-    assert 'function () { return {ok: false, x: {}}; }' in funcao
-    assert 'Sem conexão: o chamado não foi aberto' in funcao
-    assert funcao.count('falhou(') >= 3

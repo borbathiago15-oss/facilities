@@ -14,6 +14,26 @@ O que não pode acontecer, em rota nenhuma:
 Rota nova entra sozinha na varredura: a lista vem do ``url_map``. Rota com
 um parâmetro de id que a varredura não conhece faz o teste falhar — para
 quem a criou dizer aqui de onde vem o id.
+
+Fase 6b.2 (as telas antigas saíram do servidor). O ``url_map`` tem hoje três
+tipos de rota, e nenhuma fica sem destino aqui:
+
+* as que **entregam dado ou gravam** — a API das telas (``/api/v1/...``), as
+  páginas novas (``/novo/...``, que só entregam a casca, atrás da porta), as
+  APIs do aplicativo e da passagem, os arquivos (anexo, foto, PDF, etiqueta),
+  o login, o convite e o QR: a **varredura de dados**, como sempre;
+* os **endereços das telas antigas** (``estreia.ANTIGAS``): só redirecionam
+  para a tela nova, sem login, sem porta e sem dado. Saem da varredura de
+  dados e têm a conferência delas (``_conferir_enderecos_antigos``): com os
+  ids de A, cada um responde 302 para ``/novo`` + o mesmo endereço, e o
+  corpo é a página padrão do redirecionamento, byte a byte — para quem não
+  entrou, para quem é de B e para quem é de A;
+* as de ``FORA`` (com o motivo).
+
+Os envios dos formulários antigos (``POST /chamados/<id>/acao``...) não
+existem mais no ``url_map``: a regra de cada um é alcançada pelo gêmeo da
+API (``POST /api/v1/chamados/<id>/acao``), que já estava na varredura com o
+mesmo corpo e as mesmas pessoas de B.
 """
 import hashlib
 import io
@@ -21,8 +41,10 @@ import json
 from datetime import timedelta
 
 import pytest
+from werkzeug.utils import redirect as pagina_do_redirecionamento
 
 from facilities import tempo
+from facilities.telas import estreia
 from tests import fabrica
 
 MARCA = 'SEGREDO-DO-LOCAL-A'
@@ -37,18 +59,21 @@ FORA = {
     'publico.abrir_ocorrencia': 'aberto ao público por desenho',
     # O elogio pelo QR (27/10/2026): idem. Testado em test_reclamacao_elogio.py.
     'publico.elogio': 'aberto ao público por desenho',
-    # Fase 6a: trocar a senha e desligar o código pelas telas novas só mexem
-    # na conta de quem chama, e a senha errada conta no bloqueio da conta
-    # (no mesmo contador das antigas, que ficam na varredura): com as quatro,
-    # a pessoa de B seria bloqueada e deslogada no meio da varredura, e o
-    # resto passaria sem sessão. Testadas em test_telas_conta.py.
-    'api_v1.api_trocar_senha': 'conta erro de senha (bloqueio) e derrubaria a sessão',
-    'api_v1.api_desativar_codigo': 'conta erro de senha (bloqueio) e derrubaria a sessão',
-    # Ativar o código passou a pedir a senha atual (auditoria da Fase 6a,
-    # 03/11/2026) e a contar o erro no mesmo bloqueio: com as duas (antiga e
-    # nova), a varredura somaria 8 erros e deslogaria a pessoa de B. Só
-    # mexem na conta de quem chama. Testadas em test_telas_conta.py.
-    'auth.ativar_codigo': 'conta erro de senha (bloqueio) e derrubaria a sessão',
+    # Ativar a segunda etapa pede a senha atual (auditoria da Fase 6a,
+    # 03/11/2026) e conta o erro no bloqueio da conta de quem chama. Trocar a
+    # senha e desligar o código contam no MESMO contador e estão na varredura
+    # (2 rotas × 2 envios = 4 erros; o bloqueio é no 5º): com esta a soma
+    # passaria de 5, a pessoa de B seria bloqueada e deslogada no meio, e o
+    # resto passaria sem sessão. Só mexe na conta de quem chama. Testada em
+    # test_telas_conta.py.
+    #
+    # Fase 6b.2: antes ficavam na varredura as duas rotas antigas
+    # (``POST /trocar-senha`` e ``POST /conta/seguranca/desativar``) e de fora
+    # as gêmeas da API, pelo mesmo orçamento de erros. As antigas saíram do
+    # servidor: as gêmeas (``api_v1.api_trocar_senha`` e
+    # ``api_v1.api_desativar_codigo``, as mesmas ``acao_*``) tomaram o lugar
+    # delas NA varredura; a antiga de ativar (``auth.ativar_codigo``) também
+    # saiu do servidor, e a gêmea continua de fora, como sempre esteve.
     'api_v1.api_ativar_codigo': 'conta erro de senha (bloqueio) e derrubaria a sessão',
 }
 # Rotas fora da varredura só para UM perfil, com o motivo.
@@ -113,11 +138,12 @@ def local_a(app_module, auth_client):
     r = auth_client.post(f"/passagem-de-turno/api/turnos/{ids['turno']}/anexos",
                          data={'arquivo': (io.BytesIO(_png()), 'a.png')},
                          content_type='multipart/form-data')
-    r = auth_client.post('/chamados/', data={
+    # O chamado de A, com foto: pelo gêmeo da API (o formulário antigo,
+    # ``POST /chamados/``, saiu do servidor; a regra é a mesma ``acao_criar``).
+    fabrica.enviar(auth_client, '/api/v1/chamados/', {
         'client_id': a, 'titulo': f'Chamado {MARCA}', 'prioridade': 'media',
         'categoria': 'eletrica', 'arquivo': (io.BytesIO(_png()), 'c.png')},
         content_type='multipart/form-data')
-    assert r.status_code == 302
     with app_module.app.app_context():
         ids['ocorrencia'] = DiarioOcorrencia.query.filter_by(client_id=a).first().id
         ids['pendencia'] = DiarioPendencia.query.filter_by(client_id=a).first().id
@@ -334,8 +360,6 @@ def _valor_do_parametro(nome, ids, entidade=None, endpoint=''):
                       'vfid': ids['foto_visita']}
         if nome in por_visita:
             return por_visita[nome]
-    if endpoint == 'rotas.remover_feriado' and nome == 'fid':
-        return ids['feriado']
     if endpoint.startswith(('telas.rotas_', 'api_v1.api_rotas_')):
         # A rotina dos locais nas telas novas (Fase 3b: /novo/rotas/... e
         # /api/v1/rotas/...): os mesmos ids das antigas.
@@ -391,9 +415,19 @@ def _valor_do_parametro(nome, ids, entidade=None, endpoint=''):
     return mapa.get(nome)
 
 
-def _urls(app_module, ids):
-    for regra in app_module.app.url_map.iter_rules():
-        if regra.endpoint in FORA:
+def _eh_endereco_antigo(app, regra):
+    """Endereço de uma tela antiga: atrás dele está só o redirecionamento
+    (``estreia.leva_a_nova``), que não lê registro nenhum nem pergunta quem é."""
+    return app.view_functions[regra.endpoint] is estreia.leva_a_nova
+
+
+def _urls(app_module, ids, antigos=False):
+    """``(endpoint, método, caminho)`` com os ids de A no caminho: as rotas
+    da varredura de dados ou, com ``antigos``, os endereços das telas antigas
+    (que só redirecionam e têm a conferência delas)."""
+    app = app_module.app
+    for regra in app.url_map.iter_rules():
+        if regra.endpoint in FORA or _eh_endereco_antigo(app, regra) != antigos:
             continue
         metodos = sorted(regra.methods - {'HEAD', 'OPTIONS'})
         entidades = ['setor', 'ambiente', 'equipamento', 'ponto'] \
@@ -415,6 +449,80 @@ def _urls(app_module, ids):
                 caminho = caminho.replace(f'<int:{arg}>', str(v)).replace(f'<{arg}>', str(v))
             for m in metodos:
                 yield regra.endpoint, m, caminho
+
+
+# Rota que, no MESMO endereço, entrega um ARQUIVO quando a busca pede: o PDF
+# do fechamento do mês da passagem (``?format=pdf``; sem isso o endereço só
+# leva à tela nova, que é o que a varredura veria). A varredura pede dos dois
+# jeitos. PDF não é texto — a marca não apareceria —, então do arquivo cobra-se
+# a recusa: quem é de B leva 403 ou 404, nunca o arquivo de A.
+ARQUIVO_PELA_BUSCA = {'diario_operacional.relatorio_mensal': 'format=pdf'}
+
+
+def test_so_os_enderecos_das_telas_antigas_saem_da_varredura_de_dados(app_module):
+    """O que sai da varredura de dados por "só redirecionar" é, regra por
+    regra, a lista de ``estreia.ANTIGAS``: só de leitura (GET) e com a função
+    do redirecionamento atrás. Rota que entrega dado não entra nessa categoria
+    por descuido — e o endereço antigo que voltasse a ter tela (ou a aceitar
+    envio) cairia de volta na varredura de dados."""
+    app = app_module.app
+    antigos = [r for r in app.url_map.iter_rules() if _eh_endereco_antigo(app, r)]
+    assert sorted((r.endpoint, r.rule) for r in antigos) == sorted(estreia.ANTIGAS)
+    for regra in antigos:
+        assert regra.methods - {'HEAD', 'OPTIONS'} == {'GET'}, regra.rule
+    # As listas de exceção só citam rota que existe (os envios antigos que
+    # estavam nelas saíram com as telas) e nenhuma é endereço antigo.
+    existem = {r.endpoint for r in app.url_map.iter_rules()}
+    citadas = set(FORA) | {e for _, e in FORA_PARA} | set(ARQUIVO_PELA_BUSCA)
+    assert citadas <= existem, citadas - existem
+    assert not citadas & {r.endpoint for r in antigos}
+
+
+def _conferir_enderecos_antigos(app_module, ids, c, quem, cliente=False):
+    """Cada endereço de tela antiga, com os ids de A no caminho e na busca:
+    302 para ``/novo`` + o mesmo endereço e a mesma busca, sem guardar, e o
+    corpo é SÓ a página padrão do redirecionamento (byte a byte: não há dado
+    de ninguém nele).
+
+    A conta de cliente tem a porta dela antes (``_porta_do_cliente``): fora do
+    portal leva 403, e o Início leva ao portal — também sem dado de A."""
+    a = ids['local']
+    busca = f'client_id={a}'
+    vistos = 0
+    for _endpoint, _metodo, caminho in _urls(app_module, ids, antigos=True):
+        r = c.get(f'{caminho}?{busca}')
+        onde = f'{quem}: GET {caminho}?{busca} → {r.status_code}'
+        vistos += 1
+        assert MARCA not in r.get_data(as_text=True), onde
+        if cliente and r.status_code == 403:
+            continue
+        # O início do aplicativo de campo é guardado no aparelho sem a barra.
+        destino = ('/novo/app' if caminho == '/app/' else '/novo' + caminho) + '?' + busca
+        if cliente and caminho == '/':
+            destino = '/novo/cliente/'
+        assert r.status_code == 302, onde
+        assert r.headers['Location'] == destino, onde
+        assert r.get_data() == pagina_do_redirecionamento(destino).get_data(), onde
+        if destino != '/novo/cliente/':
+            assert r.headers['Cache-Control'] == 'no-store', onde
+    assert vistos == len(estreia.ANTIGAS), f'{quem}: {vistos} endereços antigos conferidos'
+
+
+def test_endereco_antigo_com_id_de_a_so_redireciona_sem_dado(app_module, local_a):
+    """Os endereços das telas antigas saíram da varredura de dados porque não
+    há tela atrás deles. A prova, um a um, com os ids de A: quem não entrou e
+    quem É de A (que, se houvesse tela, veria a marca) recebem o mesmo 302 e a
+    mesma página padrão do redirecionamento — e nada muda em A. Para quem é
+    de B, a mesma conferência roda dentro da varredura (``_varrer``)."""
+    with app_module.app.app_context():
+        fabrica.pessoa(app_module, 'varredura.dono@trino.com', 'pleno',
+                       locais=['Shopping Centro'])
+    antes = _digital(app_module, local_a['local'])
+    _conferir_enderecos_antigos(app_module, local_a, app_module.app.test_client(), 'sem login')
+    _conferir_enderecos_antigos(app_module, local_a,
+                                fabrica.entrar(app_module, 'varredura.dono@trino.com'),
+                                'coordenador de A')
+    assert _digital(app_module, local_a['local']) == antes
 
 
 @pytest.mark.parametrize('papel', ['pleno', 'supervisor', 'encarregado', 'tecnico'])
@@ -440,7 +548,9 @@ def test_cliente_de_b_nao_le_nem_altera_a(app_module, local_a):
         db.session.commit()
         fabrica.cliente(app_module, 'cliente.b@hn.com', hn.id)
     c = fabrica.entrar_com_codigo(app_module, 'cliente.b@hn.com')
-    assert c.get('/cliente/').status_code == 200
+    # O portal dele abre (a tela nova e os dados dela): a sessão vale.
+    assert c.get('/novo/cliente/').status_code == 200
+    fabrica.ler(c, '/api/v1/cliente/')
     _varrer(app_module, local_a, c, 'cliente')
 
 
@@ -480,6 +590,12 @@ def _varrer(app_module, local_a, c, papel):
         url = caminho + (('&' if '?' in caminho else '?') + f'client_id={a}')
         if metodo == 'GET':
             respostas = [c.get(url)]
+            if endpoint in ARQUIVO_PELA_BUSCA:
+                arquivo = c.get(f'{url}&{ARQUIVO_PELA_BUSCA[endpoint]}')
+                if arquivo.status_code not in (403, 404):
+                    vazou.append(f'{metodo} {caminho}?{ARQUIVO_PELA_BUSCA[endpoint]} → '
+                                 f'{arquivo.status_code} (o arquivo de A)')
+                respostas.append(arquivo)
         else:
             chamar = getattr(c, metodo.lower())
             respostas = [chamar(url, json=corpo), chamar(url, data=corpo)]
@@ -489,6 +605,9 @@ def _varrer(app_module, local_a, c, papel):
             if MARCA in texto:
                 vazou.append(f'{metodo} {caminho} → {r.status_code}')
     assert not vazou, f'{papel} de B leu dado de A em: ' + '; '.join(vazou)
+    # Os endereços das telas antigas, fora da varredura de dados: só redirecionam.
+    _conferir_enderecos_antigos(app_module, local_a, c, f'{papel} de B',
+                                cliente=papel == 'cliente')
     # A varredura inteira com a sessão de B (nenhuma rota a derrubou no meio).
     assert c.get('/api/v1/eu').status_code == 200, f'{papel} de B perdeu a sessão na varredura'
     assert _digital(app_module, a) == antes, f'{papel} de B alterou dado de A'
@@ -500,8 +619,8 @@ def test_a_marca_aparece_para_quem_e_de_a(app_module, local_a):
         fabrica.pessoa(app_module, 'varredura.dono@trino.com', 'pleno',
                        locais=['Shopping Centro'])
     c = fabrica.entrar(app_module, 'varredura.dono@trino.com')
-    assert MARCA in c.get(f"/chamados/{local_a['chamado']}").get_data(as_text=True)
-    assert MARCA in c.get(f"/cadastros/locais/{local_a['local']}").get_data(as_text=True)
+    # (As telas antigas ``/chamados/<id>`` e ``/cadastros/locais/<id>`` saíram:
+    # o chamado e a estrutura de A estão nas leituras da API, abaixo.)
     # A Passagem de turno nas telas novas (Fase 2a): a nova passagem e a leitura.
     assert MARCA in c.get(f"/api/v1/passagem/turno?client_id={local_a['local']}").get_data(as_text=True)
     assert MARCA in c.get(f"/api/v1/passagem/turno/{local_a['turno']}").get_data(as_text=True)
@@ -510,6 +629,19 @@ def test_a_marca_aparece_para_quem_e_de_a(app_module, local_a):
     assert MARCA in c.get('/api/v1/passagem/painel' + q + '&periodo=30d').get_data(as_text=True)
     assert MARCA in c.get('/api/v1/passagem/relatorio-mensal' + q).get_data(as_text=True)
     assert MARCA in c.get('/api/v1/passagem/configuracao' + q).get_data(as_text=True)
+    # O PDF do fechamento do mês de A (``ARQUIVO_PELA_BUSCA``) sai para quem é
+    # de A: a recusa que a varredura cobra de B não é a rota fora do ar.
+    for endpoint, busca in ARQUIVO_PELA_BUSCA.items():
+        with app_module.app.test_request_context():
+            from flask import url_for
+            pdf = c.get(url_for(endpoint) + q + '&' + busca)
+        assert pdf.status_code == 200 and pdf.mimetype == 'application/pdf', endpoint
+        assert pdf.data.startswith(b'%PDF')
+    # Os anexos de A (a foto do chamado e a da passagem) existem e abrem.
+    for url in (f"/chamados/anexos/{local_a['anexo_chamado']}",
+                f"/passagem-de-turno/anexos/{local_a['anexo_passagem']}"):
+        foto = c.get(url)
+        assert foto.status_code == 200 and foto.data == _png(), url
     # Fase 3a: a estrutura do local, o centro de custo e a rota nos cadastros novos.
     a = local_a['local']
     assert MARCA in c.get(f'/api/v1/cadastros/locais/{a}').get_data(as_text=True)
@@ -537,22 +669,21 @@ def test_a_marca_aparece_para_quem_e_de_a(app_module, local_a):
 
 
 def test_a_marca_aparece_para_o_cliente_de_a(app_module, local_a):
-    """Contraprova da 9B: o cliente de A enxerga a cobrança e o chamado de A."""
+    """Contraprova da 9B: o cliente de A enxerga a cobrança e o chamado de A
+    (pelas leituras do portal novo; as páginas antigas do portal saíram)."""
     app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
     c = fabrica.entrar_com_codigo(app_module, 'cliente.a@gl.com')
-    assert MARCA in c.get(f"/cliente/cobrancas/{local_a['cobranca']}").get_data(as_text=True)
-    assert MARCA in c.get(f"/cliente/chamados/{local_a['chamado']}").get_data(as_text=True)
-    # Fase 5: o mesmo nas telas novas do portal.
     assert MARCA in c.get(f"/api/v1/cliente/cobrancas/{local_a['cobranca']}").get_data(as_text=True)
     assert MARCA in c.get(f"/api/v1/cliente/chamados/{local_a['chamado']}").get_data(as_text=True)
     assert MARCA in c.get(f"/api/v1/cliente/locais/{local_a['local']}").get_data(as_text=True)
+    # E nos endereços antigos (os do portal inclusive) nem ele, que é de A,
+    # recebe dado: só o redirecionamento.
+    _conferir_enderecos_antigos(app_module, local_a, c, 'cliente de A', cliente=True)
 
 
 def test_relatorio_liberado_de_a_aparece_para_o_cliente_de_a(app_module, local_a):
     app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
     c = fabrica.entrar_com_codigo(app_module, 'cliente.a@gl.com')
     url = f"/cliente/relatorios/{local_a['local']}/{local_a['mes_relatorio']}"
-    assert MARCA in c.get(url).get_data(as_text=True)
     assert MARCA in c.get('/api/v1' + url).get_data(as_text=True)
     assert c.get(url + '/arquivo.pdf').mimetype == 'application/pdf'
-

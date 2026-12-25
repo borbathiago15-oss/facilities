@@ -1,7 +1,6 @@
 """Fase 7 — a Ana lança o consumo e avisa que falta material, no celular e no PC.
 
-Roda na tela antiga (``/app``) e na nova, em React (``/novo/app``, Fase 1d):
-a fixture ``campo``."""
+Roda no aplicativo em React (``/novo/app``, Fase 1d): a fixture ``campo``."""
 from conftest import abrir_contexto, entrar, tela_pronta
 
 

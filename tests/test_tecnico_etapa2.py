@@ -1,12 +1,14 @@
 """Bloco do técnico, etapa 2 (decisões do dono, 22/10/2026): o que as TELAS
 recebem do servidor.
 
-* ``/app/``: um cartão por local da carteira — "ler o QR da entrada" quando
-  o local tem entrada e a pessoa ainda não chegou; "Você está no …" depois
-  da chegada; direto ao turno quando o local não tem entrada.
-* ``/app/turno``: o JSON traz os locais (entrada e chegada de hoje), o
-  ``local_id`` e a marca de entrada dos pontos, e o tempo previsto das
-  tarefas — o que o aplicativo usa para abrir a tela certa, também sem sinal.
+* o início do aplicativo (``/api/v1/campo/inicio``): um cartão por local da
+  carteira — leva ao leitor do QR da entrada quando o local tem entrada e a
+  pessoa ainda não chegou; diz a hora da chegada depois dela; direto ao turno
+  quando o local não tem entrada.
+* o "Meu turno" (``/api/v1/campo/turno``): o JSON traz os locais (entrada e
+  chegada de hoje), o ``local_id`` e a marca de entrada dos pontos, e o tempo
+  previsto das tarefas — o que o aplicativo usa para abrir a tela certa,
+  também sem sinal.
 * ``/app/api/materiais?local=``: o catálogo para o "Faltou material".
 * ``/q/<código>``: "É aqui?", os itens do checklist como problemas, e o POST
   sem tipo grava o tipo "itens" com os itens marcados (só texto: "outro").
@@ -15,6 +17,7 @@ import json
 import re
 
 from tests import fabrica
+from tests.fabrica import ler
 from tests.test_tecnico_etapa1 import _entrada
 from tests.test_rotas_servico import montar_cena
 
@@ -24,35 +27,45 @@ def _cena(app_module):
         return montar_cena(app_module)
 
 
-def _dados_do_turno(c, url='/app/turno'):
-    html = c.get(url).get_data(as_text=True)
-    return json.loads(re.search(r'<script type="application/json" id="turno-dados">(.*?)</script>',
-                                html, re.S).group(1))
+def _dados_do_turno(c, url='/api/v1/campo/turno'):
+    """O JSON do "Meu turno", como a tela recebe."""
+    return ler(c, url)['dados']
+
+
+def _cartao(c, local_id):
+    """O cartão do local no início do aplicativo (um por local da carteira)."""
+    [cartao] = [x for x in ler(c, '/api/v1/campo/inicio')['turno'] if x['local_id'] == local_id]
+    return cartao
 
 
 def test_inicio_mostra_um_cartao_por_local(app_module):
     cena = _cena(app_module)
     c = fabrica.entrar(app_module, 'ana.rota@trino.com')
-    html = c.get('/app/').get_data(as_text=True)
+    assert c.get('/novo/app').status_code == 200
+    # Um cartão por local da carteira (a Ana só tem o Shopping Centro).
+    assert [x['local_id'] for x in ler(c, '/api/v1/campo/inicio')['turno']] == [cena['local']]
+    turno = f'/novo/app/turno?local={cena["local"]}'
     # Sem ponto de entrada: o turno abre direto.
-    assert re.search(r'data-local="%d" data-situacao="sem_entrada"' % cena['local'], html)
-    assert 'Ver o turno' in html and 'Ler o QR da entrada' not in html
-    assert f'/app/turno?local={cena["local"]}' in html
-    assert 'Meu turno (tarefas da rota)' not in html
+    cartao = _cartao(c, cena['local'])
+    assert (cartao['situacao'], cartao['local'], cartao['url']) == \
+        ('sem_entrada', 'Shopping Centro', turno)
+    assert cartao['entrada'] is None and cartao['chegou_as'] is None
     with app_module.app.app_context():
         entrada = _entrada(app_module, cena)
         qr_entrada = entrada.codigo_qr
-    html = c.get('/app/').get_data(as_text=True)
-    assert re.search(r'data-local="%d" data-situacao="sem_chegada"' % cena['local'], html)
-    assert 'Ler o QR da entrada' in html and 'leia o QR da entrada (Portaria)' in html
-    assert 'Você está no' not in html
+    # Tem entrada e ainda não chegou: o cartão leva ao leitor do QR e diz qual
+    # é a entrada.
+    cartao = _cartao(c, cena['local'])
+    assert (cartao['situacao'], cartao['entrada'], cartao['url']) == \
+        ('sem_chegada', 'Portaria', '/novo/app/ler-qr')
+    assert cartao['chegou_as'] is None
     # Chegou: o cartão diz a hora e leva ao turno.
     r = c.post('/app/api/chegada', json={'ponto': qr_entrada})
     assert r.status_code == 201
-    html = c.get('/app/').get_data(as_text=True)
-    assert re.search(r'data-local="%d" data-situacao="chegou"' % cena['local'], html)
-    assert 'Você está no Shopping Centro' in html
-    assert f'Chegou às {r.get_json()["chegada"]["hora"]}' in html
+    cartao = _cartao(c, cena['local'])
+    assert (cartao['situacao'], cartao['local'], cartao['url']) == \
+        ('chegou', 'Shopping Centro', turno)
+    assert cartao['chegou_as'] == r.get_json()['chegada']['hora']
 
 
 def test_turno_leva_os_locais_as_entradas_e_o_tempo_previsto(app_module):
@@ -78,15 +91,14 @@ def test_turno_leva_os_locais_as_entradas_e_o_tempo_previsto(app_module):
         entrada = _entrada(app_module, cena)
         qr_entrada = entrada.codigo_qr
     c.post('/app/api/chegada', json={'ponto': qr_entrada})
-    dados = _dados_do_turno(c, f'/app/turno?local={cena["local"]}')
+    dados = _dados_do_turno(c, f'/api/v1/campo/turno?local={cena["local"]}')
     local = dados['locais'][0]
     assert local['entrada'] == qr_entrada and local['entrada_nome'] == 'Portaria'
     assert local['chegada'] and re.match(r'\d\d:\d\d$', local['chegada']['hora'])
     assert dados['pontos'][qr_entrada]['entrada'] is True
     # A tela tem o endereço do leitor para o botão "Ler o QR".
-    html = c.get('/app/turno').get_data(as_text=True)
-    assert 'id="turno-app" data-ler-qr="/app/ler-qr"' in html
-    assert 'js/rotas-turno.js' in html
+    assert ler(c, '/api/v1/campo/turno')['links']['ler_qr'] == '/novo/app/ler-qr'
+    assert c.get(f'/novo/app/turno?local={cena["local"]}').status_code == 200
 
 
 def test_api_de_materiais_do_local(app_module):

@@ -8,19 +8,21 @@
 * HSTS e Permissions-Policy;
 * link de aviso só leva a caminho interno; o wrapper do fetch não manda o
   token CSRF para outro site;
-* o nome da pessoa não vira JavaScript no confirm() da tela de Pessoas;
-* o base.html liga os tooltips, mostra o recado "fc-aviso" e o menu do
-  celular mostra todos os módulos.
+* o nome da pessoa chega à tela de Pessoas como dado (JSON), nunca como
+  marcação nem JavaScript;
+* o base.html (a moldura das páginas que ficaram no servidor) liga os
+  tooltips e mostra o recado "fc-aviso"; o menu mostra a cada um só os
+  módulos que ele abre — o mesmo na casca das telas (``/api/v1/eu``).
 """
 import json
 import os
 import re
 import shutil
 import subprocess
-from html.parser import HTMLParser
 
 import pytest
 
+from tests import fabrica
 from tests.conftest import ADMIN_EMAIL, TEST_ADMIN_PASSWORD
 from tests.test_nucleo import _entrar, _pessoa
 
@@ -170,13 +172,13 @@ def test_hsts_quando_o_cookie_e_secure_atras_do_proxy(app_module, client):
 # ── Links de aviso ────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize('link, destino', [
-    ('//evil.com', '/avisos'),
-    ('/\\evil.com', '/avisos'),
-    ('/\t/evil.com', '/avisos'),
-    ('https://evil.com/x', '/avisos'),
-    ('chamados/1', '/avisos'),
-    ('/chamados/1', '/chamados/1'),
-    ('/passagem-de-turno/?client_id=3', '/passagem-de-turno/?client_id=3'),
+    ('//evil.com', '/novo/avisos'),
+    ('/\\evil.com', '/novo/avisos'),
+    ('/\t/evil.com', '/novo/avisos'),
+    ('https://evil.com/x', '/novo/avisos'),
+    ('chamados/1', '/novo/avisos'),
+    ('/chamados/1', '/novo/chamados/1'),
+    ('/passagem-de-turno/?client_id=3', '/novo/passagem-de-turno/?client_id=3'),
 ])
 def test_aviso_so_leva_a_caminho_interno(app_module, auth_client, link, destino):
     with app_module.app.app_context():
@@ -187,44 +189,42 @@ def test_aviso_so_leva_a_caminho_interno(app_module, auth_client, link, destino)
         db.session.add(n)
         db.session.commit()
         nid = n.id
-    r = auth_client.post(f'/avisos/{nid}/abrir')
-    assert r.status_code == 302
-    assert r.headers['Location'] == destino
+    # A tela vai para o ``destino`` da resposta: sempre um caminho do sistema.
+    assert fabrica.enviar(auth_client, f'/api/v1/avisos/{nid}/abrir') == {
+        'recados': [], 'destino': destino}
 
 
-# ── XSS no confirm() da tela de Pessoas ───────────────────────────────────
+# ── O nome da pessoa na tela de Pessoas ───────────────────────────────────
 
-class _FormularioDeSenha(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.forms = []
-
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == 'form' and '/nova-senha' in (a.get('action') or ''):
-            self.forms.append(a)
-
-
-def test_nome_da_pessoa_nao_vira_javascript_no_confirm(app_module, auth_client):
+def test_nome_da_pessoa_chega_a_tela_como_dado(app_module, auth_client):
+    """O nome com aspas e JavaScript é só texto. A tela de Pessoas (React) o
+    recebe como dado, em JSON, igual ao que foi digitado, e monta ela mesma
+    a pergunta do "Gerar senha temporária" (texto puro); o servidor não
+    escreve mais o nome em HTML nem em atributo nenhum dessa tela."""
     nome = "x'+alert(document.cookie)+'"
-    auth_client.post('/admin/usuarios', data={'name': nome, 'email': 'xss.nome@trino.com',
-                                              'role': 'encarregado'})
-    p = _FormularioDeSenha()
-    p.feed(auth_client.get('/admin/usuarios').get_data(as_text=True))
-    alvo = [f for f in p.forms if f.get('data-nome') == nome]
-    assert alvo, 'o nome deve ir (escapado) no data-nome'
-    # Desde a Fase 9A não há JS no HTML: a pergunta é um texto fixo com
-    # {nome}, que static/js/acoes.js troca pelo data-nome (como texto).
-    assert 'onsubmit' not in alvo[0]
-    assert 'alert' not in alvo[0]['data-confirmar']
-    assert '{nome}' in alvo[0]['data-confirmar']
+    corpo = fabrica.enviar(auth_client, '/api/v1/admin/usuarios', {
+        'name': nome, 'email': 'xss.nome@trino.com', 'role': 'encarregado'})
+    assert corpo['senha']['texto'].startswith(f'Cadastro de {nome} criado.')
+    r = auth_client.get('/api/v1/admin/usuarios')
+    assert r.status_code == 200 and r.mimetype == 'application/json'
+    assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert [p['nome'] for p in r.get_json()['pessoas']
+            if p['email'] == 'xss.nome@trino.com'] == [nome]
 
 
 # ── base.html ─────────────────────────────────────────────────────────────
 
+def _pagina_do_servidor(c):
+    """Uma página que ficou no servidor, com a moldura do ``base.html`` e o
+    menu (``_menu.html``): a de erro. As telas do sistema são as de React."""
+    r = c.get('/pagina-que-nao-existe', headers={'Accept': 'text/html'})
+    assert r.status_code == 404 and r.mimetype == 'text/html'
+    return r.get_data(as_text=True)
+
+
 def _scripts_do_base(auth_client):
     # Fase 9A: o script do base.html foi para static/js/base.js (CSP).
-    html = auth_client.get('/').get_data(as_text=True)
+    html = _pagina_do_servidor(auth_client)
     assert "js/base.js" in html and 'id="fc-aviso-js"' in html
     with open(os.path.join(RAIZ, 'facilities', 'static', 'js', 'base.js'),
               encoding='utf-8') as f:
@@ -271,33 +271,62 @@ console.log(JSON.stringify(enviados));
     assert json.loads(saida.stdout) == ['TOKEN', 'TOKEN', None, None, None]
 
 
-def test_menu_lateral_agrupa_os_modulos_e_marca_o_aberto(auth_client):
+def _nav_do_servidor(c):
+    """O menu lateral das páginas que ficaram no servidor (``_menu.html``)."""
+    return re.search(r'<nav class="fc-lat-nav".*?</nav>', _pagina_do_servidor(c), re.S).group(0)
+
+
+def test_menu_lateral_agrupa_os_modulos_e_marca_o_aberto(app_module, auth_client):
     """O menu lateral (padrão do Trino Intelligence): grupos Hoje, Operação,
     Recursos, Cadastros (pedido do dono, 19/10/2026) e Configuração; o módulo
-    aberto marcado (e o grupo dele aberto)."""
-    html = auth_client.get('/chamados/').get_data(as_text=True)
-    nav = re.search(r'<nav class="fc-lat-nav".*?</nav>', html, re.S).group(0)
+    aberto marcado (e o grupo dele aberto). A casca das telas o recebe pelo
+    ``/api/v1/eu``: os grupos, os itens e a regra que acende cada um."""
+    from facilities.core.menu import montar
+    from facilities.core.models import User
+    eu = fabrica.ler(auth_client, '/api/v1/eu')
+    menu = eu['menu']
+    titulos = [g['titulo'] for g in menu]
     for grupo in ('Hoje', 'Operação', 'Recursos', 'Cadastros', 'Configuração'):
-        assert f'>{grupo}<' in nav
+        assert grupo in titulos, grupo
+    itens = {i['rotulo']: i for g in menu for i in g['itens']}
     for modulo in ('Início', 'Painel', 'Demandas', 'Chamados', 'Passagem de turno',
                    'Rotina dos locais', 'Materiais e estoque', 'Estrutura e QR dos locais',
                    'Locais', 'Pessoas e acessos'):
-        assert f'<span>{modulo}</span>' in nav, modulo
-    assert re.search(r'class="fc-lat-item ativo"[^>]*aria-current="page">\s*'
-                     r'<i class="bi bi-tools"[^>]*></i><span>Chamados</span>', nav)
+        assert modulo in itens, modulo
+    # O módulo aberto: a casca sabe de que tela é o endereço (``telas``) e
+    # acende o item pela regra dele (``acende_em``), a de ``core/menu.py``.
+    tela = next(t for expressao, t in eu['telas'] if re.search(expressao, '/chamados/'))
+    assert tela == 'chamados.index'
+    chamados = itens['Chamados']
+    assert chamados['url'] == '/novo/chamados/' and chamados['icone'] == 'bi-tools'
+    assert chamados['acende_em'] == ['chamados.']
+    with app_module.app.test_request_context('/'):
+        na_tela = montar(User.query.filter_by(email=ADMIN_EMAIL).one(), tela)
+    assert [i['rotulo'] for g in na_tela for i in g['itens'] if i['ativo']] == ['Chamados']
+    operacao = next(g for g in na_tela if g['titulo'] == 'Operação')
+    assert operacao['aberto'] and not operacao['fixo']
+    assert [g['titulo'] for g in na_tela] == titulos
+    # As páginas que ficaram no servidor desenham o mesmo menu (``_menu.html``).
+    nav = _nav_do_servidor(auth_client)
+    for grupo in ('Hoje', 'Operação', 'Recursos', 'Cadastros', 'Configuração'):
+        assert f'>{grupo}<' in nav
+    assert re.findall(r'<span>([^<]+)</span>', nav) == [i['rotulo'] for g in menu
+                                                        for i in g['itens']]
     assert re.search(r'<details class="fc-lat-grupo" open>\s*<summary[^>]*>Operação', nav)
 
 
 def test_menu_do_encarregado_so_mostra_o_que_ele_abre(app_module):
-    from tests import fabrica
     with app_module.app.app_context():
         fabrica.pessoa(app_module, 'menu.enc@trino.com', 'encarregado', locais=['Shopping Centro'])
-    html = fabrica.entrar(app_module, 'menu.enc@trino.com').get('/chamados/').get_data(as_text=True)
-    nav = re.search(r'<nav class="fc-lat-nav".*?</nav>', html, re.S).group(0)
-    assert '<span>Chamados</span>' in nav and '<span>Passagem de turno</span>' in nav
+    c = fabrica.entrar(app_module, 'menu.enc@trino.com')
+    rotulos = [i['rotulo'] for g in fabrica.ler(c, '/api/v1/eu')['menu'] for i in g['itens']]
+    assert 'Chamados' in rotulos and 'Passagem de turno' in rotulos
     for escondido in ('Painel', 'Rotina dos locais', 'Materiais e estoque',
                       'Estrutura e QR dos locais', 'Pessoas e acessos'):
-        assert f'<span>{escondido}</span>' not in nav, escondido
+        assert escondido not in rotulos, escondido
+    # O menu das páginas que ficaram no servidor: os mesmos itens.
+    nav = _nav_do_servidor(c)
+    assert re.findall(r'<span>([^<]+)</span>', nav) == rotulos
 
 
 def _css():

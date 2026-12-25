@@ -112,3 +112,33 @@ def entrar_com_codigo(app_module, email, segredo=SEGREDO_CLIENTE):
     r = c.post('/login/codigo', data={'codigo': totp.codigo(segredo)})
     assert r.status_code == 302, r.get_data(as_text=True)[:300]
     return c
+
+
+# ── A API das telas (``/api/v1``) ─────────────────────────────────────────
+# As telas do sistema são as de React: leem e gravam pela API. Os testes das
+# regras passam por ela, como a tela.
+
+def ler(c, url, status=200, **kw):
+    """GET na API das telas: confere o status e devolve o JSON."""
+    r = c.get(url, **kw)
+    assert r.status_code == status, (url, r.status_code, r.get_data(as_text=True)[:300])
+    assert r.is_json, (url, r.mimetype)
+    return r.get_json()
+
+
+def enviar(c, url, dados=None, status=200, **kw):
+    """POST na API das telas: confere o status e devolve o JSON.
+
+    O que deu certo responde 200 com ``recados`` (as frases que a tela mostra)
+    e ``destino`` (para onde a tela vai, já em ``/novo``); o que a regra
+    recusou responde 400 com a frase em ``error`` (e nos ``recados``); sem
+    permissão, 403; o que não existe ou é de outro local, 404."""
+    r = c.post(url, data=dados or {}, **kw)
+    assert r.status_code == status, (url, r.status_code, r.get_data(as_text=True)[:300])
+    assert r.is_json, (url, r.mimetype)
+    return r.get_json()
+
+
+def frases(corpo):
+    """As frases dos recados de uma resposta da API, na ordem."""
+    return [r['texto'] for r in (corpo or {}).get('recados', [])]

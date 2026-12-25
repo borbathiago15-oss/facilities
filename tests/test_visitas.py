@@ -148,22 +148,65 @@ def test_so_quem_foi_designado_ou_a_gestao_faz(app_module, cena):
 def test_telas_da_visita(app_module, cena):
     with app_module.app.app_context():
         vid = _visita(cena).id
+    from facilities.chamados.models import ORIGEM_VISITA, Chamado
+    from facilities.visitas.models import VisitaProgramada
     cid = cena['local']
+    tela = f'/novo/app/visitas/{vid}'
+    # A gestão vê a programação e a visita aberta do local.
     coord = fabrica.entrar(app_module, 'coord.vis@trino.com')
-    assert 'Visita semanal' in coord.get(f'/visitas/locais/{cid}').get_data(as_text=True)
+    assert coord.get(f'/novo/visitas/locais/{cid}').status_code == 200
+    d = fabrica.ler(coord, f'/api/v1/visitas/locais/{cid}')
+    assert d['pode_montar'] is True
+    assert [(p['nome'], p['modelo'], p['intervalo_dias'], p['supervisor'], p['ativo'])
+            for p in d['programadas']] == [('Visita semanal', 'Qualidade', 7, 'Sueli', True)]
+    assert [(v['id'], v['nome'], v['status'], v['url']) for v in d['recentes']] == [
+        (vid, 'Visita semanal', 'prevista', tela)]
+    # O supervisor não programa visita; faz a que lhe foi designada.
     sup = fabrica.entrar(app_module, 'sup.vis@trino.com')
-    assert sup.post(f'/visitas/locais/{cid}', data={'nome': 'x'}).status_code == 403
-    assert 'Visita semanal' in sup.get('/app/visitas').get_data(as_text=True)
-    assert 'Registrar a visita' in sup.get(f'/app/visitas/{vid}').get_data(as_text=True)
-    assert 'Visita de supervisão' in sup.get('/demandas/?tipo=visita').get_data(as_text=True)
-    r = sup.post(f'/app/visitas/{vid}', data={'r_uniforme_completo': 'nao',
-                                              'r_banheiros': 'conforme'}, follow_redirects=True)
-    texto = r.get_data(as_text=True)
-    assert 'não conforme(s): o chamado' in texto and 'Feita por' in texto
+    r = sup.post(f'/api/v1/visitas/locais/{cid}', data={'nome': 'x'})
+    assert r.status_code == 403 and r.is_json
+    assert sup.get('/novo/app/visitas').status_code == 200
+    assert [(v['id'], v['nome'], v['local'], v['selo'], v['url'])
+            for v in fabrica.ler(sup, '/api/v1/campo/visitas')['visitas']] == [
+        (vid, 'Visita semanal', 'Shopping Centro', 'hoje', tela)]
+    assert sup.get(tela).status_code == 200
+    d = fabrica.ler(sup, f'/api/v1/campo/visitas/{vid}')
+    # ``pode_fazer`` + os itens: é com isto que a tela mostra o "Registrar a visita".
+    assert d['pode_fazer'] is True and d['visita']['status'] == 'prevista'
+    assert [(i['codigo'], i['texto'], i['tipo'], i['obrigatorio']) for i in d['itens']] == [
+        ('uniforme_completo', 'Uniforme completo?', 'sim_nao', True),
+        ('banheiros', 'Banheiros', 'conforme', True)]
+    itens = fabrica.ler(sup, '/api/v1/demandas/?tipo=visita')['itens']
+    assert [(i['tipo'], i['tipo_rotulo'], i['titulo'], i['link']) for i in itens] == [
+        ('visita', 'Visita de supervisão', 'Visita semanal', tela)]
+    corpo = fabrica.enviar(sup, f'/api/v1/campo/visitas/{vid}',
+                           {'r_uniforme_completo': 'nao', 'r_banheiros': 'conforme'})
+    with app_module.app.app_context():
+        ch = Chamado.query.filter_by(origem=ORIGEM_VISITA, origem_id=vid).one()
+        numero = ch.numero
+    assert corpo['recados'] == [{'tipo': 'warning', 'texto': (
+        f'Visita registrada. 1 item(ns) não conforme(s): o chamado {numero} foi aberto '
+        'e a gestão avisada.')}]
+    assert corpo['destino'] == tela
+    # Depois de feita: a tela mostra o "Feita por", o chamado e não oferece mais o registro.
+    d = fabrica.ler(sup, f'/api/v1/campo/visitas/{vid}')
+    assert d['pode_fazer'] is False and d['itens'] == []
+    assert d['visita']['status'] == 'feita' and d['visita']['situacao_rotulo'] == 'Feita'
+    assert d['visita']['quem_fez'] == 'Sueli' and d['visita']['n_nao_conformes'] == 1
+    assert d['visita']['chamado']['numero'] == numero
+    assert fabrica.ler(sup, '/api/v1/campo/visitas')['visitas'] == []
+    # O supervisor de outro local não entra na visita nem a vê na lista.
     fora = fabrica.entrar(app_module, 'fora.vis@trino.com')
-    assert fora.get(f'/app/visitas/{vid}').status_code == 403
-    assert 'Visita semanal' not in fora.get('/app/visitas').get_data(as_text=True)
+    assert fora.get(tela).status_code == 403
+    r = fora.get(f'/api/v1/campo/visitas/{vid}')
+    assert r.status_code == 403 and r.is_json and 'Visita semanal' not in r.get_data(as_text=True)
+    assert fabrica.ler(fora, '/api/v1/campo/visitas')['visitas'] == []
     enc = fabrica.entrar(app_module, 'enc.vis@trino.com')
-    assert enc.get('/app/visitas').status_code == 403
+    assert enc.get('/novo/app/visitas').status_code == 403
+    assert enc.get('/api/v1/campo/visitas').status_code == 403
     # O encarregado vê o chamado aberto pela visita, mas não a visita em si.
-    assert '/app/visitas/' not in enc.get('/demandas/').get_data(as_text=True)
+    itens = fabrica.ler(enc, '/api/v1/demandas/')['itens']
+    assert [(i['tipo'], i['numero']) for i in itens] == [('chamado', numero)]
+    assert not any('/app/visitas/' in i['link'] for i in itens)
+    with app_module.app.app_context():
+        assert VisitaProgramada.query.count() == 1

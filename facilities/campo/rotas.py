@@ -10,8 +10,8 @@ O aplicativo LANÇA; consultar, cadastrar e tirar relatório é no site.
 """
 from datetime import timedelta
 
-from flask import Blueprint, render_template, send_from_directory, current_app, url_for
-from flask_login import current_user, login_required
+from flask import Blueprint, render_template, send_from_directory, current_app
+from flask_login import current_user
 from sqlalchemy import or_
 
 from facilities import tempo
@@ -24,7 +24,7 @@ PERFIS_DO_CAMPO = ('encarregado', 'tecnico', 'supervisor')
 
 
 def destino_depois_do_login(user):
-    # Na estreia das telas novas (Fase 6b.1), cada porta já é a tela nova.
+    # Cada porta é a tela nova (``/novo/cliente/``, ``/novo/app``, ``/novo/``).
     from facilities.telas.estreia import url_nova
     if user._effective_role() == 'cliente':
         return url_nova('portal.inicio')
@@ -82,8 +82,8 @@ def _turno_por_local(locais):
 
 
 def contexto_inicio():
-    """Tudo o que o início do aplicativo mostra. Uma fonte só: a tela antiga
-    (``campo/inicio.html``) e a nova, em React (``/api/v1/campo/inicio``)."""
+    """Tudo o que o início do aplicativo mostra (a tela em React,
+    ``/api/v1/campo/inicio``)."""
     from facilities.rotas import ocorrencias
     from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
     from facilities.equipes.servico import PERFIS_QUE_LANCAM
@@ -99,18 +99,6 @@ def contexto_inicio():
                                                     current_user)) if lanca else 0,
                 ocorrencias=ocorrencias.abertas([c.id for c in locais]),
                 tipos_ocorrencia=TIPOS_OCORRENCIA_PUBLICA)
-
-
-@bp.get('/')
-@login_required
-def inicio():
-    return render_template('campo/inicio.html', **contexto_inicio())
-
-
-@bp.get('/ler-qr')
-@login_required
-def ler_qr():
-    return render_template('campo/ler_qr.html')
 
 
 @bp.get('/instalar')

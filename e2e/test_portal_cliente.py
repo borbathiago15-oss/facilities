@@ -1,7 +1,7 @@
 """Fase 9B — o cliente ativa a segunda etapa, vê o local, cobra e encerra;
 a coordenação responde. Nos dois formatos, sem rolagem lateral, nas telas
-antigas e nas novas (React, Fase 5: os mesmos endereços abaixo de
-``/novo``): o portal do cliente e a cobrança vista pela equipe."""
+de React (Fase 5: ``/novo/...``): o portal do cliente e a cobrança vista
+pela equipe."""
 import re
 from datetime import timedelta
 
@@ -31,8 +31,11 @@ def test_cliente_cobra_e_a_coordenacao_responde(servidor, navegador, perfil, por
         cli.fill('#codigo', totp.codigo(segredo))
         cli.fill('#senha', SENHA)
         cli.click('button:has-text("Ativar a segunda etapa")')
+        # A tela envia e confirma (não recarrega): só depois o portal abre.
+        cli.wait_for_selector('text=Segunda etapa ativada.')
+        # O endereço de sempre (o favorito do cliente) leva ao portal dele.
         cli.goto(base + '/')
-        assert cli.url.endswith('/cliente/')
+        cli.wait_for_url('**/novo/cliente/')
         abrir(cli, base + portal + '/cliente/', 'portal-inicio')
         assert cli.get_by_role('heading', name='Seus locais').is_visible()
         assert cli.locator('text=GL Armazém 1').count() >= 1
@@ -68,7 +71,7 @@ def test_cliente_cobra_e_a_coordenacao_responde(servidor, navegador, perfil, por
 
         adm = ctx2.new_page()
         entrar(adm, base, 'admin@e2e.test')
-        adm.goto(base + '/demandas/?tipo=cobranca')
+        abrir(adm, base + '/novo/demandas/?tipo=cobranca', 'demandas')
         assert adm.locator('text=Vidros da recepção').count() == 1
         abrir(adm, base + portal + '/cobrancas/', 'cobrancas')
         adm.locator('a', has_text='Vidros da recepção').click()

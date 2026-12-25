@@ -1,18 +1,21 @@
-"""A estreia das telas novas (Fase 6b.1): as telas em React como padrão, de
-um jeito que se desfaz.
+"""Os endereços antigos depois da saída das telas antigas (Fase 6b.2): as
+telas do sistema são as de React (``/novo``) e o endereço antigo só leva à
+nova.
 
-* o inventário: toda rota de leitura do sistema é uma tela antiga com tela
-  nova, uma tela que continua no servidor (com o motivo) ou não é tela
+* o inventário: toda rota de leitura do sistema é um endereço antigo que leva
+  à tela nova, uma tela que continua no servidor (com o motivo) ou não é tela
   (arquivo, dado, infraestrutura) — nada fica sem decisão;
-* cada tela antiga com tela nova tem a rota no servidor (``/novo/...``) e no
-  React (``frontend/src/App.tsx``), no mesmo endereço;
-* com a estreia, a tela antiga leva à nova (302) com os mesmos parâmetros e
-  a mesma busca; o que não é tela (o envio, o PDF, o arquivo) fica onde está;
+* atrás do endereço antigo não há tela: é só o redirecionamento (302, com os
+  mesmos parâmetros e a mesma busca), e o envio do formulário antigo não
+  existe mais (a regra atende pela ``/api/v1``);
+* cada endereço antigo tem a rota no servidor (``/novo/...``) e no React
+  (``frontend/src/App.tsx``), no mesmo endereço;
+* o que não é tela (o PDF, o arquivo, o dado) fica onde está; o login, a
+  segunda etapa do login, o aceite do convite, as páginas de erro, o QR
+  público e a página de instalar continuam no servidor;
 * o menu, o sino, a marca, a conta, o depois do login e as travas da sessão
-  apontam para ``/novo`` — e as travas abrem na tela nova só o que abrem na
-  antiga;
-* desligada (``TELAS_NOVAS_PADRAO=0``) ou sem as telas compiladas, tudo como
-  antes: é para onde se volta.
+  apontam para ``/novo`` — e as travas abrem só o que já abriam;
+* não há mais chave para voltar: desfazer é reverter o PR da 6b.2.
 """
 import os
 import re
@@ -25,8 +28,6 @@ from tests import fabrica
 from tests.conftest import ADMIN_EMAIL, CONTRATOS_SEMEADOS, TEST_ADMIN_PASSWORD
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MANIFESTO = {'src/main.tsx': {'file': 'assets/main-abc123.js', 'css': ['assets/main-abc123.css'],
-                              'isEntry': True}}
 SENHA = fabrica.SENHA
 
 # O que responde a um GET e NÃO é tela: arquivos, dados (JSON) e a
@@ -50,13 +51,6 @@ NAO_E_TELA = {
 }
 
 
-@pytest.fixture()
-def estreia(app_module, monkeypatch):
-    """A estreia ligada, com as telas novas "compiladas" (como em produção)."""
-    monkeypatch.setattr(telas, '_manifesto', lambda: MANIFESTO)
-    app_module.app.config['TELAS_NOVAS_PADRAO'] = True
-
-
 def _pessoa(app_module, email, papel='encarregado', **extra):
     with app_module.app.app_context():
         return fabrica.pessoa(app_module, email, papel, **extra)
@@ -69,13 +63,14 @@ def _regras_de_leitura(app):
 # ── O inventário ──────────────────────────────────────────────────────────
 
 def test_toda_rota_de_leitura_tem_destino_decidido(app_module):
-    """Tela que nascer entra numa das listas de caso pensado: com tela nova
-    (leva a ela), sem tela nova (fica, com o motivo) ou não é tela."""
+    """Rota de leitura que nascer entra numa das listas de caso pensado:
+    endereço antigo (só leva à tela nova), tela que continua no servidor (com
+    o motivo) ou não é tela."""
     app = app_module.app
     antigas = {r.endpoint for r in _regras_de_leitura(app)
                if not r.endpoint.startswith(('telas.', 'api_v1.'))}
     decididas = est.COM_TELA_NOVA | set(est.SEM_TELA_NOVA) | NAO_E_TELA
-    assert antigas - decididas == set(), 'rota de leitura sem decisão na estreia'
+    assert antigas - decididas == set(), 'rota de leitura sem decisão'
     # E nenhuma lista cita rota que não existe mais, nem a mesma rota duas vezes.
     assert decididas - antigas == set()
     assert not est.COM_TELA_NOVA & set(est.SEM_TELA_NOVA)
@@ -209,22 +204,106 @@ def test_a_lista_de_redirecionamentos_cobre_todas_as_telas_com_tela_nova(app_mod
     assert cobertas == est.COM_TELA_NOVA
 
 
+def test_atras_do_endereco_antigo_nao_ha_tela(app_module):
+    """Cada endereço antigo é só o redirecionamento: a mesma função para
+    todos, só de leitura, e nenhum modelo de tela por trás."""
+    app = app_module.app
+    regras = {}
+    for regra in app.url_map.iter_rules():
+        if regra.endpoint in est.COM_TELA_NOVA:
+            regras.setdefault(regra.endpoint, []).append(regra)
+    assert set(regras) == est.COM_TELA_NOVA
+    assert {(e, r.rule) for e, rs in regras.items() for r in rs
+            if e != 'diario_operacional.relatorio_mensal'} == set(est.ANTIGAS)
+    for endpoint, lista in regras.items():
+        for regra in lista:
+            assert regra.methods - {'HEAD', 'OPTIONS'} == {'GET'}, (endpoint, regra.methods)
+        if endpoint != 'diario_operacional.relatorio_mensal':     # o PDF do mês sai dela
+            assert app.view_functions[endpoint] is est.leva_a_nova, endpoint
+
+
+# Os modelos de tela (Jinja) que restam: a casca das telas novas, as telas
+# que continuam no servidor e a moldura delas. Modelo novo entra aqui com o
+# motivo — tela nova do sistema é em React.
+MODELOS_QUE_RESTAM = {
+    'telas/casca.html',                       # a casca das telas novas
+    'base.html', '_menu.html', 'core/_porta.html',     # a moldura das telas do servidor
+    'core/login.html', 'core/login_codigo.html',       # o login e a segunda etapa
+    'core/convite_aceitar.html',              # o aceite do convite
+    'core/erro.html', 'core/erro_banco.html',          # as páginas de erro
+    'cadastros/ponto.html',                   # a ficha do ponto (o QR, para a gestão)
+    'publico/_base.html', 'publico/ocorrencia.html', 'publico/acompanhar.html',
+    'publico/elogio.html', 'publico/elogio_obrigado.html',        # o QR público
+    'campo/base_app.html', 'campo/instalar.html',      # instalar o aplicativo
+}
+
+
+def test_so_restam_os_modelos_das_telas_que_ficaram_no_servidor():
+    pasta = os.path.join(RAIZ, 'facilities', 'templates')
+    achados = {os.path.relpath(os.path.join(raiz, nome), pasta).replace(os.sep, '/')
+               for raiz, _, nomes in os.walk(pasta) for nome in nomes}
+    assert achados == MODELOS_QUE_RESTAM
+
+
 @pytest.mark.parametrize('antiga,nova', REDIRECIONAMENTOS, ids=[a for a, _ in REDIRECIONAMENTOS])
-def test_a_tela_antiga_leva_a_nova_com_os_parametros_e_a_busca(auth_client, estreia, antiga, nova):
-    r = auth_client.get(antiga)
-    # 302, nunca permanente: desligar a estreia volta às antigas na hora.
-    assert r.status_code == 302, (antiga, r.status_code)
-    assert r.headers['Location'] == nova
+def test_o_endereco_antigo_leva_a_tela_nova_com_os_parametros_e_a_busca(auth_client, client,
+                                                                         antiga, nova):
+    # Com ou sem login: o endereço antigo não tem porta nem dado, só leva à
+    # tela nova — a porta é a dela.
+    for c in (auth_client, client):
+        r = c.get(antiga)
+        # 302, nunca permanente, e nunca guardado (nem pelo navegador, nem no
+        # caminho): reverter a 6b.2 devolve a tela antiga no pedido seguinte.
+        assert r.status_code == 302, (antiga, r.status_code)
+        assert r.headers['Location'] == nova
+        assert r.headers['Cache-Control'] == 'no-store'
+        assert 'Redirecting' in r.get_data(as_text=True)      # só a página padrão do 302
 
 
-def test_sem_login_a_tela_nova_pede_o_login_e_volta_ao_mesmo_lugar(client, estreia, app_module):
+# Os envios dos formulários antigos (uma amostra de cada módulo): não existem
+# mais. A regra atende pela ``/api/v1`` (o gêmeo de cada um).
+ENVIOS_ANTIGOS = [
+    '/avisos/ler-todos', '/avisos/7/abrir', '/trocar-senha', '/conta/seguranca/ativar',
+    '/admin/usuarios', '/admin/usuarios/3/acao', '/admin/contratos',
+    '/chamados/', '/chamados/12/acao', '/chamados/12/anexos',
+    '/cadastros/empresas', '/cadastros/locais/3/setores', '/clientes/4/centros',
+    '/novo-contrato/cliente', '/convites/5/cancelar',
+    '/rotas/locais/3/rotas', '/rotas/modelos/7/publicar', '/preventiva/locais/3',
+    '/equipes/locais/3/presenca', '/materiais/locais/3/consumo', '/visitas/locais/3',
+    '/app/visitas', '/cliente/cobrancas', '/cobrancas/5/responder', '/relatorios/gerar',
+    '/admin/integracao/', '/passagem-de-turno/configuracao',
+]
+
+
+@pytest.mark.parametrize('envio', ENVIOS_ANTIGOS)
+def test_o_envio_do_formulario_antigo_nao_existe_mais(auth_client, envio):
+    r = auth_client.post(envio, data={'x': '1'})
+    # 405 onde o endereço ainda existe para leitura (o redirecionamento); 404
+    # onde não sobrou nada.
+    assert r.status_code in (404, 405), (envio, r.status_code)
+
+
+def test_nenhum_endereco_antigo_aceita_envio(app_module):
+    """Fora da API (``/api/v1``, ``.../api/...``), do login, do convite, do QR
+    público e do que não tem gêmeo, não sobra rota que grave."""
+    com_envio = {r.endpoint for r in app_module.app.url_map.iter_rules()
+                 if r.methods & {'POST', 'PUT', 'PATCH', 'DELETE'}
+                 and not r.endpoint.startswith('api_v1.') and '/api/' not in r.rule}
+    assert com_envio == {
+        'auth.login', 'auth.codigo', 'auth.logout',           # entrar e sair
+        'montagem.aceitar_enviar',                            # o aceite do convite (público)
+        'publico.abrir_ocorrencia', 'publico.elogio',         # o QR público
+        'rotas.liberar_chegada',          # sem formulário em tela nenhuma: ficou como estava
+        'diario_operacional.usar_modelos_prontos',            # a tela nova da configuração usa
+        'diario_operacional.excluir_anexo',                   # a tela nova da passagem usa
+    }
+
+
+def test_sem_login_a_tela_nova_pede_o_login_e_volta_ao_mesmo_lugar(client, app_module):
     """O link guardado de uma tela antiga, aberto sem sessão: tela nova →
     login → a mesma tela nova, com a busca."""
     r = client.get('/chamados/?status=aberto')
     assert r.status_code == 302 and r.headers['Location'] == '/novo/chamados/?status=aberto'
-    # Nunca guardado (nem pelo navegador, nem no caminho): desligar a
-    # estreia volta à tela antiga no pedido seguinte.
-    assert r.headers['Cache-Control'] == 'no-store'
     r = client.get(r.headers['Location'])
     assert r.status_code == 302
     assert r.headers['Location'] == '/login?next=/novo/chamados/?status%3Daberto'
@@ -234,7 +313,7 @@ def test_sem_login_a_tela_nova_pede_o_login_e_volta_ao_mesmo_lugar(client, estre
     assert client.get(r.headers['Location']).status_code == 200
 
 
-def test_a_tela_nova_abre_depois_do_redirecionamento(auth_client, estreia):
+def test_a_tela_nova_abre_depois_do_redirecionamento(auth_client):
     for antiga in ('/', '/avisos', '/chamados/', '/app/', '/passagem-de-turno/',
                    '/cadastros/empresas', '/rotas/', '/painel'):
         r = auth_client.get(antiga, follow_redirects=True)
@@ -243,8 +322,8 @@ def test_a_tela_nova_abre_depois_do_redirecionamento(auth_client, estreia):
         assert 'assets/main-abc123.js' in r.get_data(as_text=True), antiga
 
 
-def test_o_que_nao_e_tela_fica_onde_esta(auth_client, estreia, app_module):
-    """Envio, arquivo, dado e infraestrutura não mudam de endereço."""
+def test_o_que_nao_e_tela_fica_onde_esta(auth_client, app_module):
+    """Arquivo, dado e infraestrutura não mudam de endereço."""
     with app_module.app.app_context():
         local = fabrica.local().id
     # O PDF do fechamento do mês sai da rota antiga (o "Baixar PDF" da tela
@@ -260,15 +339,13 @@ def test_o_que_nao_e_tela_fica_onde_esta(auth_client, estreia, app_module):
         assert r.status_code == 200, (url, r.status_code, r.headers.get('Location'))
     # O dado do turno (JSON) responde ele mesmo — aqui, que falta o ponto.
     assert auth_client.get('/app/api/turno').status_code == 400
-    # Os envios das telas antigas continuam atendendo (quem está com uma
-    # tela antiga aberta na hora da troca não perde o que digitou).
-    r = auth_client.post('/avisos/ler-todos')
-    assert r.status_code == 302 and '/novo' not in r.headers['Location']
-    r = auth_client.post('/trocar-senha', data={'atual': 'errada', 'nova': 'x', 'confirma': 'x'})
-    assert r.status_code == 400 and 'A senha atual não confere.' in r.get_data(as_text=True)
+    # O PDF do mês continua atrás do login (a tela, que só redireciona, não).
+    sem_login = app_module.app.test_client()
+    r = sem_login.get(f'/passagem-de-turno/relatorio-mensal?client_id={local}&format=pdf')
+    assert r.status_code == 302 and r.headers['Location'].startswith('/login')
 
 
-def test_as_telas_sem_tela_nova_continuam_no_servidor(auth_client, estreia, app_module):
+def test_as_telas_sem_tela_nova_continuam_no_servidor(auth_client, app_module):
     with app_module.app.app_context():
         qr = fabrica.estrutura(app_module)['qr']
     sem_login = app_module.app.test_client()
@@ -280,12 +357,12 @@ def test_as_telas_sem_tela_nova_continuam_no_servidor(auth_client, estreia, app_
     assert sem_login.get(f'/q/{qr}').status_code == 200
     ficha = auth_client.get(f'/q/{qr}')
     assert ficha.status_code == 200 and 'Porta do banheiro' in ficha.get_data(as_text=True)
-    # A ficha usa o menu de sempre (``_menu.html``): os itens já apontam
-    # para ``/novo``; o sino e a marca passam pelo endereço antigo, que leva
-    # ao novo.
+    # A ficha usa o menu de sempre (``_menu.html``): os itens, a marca, o
+    # sino e a conta apontam direto para ``/novo``.
     hrefs = set(re.findall(r'href="(/[^"#]*)"', ficha.get_data(as_text=True)))
-    assert {'/novo/', '/novo/chamados/', '/novo/app', '/novo/admin/usuarios'} <= hrefs
-    assert '/chamados/' not in hrefs
+    assert {'/novo/', '/novo/chamados/', '/novo/app', '/novo/admin/usuarios', '/novo/avisos',
+            '/novo/trocar-senha', '/novo/conta/seguranca'} <= hrefs
+    assert not {'/', '/chamados/', '/avisos', '/trocar-senha', '/conta/seguranca'} & hrefs
     # Quem é do campo sai do QR para o turno — e o turno, para a tela nova,
     # com o ponto lido.
     _pessoa(app_module, 'estreia.qr@trino.com', 'encarregado', locais=[CONTRATOS_SEMEADOS[0]])
@@ -299,7 +376,7 @@ def test_as_telas_sem_tela_nova_continuam_no_servidor(auth_client, estreia, app_
 
 # ── O menu, o sino, a marca e a conta ─────────────────────────────────────
 
-def test_o_menu_e_os_links_da_casca_levam_as_telas_novas(auth_client, estreia):
+def test_o_menu_e_os_links_da_casca_levam_as_telas_novas(auth_client):
     eu = auth_client.get('/api/v1/eu').get_json()
     assert eu['links'] == {'inicio': '/novo/', 'avisos': '/novo/avisos',
                            'trocar_senha': '/novo/trocar-senha',
@@ -315,7 +392,7 @@ def test_o_menu_e_os_links_da_casca_levam_as_telas_novas(auth_client, estreia):
     assert itens['telas.armazenamento'] == '/novo/admin/armazenamento'
 
 
-def test_os_links_que_as_telas_novas_oferecem_ja_sao_os_novos(app_module, auth_client, estreia):
+def test_os_links_que_as_telas_novas_oferecem_ja_sao_os_novos(app_module, auth_client):
     """O link de um aviso, o endereço de volta de uma ação e os atalhos que a
     API das telas novas devolve: direto na tela nova, sem passar pela antiga
     (a passagem de turno e o aplicativo de campo, que a lista de prefixos do
@@ -366,7 +443,7 @@ def test_os_links_que_as_telas_novas_oferecem_ja_sao_os_novos(app_module, auth_c
     assert passagens and all(u.startswith('/novo/passagem-de-turno/configuracao') for u in passagens)
 
 
-def test_a_casca_sabe_de_que_tela_e_cada_endereco(app_module, auth_client, estreia):
+def test_a_casca_sabe_de_que_tela_e_cada_endereco(app_module, auth_client):
     """O ``/api/v1/eu`` leva o mapa endereço → tela e a regra de cada item e
     de cada grupo: a casca nova acende o menu como a antiga (``core/menu.py``),
     também dentro de um chamado, de um local, de um turno."""
@@ -422,7 +499,7 @@ def test_a_casca_sabe_de_que_tela_e_cada_endereco(app_module, auth_client, estre
     assert acesos(tela_de('/passagem-de-turno/turno')) == ['diario_operacional.index']
 
 
-def test_o_cliente_ve_o_portal_novo_no_menu(app_module, estreia):
+def test_o_cliente_ve_o_portal_novo_no_menu(app_module):
     c = _entrar_como_cliente(app_module, 'estreia.menu@x.com')
     eu = c.get('/api/v1/eu').get_json()
     assert eu['links']['inicio'] == '/novo/cliente/'
@@ -437,7 +514,7 @@ def test_o_cliente_ve_o_portal_novo_no_menu(app_module, estreia):
     ('visualizador', '/novo/'),
     ('encarregado', '/novo/app'), ('tecnico', '/novo/app'), ('supervisor', '/novo/app'),
 ])
-def test_depois_do_login_cada_perfil_cai_na_tela_nova(app_module, estreia, papel, destino):
+def test_depois_do_login_cada_perfil_cai_na_tela_nova(app_module, papel, destino):
     _pessoa(app_module, f'estreia.{papel}@trino.com', papel)
     c = app_module.app.test_client()
     r = c.post('/login', data={'email': f'estreia.{papel}@trino.com', 'password': SENHA})
@@ -448,7 +525,7 @@ def test_depois_do_login_cada_perfil_cai_na_tela_nova(app_module, estreia, papel
     assert r.status_code == 200 and r.request.path == '/novo/'
 
 
-def test_o_destino_pedido_no_login_continua_valendo(app_module, estreia):
+def test_o_destino_pedido_no_login_continua_valendo(app_module):
     _pessoa(app_module, 'estreia.next@trino.com', 'pleno')
     c = app_module.app.test_client()
     r = c.post('/login?next=/novo/chamados/12', data={'email': 'estreia.next@trino.com',
@@ -475,7 +552,7 @@ def _entrar_como_cliente(app_module, email, segunda_etapa=True):
     return fabrica.entrar(app_module, email)
 
 
-def test_o_cliente_cai_no_portal_novo_e_o_link_guardado_dele_volta(app_module, estreia):
+def test_o_cliente_cai_no_portal_novo_e_o_link_guardado_dele_volta(app_module):
     from facilities.core import totp
     c = _entrar_como_cliente(app_module, 'estreia.cliente@x.com')
     # O Início (o antigo e o novo) leva o cliente ao portal novo.
@@ -523,7 +600,7 @@ def _com_senha_a_trocar(app_module, email, papel='pleno'):
         return u.id
 
 
-def test_a_trava_da_troca_de_senha_leva_a_tela_nova_e_abre_so_ela(app_module, estreia):
+def test_a_trava_da_troca_de_senha_leva_a_tela_nova_e_abre_so_ela(app_module):
     from app import User, db
     uid = _com_senha_a_trocar(app_module, 'estreia.senha@trino.com')
     c = app_module.app.test_client()
@@ -561,7 +638,7 @@ def test_a_trava_da_troca_de_senha_leva_a_tela_nova_e_abre_so_ela(app_module, es
     assert c.get('/api/v1/inicio').status_code == 200
 
 
-def test_a_trava_da_segunda_etapa_leva_a_tela_nova_e_abre_so_ela(app_module, estreia):
+def test_a_trava_da_segunda_etapa_leva_a_tela_nova_e_abre_so_ela(app_module):
     from facilities import MSG_SEGUNDA_ETAPA_DA_EQUIPE
     from facilities.core import totp
     _pessoa(app_module, 'estreia.mfa@trino.com', 'gerente')
@@ -603,7 +680,7 @@ def test_a_trava_da_segunda_etapa_leva_a_tela_nova_e_abre_so_ela(app_module, est
 
 
 @pytest.mark.parametrize('papel', ['encarregado', 'tecnico'])
-def test_o_campo_segue_sem_a_segunda_etapa(app_module, estreia, papel):
+def test_o_campo_segue_sem_a_segunda_etapa(app_module, papel):
     """A estreia não cria trava: quem não era obrigado continua não sendo."""
     _pessoa(app_module, f'estreia.campo.{papel}@trino.com', papel)
     app_module.app.config['MFA_OBRIGATORIO_GESTAO'] = True
@@ -613,7 +690,7 @@ def test_o_campo_segue_sem_a_segunda_etapa(app_module, estreia, papel):
     assert 'aviso' not in c.get('/api/v1/conta/seguranca').get_json()
 
 
-def test_o_cliente_sem_a_segunda_etapa_vai_a_tela_nova_de_seguranca(app_module, estreia):
+def test_o_cliente_sem_a_segunda_etapa_vai_a_tela_nova_de_seguranca(app_module):
     from facilities import MSG_SEGUNDA_ETAPA_DO_CLIENTE
     c = _entrar_como_cliente(app_module, 'estreia.cliente.mfa@x.com', segunda_etapa=False)
     for pagina in ('/', '/novo/', '/cliente/', '/novo/cliente/', '/avisos', '/novo/avisos'):
@@ -630,7 +707,7 @@ def test_o_cliente_sem_a_segunda_etapa_vai_a_tela_nova_de_seguranca(app_module, 
                             'destino': '/novo/conta/seguranca'}
 
 
-def test_o_recado_de_quem_volta_ao_inicio_aparece_na_tela_nova(app_module, estreia):
+def test_o_recado_de_quem_volta_ao_inicio_aparece_na_tela_nova(app_module):
     """"Acesso restrito ao administrador." leva de volta ao Início; a tela
     nova mostra o recado (a antiga mostra pelo ``base.html``) — uma vez."""
     _pessoa(app_module, 'estreia.recado@trino.com', 'pleno')
@@ -643,7 +720,7 @@ def test_o_recado_de_quem_volta_ao_inicio_aparece_na_tela_nova(app_module, estre
     assert c.get('/api/v1/inicio').get_json()['recados'] == []
 
 
-def test_as_guardas_de_rota_levam_ao_inicio_novo(app_module, auth_client, estreia):
+def test_as_guardas_de_rota_levam_ao_inicio_novo(app_module, auth_client):
     """Só o administrador, a permissão fina e o login de quem já entrou: o
     destino é o Início novo, num salto só (antes: o antigo, que redirecionava).
     A recusa é a mesma — nenhuma porta abre nem fecha."""
@@ -668,55 +745,138 @@ def test_as_guardas_de_rota_levam_ao_inicio_novo(app_module, auth_client, estrei
         assert r.status_code == 302 and r.headers['Location'] == '/novo/', caminho
 
 
-# ── Desligada, tudo como antes ────────────────────────────────────────────
+# ── Sem chave para voltar ─────────────────────────────────────────────────
 
-def test_a_chave_vem_ligada_e_se_desliga_pelo_ambiente(monkeypatch):
-    from facilities import _flag
-    monkeypatch.delenv('TELAS_NOVAS_PADRAO', raising=False)
-    assert _flag('TELAS_NOVAS_PADRAO', True) is True
+def test_a_chave_das_telas_antigas_nao_existe_mais(app_module, monkeypatch):
+    """Desfazer a 6b.2 é reverter o PR: não há configuração que devolva a
+    tela antiga (ela não existe mais no servidor)."""
+    assert 'TELAS_NOVAS_PADRAO' not in app_module.app.config
+    assert not hasattr(est, 'ativa')
+    for pasta in ('facilities', 'frontend/src', 'e2e'):
+        for raiz, _, nomes in os.walk(os.path.join(RAIZ, pasta)):
+            if '__pycache__' in raiz or os.sep + 'static' + os.sep + 'app' in raiz:
+                continue
+            for nome in nomes:
+                if not nome.endswith(('.py', '.html', '.ts', '.tsx', '.js')):
+                    continue
+                with open(os.path.join(raiz, nome), encoding='utf-8') as f:
+                    texto = f.read()
+                if nome == 'estreia.py':      # o histórico, no cabeçalho do módulo
+                    continue
+                assert 'TELAS_NOVAS_PADRAO' not in texto, os.path.join(raiz, nome)
+    # Com a variável no ambiente (um servidor que ainda a tenha), nada muda.
     monkeypatch.setenv('TELAS_NOVAS_PADRAO', '0')
-    assert _flag('TELAS_NOVAS_PADRAO', True) is False
-    with open(os.path.join(RAIZ, 'facilities', '__init__.py'), encoding='utf-8') as f:
-        assert "TELAS_NOVAS_PADRAO=_flag('TELAS_NOVAS_PADRAO', True)" in f.read()
+    r = app_module.app.test_client().get('/chamados/')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/chamados/'
 
 
-def _como_antes(app_module):
-    """As telas antigas atendem; o menu, os links e o login apontam para elas."""
-    c = app_module.app.test_client()
-    r = c.post('/login', data={'email': ADMIN_EMAIL, 'password': TEST_ADMIN_PASSWORD})
-    assert r.headers['Location'] == '/'
-    for antiga in ('/', '/avisos', '/conta/seguranca', '/trocar-senha', '/chamados/',
-                   '/app/', '/passagem-de-turno/', '/cadastros/', '/rotas/'):
-        assert c.get(antiga).status_code == 200, antiga
-    eu = c.get('/api/v1/eu').get_json()
-    assert eu['links'] == {'inicio': '/', 'avisos': '/avisos', 'trocar_senha': '/trocar-senha',
-                           'seguranca': '/conta/seguranca', 'sair': '/logout'}
-    itens = {i['endpoint']: i['url'] for g in eu['menu'] for i in g['itens']}
-    assert itens['chamados.index'] == '/chamados/' and itens['campo.inicio'] == '/app/'
-    assert c.get('/login').headers['Location'] == '/'
-    # As travas: a tela antiga, o recado e o JSON sem o destino.
-    uid = _com_senha_a_trocar(app_module, 'estreia.antes@trino.com')
-    c = app_module.app.test_client()
-    r = c.post('/login', data={'email': 'estreia.antes@trino.com', 'password': SENHA})
-    assert r.headers['Location'] == '/trocar-senha'
-    assert c.get('/novo/trocar-senha').headers['Location'] == '/trocar-senha'
-    assert c.get('/trocar-senha').status_code == 200
-    for api in ('/api/v1/eu', '/api/v1/trocar-senha'):
-        r = c.get(api)
-        assert r.status_code == 403
-        assert r.get_json() == {'error': 'Troque a sua senha antes de continuar.'}
-    return uid
-
-
-def test_desligada_tudo_como_antes(app_module, monkeypatch):
-    monkeypatch.setattr(telas, '_manifesto', lambda: MANIFESTO)
-    assert app_module.app.config['TELAS_NOVAS_PADRAO'] is False
-    _como_antes(app_module)
-
-
-def test_sem_as_telas_compiladas_a_estreia_nao_vale(app_module, monkeypatch):
-    """Um servidor sem o ``npm run build`` não manda ninguém para uma tela
-    que responderia 503: continua nas antigas, mesmo com a chave ligada."""
+def test_sem_as_telas_compiladas_o_servidor_avisa(app_module, auth_client, monkeypatch):
+    """Um servidor sem o ``npm run build`` não tem tela para mostrar: a tela
+    nova responde 503 dizendo o que falta (a imagem de produção compila no
+    build). O login e o que continua no servidor seguem atendendo."""
     monkeypatch.setattr(telas, '_manifesto', lambda: None)
-    app_module.app.config['TELAS_NOVAS_PADRAO'] = True
-    _como_antes(app_module)
+    r = auth_client.get('/novo/')
+    assert r.status_code == 503 and 'npm run build' in r.get_data(as_text=True)
+    assert auth_client.get('/chamados/').headers['Location'] == '/novo/chamados/'
+    assert app_module.app.test_client().get('/login').status_code == 200
+    assert auth_client.get('/api/v1/eu').status_code == 200
+    assert auth_client.get('/healthz').status_code == 200
+
+
+# ── As telas que continuam no servidor ────────────────────────────────────
+
+def test_o_login_e_a_segunda_etapa_continuam_no_servidor(app_module):
+    from app import User, db
+    from facilities.core import totp
+    _pessoa(app_module, 'fica.login@trino.com', 'pleno')
+    with app_module.app.app_context():
+        u = User.query.filter_by(email='fica.login@trino.com').one()
+        u.totp_ativo, u.totp_segredo, u.totp_ultimo_passo = True, fabrica.SEGREDO_CLIENTE, None
+        db.session.commit()
+    c = app_module.app.test_client()
+    pagina = c.get('/login')
+    html = pagina.get_data(as_text=True)
+    assert pagina.status_code == 200 and 'name="email"' in html and 'name="password"' in html
+    # A senha errada volta à mesma tela do servidor, com o recado.
+    r = c.post('/login', data={'email': 'fica.login@trino.com', 'password': 'errada-123'})
+    assert r.status_code in (200, 401) and 'name="password"' in r.get_data(as_text=True)
+    # A senha certa leva à segunda etapa — também do servidor.
+    r = c.post('/login', data={'email': 'fica.login@trino.com', 'password': SENHA})
+    assert r.status_code == 302 and r.headers['Location'] == '/login/codigo'
+    etapa = c.get('/login/codigo')
+    assert etapa.status_code == 200 and 'name="codigo"' in etapa.get_data(as_text=True)
+    r = c.post('/login/codigo', data={'codigo': '000000'})
+    assert r.status_code in (200, 400, 401) and 'name="codigo"' in r.get_data(as_text=True)
+    r = c.post('/login/codigo', data={'codigo': totp.codigo(fabrica.SEGREDO_CLIENTE)})
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/'
+    assert c.get('/novo/').status_code == 200
+    # Sair: pelo servidor, de volta ao login.
+    r = c.post('/logout')
+    assert r.status_code == 302 and r.headers['Location'].startswith('/login')
+    assert c.get('/novo/').headers['Location'].startswith('/login')
+
+
+def test_o_aceite_do_convite_continua_no_servidor(app_module):
+    from app import User, db
+    from facilities.cadastros import montagem
+    with app_module.app.app_context():
+        admin = User.query.filter_by(email=ADMIN_EMAIL).one()
+        _, token = montagem.criar_convite(admin, {
+            'role': 'encarregado', 'nome': 'Convidada Nova', 'email': 'fica.convite@trino.com',
+            'locais': [str(fabrica.local().id)]})
+        db.session.commit()
+    c = app_module.app.test_client()
+    pagina = c.get(f'/convite/{token}')
+    html = pagina.get_data(as_text=True)
+    assert pagina.status_code == 200 and 'Bem-vindo, Convidada' in html and 'name="senha"' in html
+    assert c.get('/convite/nao-existe').status_code == 404
+    # A senha fraca volta à mesma tela, com o recado; a boa cria a conta.
+    r = c.post(f'/convite/{token}', data={'senha': '123', 'confirma': '123'})
+    assert r.status_code in (200, 400) and 'name="senha"' in r.get_data(as_text=True)
+    r = c.post(f'/convite/{token}', data={'senha': 'Senha-do-convite-9', 'confirma': 'Senha-do-convite-9'})
+    assert r.status_code == 302
+    fabrica.CRIADAS.add('fica.convite@trino.com')
+    with app_module.app.app_context():
+        assert User.query.filter_by(email='fica.convite@trino.com').one().role == 'encarregado'
+    # Quem aceitou entra e cai na tela nova do perfil.
+    c2 = app_module.app.test_client()
+    r = c2.post('/login', data={'email': 'fica.convite@trino.com', 'password': 'Senha-do-convite-9'})
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/app'
+
+
+def test_as_paginas_de_erro_continuam_no_servidor(app_module, auth_client):
+    navegador = {'Accept': 'text/html', 'Sec-Fetch-Mode': 'navigate'}
+    # O que não existe: a página de erro do servidor, com o caminho de volta
+    # para a tela nova.
+    r = auth_client.get('/nao-existe', headers=navegador)
+    html = r.get_data(as_text=True)
+    assert r.status_code == 404 and 'Página não encontrada' in html
+    assert 'href="/novo/"' in html
+    # O envio do formulário antigo, por quem ficou com a tela antiga aberta.
+    r = auth_client.post('/chamados/', data={'titulo': 'x'}, headers=navegador)
+    assert r.status_code == 405 and 'Ação indisponível por este caminho' in r.get_data(as_text=True)
+    # Sem acesso, na tela nova: a mesma página de erro.
+    _pessoa(app_module, 'fica.erro@trino.com', 'encarregado', locais=[CONTRATOS_SEMEADOS[0]])
+    c = fabrica.entrar(app_module, 'fica.erro@trino.com')
+    with app_module.app.app_context():
+        outro = fabrica.local(CONTRATOS_SEMEADOS[1]).id
+    r = c.get(f'/novo/cadastros/locais/{outro}', headers=navegador)
+    assert r.status_code in (403, 404) and '<title>' in r.get_data(as_text=True)
+    # Para a tela nova (o ``fetch``), a recusa vai em JSON.
+    r = c.get(f'/api/v1/cadastros/locais/{outro}')
+    assert r.status_code in (403, 404) and r.is_json and r.get_json()['error']
+
+
+def test_o_qr_publico_continua_no_servidor(app_module):
+    with app_module.app.app_context():
+        qr = fabrica.estrutura(app_module)['qr']
+    c = app_module.app.test_client()
+    pagina = c.get(f'/q/{qr}')
+    html = pagina.get_data(as_text=True)
+    assert pagina.status_code == 200 and '<form' in html and 'Porta do banheiro' in html
+    assert c.get('/q/nao-existe').status_code == 404
+    elogio = c.get(f'/q/{qr}/elogio')
+    assert elogio.status_code == 200 and '<form' in elogio.get_data(as_text=True)
+    assert c.get(f'/q/{qr}/acompanhar/token-que-nao-existe').status_code == 404
+    # A página de instalar o aplicativo também.
+    assert c.get('/app/instalar').status_code == 200

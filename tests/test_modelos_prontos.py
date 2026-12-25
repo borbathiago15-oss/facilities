@@ -10,6 +10,7 @@ import json
 
 from facilities.passagem.models import DiarioArea, DiarioConfiguracao
 from facilities.passagem.modelos_prontos import MODELOS, codigo_de
+from tests.fabrica import ler
 
 
 def _cid(app_module):
@@ -20,11 +21,31 @@ def _cid(app_module):
 
 def test_o_formulario_cria_area_e_modelo(app_module, auth_client):
     cid = _cid(app_module)
-    tela = auth_client.get(f'/passagem-de-turno/configuracao?client_id={cid}').get_data(as_text=True)
-    assert 'Começar com um modelo pronto' in tela
-    r = auth_client.post('/passagem-de-turno/modelos-prontos',
+    # "Começar com um modelo pronto": a tela oferece os três serviços, cada um
+    # com a área e os turnos, e diz para onde o formulário envia.
+    tela = ler(auth_client, f'/api/v1/passagem/configuracao?client_id={cid}')
+    assert tela['configs'] == [] and tela['areas'] == []
+    assert tela['modelos_prontos'] == [
+        {'chave': chave, 'area': m['area'], 'turnos': list(m['turnos'])}
+        for chave, m in MODELOS.items()]
+    assert {m['chave'] for m in tela['modelos_prontos']} == {
+        'limpeza', 'portaria', 'manutencao'}
+    assert tela['links']['modelos_prontos'] == '/passagem-de-turno/modelos-prontos'
+    r = auth_client.post(tela['links']['modelos_prontos'],
                          data={'client_id': cid, 'servico': ['limpeza', 'portaria']})
     assert r.status_code == 302
+    assert r.headers['Location'].endswith(f'/passagem-de-turno/configuracao?client_id={cid}')
+    # A tela que abre em seguida mostra o recado e o que foi criado.
+    tela = ler(auth_client, f'/api/v1/passagem/configuracao?client_id={cid}')
+    assert tela['recados'] == [{
+        'tipo': 'success',
+        'texto': 'Modelo(s) criado(s): ' + ', '.join(
+            MODELOS[k]['nome'] for k in ('limpeza', 'portaria'))
+                 + '. Ajuste o que precisar.'}]
+    assert {a['nome'] for a in tela['areas']} == {'Limpeza e conservação',
+                                                  'Portaria e segurança'}
+    assert {c['nome'] for c in tela['configs']} == {MODELOS['limpeza']['nome'],
+                                                    MODELOS['portaria']['nome']}
     with app_module.app.app_context():
         areas = {a.nome for a in DiarioArea.query.filter_by(client_id=cid)}
         assert areas == {'Limpeza e conservação', 'Portaria e segurança'}
@@ -56,9 +77,16 @@ def test_o_modelo_pronto_serve_para_passar_o_turno(app_module, auth_client):
         cfg = DiarioConfiguracao.query.filter_by(client_id=cid).one()
         atividades = json.loads(cfg.atividades_json)
         cfg_id = cfg.id
-    tela = auth_client.get(f'/passagem-de-turno/turno?client_id={cid}').get_data(as_text=True)
-    # As perguntas vão no JSON da tela (o navegador desenha o formulário).
-    assert 'sanitarios_limpos_e_abastecidos' in tela
+    tela = ler(auth_client, f'/api/v1/passagem/turno?client_id={cid}')
+    # As perguntas vão no JSON da tela (o navegador desenha o formulário),
+    # com os turnos do modelo e a área que ele criou.
+    assert [c['id'] for c in tela['configs']] == [cfg_id]
+    modelo = tela['configs'][0]
+    assert modelo['turnos'] == [{'nome': n} for n in MODELOS['limpeza']['turnos']]
+    assert [a['codigo'] for a in modelo['atividades']] == [a['codigo'] for a in atividades]
+    assert modelo['perguntas'][0]['codigo'] == \
+        'sanitarios_limpos_e_abastecidos_papel_sabonete_alcool'
+    assert [a['nome'] for a in tela['areas']] == ['Limpeza e conservação']
     dados = {f'atividade:{a["codigo"]}': {'concluido': True} for a in atividades}
     from facilities import tempo
     r = auth_client.post('/passagem-de-turno/api/turnos', json={

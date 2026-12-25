@@ -1,5 +1,5 @@
 // O plano de limpeza do cliente (a planilha): envia, mostra a prévia e cria
-// (Fase 3b; a tela antiga é templates/rotas/importar_plano.html). Na antiga,
+// (Fase 3b; a tela antiga era templates/rotas/importar_plano.html). Na antiga,
 // a prévia é a página que responde ao envio da planilha; aqui, a resposta da
 // API (os mesmos dados), desenhada na mesma tela. Nada é criado antes do
 // "Criar".

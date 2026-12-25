@@ -1,4 +1,4 @@
-// O painel de demandas (Fase 4a; a tela antiga é templates/demandas/painel.html,
+// O painel de demandas (Fase 4a; a tela antiga era templates/demandas/painel.html,
 // com os mesmos textos e classes): tudo que espera alguém, numa fila só. Os
 // itens levam à tela de cada um — a nova onde já existe (chamados, o dia do
 // local), a de sempre nas outras (visitas, insumos, cobranças).

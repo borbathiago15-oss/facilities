@@ -8,7 +8,7 @@ import { Dia } from './Acompanhamento';
 import { nomesDosDias } from './comum';
 import { Modelo } from './Modelo';
 import { ImportarPlano } from './Plano';
-import { Aplicar } from './Prontas';
+import { Aplicar, RotaPronta } from './Prontas';
 import { Rota } from './Rota';
 import type { DadosDaRota, DadosDoDia, DadosDoModelo } from './tipos';
 
@@ -165,7 +165,11 @@ describe('o dia', () => {
     await userEvent.type(screen.getByLabelText('O que foi feito'), 'Limpei');
     await userEvent.click(screen.getByRole('button', { name: 'Resolvida' }));
     await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/locais/3/dia'));
-    expect((chamadas[0].init!.body as FormData).get('resolucao')).toBe('Limpei');
+    const corpo = chamadas[0].init!.body as FormData;
+    expect(corpo.get('resolucao')).toBe('Limpei');
+    // O dia que a tela mostra vai junto: resolvida a partir de um dia passado,
+    // a pessoa volta a ele (e não a hoje).
+    expect(corpo.get('data')).toBe('2026-11-01');
   });
 
   it('"Ver o dia" muda o endereço, como o formulário GET da antiga', async () => {
@@ -181,6 +185,38 @@ describe('aplicar rota pronta e a planilha', () => {
     await userEvent.selectOptions(screen.getByLabelText('Rota pronta'), '2');
     await userEvent.click(screen.getByRole('button', { name: 'Ver a prévia' }));
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/locais/3/rota-pronta?modelo=2');
+  });
+
+  it('criar a rota manda o tempo previsto de cada linha (sem ele, o servidor volta ao padrão)', async () => {
+    respostas['/api/v1/rotas/locais/3/rota-pronta/2'] = { status: 200, corpo: { recados: [], destino: '/novo/rotas/7' } };
+    abrir(<Aplicar dados={{
+      local: { id: 3, nome: 'CD 1' }, opcoes: [{ id: 2, segmento: 'Loja', nome: 'Padrão' }],
+      modelo: { id: 2, nome: 'Padrão', segmento: 'Loja', descricao: '', turno: '1º Turno', inicio: '06:00', fim: '14:00',
+        tolerancia_min: 15, dias_semana: '12345', ativa: true },
+      linhas: [
+        { setor: 'Geral', ambiente: 'Copa', checklist_id: 5, checklist: 'Copa', horarios: '07:00', tempo_previsto_min: 45 },
+        { setor: 'Geral', ambiente: 'Hall', checklist_id: 6, checklist: 'Piso', horarios: '08:00', tempo_previsto_min: 20 }],
+      dias: DIAS,
+    }} />, '/rotas/locais/3/rota-pronta?modelo=2');
+    await userEvent.click(screen.getByRole('button', { name: /Criar a rota neste local/ }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/rotas/locais/3/rota-pronta/2'));
+    const corpo = chamadas[0].init!.body as FormData;
+    expect(corpo.getAll('tempo_previsto_min')).toEqual(['45', '20']);
+    expect(corpo.getAll('checklist_id')).toEqual(['5', '6']);
+    expect(corpo.getAll('incluir')).toEqual(['0', '1']);
+  });
+
+  it('salvar a rota pronta da biblioteca também manda o tempo previsto de cada linha', async () => {
+    respostas['/api/v1/rotas/biblioteca/rotas/2'] = { status: 200, corpo: { recados: [], destino: '/novo/rotas/biblioteca/rotas/2' } };
+    abrir(<RotaPronta dados={{
+      modelo: { id: 2, nome: 'Padrão', segmento: 'Loja', descricao: '', turno: '1º Turno', inicio: '06:00', fim: '14:00',
+        tolerancia_min: 15, dias_semana: '12345', ativa: true },
+      linhas: [{ setor: 'Geral', ambiente: 'Copa', checklist_id: 5, horarios: '07:00', quantidade: 1, tempo_previsto_min: 45 }],
+      checklists: [{ id: 5, nome: 'Copa' }], dias: DIAS, pode_montar: true,
+    }} />, '/rotas/biblioteca/rotas/2');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar rota pronta' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/rotas/biblioteca/rotas/2'));
+    expect((chamadas[0].init!.body as FormData).getAll('tempo_previsto_min')[0]).toBe('45');
   });
 
   it('a planilha volta como prévia e o "Criar" leva a chave', async () => {

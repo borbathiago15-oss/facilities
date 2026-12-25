@@ -16,8 +16,7 @@ nova.
 A senha temporária (cadastrar e "Gerar senha temporária") aparece uma vez
 só, como a chave da integração: a leitura nunca a traz (nem o hash); o
 texto vai só na resposta do envio que a cria (``no-store``, sem recado na
-sessão) e a tela nova o guarda só no estado do componente. A antiga também
-só a mostra na resposta do envio (``admin._pagina_com_senha``).
+sessão) e a tela o guarda só no estado do componente.
 
 "Gerar senha temporária" e "Desligar a segunda etapa" pedem a senha do
 próprio administrador (``senha_atual``), conferida na MESMA ação das duas

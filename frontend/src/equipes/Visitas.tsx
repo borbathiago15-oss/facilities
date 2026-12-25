@@ -1,4 +1,4 @@
-// As visitas de supervisão do local (Fase 4b; a tela antiga é
+// As visitas de supervisão do local (Fase 4b; a tela antiga era
 // templates/visitas/local.html, com os mesmos textos, campos e classes). Os
 // envios vão ao mesmo caminho da antiga abaixo de /api/v1 e chamam a mesma
 // ação (visitas.telas.acao_*). A visita em si (o checklist do supervisor)

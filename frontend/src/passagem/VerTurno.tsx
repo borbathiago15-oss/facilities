@@ -1,5 +1,5 @@
 // A passagem já lançada, para leitura (Fase 2a da migração para React; a
-// tela antiga é templates/diario_operacional/ver_turno.html +
+// tela antiga era templates/diario_operacional/ver_turno.html +
 // static/js/diario_ver_turno.js, com os mesmos textos e as mesmas classes).
 // É aqui que o supervisor confere o que foi feito e com que evidência; o
 // autor corrige, enquanto o turno seguinte não fechou.

@@ -69,7 +69,7 @@ def test_duplo_clique_em_resolver_grava_um_resolvido(app_module, cena):  # noqa:
         respostas = _ao_mesmo_tempo(
             lambda: _acao(tec_a, ch_id, 'resolver', texto='Troquei o reparo'),
             lambda: _acao(tec_b, ch_id, 'resolver', texto='Troquei o reparo'))
-        assert [r.status_code for r in respostas] == [302, 302]
+        assert [r.status_code for r in respostas] == [200, 200]
         with app_module.app.app_context():
             assert _eventos(ch_id, 'resolvido') == 1
     with app_module.app.app_context():
@@ -116,7 +116,8 @@ def test_abrir_chamado_enviado_duas_vezes_ao_mesmo_tempo_abre_uma_os(app_module,
         titulo = f'Porta travada {i}'
         respostas = _ao_mesmo_tempo(lambda: _abrir(a, cena, titulo=titulo),
                                     lambda: _abrir(b, cena, titulo=titulo))
-        assert respostas[0].headers['Location'] == respostas[1].headers['Location']
+        assert [r.status_code for r in respostas] == [200, 200]
+        assert respostas[0].get_json()['destino'] == respostas[1].get_json()['destino']
         with app_module.app.app_context():
             assert Chamado.query.filter_by(titulo=titulo).count() == 1
 

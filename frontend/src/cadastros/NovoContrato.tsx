@@ -1,5 +1,5 @@
 // O assistente "Novo contrato" e os convites (Fase 3a da migração para
-// React; as telas antigas são templates/cadastros/novo_contrato/*.html +
+// React; as telas antigas eram templates/cadastros/novo_contrato/*.html +
 // static/js/novo-contrato.js, com os mesmos textos, campos e classes).
 // Passos: 1. Cliente → 2. Local → 3. Estrutura e QR → 4. Equipe. Cada passo
 // grava na hora: dá para parar e voltar depois pelo mesmo endereço.

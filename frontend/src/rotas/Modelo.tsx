@@ -1,5 +1,5 @@
 // O checklist: o POP/FIT completo, o resumo, as perguntas e a publicação de
-// uma versão nova (Fase 3b; a tela antiga é templates/rotas/modelo.html). O
+// uma versão nova (Fase 3b; a tela antiga era templates/rotas/modelo.html). O
 // formulário é o mesmo: as fotos de referência vão no próprio envio, e a
 // redução da foto no celular é a de sempre (static/js/foto-leve.js).
 import { Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';

@@ -97,9 +97,10 @@ def test_r5_editar_a_diretoria_mantem_todos_os_locais(app_module, cena):
     with app_module.app.app_context():
         uid = fabrica.pessoa(app_module, 'l3.dir2@trino.com', 'visualizador', all_clients=True)
     adm = fabrica.entrar(app_module, ADMIN_EMAIL, TEST_ADMIN_PASSWORD)
-    r = adm.post(f'/admin/usuarios/{uid}', data={'name': 'Diretora', 'email': 'l3.dir2@trino.com',
-                                                 'role': 'visualizador', 'is_active': '1'})
-    assert r.status_code == 302
+    r = fabrica.enviar(adm, f'/api/v1/admin/usuarios/{uid}', {
+        'name': 'Diretora', 'email': 'l3.dir2@trino.com', 'role': 'visualizador',
+        'is_active': '1'})
+    assert fabrica.frases(r) == ['Cadastro de Diretora atualizado.']
     with app_module.app.app_context():
         from app import User, db
         assert db.session.get(User, uid).all_clients is True
@@ -116,13 +117,16 @@ def test_a_supervisor_recebe_o_aviso_de_chamado_novo_do_local_dele(app_module, c
     assert not _avisos(app_module, fora)
 
 
-def test_r3_o_supervisor_ve_os_controles_de_distribuir_nas_duas_telas(app_module, cena):
+def test_r3_o_supervisor_ve_os_controles_de_distribuir(app_module, cena):
     cid = _abrir_chamado(app_module, 'aud.encarregado@trino.com', cena['local'])
     c = fabrica.entrar(app_module, 'aud.supervisor@trino.com')
-    d = c.get(f'/api/v1/chamados/{cid}').get_json()
+    assert c.get(f'/novo/chamados/{cid}').status_code == 200
+    d = fabrica.ler(c, f'/api/v1/chamados/{cid}')
     assert {'atribuir', 'prioridade', 'cancelar', 'iniciar'} <= set(d['acoes'])
-    html = c.get(f'/chamados/{cid}').get_data(as_text=True)
-    assert 'name="acao" value="atribuir"' in html and 'Aud.Supervisor' in html.replace(' ', '')
+    # O "Atribuir a um técnico" vem com a lista de quem pode receber: o
+    # próprio supervisor está nela, ao lado do técnico do local.
+    assert {'id': cena['sup'], 'nome': 'Aud.Supervisor', 'perfil': 'Supervisor'} in d['tecnicos']
+    assert cena['tec'] in [t['id'] for t in d['tecnicos']]
 
 
 # ── Regra B: o supervisor responde a cobrança do cliente ────────────────────
@@ -142,13 +146,15 @@ def _cobranca(app_module, cena):
         return cob.id
 
 
-def test_b_supervisor_do_local_responde_a_cobranca_nas_duas_telas(app_module, cena):
+def test_b_supervisor_do_local_responde_a_cobranca(app_module, cena):
     from app import db
     from facilities.portal.models import Cobranca
     cid = _cobranca(app_module, cena)
     c = fabrica.entrar(app_module, 'aud.supervisor@trino.com')
-    assert c.get(f'/api/v1/cobrancas/{cid}').get_json()['pode_responder'] is True
-    assert 'Resposta para o cliente' in c.get(f'/cobrancas/{cid}').get_data(as_text=True)
+    assert c.get(f'/novo/cobrancas/{cid}').status_code == 200
+    # É o ``pode_responder`` que põe a "Resposta para o cliente" na tela.
+    d = fabrica.ler(c, f'/api/v1/cobrancas/{cid}')
+    assert d['pode_responder'] is True and d['status'] == 'aberta'
     r = c.post(f'/api/v1/cobrancas/{cid}/responder', data={'texto': 'Vidros limpos às 9h.'})
     assert r.status_code == 200, r.get_data(as_text=True)
     with app_module.app.app_context():
@@ -180,13 +186,13 @@ def test_d3_local_sem_gestao_salva_o_chamado_e_diz_que_ninguem_foi_avisado(app_m
                        locais=['Condomínio Sul'])
         sul = fabrica.local('Condomínio Sul').id
     c = fabrica.entrar(app_module, 'l3.enc.sul@trino.com')
-    r = c.post('/chamados/', data={'client_id': sul, 'titulo': 'Portão travado',
-                                   'prioridade': 'urgente', 'categoria': 'outro'})
-    assert r.status_code == 302
-    with c.session_transaction() as s:
-        recados = ' '.join(t for _, t in s.get('_flashes', []))
+    r = fabrica.enviar(c, '/api/v1/chamados/', {
+        'client_id': sul, 'titulo': 'Portão travado', 'prioridade': 'urgente',
+        'categoria': 'outro'})
+    recados = ' '.join(fabrica.frases(r))
     assert 'foram avisados' not in recados and 'ninguém foi avisado' in recados
-    # A tela nova recebe o mesmo recado.
+    assert [x['tipo'] for x in r['recados']] == ['warning']
+    # O mesmo recado quando a tela envia em JSON.
     r = c.post('/api/v1/chamados/', json={'client_id': sul, 'titulo': 'Luz do hall',
                                           'prioridade': 'media', 'categoria': 'eletrica'})
     assert r.status_code == 200
@@ -221,12 +227,29 @@ def _plano_do_tecnico(app_module, cena):
         return plano.id
 
 
+def _desativar(app_module, uid):
+    """O administrador desativa a pessoa em "Pessoas" (a caixa "ativo" vai
+    desmarcada, o resto do cadastro fica como está)."""
+    from tests.conftest import ADMIN_EMAIL, TEST_ADMIN_PASSWORD
+    adm = fabrica.entrar(app_module, ADMIN_EMAIL, TEST_ADMIN_PASSWORD)
+    with app_module.app.app_context():
+        from app import User, db
+        u = db.session.get(User, uid)
+        dados = {'name': u.name, 'email': u.email, 'role': u.role,
+                 'clients': [str(c) for c in u.client_ids],
+                 'superior_id': str(u.superior_id or '')}
+    corpo = fabrica.enviar(adm, f'/api/v1/admin/usuarios/{uid}', dados)
+    with app_module.app.app_context():
+        from app import User, db
+        assert not db.session.get(User, uid).is_active
+    return corpo
+
+
 def test_d7_ordem_preventiva_nao_nasce_com_o_inativo_e_a_gestao_e_avisada(app_module, cena):
     from app import db
     from facilities import tempo
     from facilities.chamados.models import Chamado
     from facilities.preventiva import servico as prev
-    from tests.test_auditoria_permissoes import _desativar
     pid = _plano_do_tecnico(app_module, cena)
     _desativar(app_module, cena['tec'])
     with app_module.app.app_context():
@@ -255,7 +278,7 @@ def test_d7_com_o_responsavel_ativo_a_ordem_segue_com_ele(app_module, cena):
 
 
 def test_d7_reabrir_chamado_do_inativo_avisa_a_gestao(app_module, cena):
-    from tests.test_auditoria_permissoes import _acao, _desativar
+    from tests.test_auditoria_permissoes import _acao
     cid = _abrir_chamado(app_module, 'aud.encarregado@trino.com', cena['local'])
     assert _acao(app_module, 'aud.pleno@trino.com', cid, acao='atribuir',
                  responsavel_id=cena['tec']).status_code == 200
@@ -269,17 +292,10 @@ def test_d7_reabrir_chamado_do_inativo_avisa_a_gestao(app_module, cena):
 
 
 def test_d7_desativar_avisa_o_administrador_do_que_ficou(app_module, cena):
-    from tests.conftest import ADMIN_EMAIL, TEST_ADMIN_PASSWORD
     _plano_do_tecnico(app_module, cena)
-    adm = fabrica.entrar(app_module, ADMIN_EMAIL, TEST_ADMIN_PASSWORD)
-    with app_module.app.app_context():
-        from app import User, db
-        u = db.session.get(User, cena['tec'])
-        dados = {'name': u.name, 'email': u.email, 'role': u.role,
-                 'clients': [str(c) for c in u.client_ids]}
-    adm.post(f"/admin/usuarios/{cena['tec']}", data=dados)
-    with adm.session_transaction() as s:
-        recados = ' '.join(t for _, t in s.get('_flashes', []))
+    corpo = _desativar(app_module, cena['tec'])
+    assert [x['tipo'] for x in corpo['recados']] == ['success', 'warning']
+    recados = ' '.join(fabrica.frases(corpo))
     assert '1 plano(s) preventivo(s)' in recados and 'gestão de cada local' in recados
 
 
@@ -294,8 +310,14 @@ def test_r6_lista_de_clientes_do_coordenador_e_so_a_da_carteira(app_module, cena
         ger = db.session.get(User, cena['ger'])
         assert {c.id for c in montagem.clientes_da_montagem(ger)} == {cena['cliente'], cena['hn']}
     c = fabrica.entrar(app_module, 'aud.pleno@trino.com')
-    assert c.get(f"/novo-contrato/cliente/{cena['hn']}/local").status_code == 403
-    assert c.get(f"/novo-contrato/cliente/{cena['cliente']}/local").status_code == 200
+    # O assistente lista só o cliente dele…
+    inicio = fabrica.ler(c, '/api/v1/cadastros/novo-contrato')
+    assert [x['id'] for x in inicio['clientes']] == [cena['cliente']]
+    # … e "Novo local" só abre nele: a tela e os dados dela.
+    for url in ('/novo/novo-contrato/cliente/{}/local',
+                '/api/v1/cadastros/novo-contrato/cliente/{}/local'):
+        assert c.get(url.format(cena['hn'])).status_code == 403, url
+        assert c.get(url.format(cena['cliente'])).status_code == 200, url
 
 
 # ── R10: a gestão autoriza (e retira) o encarregado a configurar a passagem ─
@@ -306,22 +328,45 @@ def _pode_configurar(app_module, uid):
         return db.session.get(User, uid).pode('diario_config')
 
 
+def _nao_configura(c):
+    """Sem a permissão, a tela da configuração devolve a pessoa ao Início (com
+    o recado de pedir a liberação) e os dados dela não saem."""
+    r = c.get('/novo/passagem-de-turno/configuracao')
+    assert r.status_code == 302 and r.headers['Location'].endswith('/novo/')
+    assert c.get('/api/v1/passagem/configuracao').status_code == 403
+
+
 @pytest.mark.parametrize('quem', ['aud.pleno@trino.com', 'aud.gerente@trino.com'])
-def test_r10_gestao_autoriza_e_retira_nas_duas_telas(app_module, cena, quem):
+def test_r10_gestao_autoriza_e_retira(app_module, cena, quem):
     c = fabrica.entrar(app_module, quem)
-    d = c.get('/api/v1/cadastros/convites').get_json()
-    assert {'id': cena['enc'], 'nome': 'Aud.Encarregado', 'locais': 'Shopping Centro',
-            'autorizado': False} in d['encarregados']
-    assert 'Quem pode configurar a passagem' in c.get('/convites').get_data(as_text=True)
-    r = c.post(f"/convites/pessoas/{cena['enc']}/autorizar-passagem")
-    assert r.status_code == 302 and _pode_configurar(app_module, cena['enc'])
-    assert any('configurar a passagem' in t for t in _avisos(app_module, cena['enc']))
-    # O encarregado entra na configuração do modelo.
+    assert c.get('/novo/convites').status_code == 200
+    # "Quem pode configurar a passagem de turno": os encarregados dos locais
+    # de quem está logado, cada um com a situação dele.
+    linha = {'id': cena['enc'], 'nome': 'Aud.Encarregado', 'locais': 'Shopping Centro'}
+    d = fabrica.ler(c, '/api/v1/cadastros/convites')
+    assert {**linha, 'autorizado': False} in d['encarregados']
     enc = fabrica.entrar(app_module, 'aud.encarregado@trino.com')
+    _nao_configura(enc)
+
+    r = fabrica.enviar(c, f"/api/v1/cadastros/convites/pessoas/{cena['enc']}"
+                          '/autorizar-passagem')
+    assert fabrica.frases(r) == [
+        'Aud.Encarregado agora pode configurar a passagem de turno dos locais dele.']
+    assert r['destino'] == '/novo/convites'
+    assert _pode_configurar(app_module, cena['enc'])
+    assert any('configurar a passagem' in t for t in _avisos(app_module, cena['enc']))
+    assert {**linha, 'autorizado': True} in fabrica.ler(
+        c, '/api/v1/cadastros/convites')['encarregados']
+    # O encarregado entra na configuração do modelo.
+    assert enc.get('/novo/passagem-de-turno/configuracao').status_code == 200
+    assert fabrica.ler(enc, '/api/v1/passagem/configuracao')['client_id'] == cena['local']
     assert enc.post('/passagem-de-turno/api/configuracoes',
                     json={'client_id': cena['local'], 'nome': 'Modelo'}).status_code != 403
     r = c.post(f"/api/v1/cadastros/convites/pessoas/{cena['enc']}/retirar-passagem")
     assert r.status_code == 200 and not _pode_configurar(app_module, cena['enc'])
+    assert {**linha, 'autorizado': False} in fabrica.ler(
+        c, '/api/v1/cadastros/convites')['encarregados']
+    _nao_configura(enc)
     assert enc.post('/passagem-de-turno/api/configuracoes',
                     json={'client_id': cena['local'], 'nome': 'Modelo'}).status_code == 403
 
@@ -337,11 +382,11 @@ def test_r10_quem_nao_e_da_carteira_ou_nao_e_encarregado_nao_e_autorizado(app_mo
     for uid in (fora, cena['tec'], cena['sup']):
         assert c.post(f'/api/v1/cadastros/convites/pessoas/{uid}/autorizar-passagem'
                       ).status_code == 404
-        assert c.post(f'/convites/pessoas/{uid}/autorizar-passagem').status_code == 404
         assert not _pode_configurar(app_module, uid)
     # O coordenador do outro local não autoriza o encarregado de A.
     outro = fabrica.entrar(app_module, 'l3.ple.hn@trino.com')
-    assert outro.post(f"/convites/pessoas/{cena['enc']}/autorizar-passagem").status_code == 404
+    assert outro.post(f"/api/v1/cadastros/convites/pessoas/{cena['enc']}/autorizar-passagem"
+                      ).status_code == 404
     assert not _pode_configurar(app_module, cena['enc'])
 
 
@@ -350,7 +395,9 @@ def test_r10_quem_nao_e_gestao_nao_autoriza_ninguem(app_module, cena, papel):
     with app_module.app.app_context():
         fabrica.pessoa(app_module, f'l3.{papel}.r10@trino.com', papel, locais=['Shopping Centro'])
     c = fabrica.entrar(app_module, f'l3.{papel}.r10@trino.com')
-    for url in (f"/convites/pessoas/{cena['enc']}/autorizar-passagem",
-                f"/api/v1/cadastros/convites/pessoas/{cena['enc']}/autorizar-passagem"):
-        assert c.post(url).status_code == 403
+    # Nem a tela, nem a lista de quem pode ser autorizado, nem o envio.
+    assert c.get('/novo/convites').status_code == 403
+    assert c.get('/api/v1/cadastros/convites').status_code == 403
+    assert c.post(f"/api/v1/cadastros/convites/pessoas/{cena['enc']}/autorizar-passagem"
+                  ).status_code == 403
     assert not _pode_configurar(app_module, cena['enc'])

@@ -2,6 +2,7 @@
 Excel; fotos em amostra automática que a gestão pode trocar; o cliente só vê
 o relatório liberado; nada de custo nem nome da equipe."""
 import io
+import json
 from datetime import date, datetime, time, timedelta
 
 import pytest
@@ -115,40 +116,77 @@ def test_liberar_so_mes_fechado_e_so_a_gestao(app_module, cena):
         coord = db.session.get(User, cena['coord'])
         with pytest.raises(rel.RegraDoRelatorio, match='ainda não acabou'):
             rel.liberar(cena['local'], tempo.hoje().replace(day=1), coord)
+    # O supervisor abre o relatório, mas não libera.
     sup = fabrica.entrar(app_module, 'sup.rel@trino.com')
     url = f"/relatorios/cliente/{cena['local']}/2026-09"
-    assert sup.get(url).status_code == 200
-    sup.post(url + '/liberar')
+    assert sup.get('/novo' + url).status_code == 200
+    d = fabrica.ler(sup, '/api/v1' + url)
+    assert d['mes_fechado'] is True and d['pode_gerir'] is False and d['escolha'] is None
+    j = fabrica.enviar(sup, '/api/v1' + url + '/liberar', status=400)
+    assert j['error'] == 'Quem libera o relatório para o cliente é a gestão.'
     with app_module.app.app_context():
         assert rel.relatorio_do_mes(cena['local'], SETEMBRO) is None
+    # Coordenador de outro local: nem a tela, nem os dados, nem o arquivo.
     fora = fabrica.entrar(app_module, 'fora.rel@trino.com')
-    assert fora.get(url).status_code == 403
+    assert fora.get('/novo' + url).status_code == 403
+    r = fora.get('/api/v1' + url)
+    assert r.status_code == 403 and r.is_json and 'queimada' not in r.get_data(as_text=True)
     assert fora.get(url + '/arquivo.pdf').status_code == 403
+    assert fora.post('/api/v1' + url + '/liberar').status_code == 403
+    with app_module.app.app_context():
+        assert rel.relatorio_do_mes(cena['local'], SETEMBRO) is None
 
 
 def test_ciclo_gestao_e_cliente(app_module, cena):
     from facilities.relatorios import cliente as rel
     coord = fabrica.entrar(app_module, 'coord.rel@trino.com')
     url = f"/relatorios/cliente/{cena['local']}/2026-09"
-    pag = coord.get(url).get_data(as_text=True)
-    assert 'Rotinas por ambiente' in pag and 'Lâmpada queimada' in pag
-    assert 'Liberar para o cliente' in pag
-    coord.post(url + '/recado', data={'recado': 'Reforçamos o 2º andar.'})
+    api = '/api/v1' + url
+    rotinas = [{'ambiente': 'Banheiro masculino 2º andar', 'previstas': 2, 'no_prazo': 1,
+                'com_atraso': 0, 'nao_feitas': 1, 'pct': '50,0%'}]
+    d = fabrica.ler(coord, api)
+    # As rotinas por ambiente e os chamados do mês; a gestão pode liberar.
+    assert d['corpo']['rotinas'] == rotinas
+    assert [(ch['titulo'], ch['situacao']) for ch in d['corpo']['chamados']['lista']] == [
+        ('Lâmpada queimada', 'Fechado · no prazo')]
+    assert d['pode_gerir'] is True and d['mes_fechado'] is True and d['liberado_em'] is None
+    assert len(d['escolha']['todas']) == 2          # as fotos que a gestão pode trocar
+    assert fabrica.frases(fabrica.enviar(coord, api + '/recado',
+                                         {'recado': 'Reforçamos o 2º andar.'})) == ['Recado salvo.']
     # Antes de liberar, o cliente não vê.
     app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
     with app_module.app.app_context():
         fabrica.cliente(app_module, 'cli.rel@gl.com', cena['cliente'])
     cli = fabrica.entrar_com_codigo(app_module, 'cli.rel@gl.com')
     url_cli = f"/cliente/relatorios/{cena['local']}/2026-09"
-    assert cli.get(url_cli).status_code == 404
+    api_cli = '/api/v1' + url_cli
+    r = cli.get(api_cli)
+    assert r.status_code == 404 and r.is_json
+    assert cli.get('/novo' + url_cli).status_code == 404
     assert cli.get(url_cli + '/arquivo.pdf').status_code == 404
-    coord.post(url + '/liberar')
+    assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
+    assert fabrica.frases(fabrica.enviar(coord, api + '/liberar')) == [
+        'Relatório liberado: o cliente já vê no portal, nesta versão.']
     with app_module.app.app_context():
         assert rel.relatorio_do_mes(cena['local'], SETEMBRO).liberado_em is not None
-    assert 'Setembro de 2026' in cli.get('/cliente/relatorios').get_data(as_text=True)
-    pag = cli.get(url_cli).get_data(as_text=True)
-    assert 'Reforçamos o 2º andar.' in pag and 'Rotinas por ambiente' in pag
-    for proibido in ('Ana Limpeza', 'Carla Coordenadora', 'R$', 'Liberar para o cliente'):
+    assert fabrica.ler(coord, api)['liberado_em'] is not None
+    [item] = fabrica.ler(cli, '/api/v1/cliente/relatorios')['relatorios']
+    assert {k: item[k] for k in ('mes', 'local', 'url', 'pdf')} == {
+        'mes': 'Setembro de 2026', 'local': 'Shopping Centro', 'url': '/novo' + url_cli,
+        'pdf': url_cli + '/arquivo.pdf'}
+    assert cli.get('/novo' + url_cli).status_code == 200
+    r = cli.get(api_cli)
+    d = r.get_json()
+    assert d['recado'] == 'Reforçamos o 2º andar.' and d['nome_do_mes'] == 'Setembro de 2026'
+    assert d['corpo']['rotinas'] == rotinas
+    # As fotos do relatório saem pelos endereços do portal, não pelos da equipe.
+    fotos = [f['url'] for f in d['corpo']['fotos']]
+    assert len(fotos) == 2 and all(u.startswith('/cliente/fotos/') for u in fotos)
+    assert all(cli.get(u).mimetype == 'image/png' for u in fotos)
+    # Nada da gestão (liberar, escolher as fotos), de custo nem nome da equipe.
+    assert set(d) == {'local', 'mes', 'nome_do_mes', 'recado', 'corpo', 'links'}
+    pag = json.dumps(d, ensure_ascii=False)
+    for proibido in ('Ana Limpeza', 'Carla Coordenadora', 'R$', 'liberar', 'pode_gerir'):
         assert proibido not in pag, proibido
     # PDF e Excel.
     from pypdf import PdfReader
@@ -162,8 +200,12 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     wb = load_workbook(io.BytesIO(r.data))
     assert wb.sheetnames[:3] == ['Resumo', 'Rotinas por ambiente', 'Chamados']
     # Recolher tira do portal.
-    coord.post(url + '/recolher')
-    assert cli.get(url_cli).status_code == 404
+    assert fabrica.frases(fabrica.enviar(coord, api + '/recolher')) == [
+        'Relatório recolhido: o cliente deixa de ver até liberar de novo.']
+    assert cli.get(api_cli).status_code == 404
+    assert cli.get('/novo' + url_cli).status_code == 404
+    assert cli.get(url_cli + '/arquivo.pdf').status_code == 404
+    assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
 
 
 def test_mes_invalido_vira_mes_passado():

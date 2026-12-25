@@ -1,5 +1,5 @@
-"""Os cadastros num navegador de verdade (celular e PC), nas telas antigas e
-nas novas (React, Fase 3a: os mesmos endereços abaixo de ``/novo``):
+"""Os cadastros num navegador de verdade (celular e PC), nas telas de React
+(Fase 3a: ``/novo/...``):
 
 * o administrador cadastra a empresa e o cliente, ativa um estado, monta a
   estrutura do local (setor, ambiente, ponto), desativa e vê o histórico;
@@ -34,14 +34,14 @@ def test_administrador_cadastra_e_monta_a_estrutura(servidor, navegador, perfil,
         abrir(pg, base + cadastros + '/cadastros/', 'cadastros')
         _sem_rolagem_lateral(pg, 'início dos cadastros')
 
-        # A empresa: da lista do início, sem sair da tela (nova ou antiga).
+        # A empresa: da lista do início, sem sair da casca.
         pg.locator('.fc-conteudo .fc-modulo', has_text='Empresas do grupo').click()
         tela_pronta(pg, 'empresas')
         _abrir_resumo(pg, 'Cadastrar empresa')
         pg.fill('#enome', 'Trino Limpeza ' + perfil)
         pg.get_by_role('button', name='Cadastrar', exact=True).click()
         pg.wait_for_selector(f'text=Empresa Trino Limpeza {perfil} cadastrada.')
-        assert ('/novo/' in pg.url) == bool(cadastros)
+        assert '/novo/' in pg.url
         # O mesmo nome de novo: a recusa, com a frase da regra.
         _abrir_resumo(pg, 'Cadastrar empresa')
         pg.fill('#enome', 'trino limpeza ' + perfil)

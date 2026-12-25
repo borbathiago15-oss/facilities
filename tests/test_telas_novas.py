@@ -3,10 +3,11 @@
 * ``/novo/`` pede login como o resto do site e entrega a casca compilada,
   sem script inline (a CSP não muda);
 * sem a compilação no servidor, um aviso claro (503), nunca uma página quebrada;
-* ``/api/v1/eu`` responde JSON — inclusive nas travas (senha a trocar,
+* ``/api/v1`` responde JSON — inclusive nas travas (senha a trocar,
   sessão vencida), que no site redirecionam;
-* o menu da API é o mesmo das telas antigas (``core/menu.py``) e não leva
-  e-mail nem dado de mais ninguém.
+* o menu da API é o mesmo das páginas que ficaram no servidor
+  (``core/menu.py``, desenhado pelo ``_menu.html``) e não leva e-mail nem
+  dado de mais ninguém.
 """
 import re
 
@@ -74,18 +75,51 @@ def test_eu_traz_pessoa_menu_e_csrf(app_module):
     rotulos = [i['rotulo'] for g in d['menu'] for i in g['itens']]
     assert 'Rotina dos locais' in rotulos and 'Pessoas e acessos' not in rotulos
     assert '@' not in r.get_data(as_text=True)           # nenhum e-mail sai daqui
-    # O mesmo menu da tela antiga.
-    html = c.get('/').get_data(as_text=True)
-    for rotulo in rotulos:
-        assert f'<span>{rotulo}</span>' in html
+    # O menu, item por item (o que este perfil vê, na ordem da tela) — e cada
+    # um leva à tela nova.
+    itens = [(i['url'], i['rotulo']) for g in d['menu'] for i in g['itens']]
+    assert itens == [
+        ('/novo/', 'Início'), ('/novo/painel', 'Painel'), ('/novo/relatorios/', 'Relatórios'),
+        ('/novo/demandas/', 'Demandas'), ('/novo/cobrancas/', 'Cobranças do cliente'),
+        ('/novo/chamados/', 'Chamados'), ('/novo/passagem-de-turno/', 'Passagem de turno'),
+        ('/novo/rotas/', 'Rotina dos locais'), ('/novo/materiais/', 'Materiais e estoque'),
+        ('/novo/app', 'Aplicativo de campo')]
+    # O mesmo menu das páginas que ficaram no servidor (a tela antiga do
+    # Início agora só redireciona; a de erro ainda desenha o ``_menu.html``).
+    assert c.get('/').status_code == 302
+    r = c.get('/pagina-que-nao-existe', headers={'Accept': 'text/html'})
+    assert r.status_code == 404 and r.mimetype == 'text/html'
+    desenhados = re.findall(r'<a class="fc-lat-item[^"]*" href="([^"]*)"[^>]*>\s*'
+                            r'<i[^>]*></i><span>([^<]*)</span>', r.get_data(as_text=True))
+    assert desenhados == itens
 
 
-def test_eu_com_senha_a_trocar_responde_json(app_module):
+def test_api_com_senha_a_trocar_responde_json(app_module):
+    """A trava da senha a trocar, na API, é JSON (403 com o destino) — no site
+    é redirecionamento. O ``/api/v1/eu`` abre: a tela nova de trocar a senha
+    precisa dele para se desenhar (a antiga era montada pelo servidor). Ele só
+    traz o que é da própria pessoa.
+    """
     with app_module.app.app_context():
-        fabrica.pessoa(app_module, 'telas.troca@trino.com', must_change_password=True)
+        fabrica.pessoa(app_module, 'telas.troca@trino.com', must_change_password=True,
+                       nome='Caio Reis')
     c = fabrica.entrar(app_module, 'telas.troca@trino.com')
     r = c.get('/api/v1/eu')
+    assert r.status_code == 200 and r.is_json
+    d = r.get_json()
+    assert d['nome'] == 'Caio Reis' and d['links']['trocar_senha'] == '/novo/trocar-senha'
+    assert '@' not in r.get_data(as_text=True)
+    # O resto da API continua fechado, em JSON, dizendo para onde ir.
+    for api in ('/api/v1/inicio', '/api/v1/avisos', '/api/v1/chamados/'):
+        r = c.get(api)
+        assert r.status_code == 403 and r.is_json, api
+        assert r.get_json() == {'error': 'Troque a sua senha antes de continuar.',
+                                'destino': '/novo/trocar-senha'}, api
+    r = c.post('/api/v1/avisos/ler-todos', json={})
     assert r.status_code == 403 and r.is_json and 'Troque a sua senha' in r.get_json()['error']
+    # E as páginas levam à tela da troca.
+    r = c.get('/novo/')
+    assert r.status_code == 302 and r.headers['Location'] == '/novo/trocar-senha'
 
 
 def test_rota_inexistente_da_api_e_404_em_json(auth_client):

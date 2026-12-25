@@ -2,8 +2,7 @@
 aplicativo (``/app/visitas``)."""
 import io
 
-from flask import (Blueprint, abort, flash, redirect, render_template, request, send_file,
-                   url_for)
+from flask import (Blueprint, abort, flash, send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
@@ -43,15 +42,10 @@ def _gravar(funcao, *args, destino, sucesso):
     return destino
 
 
-# As telas antiga e nova (React, Fase 4b: ``/novo/visitas/locais/<id>`` e
-# ``/api/v1/visitas/...``) saem das MESMAS funções: ``contexto_local`` monta
+# As telas (React, Fase 4b: ``/novo/visitas/locais/<id>`` e
+# ``/api/v1/visitas/...``) saem destas funções: ``contexto_local`` monta
 # os dados; ``acao_*`` faz o envio (a regra, o commit e o recado) e devolve
 # o endereço de volta.
-
-@bp.get('/visitas/locais/<int:cid>')
-@login_required
-def local(cid):
-    return render_template('visitas/local.html', **contexto_local(cid))
 
 
 def contexto_local(cid):
@@ -70,23 +64,11 @@ def contexto_local(cid):
         pode_montar=current_user.e_gestao())
 
 
-@bp.post('/visitas/locais/<int:cid>')
-@login_required
-def criar(cid):
-    return redirect(acao_criar(cid, request.form))
-
-
 def acao_criar(cid, dados):
     loc = _local(cid, montar=True)
     return _gravar(servico.salvar_programada, loc, None, dados, current_user,
                    destino=url_for('visitas.local', cid=loc.id),
                    sucesso='Visita programada. Ela abre sozinha na data e avisa quem faz.')
-
-
-@bp.post('/visitas/programadas/<int:pid>')
-@login_required
-def editar(pid):
-    return redirect(acao_editar(pid, request.form))
 
 
 def acao_editar(pid, dados):
@@ -104,15 +86,10 @@ def acao_editar(pid, dados):
 
 
 # ── Aplicativo ────────────────────────────────────────────────────────────
-# As telas antiga e nova (React, Fase 1d: ``/novo/app/visitas...`` e
-# ``/api/v1/campo/visitas...``) saem das MESMAS funções: ``contexto_app_*``
+# As telas (React, Fase 1d: ``/novo/app/visitas...`` e
+# ``/api/v1/campo/visitas...``) saem destas funções: ``contexto_app_*``
 # monta a página; ``acao_fazer`` registra a visita e devolve o endereço de
 # volta.
-
-@bp.get('/app/visitas')
-@login_required
-def app_lista():
-    return render_template('visitas/app_lista.html', **contexto_app_lista())
 
 
 def contexto_app_lista():
@@ -132,12 +109,6 @@ def _visita(vid):
     return v
 
 
-@bp.get('/app/visitas/<int:vid>')
-@login_required
-def ver(vid):
-    return render_template('visitas/app_visita.html', **contexto_app_visita(vid))
-
-
 def contexto_app_visita(vid):
     from facilities.rotas.servico import itens_da_versao
     v = _visita(vid)
@@ -148,12 +119,6 @@ def contexto_app_visita(vid):
                 respostas=servico.respostas_de(v),
                 pode_fazer=v.status == PREVISTA and servico.pode_fazer(current_user, v),
                 hoje=tempo.hoje())
-
-
-@bp.post('/app/visitas/<int:vid>')
-@login_required
-def fazer(vid):
-    return redirect(acao_fazer(vid, request.form, request.files))
 
 
 def acao_fazer(vid, dados, arquivos):

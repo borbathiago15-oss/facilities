@@ -33,10 +33,10 @@ def test_visitante_avisa_e_a_ana_resolve(servidor, navegador, perfil):
         # No turno do local, o aviso é uma tarefa "Checar aviso" (27/10/2026).
         [(local_id,)] = servidor['sql'](
             "SELECT client_id FROM pontos_inspecao WHERE codigo_qr = '%s'" % servidor['qr'])
-        ana.goto(servidor['base'] + '/app/turno?local=%d' % local_id)
+        ana.goto(servidor['base'] + '/novo/app/turno?local=%d' % local_id)
         ana.wait_for_selector('#turno-avisos')
         assert 'Papel higiênico reposto?' in ana.inner_text('#turno-avisos')
-        ana.goto(servidor['base'] + '/app/turno?ponto=' + servidor['qr'])
+        ana.goto(servidor['base'] + '/novo/app/turno?ponto=' + servidor['qr'])
         # O ponto abre no checklist da hora; o aviso fica em "Outras coisas".
         ana.get_by_role('button', name='Outras coisas neste ponto').click()
         ana.get_by_role('button', name='Resolvido').click()

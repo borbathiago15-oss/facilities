@@ -1,5 +1,5 @@
 // "Meu turno" — o aplicativo de campo executando a rota (Fase 1b da migração
-// para React; a tela antiga é static/js/rotas-turno.js, com o mesmo
+// para React; a tela antiga era static/js/rotas-turno.js, com o mesmo
 // comportamento e as mesmas chaves no aparelho).
 //
 //   /novo/app/turno              → um cartão por local ("ler o QR da entrada" /

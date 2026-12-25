@@ -1,21 +1,21 @@
-"""O portal do cliente e as cobranças vistas pela equipe nas telas novas
-(Fase 5).
+"""O portal do cliente e as cobranças vistas pela equipe nas telas (Fase 5;
+desde a Fase 6b.2 as telas do servidor saíram: estas são as únicas).
 
-* sem login, 401 em JSON; as páginas novas pedem login como as antigas;
-* a porta: só a conta de cliente entra no portal novo (a equipe recebe 403,
-  como na antiga), e a conta de cliente continua fora do resto das telas
-  novas (só o portal e o ``/api/v1/eu`` da casca);
-* local, chamado, relatório e cobrança de OUTRO cliente: o mesmo 404 da
-  antiga, na página nova e na API, sem nada do outro na resposta;
-* os mesmos dados que a tela antiga escreve, e só eles (nada de custo,
-  material, comentário interno, PDF de orçamento ou nome de quem é da equipe);
-* os envios: a MESMA ação da tela antiga — o mesmo estado no banco, o mesmo
-  recado e a mesma recusa, com o endereço de volta já na tela nova; o mesmo
-  limite de cobranças por hora.
+* sem login, 401 em JSON; as páginas pedem login;
+* a porta: só a conta de cliente entra no portal (a equipe recebe 403), e a
+  conta de cliente continua fora do resto das telas (só o portal e o
+  ``/api/v1/eu`` da casca);
+* local, chamado, relatório e cobrança de OUTRO cliente: 404, na página e na
+  API, sem nada do outro na resposta;
+* os dados que o cliente vê, e só eles (nada de custo, material, comentário
+  interno, PDF de orçamento ou nome de quem é da equipe);
+* os envios: o estado no banco, o recado e a recusa de cada regra, com o
+  endereço de volta já na tela; o limite de cobranças por hora;
+* o endereço antigo de cada página só leva à tela (302, com a mesma busca), e
+  o envio do formulário antigo não existe mais.
 """
-import html as html_mod
-import re
-from datetime import timedelta
+import json
+from datetime import date, timedelta
 
 import pytest
 
@@ -25,39 +25,48 @@ from tests.test_portal_cliente import COMENTARIO, MATERIAL, cena, liberado  # no
 
 MODULOS = ('facilities.telas.portal',)
 PROIBIDOS = (MATERIAL, 'R$', COMENTARIO, 'Carla Coordenadora', 'orcamento', 'Eva Encarregada')
-
-
-def _texto(html):
-    return html_mod.unescape(re.sub(r'\s+', ' ', html))
-
-
-def _flashes(c):
-    with c.session_transaction() as s:
-        return [{'tipo': 'danger' if t == 'error' else t, 'texto': x}
-                for t, x in s.pop('_flashes', [])]
-
-
-def _par(c, antiga, nova, dados, destino_igual=True):
-    """O mesmo envio pela tela antiga e pela nova: o mesmo recado, o mesmo
-    destino (abaixo de /novo) e, na recusa, 400 com a mesma frase."""
-    r = c.post(antiga, data=dados)
-    assert r.status_code == 302, (antiga, r.status_code)
-    d1, rec = r.headers['Location'], _flashes(c)
-    r = c.post(nova, data=dados)
-    assert r.is_json, (nova, r.status_code)
-    j = r.get_json()
-    recusou = any(x['tipo'] == 'danger' for x in rec)
-    if destino_igual:
-        assert j['recados'] == rec, (nova, j['recados'], rec)
-        assert j['destino'] == '/novo' + d1, (nova, j['destino'], d1)
-    assert r.status_code == (400 if recusou else 200), (nova, rec)
-    if recusou:
-        assert j['error'] == j['recados'][0]['texto']
-    return d1, rec, j
+MESES = ('Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto',
+         'Setembro', 'Outubro', 'Novembro', 'Dezembro')
+ONDE = 'Shopping Centro · Banheiro masculino 2º andar · Porta do banheiro'
+SO_O_CLIENTE = 'Esta parte do sistema é da equipe da Trino. Use o portal do cliente.'
 
 
 def _data(dias):
     return (tempo.hoje() + timedelta(days=dias)).isoformat()
+
+
+def _br(iso):
+    """``AAAA-MM-DD`` como a tela escreve: ``DD/MM/AAAA``."""
+    return date.fromisoformat(iso).strftime('%d/%m/%Y')
+
+
+def _menos_de_24h():
+    """A recusa do prazo curto (``portal.servico.prazo_escolhido``)."""
+    return ('A coordenação precisa de pelo menos 24 horas: escolha uma data a partir de '
+            f'{_br(_data(1))}.')
+
+
+def _corpo(r):
+    """O texto de uma resposta, para procurar o que NÃO pode estar nela. O
+    JSON da API vem com os acentos escapados (``\\u00e2``): aqui, por extenso."""
+    if r.is_json:
+        return json.dumps(r.get_json(), ensure_ascii=False)
+    return r.get_data(as_text=True)
+
+
+def _recusa(c, url, dados, frase, destino):
+    """A regra recusou o envio: 400, com a frase em ``error`` e nos recados, e
+    o endereço de volta já na tela."""
+    j = fabrica.enviar(c, url, dados, status=400)
+    assert j == {'error': frase, 'recados': [{'tipo': 'danger', 'texto': frase}],
+                 'destino': destino}, (url, j)
+
+
+def _o_antigo_so_leva_a_tela(c, caminho):
+    """O endereço antigo da página não tem tela nem porta: só leva à tela,
+    com a mesma busca (a porta é a da tela e a da API)."""
+    r = c.get(caminho)
+    assert r.status_code == 302 and r.headers['Location'] == '/novo' + caminho, caminho
 
 
 def _cliente(app_module):
@@ -109,6 +118,15 @@ def mais(app_module, cena, liberado):  # noqa: F811
     return cena
 
 
+def _vidros(m):
+    """A cobrança respondida do ``mais``, como o cliente a vê nas listas."""
+    cid = m['cobranca']
+    return {'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Vidros', 'local': 'Shopping Centro',
+            'prazo': _br(_data(3)),
+            'situacao': {'classe': 'text-bg-primary', 'texto': 'Respondida — confirme ou reabra'},
+            'url': f'/novo/cliente/cobrancas/{cid}'}
+
+
 # ── Login e porta ─────────────────────────────────────────────────────────
 
 def _rotas_novas(app_module):
@@ -139,8 +157,8 @@ def test_pede_login(app_module, client):
 def _telas_do_cliente(m):
     a, h = m['local'], m['hosp']
     return [
-        # (antiga, código para o cliente de A) — a nova é a antiga abaixo de
-        # /novo e a API abaixo de /api/v1
+        # (o caminho, código para o cliente de A) — a página é o caminho
+        # abaixo de /novo e a API abaixo de /api/v1
         ('/cliente/', 200),
         ('/cliente/?de=2026-01-01&ate=2026-01-31', 200),
         (f'/cliente/locais/{a}', 200),
@@ -162,31 +180,33 @@ def _telas_do_cliente(m):
     ]
 
 
-def test_a_porta_do_cliente_e_a_mesma_da_tela_antiga(app_module, mais):
+def test_a_porta_do_cliente(app_module, mais):
     c = _cliente(app_module)
-    for antiga, codigo in _telas_do_cliente(mais):
-        api = '/api/v1' + antiga
-        r_antiga, r_api, r_nova = c.get(antiga), c.get(api), c.get('/novo' + antiga)
-        assert r_antiga.status_code == r_api.status_code == codigo, (antiga, r_api.status_code)
-        assert r_nova.status_code in ((200, 503) if codigo == 200 else (codigo,)), antiga
-        corpo = r_api.get_data(as_text=True)
-        assert 'Segredo do HN' not in corpo and 'Grupo HN' not in corpo, antiga
-        assert 'Hospital Norte' not in corpo, antiga
+    for caminho, codigo in _telas_do_cliente(mais):
+        r_api, r_nova = c.get('/api/v1' + caminho), c.get('/novo' + caminho)
+        assert r_api.status_code == r_nova.status_code == codigo, \
+            (caminho, r_api.status_code, r_nova.status_code)
+        _o_antigo_so_leva_a_tela(c, caminho)
+        corpo = _corpo(r_api)
+        assert 'Segredo do HN' not in corpo and 'Grupo HN' not in corpo, caminho
+        assert 'Hospital Norte' not in corpo, caminho
         if codigo != 200:
             assert r_api.is_json
-    # O cliente do outro contratante não vê nada de A, nas duas telas.
+    # O cliente do outro contratante não vê nada de A, na página e na API.
     hn = fabrica.entrar_com_codigo(app_module, 'cliente@hn.com')
     a = mais['local']
-    for antiga in (f'/cliente/locais/{a}', f"/cliente/chamados/{mais['chamado']}",
-                   f"/cliente/relatorios/{a}/{mais['mes']}",
-                   f"/cliente/cobrancas/{mais['cobranca']}"):
-        assert hn.get(antiga).status_code == hn.get('/api/v1' + antiga).status_code == \
-            hn.get('/novo' + antiga).status_code == 404, antiga
-    for antiga in ('/cliente/', '/cliente/cobrancas', '/cliente/cobrancas?aba=qr',
-                   '/cliente/relatorios'):
-        corpo = hn.get('/api/v1' + antiga).get_data(as_text=True)
+    for caminho in (f'/cliente/locais/{a}', f"/cliente/chamados/{mais['chamado']}",
+                    f"/cliente/relatorios/{a}/{mais['mes']}",
+                    f"/cliente/cobrancas/{mais['cobranca']}"):
+        assert hn.get('/api/v1' + caminho).status_code == \
+            hn.get('/novo' + caminho).status_code == 404, caminho
+    for caminho in ('/cliente/', '/cliente/cobrancas', '/cliente/cobrancas?aba=qr',
+                    '/cliente/relatorios'):
+        r = hn.get('/api/v1' + caminho)
+        assert r.status_code == 200, caminho
+        corpo = _corpo(r)
         for de_a in ('Shopping Centro', 'Vidros', 'Pia entupida', 'Lâmpada'):
-            assert de_a not in corpo, (antiga, de_a)
+            assert de_a not in corpo, (caminho, de_a)
 
 
 @pytest.mark.parametrize('papel', ['master', 'gerente', 'pleno', 'supervisor', 'visualizador',
@@ -196,11 +216,13 @@ def test_a_equipe_nao_abre_o_portal_novo(app_module, mais, papel):
         fabrica.pessoa(app_module, f'porta5.{papel}@trino.com', papel,
                        locais=['Shopping Centro'])
     c = fabrica.entrar(app_module, f'porta5.{papel}@trino.com')
-    for antiga, codigo in _telas_do_cliente(mais):
+    for caminho, codigo in _telas_do_cliente(mais):
         if codigo != 200:
             continue
-        assert c.get(antiga).status_code == c.get('/api/v1' + antiga).status_code == \
-            c.get('/novo' + antiga).status_code == 403, (papel, antiga)
+        r_api = c.get('/api/v1' + caminho)
+        assert r_api.status_code == c.get('/novo' + caminho).status_code == 403, (papel, caminho)
+        assert r_api.is_json and 'Vidros' not in _corpo(r_api)
+        _o_antigo_so_leva_a_tela(c, caminho)
     r = c.post('/api/v1/cliente/cobrancas', data={'client_id': mais['local'], 'titulo': 'x',
                                                    'texto': 'x', 'prazo': _data(3)})
     assert r.status_code == 403 and r.is_json
@@ -213,9 +235,9 @@ def test_a_equipe_nao_abre_o_portal_novo(app_module, mais, papel):
         assert Cobranca.query.filter_by(titulo='x').count() == 0
 
 
-# (O Início novo, ``/novo/``, leva o cliente ao portal novo, como o antigo
-# leva ao antigo — Fase 6a, ``tests/test_telas_conta.py``; a API dele,
-# ``/api/v1/inicio``, continua fechada.)
+# (O Início, ``/novo/``, leva o cliente ao portal — Fase 6a,
+# ``tests/test_telas_conta.py``; a API dele, ``/api/v1/inicio``, continua
+# fechada.)
 @pytest.mark.parametrize('url', ['/novo/chamados/', '/novo/painel', '/novo/cobrancas/',
                                  '/novo/relatorios/', '/novo/app', '/api/v1/chamados/',
                                  '/api/v1/cobrancas/', '/api/v1/painel', '/api/v1/campo/inicio',
@@ -226,26 +248,56 @@ def test_o_cliente_continua_fora_do_resto_das_telas_novas(app_module, mais, url)
     c = _cliente(app_module)
     r = c.get(url)
     assert r.status_code == 403, url
-    assert 'Lâmpada' not in r.get_data(as_text=True)
+    assert 'Lâmpada' not in _corpo(r)
     if url.startswith('/api/'):
         assert r.is_json
 
 
 def test_o_eu_da_casca_do_cliente(app_module, mais):
     d = _cliente(app_module).get('/api/v1/eu').get_json()
-    assert d['cliente'] is True and d['links']['inicio'] == '/cliente/'
-    rotulos = [i['rotulo'] for g in d['menu'] for i in g['itens']]
-    assert 'Seus locais' in rotulos and 'Chamados' not in rotulos
+    assert d['cliente'] is True and d['links']['inicio'] == '/novo/cliente/'
+    itens = [(i['rotulo'], i['url']) for g in d['menu'] for i in g['itens']]
+    assert itens == [('Seus locais', '/novo/cliente/'),
+                     ('Cobranças', '/novo/cliente/cobrancas'),
+                     ('Relatórios', '/novo/cliente/relatorios')]
+    assert 'Chamados' not in [rotulo for rotulo, _ in itens]
 
 
 def test_sem_segunda_etapa_ou_com_o_portal_desligado(app_module, mais):
+    from facilities import MSG_SEGUNDA_ETAPA_DO_CLIENTE
+    from facilities.portal.models import Cobranca
     with app_module.app.app_context():
         fabrica.cliente(app_module, 'cliente@gl.com', mais['cliente'], segunda_etapa=False)
+        antes = Cobranca.query.count()
     c = fabrica.entrar(app_module, 'cliente@gl.com')
-    for url in ('/api/v1/cliente/', '/api/v1/eu'):
+    # Sem a segunda etapa, nada do portal: nem os dados, nem os envios. A
+    # recusa diz o porquê e para onde ir (a tela de segurança).
+    trava = {'error': MSG_SEGUNDA_ETAPA_DO_CLIENTE, 'destino': '/novo/conta/seguranca'}
+    assert 'segunda etapa' in trava['error']
+    for url in ('/api/v1/cliente/', f"/api/v1/cliente/locais/{mais['local']}",
+                '/api/v1/cliente/cobrancas', f"/api/v1/cliente/cobrancas/{mais['cobranca']}",
+                '/api/v1/cliente/relatorios'):
         r = c.get(url)
-        assert r.status_code == 403 and r.is_json and 'segunda etapa' in r.get_json()['error']
-    assert c.get('/novo/cliente/').status_code == 302
+        assert r.status_code == 403 and r.is_json and r.get_json() == trava, url
+    r = c.post('/api/v1/cliente/cobrancas', data={
+        'client_id': mais['local'], 'titulo': 'Sem a segunda etapa', 'texto': 'x',
+        'prazo': _data(3)})
+    assert r.status_code == 403 and r.get_json() == trava
+    r = c.post(f"/api/v1/cliente/cobrancas/{mais['cobranca']}/confirmar")
+    assert r.status_code == 403 and r.get_json() == trava
+    from app import db
+    with app_module.app.app_context():
+        assert Cobranca.query.count() == antes
+        assert db.session.get(Cobranca, mais['cobranca']).status == 'respondida'
+    for pagina in ('/novo/cliente/', '/novo/cliente/cobrancas', '/cliente/'):
+        r = c.get(pagina)
+        assert r.status_code == 302 and r.headers['Location'] == '/novo/conta/seguranca', pagina
+    # A casca da tela de segurança abre (o nome, o perfil e o menu), sem nada
+    # dos dados do portal.
+    r = c.get('/api/v1/eu')
+    assert r.status_code == 200 and r.get_json()['cliente'] is True
+    for dado in ('Shopping Centro', 'Vidros', 'Lâmpada'):
+        assert dado not in _corpo(r)
     with app_module.app.app_context():
         fabrica.cliente(app_module, 'cliente@gl.com', mais['cliente'])
     c = _cliente(app_module)
@@ -257,263 +309,340 @@ def test_sem_segunda_etapa_ou_com_o_portal_desligado(app_module, mais):
     assert c.get('/api/v1/cliente/').status_code == 401        # a sessão caiu
 
 
-# ── O que o cliente vê: os mesmos dados da tela antiga, e só eles ─────────
+# ── O que o cliente vê: os dados dele, e só eles ──────────────────────────
 
 def _sem_nada_da_equipe(corpo):
     for p in PROIBIDOS:
         assert p not in corpo, p
 
 
-def test_o_inicio_traz_os_dados_da_tela_antiga(app_module, mais):
+def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
     c = _cliente(app_module)
-    for busca in ('', '?de=2026-01-01&ate=2026-01-31', '?de=xpto'):
+    a = mais['local']
+    padrao = (_data(-29), _data(0))                      # os últimos 30 dias, até hoje
+    boa = {'faixa': 'boa', 'texto': '100,0 · Boa'}       # 1 chamado, resolvido no prazo
+    for busca, (de, ate), nota in (
+            ('', padrao, boa),
+            ('?de=2026-01-01&ate=2026-01-31', ('2026-01-01', '2026-01-31'), None),
+            ('?de=xpto', padrao, boa)):
         r = c.get('/api/v1/cliente/' + busca)
-        _sem_nada_da_equipe(r.get_data(as_text=True))
-        d = r.get_json()
-        antigo = c.get('/cliente/' + busca).get_data(as_text=True)
-        texto = _texto(antigo)
-        assert f'value="{d["de"]}"' in texto and f'value="{d["ate"]}"' in texto
-        assert f'Período de {d["de_br"]} a {d["ate_br"]}.' in texto
-        assert [x['url'] for x in d['linhas']] == [
-            '/novo' + html_mod.unescape(u) for u in re.findall(
-                r'class="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-3 '
-                r'text-reset text-decoration-none" href="([^"]+)"', antigo)]
-        for x in d['linhas']:
-            assert f'{x["abertos"]} chamado(s) em aberto' in texto
-            if x['nota']:
-                assert f'fc-nota-{x["nota"]["faixa"]}">{x["nota"]["texto"]}</span>' in texto
-            else:
-                assert 'sem dado no período' in texto
-        assert [x['url'] for x in d['cobrancas']] == [
-            '/novo' + u for u in re.findall(r'href="(/cliente/cobrancas/\d+)"', antigo)]
-        for x in d['cobrancas']:
-            assert (f'<span class="badge {x["situacao"]["classe"]}">{x["situacao"]["texto"]}'
-                    f'</span>') in texto
-            assert f'prazo {x["prazo"]}' in texto
-    d = c.get('/api/v1/cliente/').get_json()
-    assert [x['nome'] for x in d['linhas']] == ['Shopping Centro']
-    assert d['links']['cobrancas'] == '/novo/cliente/cobrancas'
-    [cob] = d['cobrancas']
-    assert cob['situacao'] == {'classe': 'text-bg-primary',
-                               'texto': 'Respondida — confirme ou reabra'}
+        _sem_nada_da_equipe(_corpo(r))
+        assert r.get_json() == {
+            'de': de, 'ate': ate, 'de_br': _br(de), 'ate_br': _br(ate),
+            # Só as cobranças em andamento, cada uma com a situação e o prazo.
+            'cobrancas': [_vidros(mais)],
+            # Só os locais do cliente; sem movimento no período, sem nota.
+            'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': nota, 'abertos': 0,
+                        'url': f'/novo/cliente/locais/{a}?de={de}&ate={ate}'}],
+            'links': {'cobrancas': '/novo/cliente/cobrancas'},
+        }, busca
+    # Os chamados em aberto de cada local.
+    from app import User, db
+    from facilities.chamados import servico as chs
+    with app_module.app.app_context():
+        chs.abrir(db.session.get(User, mais['coord']), a, 'Torneira pingando')
+        db.session.commit()
+    [linha] = fabrica.ler(c, '/api/v1/cliente/')['linhas']
+    assert linha['abertos'] == 1
+    # A cobrança encerrada sai do início.
+    fabrica.enviar(c, f"/api/v1/cliente/cobrancas/{mais['cobranca']}/confirmar")
+    assert fabrica.ler(c, '/api/v1/cliente/')['cobrancas'] == []
 
 
-def test_o_local_traz_os_dados_da_tela_antiga(app_module, mais):
+def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
+    from app import db
+    from facilities.chamados.models import Chamado
+    from facilities.rotas.models import Execucao
     c = _cliente(app_module)
-    url = f"/cliente/locais/{mais['local']}"
-    r = c.get('/api/v1' + url)
-    _sem_nada_da_equipe(r.get_data(as_text=True))
+    a, ch, ex, foto = mais['local'], mais['chamado'], mais['execucao'], mais['foto_checklist']
+    with app_module.app.app_context():
+        resolvido = tempo.fmt(db.session.get(Chamado, ch).resolvido_em, '%d/%m %H:%M')
+        concluida = tempo.fmt(db.session.get(Execucao, ex).concluida_em)
+    r = c.get(f'/api/v1/cliente/locais/{a}')
+    _sem_nada_da_equipe(_corpo(r))
     d = r.get_json()
-    antigo = c.get(url).get_data(as_text=True)
-    texto = _texto(antigo)
-    assert d['local']['nome'] == 'Shopping Centro'
-    for i in d['indicadores']:
-        assert (f'<div class="small text-muted">{i["rotulo"]}</div> <div class="fs-4 fw-bold">'
-                f'{i["pct"]}</div> <div class="small text-muted">{i["base"]}</div>') in texto
-    assert [x['url'] for x in d['chamados']] == [
-        '/novo' + u for u in re.findall(r'href="(/cliente/chamados/\d+)"', antigo)]
-    [ch] = d['chamados']
-    assert ch['titulo'] == 'Lâmpada queimada no hall' and ch['fotos'] == 1
-    assert f'{ch["fotos"]} foto(s)' in texto and ch['quando'] in texto
-    assert ch['quando'].startswith('resolvido ')
-    [ex] = d['execucoes']
-    assert ex['onde'] in texto and ex['detalhe'] in texto
-    assert 'Encarregado / ASG' in ex['detalhe']                # R5: a função, não o nome
-    assert [f['url'] for f in ex['fotos']] == re.findall(
-        r'<img class="fc-miniatura" src="(/cliente/fotos/checklist/\d+)"', antigo)
+    assert d['local'] == {'id': a, 'nome': 'Shopping Centro'}
+    assert (d['de'], d['ate']) == (_data(-29), _data(0))
+    assert d['nota'] == {'faixa': 'boa', 'texto': '100,0 · Boa'}
+    assert [(i['chave'], i['rotulo'], i['pct'], i['base']) for i in d['indicadores']] == [
+        ('aderencia', 'Aderência à rota', '—', 'sem movimento'),
+        ('ocorrencias', 'Ocorrências no prazo', '—', 'sem movimento'),
+        ('visitas', 'Visitas conformes', '—', 'sem movimento'),
+        ('chamados', 'Chamados no prazo', '100,0%', '1 de 1')]
+    assert d['chamados'] == [{
+        'id': ch, 'numero': f'OS-{ch:05d}', 'titulo': 'Lâmpada queimada no hall',
+        'situacao': 'Resolvido — aguardando confirmação', 'atrasado': False,
+        'fotos': 1,                                   # só a foto: o PDF não conta
+        'quando': f'resolvido {resolvido}', 'url': f'/novo/cliente/chamados/{ch}'}]
+    assert d['execucoes'] == [{
+        'id': ex, 'onde': 'Banheiro masculino 2º andar · Porta do banheiro',
+        # R5: a função, não o nome.
+        'detalhe': f'Checklist do banheiro · {concluida} · Encarregado / ASG',
+        'nao_conformes': 0,
+        'fotos': [{'id': foto, 'url': f'/cliente/fotos/checklist/{foto}',
+                   'alt': 'Foto depois do checklist'}]}]
+    assert d['visitas'] == [] and d['documentos'] == []
     # As fotos e os POP/FIT continuam servidos pelo servidor.
-    assert not ex['fotos'][0]['url'].startswith('/novo')
-    assert c.get(ex['fotos'][0]['url']).status_code == 200
+    assert c.get(d['execucoes'][0]['fotos'][0]['url']).status_code == 200
     assert d['links'] == {'inicio': '/novo/cliente/',
-                          'cobrar': f"/novo/cliente/cobrancas?local={mais['local']}"}
+                          'cobrar': f'/novo/cliente/cobrancas?local={a}'}
 
 
-def test_o_chamado_traz_so_o_que_a_tela_antiga_mostra(app_module, mais):
+def test_o_chamado_traz_so_o_que_o_cliente_pode_ver(app_module, mais):
+    from app import db
+    from facilities.chamados.models import Chamado
     c = _cliente(app_module)
-    url = f"/cliente/chamados/{mais['chamado']}"
-    r = c.get('/api/v1' + url)
-    _sem_nada_da_equipe(r.get_data(as_text=True))
-    d = r.get_json()
-    texto = _texto(c.get(url).get_data(as_text=True))
-    assert f'{d["numero"]} · {d["titulo"]}' in texto
-    for rotulo, valor in (('Situação', d['situacao']), ('Tipo', d['categoria']),
-                          ('Onde', d['onde']), ('Aberto em', d['aberto_em']),
-                          ('Resolvido em', d['resolvido_em']),
-                          ('O que foi feito', d['solucao'])):
-        assert f'{rotulo}</dt><dd class="col-sm-8">{valor}</dd>' in texto, rotulo
-    assert d['solucao'] == 'Lâmpada trocada' and d['situacao'].startswith('Resolvido')
-    assert [f['url'] for f in d['fotos']] == [f"/cliente/fotos/chamado/{mais['foto']}"]
-    assert d['fotos'][0]['legenda'] == 'Depois'
-    assert set(d) == {'id', 'numero', 'titulo', 'situacao', 'categoria', 'onde', 'aberto_em',
-                      'prazo', 'aguardando', 'resolvido_em', 'solucao', 'fotos', 'local', 'links'}
+    a, cid, foto = mais['local'], mais['chamado'], mais['foto']
+    with app_module.app.app_context():
+        ch = db.session.get(Chamado, cid)
+        assert ch.prazo is not None
+        aberto, prazo, resolvido = (tempo.fmt(x) for x in (ch.aberto_em, ch.prazo,
+                                                           ch.resolvido_em))
+    r = c.get(f'/api/v1/cliente/chamados/{cid}')
+    _sem_nada_da_equipe(_corpo(r))
+    # Estes campos e nenhum outro: nada da trilha, do custo, de quem atendeu.
+    assert r.get_json() == {
+        'id': cid, 'numero': f'OS-{cid:05d}', 'titulo': 'Lâmpada queimada no hall',
+        'situacao': 'Resolvido — aguardando confirmação', 'categoria': 'Outro', 'onde': 'Hall',
+        'aberto_em': aberto, 'prazo': prazo, 'aguardando': False, 'resolvido_em': resolvido,
+        'solucao': 'Lâmpada trocada',
+        # Só a foto (o PDF anexado é o orçamento).
+        'fotos': [{'id': foto, 'url': f'/cliente/fotos/chamado/{foto}',
+                   'alt': 'Foto do serviço feito', 'legenda': 'Depois'}],
+        'local': {'id': a, 'nome': 'Shopping Centro'},
+        'links': {'inicio': '/novo/cliente/', 'local': f'/novo/cliente/locais/{a}',
+                  'cobrar': f'/novo/cliente/cobrancas?local={a}'},
+    }
 
 
 def test_o_relatorio_liberado_e_so_o_corpo_do_cliente(app_module, mais):
-    from tests.test_telas_relatorios_integracao import _confere_corpo
     c = _cliente(app_module)
-    d = c.get('/api/v1/cliente/relatorios').get_json()
-    antigo = c.get('/cliente/relatorios').get_data(as_text=True)
-    assert [x['url'] for x in d['relatorios']] == [
-        '/novo' + u for u in re.findall(r'href="(/cliente/relatorios/\d+/\d{4}-\d\d)"', antigo)]
-    [x] = d['relatorios']
-    assert f'>{x["mes"]}</span> <span class="fc-fila-tit">{x["local"]}</span>' in _texto(antigo)
-    assert x['pdf'] == f"/cliente/relatorios/{mais['local']}/{mais['mes']}/arquivo.pdf"
-    url = f"/cliente/relatorios/{mais['local']}/{mais['mes']}"
-    r = c.get('/api/v1' + url)
+    a, mes = mais['local'], mais['mes']
+    passado = date.fromisoformat(mes + '-01')
+    nome_do_mes = f'{MESES[passado.month - 1]} de {passado.year}'
+    pdf = f'/cliente/relatorios/{a}/{mes}/arquivo.pdf'
+    d = fabrica.ler(c, '/api/v1/cliente/relatorios')
+    assert [{k: x[k] for k in ('mes', 'local', 'url', 'pdf')} for x in d['relatorios']] == [
+        {'mes': nome_do_mes, 'local': 'Shopping Centro',
+         'url': f'/novo/cliente/relatorios/{a}/{mes}', 'pdf': pdf}]
+    url = f'/api/v1/cliente/relatorios/{a}/{mes}'
+    r = c.get(url)
+    _sem_nada_da_equipe(_corpo(r))
     d = r.get_json()
-    texto = _texto(c.get(url).get_data(as_text=True))
-    _confere_corpo(d['corpo'], texto)
-    assert d['recado'] == 'Recado ao GL' and 'Recado ao GL' in texto
+    # O recado e o corpo, sem nada da gestão (liberar, a escolha das fotos, o
+    # que mudou).
     assert set(d) == {'local', 'mes', 'nome_do_mes', 'recado', 'corpo', 'links'}
-    assert all(f['url'].startswith('/cliente/fotos/') for f in d['corpo']['fotos'])
-    assert d['links']['pdf'] == x['pdf'] and c.get(x['pdf']).mimetype == 'application/pdf'
-    assert d['links']['inicio'] == '/novo/cliente/relatorios'
+    assert d['local'] == {'id': a, 'nome': 'Shopping Centro'}
+    assert (d['mes'], d['nome_do_mes'], d['recado']) == (mes, nome_do_mes, 'Recado ao GL')
+    assert d['links'] == {'inicio': '/novo/cliente/relatorios', 'pdf': pdf,
+                          'xlsx': f'/cliente/relatorios/{a}/{mes}/arquivo.xlsx'}
+    corpo = d['corpo']
+    assert set(corpo) == {'nota', 'variacao', 'indicadores', 'rotinas', 'chamados', 'ncs',
+                          'ocorrencias', 'visitas', 'cobrancas', 'elogios', 'fotos'}
+    # O mês passado não teve movimento (a cena é toda de hoje); o relatório
+    # com números está em ``tests/test_relatorio_cliente.py``.
+    assert corpo['nota'] is None and corpo['variacao'] == 'sem comparação com o mês anterior'
+    assert [(i['rotulo'], i['pct'], i['base']) for i in corpo['indicadores']] == [
+        (rotulo, '—', 'sem movimento') for rotulo in (
+            'Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes', 'Chamados no prazo')]
+    assert corpo['rotinas'] == [] and corpo['fotos'] == [] and corpo['chamados']['lista'] == []
+    assert corpo['elogios'] == {'total': 0, 'media': '—', 'comentarios': []}
+    # O PDF e o Excel continuam servidos pelo servidor.
+    assert c.get(pdf).mimetype == 'application/pdf'
     # Congelado: o recado que a gestão muda depois não chega ao cliente.
     from app import User, db
     from facilities.relatorios import cliente as rel
     with app_module.app.app_context():
         admin = User.query.filter_by(email='admin@grupotrino.com.br').one()
-        rel.salvar_recado(mais['local'], rel.mes_de(mais['mes']), 'Recado novo', admin)
+        rel.salvar_recado(a, rel.mes_de(mes), 'Recado novo', admin)
         db.session.commit()
-    assert c.get('/api/v1' + url).get_json()['recado'] == 'Recado ao GL'
+    assert fabrica.ler(c, url)['recado'] == 'Recado ao GL'
 
 
-def test_as_cobrancas_trazem_os_dados_da_tela_antiga(app_module, mais):
+def test_as_cobrancas_trazem_a_lista_e_o_que_o_formulario_precisa(app_module, mais):
     c = _cliente(app_module)
-    for busca in ('', f"?local={mais['local']}", '?local=xpto'):
-        d = c.get('/api/v1/cliente/cobrancas' + busca).get_json()
-        antigo = c.get('/cliente/cobrancas' + busca).get_data(as_text=True)
-        texto = _texto(antigo)
-        assert d['aba'] == 'cobrancas'
-        assert f'min="{d["minimo"]}"' in texto and f'A partir de {d["minimo_br"]}.' in texto
-        assert ('<details class="fc-cartao mb-3" open>' in texto) == d['abrir_aberto']
-        assert [x['url'] for x in d['cobrancas']] == [
-            '/novo' + u for u in re.findall(r'href="(/cliente/cobrancas/\d+)"', antigo)]
-        assert [x['id'] for x in d['locais']] == [
-            int(v) for v in re.findall(r'<option value="(\d+)"', antigo)]
-        if d['local_escolhido']:
-            assert f'<option value="{d["local_escolhido"]}" selected>' in texto
-    assert d['abas'] == {'cobrancas': '/novo/cliente/cobrancas',
-                         'qr': '/novo/cliente/cobrancas?aba=qr'}
+    a = mais['local']
+    for busca, escolhido in (('', None), (f'?local={a}', a), ('?local=xpto', None)):
+        r = c.get('/api/v1/cliente/cobrancas' + busca)
+        _sem_nada_da_equipe(_corpo(r))
+        assert r.get_json() == {
+            'aba': 'cobrancas',
+            # Só os locais do cliente, para escolher.
+            'locais': [{'id': a, 'nome': 'Shopping Centro'}],
+            'cobrancas': [_vidros(mais)],
+            # A primeira data que dá para pedir: 24 h à frente.
+            'minimo': _data(1), 'minimo_br': _br(_data(1)),
+            'local_escolhido': escolhido,
+            # O formulário já aberto quando o cliente veio de um local.
+            'abrir_aberto': escolhido is not None,
+            'abas': {'cobrancas': '/novo/cliente/cobrancas',
+                     'qr': '/novo/cliente/cobrancas?aba=qr'},
+        }, busca
 
 
 def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
+    from app import db
+    from facilities.rotas.models import OcorrenciaPublica
     c = _cliente(app_module)
-    for busca in ('?aba=qr', '?aba=qr&situacao=resolvida', '?aba=qr&situacao=aberta',
-                  '?aba=qr&situacao=xpto'):
+    with app_module.app.app_context():
+        oc = db.session.get(OcorrenciaPublica, mais['aviso'])
+        quando, resolvido = (tempo.fmt(x, '%d/%m %H:%M') for x in (oc.criada_em,
+                                                                   oc.resolvida_em))
+    # O cliente vê quando foi resolvido e o que a equipe escreveu — e não quem
+    # ficou com a tarefa.
+    aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
+             'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida', 'quando': quando,
+             'resolvido': resolvido, 'resolucao': 'Desentupida'}
+    situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
+                 ('resolvida', 'Resolvida'))
+    for busca, situacao, avisos in (
+            ('?aba=qr', '', [aviso]),
+            ('?aba=qr&situacao=resolvida', 'resolvida', [aviso]),
+            ('?aba=qr&situacao=aberta', 'aberta', []),
+            ('?aba=qr&situacao=xpto', '', [aviso])):         # filtro que não existe: todos
         r = c.get('/api/v1/cliente/cobrancas' + busca)
-        corpo = r.get_data(as_text=True)
+        corpo = _corpo(r)
         assert 'Carla Coordenadora' not in corpo and 'responsavel' not in corpo
-        d = r.get_json()
-        texto = _texto(c.get('/cliente/cobrancas' + busca).get_data(as_text=True))
-        assert d['aba'] == 'qr'
-        for x in d['avisos']:
-            assert (f'<span class="badge fc-sit fc-ocor-{x["status"]}">{x["situacao"]}</span> '
-                    f'<span class="fw-semibold">{x["titulo"]}</span>') in texto
-            assert x['onde'] in texto and x['quando'] in texto
-            assert f'resolvido {x["resolvido"]}: {x["resolucao"]}' in texto
-        if not d['avisos']:
-            assert 'Nenhum aviso pelo QR aqui.' in texto
-        for rotulo, url, ativo in d['filtros']:
-            classe = 'btn-primary' if ativo else 'btn-outline-primary'
-            assert f'btn btn-sm {classe}" href="{url[len("/novo"):]}">{rotulo}</a>' in texto
-    d = c.get('/api/v1/cliente/cobrancas?aba=qr').get_json()
-    [aviso] = d['avisos']
-    assert aviso['texto'] == 'Pia entupida' and aviso['resolucao'] == 'Desentupida'
+        assert r.get_json() == {
+            'aba': 'qr', 'situacao': situacao, 'avisos': avisos,
+            'filtros': [[rotulo, '/novo/cliente/cobrancas?aba=qr'
+                         + (f'&situacao={k}' if k else ''), k == situacao]
+                        for k, rotulo in situacoes],
+            'abas': {'cobrancas': '/novo/cliente/cobrancas',
+                     'qr': '/novo/cliente/cobrancas?aba=qr'},
+        }, busca
 
 
 def test_a_cobranca_traz_a_trilha_com_coordenacao(app_module, mais):
+    from app import db
+    from facilities.portal.models import Cobranca
     c = _cliente(app_module)
-    url = f"/cliente/cobrancas/{mais['cobranca']}"
-    r = c.get('/api/v1' + url)
-    _sem_nada_da_equipe(r.get_data(as_text=True))
-    d = r.get_json()
-    texto = _texto(c.get(url).get_data(as_text=True))
-    assert f'{d["numero"]} · {d["titulo"]}' in texto
-    assert f'prazo {d["prazo"]}' in texto and f'a partir de {d["minimo_br"]}' in texto
-    assert d['respondida'] and not d['aberta']
-    for e in d['eventos']:
-        assert f'{e["quando"]} · {e["autor"]} · <span class="fw-semibold">{e["tipo"]}</span>' \
-            in texto
-    assert [e['autor'] for e in d['eventos']] == ['Cliente GL', 'Coordenação'] or \
-        d['eventos'][1]['autor'] == 'Coordenação'
-    assert d['eventos'][0]['prazo'] == d['prazo'] and d['eventos'][1]['prazo'] is None
+    cid = mais['cobranca']
+    with app_module.app.app_context():
+        aberta, resposta = db.session.get(Cobranca, cid).eventos
+        horas = [(e.id, tempo.fmt(e.created_at)) for e in (aberta, resposta)]
+    r = c.get(f'/api/v1/cliente/cobrancas/{cid}')
+    _sem_nada_da_equipe(_corpo(r))
+    prazo = _br(_data(3))
+    assert r.get_json() == {
+        'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Vidros', 'local': 'Shopping Centro',
+        'situacao': {'classe': 'text-bg-primary', 'texto': 'Respondida — confirme ou reabra'},
+        'prazo': prazo, 'respondida': True, 'aberta': False,
+        'minimo': _data(1), 'minimo_br': _br(_data(1)),
+        'eventos': [
+            # O cliente pelo nome; quem é da equipe, "Coordenação".
+            {'id': horas[0][0], 'quando': horas[0][1], 'autor': 'Cliente',
+             'tipo': 'Cobrança aberta', 'prazo': prazo, 'texto': 'Limpar os vidros'},
+            {'id': horas[1][0], 'quando': horas[1][1], 'autor': 'Coordenação',
+             'tipo': 'Resposta da coordenação', 'prazo': None, 'texto': 'Vidros limpos.'}],
+        'links': {'cobrancas': '/novo/cliente/cobrancas'},
+    }
 
 
-# ── Os envios do cliente, como na tela antiga ─────────────────────────────
+# ── Os envios do cliente ──────────────────────────────────────────────────
 
-def test_abrir_cobranca_como_na_tela_antiga(app_module, mais):
+def test_abrir_cobranca(app_module, mais):
     from facilities.portal.models import Cobranca
     c = _cliente(app_module)
     with app_module.app.app_context():
         antes = Cobranca.query.count()
     base = {'client_id': str(mais['local']), 'titulo': 'Banheiro', 'texto': 'Sujo'}
     # As recusas: menos de 24 h, sem assunto, local de OUTRO cliente.
-    for dados in ({**base, 'prazo': _data(0)}, {**base, 'titulo': '', 'prazo': _data(3)},
-                  {**base, 'client_id': str(mais['hosp']), 'prazo': _data(3)}):
-        _, rec, j = _par(c, '/cliente/cobrancas', '/api/v1/cliente/cobrancas', dados)
-        assert rec[0]['tipo'] == 'danger' and j['destino'] == '/novo/cliente/cobrancas'
+    for dados, frase in (
+            ({**base, 'prazo': _data(0)}, _menos_de_24h()),
+            ({**base, 'titulo': '', 'prazo': _data(3)},
+             'Diga em poucas palavras o que está cobrando.'),
+            ({**base, 'client_id': str(mais['hosp']), 'prazo': _data(3)},
+             'Escolha um dos seus locais.')):
+        _recusa(c, '/api/v1/cliente/cobrancas', dados, frase, '/novo/cliente/cobrancas')
+    # O envio do formulário antigo não existe mais: nada é aberto por ele.
+    r = c.post('/cliente/cobrancas', data={**base, 'prazo': _data(3)})
+    assert r.status_code == 403 and r.get_json() == {'error': SO_O_CLIENTE}
     with app_module.app.app_context():
         assert Cobranca.query.count() == antes
         assert Cobranca.query.filter_by(client_id=mais['hosp'], titulo='Banheiro').count() == 0
-    d1, rec, j = _par(c, '/cliente/cobrancas', '/api/v1/cliente/cobrancas',
-                      {**base, 'prazo': _data(3)}, destino_igual=False)
-    n_antiga = int(d1.rsplit('/', 1)[1])
-    assert j['destino'] == f'/novo/cliente/cobrancas/{n_antiga + 1}'
-    assert rec == [{'tipo': 'success', 'texto':
-                    f'Cobrança CB-{n_antiga:05d} enviada à coordenação do contrato.'}]
-    assert j['recados'] == [{'tipo': 'success', 'texto':
-                             f'Cobrança CB-{n_antiga + 1:05d} enviada à coordenação do contrato.'}]
+    j = fabrica.enviar(c, '/api/v1/cliente/cobrancas', {**base, 'prazo': _data(3)})
     with app_module.app.app_context():
-        a, b = Cobranca.query.filter_by(titulo='Banheiro').order_by(Cobranca.id).all()
-        assert (a.client_id, a.texto, a.prazo, a.status) == (b.client_id, b.texto, b.prazo,
-                                                              b.status)
+        cob = Cobranca.query.filter_by(titulo='Banheiro').one()
+        n = cob.id
+        assert (cob.client_id, cob.texto, cob.status, cob.autor_id) == \
+            (mais['local'], 'Sujo', 'aberta', mais['cli'])
+        # O prazo é o fim do dia escolhido, em Brasília.
+        assert tempo.fmt(cob.prazo, '%Y-%m-%d %H:%M') == f'{_data(3)} 23:59'
+        assert [e.tipo for e in cob.eventos] == ['aberta']
+        assert Cobranca.query.count() == antes + 1
+    assert j == {'recados': [{'tipo': 'success', 'texto':
+                              f'Cobrança CB-{n:05d} enviada à coordenação do contrato.'}],
+                 'destino': f'/novo/cliente/cobrancas/{n}'}
 
 
-def test_o_mesmo_limite_de_cobrancas_por_hora():
-    """30 cobranças por hora, contadas JUNTAS nas duas telas: o mesmo limite
-    compartilhado (mesmo escopo) na rota antiga e na da tela nova. Com um
-    contador por rota, o cliente chegava a 60 por hora."""
+def test_o_limite_de_cobrancas_por_hora(app_module):
+    """30 cobranças por hora, num contador só (``shared_limit``, com escopo):
+    toda rota que abre cobrança conta junto. Hoje só a API abre — o envio do
+    formulário antigo saiu, e com ele o segundo caminho."""
     from facilities.extensions import limiter
-    grupos = {k.rsplit('.', 1)[-1]: list(v) for k, v in limiter.limit_manager._decorated_limits.items()}
-    antiga, nova = grupos['abrir_cobranca'], grupos['api_portal_abrir_cobranca']
-    assert [(g.limit_provider, g.shared, g.scope) for g in antiga] == \
-        [(g.limit_provider, g.shared, g.scope) for g in nova] == \
-        [('30 per hour', True, 'portal-abrir-cobranca')]
+    from facilities.portal import telas as ptl
+    assert (ptl.LIMITE_DE_COBRANCAS, ptl.ESCOPO_DO_LIMITE_DE_COBRANCAS) == \
+        ('30 per hour', 'portal-abrir-cobranca')
+    grupos = {k.rsplit('.', 1)[-1]: list(v)
+              for k, v in limiter.limit_manager._decorated_limits.items()}
+    assert [(g.limit_provider, g.shared, g.scope) for g in grupos['api_portal_abrir_cobranca']] \
+        == [('30 per hour', True, 'portal-abrir-cobranca')]
+    # Não sobrou outra rota que abra cobrança (sem o limite).
+    assert 'abrir_cobranca' not in grupos
+    abrem = [r.endpoint for r in app_module.app.url_map.iter_rules()
+             if 'POST' in r.methods and r.rule.rstrip('/').endswith('/cliente/cobrancas')]
+    assert abrem == ['api_v1.api_portal_abrir_cobranca']
 
-def test_confirmar_e_reabrir_como_na_tela_antiga(app_module, mais):
+
+def test_confirmar_e_reabrir(app_module, mais):
     from app import User, db
     from facilities.portal import servico as portal
     from facilities.portal.models import Cobranca
     c = _cliente(app_module)
     cid = mais['cobranca']
-    url, api = f'/cliente/cobrancas/{cid}', f'/api/v1/cliente/cobrancas/{cid}'
-    # Reabrir sem dizer o que falta, e com prazo curto: a mesma recusa.
-    _par(c, url + '/reabrir', api + '/reabrir', {'texto': '', 'prazo': _data(5)})
-    _par(c, url + '/reabrir', api + '/reabrir', {'texto': 'Ainda sujo', 'prazo': _data(0)})
-    # A nova reabre; a antiga, depois, recusa (já está aberta) — e vice-versa.
-    r = c.post(api + '/reabrir', data={'texto': 'Ainda sujo', 'prazo': _data(5)})
-    assert r.status_code == 200
-    assert r.get_json() == {'recados': [{'tipo': 'success', 'texto':
-                                         'Cobrança reaberta. A coordenação foi avisada.'}],
-                            'destino': f'/novo/cliente/cobrancas/{cid}'}
+    api, volta = f'/api/v1/cliente/cobrancas/{cid}', f'/novo/cliente/cobrancas/{cid}'
+    # Reabrir sem dizer o que falta, e com prazo curto: a recusa.
+    _recusa(c, api + '/reabrir', {'texto': '', 'prazo': _data(5)},
+            'Diga o que ainda não ficou bom.', volta)
+    _recusa(c, api + '/reabrir', {'texto': 'Ainda sujo', 'prazo': _data(0)},
+            _menos_de_24h(), volta)
+    with app_module.app.app_context():
+        cob = db.session.get(Cobranca, cid)
+        assert cob.status == 'respondida' and not cob.reaberturas
+    assert fabrica.enviar(c, api + '/reabrir', {'texto': 'Ainda sujo', 'prazo': _data(5)}) == {
+        'recados': [{'tipo': 'success',
+                     'texto': 'Cobrança reaberta. A coordenação foi avisada.'}],
+        'destino': volta}
     with app_module.app.app_context():
         cob = db.session.get(Cobranca, cid)
         assert cob.status == 'aberta' and cob.reaberturas == 1
         assert tempo.local(cob.prazo).date().isoformat() == _data(5)
-    _par(c, url + '/confirmar', api + '/confirmar', {})       # falta a resposta: recusa
+    # Aberta de novo, falta a resposta: nem reabrir outra vez, nem confirmar.
+    _recusa(c, api + '/reabrir', {'texto': 'De novo', 'prazo': _data(5)},
+            'Só dá para reabrir depois da resposta da coordenação.', volta)
+    _recusa(c, api + '/confirmar', {},
+            'Só dá para confirmar depois da resposta da coordenação.', volta)
     with app_module.app.app_context():
         portal.responder(db.session.get(User, mais['coord']), db.session.get(Cobranca, cid),
                          {'texto': 'Refeito.'})
         db.session.commit()
-    r = c.post(api + '/confirmar', data={'texto': 'Agora sim'})
-    assert r.get_json()['recados'] == [{'tipo': 'success', 'texto': 'Obrigado! Cobrança encerrada.'}]
+    # O envio do formulário antigo não existe mais: não encerra nada.
+    r = c.post(f'/cliente/cobrancas/{cid}/confirmar', data={'texto': 'Pelo antigo'})
+    assert r.status_code == 403 and r.get_json() == {'error': SO_O_CLIENTE}
+    with app_module.app.app_context():
+        assert db.session.get(Cobranca, cid).status == 'respondida'
+    assert fabrica.enviar(c, api + '/confirmar', {'texto': 'Agora sim'}) == {
+        'recados': [{'tipo': 'success', 'texto': 'Obrigado! Cobrança encerrada.'}],
+        'destino': volta}
     with app_module.app.app_context():
         cob = db.session.get(Cobranca, cid)
-        assert cob.status == 'fechada'
+        assert cob.status == 'fechada' and cob.fechada_em is not None
         assert [e.tipo for e in cob.eventos] == ['aberta', 'resposta', 'reaberta', 'resposta',
                                                  'confirmada']
-    assert c.post(api + '/xpto').status_code == c.post(url + '/xpto').status_code == 404
+        assert cob.eventos[-1].texto == 'Agora sim'
+    r = c.post(api + '/xpto')
+    assert r.status_code == 404 and r.is_json
     # A cobrança do outro cliente: 404, e nada muda.
     hn = f"/api/v1/cliente/cobrancas/{mais['cobranca_hn']}/confirmar"
     assert c.post(hn).status_code == 404
@@ -529,51 +658,75 @@ INTERNAS = ('/cobrancas/', '/cobrancas/?status=aberta', '/cobrancas/?status=xpto
 
 @pytest.mark.parametrize('papel', ['master', 'gerente', 'pleno', 'supervisor', 'visualizador',
                                    'encarregado', 'tecnico', 'pleno-de-b'])
-def test_a_porta_da_equipe_e_a_mesma_da_tela_antiga(app_module, mais, papel):
+def test_a_porta_da_equipe(app_module, mais, papel):
+    """Toda a equipe abre a lista (as duas abas), cada um com a carteira dele;
+    a cobrança de um local fora da carteira dá 403 e a que não existe, 404 —
+    na página e na API."""
     base = papel.split('-')[0]
-    locais = ['Hospital Norte'] if papel.endswith('de-b') else ['Shopping Centro']
+    de_b = papel.endswith('de-b')
+    locais = ['Hospital Norte'] if de_b else ['Shopping Centro']
     with app_module.app.app_context():
         fabrica.pessoa(app_module, f'porta5i.{papel}@trino.com', base, locais=locais)
     c = fabrica.entrar(app_module, f'porta5i.{papel}@trino.com')
-    for antiga in INTERNAS + (f"/cobrancas/{mais['cobranca']}", '/cobrancas/999999'):
-        r_antiga, r_api, r_nova = c.get(antiga), c.get('/api/v1' + antiga), c.get('/novo' + antiga)
-        assert r_api.status_code == r_antiga.status_code, (papel, antiga, r_antiga.status_code)
-        assert r_nova.status_code in ((200, 503) if r_antiga.status_code == 200
-                                      else (r_antiga.status_code,)), (papel, antiga)
-        if r_api.status_code != 200:
-            assert r_api.is_json and 'Vidros' not in r_api.get_data(as_text=True)
-        if papel.endswith('de-b'):
-            assert 'Vidros' not in r_api.get_data(as_text=True)
-            assert 'Pia entupida' not in r_api.get_data(as_text=True)
+    esperado = [(lista, 200) for lista in INTERNAS] + [
+        (f"/cobrancas/{mais['cobranca']}", 403 if de_b else 200), ('/cobrancas/999999', 404)]
+    for caminho, codigo in esperado:
+        r_api, r_nova = c.get('/api/v1' + caminho), c.get('/novo' + caminho)
+        assert r_api.status_code == r_nova.status_code == codigo, \
+            (papel, caminho, r_api.status_code, r_nova.status_code)
+        _o_antigo_so_leva_a_tela(c, caminho)
+        if codigo != 200:
+            assert r_api.is_json and 'Vidros' not in _corpo(r_api)
+        if de_b:
+            assert 'Vidros' not in _corpo(r_api)
+            assert 'Pia entupida' not in _corpo(r_api)
 
 
-def test_a_lista_da_equipe_traz_os_dados_da_tela_antiga(app_module, mais):
+def test_a_lista_da_equipe_traz_as_cobrancas_e_os_avisos(app_module, mais):
+    from app import db
+    from facilities.rotas.models import OcorrenciaPublica
     c = fabrica.entrar(app_module, 'coord.gl@trino.com')
-    for busca in INTERNAS:
-        d = c.get('/api/v1' + busca).get_json()
-        antigo = c.get(busca).get_data(as_text=True)
-        texto = _texto(antigo)
-        if d['aba'] == 'qr':
-            for x in d['avisos']:
-                assert x['url'] == '/novo' + html_mod.unescape(re.search(
-                    r'href="(/rotas/locais/[^"]+)"', antigo).group(1))
-                assert (f'<span class="badge fc-sit fc-ocor-{x["status"]}">{x["situacao"]}'
-                        f'</span>') in texto and x['onde'] in texto
-                assert f'tarefa de {x["responsavel"]}' in texto if x['responsavel'] else True
-                assert ('Fora do prazo' in texto) == any(y['atrasada'] for y in d['avisos'])
-            continue
-        assert [x['url'] for x in d['itens']] == [
-            '/novo' + u for u in re.findall(r'href="(/cobrancas/\d+)"', antigo)]
-        for x in d['itens']:
-            assert (f'<span class="badge {x["situacao"]["classe"]}">{x["situacao"]["texto"]}'
-                    f'</span>') in texto
-            assert f'{x["local"]} · {x["autor"]}' in texto and f'prazo {x["prazo"]}' in texto
-        for rotulo, url, ativo in d['filtros']:
-            classe = 'btn-primary' if ativo else 'btn-outline-primary'
-            assert f'btn btn-sm {classe}" href="{url[len("/novo"):]}">{rotulo}</a>' in texto
+    a, cid = mais['local'], mais['cobranca']
+    abas = {'cobrancas': '/novo/cobrancas/', 'qr': '/novo/cobrancas/?aba=qr'}
+    # A equipe vê quem pediu; a respondida espera o cliente (sem destaque).
+    vidros = {'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Vidros',
+              'local': 'Shopping Centro', 'autor': 'Cliente', 'prazo': _br(_data(3)),
+              'situacao': {'classe': 'text-bg-light', 'texto': 'Respondida — confirme ou reabra'},
+              'url': f'/novo/cobrancas/{cid}'}
+    rotulos = (('', 'Todas'), ('aberta', 'Aguardando a coordenação'),
+               ('respondida', 'Respondida — confirme ou reabra'), ('fechada', 'Encerrada'))
+    # Só a carteira dele: a cobrança do Hospital Norte não vem.
+    for busca, status, itens in (('', '', [vidros]), ('?status=aberta', 'aberta', []),
+                                 ('?status=respondida', 'respondida', [vidros])):
+        assert fabrica.ler(c, '/api/v1/cobrancas/' + busca) == {
+            'aba': 'cobrancas', 'status': status, 'itens': itens,
+            'filtros': [[rotulo, '/novo/cobrancas/' + (f'?status={k}' if k else ''),
+                         k == status] for k, rotulo in rotulos],
+            'abas': abas}, busca
+    # Filtro que não existe: a lista inteira.
+    assert fabrica.ler(c, '/api/v1/cobrancas/?status=xpto')['itens'] == [vidros]
+    # Os avisos pelo QR: a equipe vê quem ficou com a tarefa e se passou do
+    # prazo, e vai ao dia do local.
+    with app_module.app.app_context():
+        criada = db.session.get(OcorrenciaPublica, mais['aviso']).criada_em
+    aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
+             'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida',
+             'quando': tempo.fmt(criada, '%d/%m %H:%M'), 'atrasada': False,
+             'responsavel': None,
+             'url': f"/novo/rotas/locais/{a}/dia?data={tempo.fmt(criada, '%Y-%m-%d')}"}
+    situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
+                 ('resolvida', 'Resolvida'))
+    for busca, situacao, avisos in (('?aba=qr', '', [aviso]),
+                                    ('?aba=qr&situacao=resolvida', 'resolvida', [aviso]),
+                                    ('?aba=qr&situacao=aberta', 'aberta', [])):
+        assert fabrica.ler(c, '/api/v1/cobrancas/' + busca) == {
+            'aba': 'qr', 'situacao': situacao, 'avisos': avisos,
+            'filtros': [[rotulo, '/novo/cobrancas/?aba=qr' + (f'&situacao={k}' if k else ''),
+                         k == situacao] for k, rotulo in situacoes],
+            'abas': abas}, busca
 
 
-def test_responder_como_na_tela_antiga(app_module, mais):
+def test_responder(app_module, mais):
     from app import User, db
     from facilities.portal import servico as portal
     from facilities.portal.models import Cobranca
@@ -583,46 +736,69 @@ def test_responder_como_na_tela_antiga(app_module, mais):
             'prazo': _data(3)})
         db.session.commit()
         cid = cob.id
-    url, api = f'/cobrancas/{cid}', f'/api/v1/cobrancas/{cid}'
+        aberta = (cob.eventos[0].id, tempo.fmt(cob.eventos[0].created_at))
+    api, volta = f'/api/v1/cobrancas/{cid}', f'/novo/cobrancas/{cid}'
+    prazo = _br(_data(3))
     coord = fabrica.entrar(app_module, 'coord.gl@trino.com')
-    d = coord.get(api).get_json()
-    texto = _texto(coord.get(url).get_data(as_text=True))
-    assert d['pode_responder'] and 'Resposta para o cliente' in texto
-    assert f'{d["local"]} · pedida por {d["autor"]}' in texto
-    for e in d['eventos']:
-        assert f'{e["quando"]} · {e["autor"]} · <span class="fw-semibold">{e["tipo"]}</span>' in texto
-    # O encarregado vê, mas não responde: a mesma recusa nas duas. (Era o
-    # supervisor; desde a regra B, 05/11/2026, ele responde.)
+    assert fabrica.ler(coord, api) == {
+        'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Piso', 'local': 'Shopping Centro',
+        'autor': 'Cliente', 'situacao': 'Aguardando a coordenação', 'prazo': prazo,
+        'reaberturas': 0, 'status': 'aberta', 'pode_responder': True,
+        'eventos': [{'id': aberta[0], 'quando': aberta[1], 'autor': 'Cliente',
+                     'tipo': 'Cobrança aberta', 'prazo': prazo, 'texto': 'Encerar'}],
+        'links': {'lista': '/novo/cobrancas/'}}
+    # O encarregado vê, mas não responde. (Era o supervisor; desde a regra B,
+    # 05/11/2026, ele responde.)
     enc = fabrica.entrar(app_module, 'enc.gl@trino.com')
-    assert enc.get(api).get_json()['pode_responder'] is False
-    _par(enc, url + '/responder', api + '/responder', {'texto': 'do encarregado'})
-    _par(coord, url + '/responder', api + '/responder', {'texto': ''})
-    r = coord.post(api + '/responder', data={'texto': 'Encerado às 10h.'})
-    assert r.get_json() == {'recados': [{'tipo': 'success', 'texto':
-                                         'Resposta enviada. O cliente confirma ou reabre pelo portal.'}],
-                            'destino': f'/novo/cobrancas/{cid}'}
-    _par(coord, url + '/responder', api + '/responder', {'texto': 'segunda'})
+    assert fabrica.ler(enc, api)['pode_responder'] is False
+    _recusa(enc, api + '/responder', {'texto': 'do encarregado'},
+            'Quem responde a cobrança é a coordenação ou a supervisão do local.', volta)
+    _recusa(coord, api + '/responder', {'texto': ''}, 'Escreva a resposta para o cliente.',
+            volta)
+    # O envio do formulário antigo não existe mais.
+    assert coord.post(f'/cobrancas/{cid}/responder',
+                      data={'texto': 'pelo antigo'}).status_code == 404
+    with app_module.app.app_context():
+        cob = db.session.get(Cobranca, cid)
+        assert cob.status == 'aberta' and [e.tipo for e in cob.eventos] == ['aberta']
+    assert fabrica.enviar(coord, api + '/responder', {'texto': 'Encerado às 10h.'}) == {
+        'recados': [{'tipo': 'success', 'texto':
+                     'Resposta enviada. O cliente confirma ou reabre pelo portal.'}],
+        'destino': volta}
+    _recusa(coord, api + '/responder', {'texto': 'segunda'},
+            'Esta cobrança já foi respondida. Espere o cliente confirmar ou reabrir.', volta)
     with app_module.app.app_context():
         cob = db.session.get(Cobranca, cid)
         assert cob.status == 'respondida' and [e.tipo for e in cob.eventos] == ['aberta', 'resposta']
-    # Coordenador de outro local: 403, nas duas.
+        assert cob.eventos[1].texto == 'Encerado às 10h.'
+    # Respondida: ninguém responde de novo; a equipe vê o nome de quem respondeu.
+    d = fabrica.ler(coord, api)
+    assert d['pode_responder'] is False and d['status'] == 'respondida'
+    assert [(e['autor'], e['tipo'], e['texto']) for e in d['eventos']] == [
+        ('Cliente', 'Cobrança aberta', 'Encerar'),
+        ('Carla Coordenadora', 'Resposta da coordenação', 'Encerado às 10h.')]
+    # Coordenador de outro local: 403.
     outro = fabrica.entrar(app_module, 'coord.hn@trino.com')
-    assert outro.post(api + '/responder', data={'texto': 'x'}).status_code == 403
-    assert outro.post(url + '/responder', data={'texto': 'x'}).status_code == 403
+    r = outro.post(api + '/responder', data={'texto': 'x'})
+    assert r.status_code == 403 and r.is_json
     # O cliente não responde pela equipe.
     assert _cliente(app_module).post(api + '/responder', data={'texto': 'x'}).status_code == 403
+    with app_module.app.app_context():
+        assert [e.tipo for e in db.session.get(Cobranca, cid).eventos] == ['aberta', 'resposta']
 
 
-# ── Dentro das telas novas, os endereços migrados levam às novas ──────────
+# ── Os endereços do portal e das cobranças levam às telas ─────────────────
 
 def test_nova_leva_o_portal_e_as_cobrancas_as_telas_novas(app_module):
     from facilities.telas.cadastros import nova
-    assert nova('/cliente/') == '/novo/cliente/'
-    assert nova('/cliente/locais/3?de=2026-01-01') == '/novo/cliente/locais/3?de=2026-01-01'
-    assert nova('/cliente/cobrancas?aba=qr') == '/novo/cliente/cobrancas?aba=qr'
-    assert nova('/cobrancas/5') == '/novo/cobrancas/5'
-    for arquivo in ('/cliente/fotos/chamado/1', '/cliente/fotos/checklist/1',
-                    '/cliente/fotos/visita/1', '/cliente/documentos/1',
-                    '/cliente/relatorios/3/2026-09/arquivo.pdf',
-                    '/cliente/relatorios/3/2026-09/arquivo.xlsx'):
-        assert nova(arquivo) == arquivo
+    with app_module.app.app_context():
+        assert nova('/cliente/') == '/novo/cliente/'
+        assert nova('/cliente/locais/3?de=2026-01-01') == '/novo/cliente/locais/3?de=2026-01-01'
+        assert nova('/cliente/cobrancas?aba=qr') == '/novo/cliente/cobrancas?aba=qr'
+        assert nova('/cobrancas/5') == '/novo/cobrancas/5'
+        # Os arquivos continuam servidos pelo servidor.
+        for arquivo in ('/cliente/fotos/chamado/1', '/cliente/fotos/checklist/1',
+                        '/cliente/fotos/visita/1', '/cliente/documentos/1',
+                        '/cliente/relatorios/3/2026-09/arquivo.pdf',
+                        '/cliente/relatorios/3/2026-09/arquivo.xlsx'):
+            assert nova(arquivo) == arquivo

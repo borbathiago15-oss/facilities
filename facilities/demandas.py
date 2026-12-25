@@ -8,8 +8,8 @@ A fila segue a carteira de quem olha e põe primeiro o que está atrasado.
 """
 from datetime import datetime, timedelta
 
-from flask import Blueprint, render_template, request
-from flask_login import current_user, login_required
+from flask import Blueprint
+from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
@@ -101,20 +101,14 @@ def demandas(client_ids, agora=None, com_visitas=True, com_pedidos=True, acompan
     return itens
 
 
-@bp.get('/')
-@login_required
-def painel():
-    return render_template('demandas/painel.html', **contexto_painel(request.args))
-
-
 def exigir_acesso():
     if not current_user.can_view('chamados'):
         raise Forbidden('Sem acesso às demandas.')
 
 
 def contexto_painel(args):
-    """Os dados do painel — a tela antiga e a nova (React, Fase 4a:
-    ``/novo/demandas/`` e ``/api/v1/demandas/``) saem daqui."""
+    """Os dados do painel — a tela (React, Fase 4a: ``/novo/demandas/`` e
+    ``/api/v1/demandas/``) sai daqui."""
     exigir_acesso()
     locais = clientes_visiveis()
     ids = allowed_client_ids_or_none()

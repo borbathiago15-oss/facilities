@@ -3,6 +3,11 @@
 A página padrão do Werkzeug era em inglês e sem o menu. E as telas e a fila
 sem internet leem a resposta como JSON: um 403 em HTML virava "sem conexão"
 na tela e "sessão vencida" na fila, que travava naquele item para sempre.
+
+Desde a Fase 6b.2 as telas são as novas (``/novo/...``, com a API em
+``/api/v1``), mas a página de erro continua sendo a do servidor
+(``core/erro.html``): os testes de página usam endereços que seguem no
+servidor — o anexo do chamado e o PDF do fechamento do mês.
 """
 import re
 
@@ -54,8 +59,15 @@ def test_404_de_api_e_json(auth_client):
 
 
 def test_404_pedido_por_fetch_e_json_mesmo_fora_de_api(auth_client):
-    r = auth_client.get('/chamados/99999999', headers=FETCH)
-    assert r.status_code == 404 and r.is_json and r.get_json()['error']
+    """O anexo do chamado é um endereço sem ``/api/`` que segue no servidor:
+    o mesmo registro que falta dá JSON a quem pediu por ``fetch`` e a página
+    a quem navegou."""
+    r = auth_client.get('/chamados/anexos/99999999', headers=FETCH)
+    assert r.status_code == 404 and r.is_json
+    assert 'Não encontramos' in r.get_json()['error']
+    r = auth_client.get('/chamados/anexos/99999999', headers=NAVEGANDO)
+    assert r.status_code == 404 and r.mimetype == 'text/html'
+    assert 'Página não encontrada' in r.get_data(as_text=True)
 
 
 def test_arquivo_estatico_que_falta_nao_monta_a_tela(auth_client):
@@ -79,7 +91,10 @@ def test_403_de_contrato_alheio_na_api_e_json_com_o_motivo(app_module):
 def test_403_navegando_e_pagina_em_portugues_com_o_motivo(app_module):
     from facilities.core.acesso import FORA_DOS_CONTRATOS
     c, fora = _encarregado_de_um_contrato(app_module, 'erros.tela@trino.com')
-    r = c.get(f'/passagem-de-turno/relatorio-mensal?client_id={fora}', headers=NAVEGANDO)
+    # O "Baixar PDF" do fechamento é um link (navegação) que segue no
+    # servidor; sem ``format=pdf`` o endereço só leva à tela nova.
+    r = c.get(f'/passagem-de-turno/relatorio-mensal?client_id={fora}&format=pdf',
+              headers=NAVEGANDO)
     html = r.get_data(as_text=True)
     assert r.status_code == 403 and r.mimetype == 'text/html'
     assert 'Sem acesso' in html and FORA_DOS_CONTRATOS in html

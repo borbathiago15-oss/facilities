@@ -23,13 +23,12 @@ O que se prova aqui:
 * desativar uma área não apaga passagem nenhuma;
 * a área de um contrato não encosta em outro contrato.
 """
-import html
 import json
-import re
 
 import pytest
 
 from tests.conftest import TEST_ADMIN_PASSWORD
+from tests.fabrica import ler
 from facilities import tempo
 from facilities.passagem.models import (DiarioArea, DiarioConfiguracao, DiarioTurno)
 from facilities.passagem import analitico as an
@@ -215,13 +214,23 @@ def test_o_filtro_de_area_do_painel_recusa_area_de_outro_contrato(
         alheia = intrusa.id
     _lancar(piso, recife, 'Expedição')
     _lancar(piso, recife, 'Almoxarifado')
-    tela = piso.get('/passagem-de-turno/'
-                    f'?client_id={recife["client_id"]}&area_id={alheia}')
-    assert tela.status_code == 200
+    d = ler(piso, '/api/v1/passagem/painel'
+                  f'?client_id={recife["client_id"]}&area_id={alheia}')
     # Cai em "todas": a tela continua mostrando as DUAS passagens do contrato
     # em vez de esvaziar por causa de um id que não é dele.
-    corpo = tela.get_data(as_text=True)
-    assert 'Expedição' in corpo and 'Almoxarifado' in corpo
+    assert d['area_sel'] == d['todas_as_areas'] == an.TODAS_AS_AREAS
+    assert sorted(t['area'] for t in d['turnos']) == ['Almoxarifado', 'Expedição']
+    assert d['dados']['n_turnos'] == 2
+    # E o filtro só oferece as áreas DESTE contrato — a "Doca" não aparece.
+    assert [a['nome'] for a in d['dados']['areas_disponiveis']] == [
+        'Almoxarifado', 'Expedição']
+    assert alheia not in [a['id'] for a in d['dados']['areas_disponiveis']]
+    # Com a área que É dele, o recorte vale.
+    sua = ler(piso, '/api/v1/passagem/painel'
+                    f'?client_id={recife["client_id"]}'
+                    f'&area_id={recife["areas"]["Expedição"]["area"]}')
+    assert sua['area_sel'] == recife['areas']['Expedição']['area']
+    assert [t['area'] for t in sua['turnos']] == ['Expedição']
     with app_module.app.app_context():
         # E a área alheia não empresta modelo nenhum a este contrato.
         assert an._configs_da_area(recife['client_id'], alheia) == []
@@ -250,11 +259,24 @@ def test_o_relatorio_mensal_sai_por_area(app_module, piso, mestre, recife):
             dados={'atividade:retrabalho': {'concluido': True}})
     _lancar(piso, recife, 'Almoxarifado',
             dados={'atividade:estoque': {'concluido': False}})
-    base = (f'/passagem-de-turno/relatorio-mensal?client_id={recife["client_id"]}'
+    base = (f'/api/v1/passagem/relatorio-mensal?client_id={recife["client_id"]}'
             f'&mes={hoje.month}&ano={hoje.year}')
     aid = recife['areas']['Expedição']['area']
-    tela = mestre.get(f'{base}&area_id={aid}').get_data(as_text=True)
-    assert 'Expedição' in tela
+    tela = ler(mestre, f'{base}&area_id={aid}')
+    # O documento É o da Expedição: o nome no cabeçalho e só os números dela.
+    assert tela['area_sel'] == aid and tela['rel']['area'] == 'Expedição'
+    assert tela['rel']['turnos']['total'] == 1
+    assert tela['rel']['aderencia']['pct'] == 100.0
+    assert [r['nome'] for r in tela['rel']['rotinas']] == ['Retrabalho realizado']
+    # E o "Baixar PDF" leva a mesma área.
+    assert f'area_id={aid}' in tela['links']['pdf']
+    # Sem a área, o do contrato inteiro: as duas, na média que não descreve
+    # nenhuma.
+    tudo = ler(mestre, base)
+    assert tudo['area_sel'] == tudo['todas_as_areas'] and tudo['rel']['area'] == ''
+    assert tudo['rel']['turnos']['total'] == 2
+    assert tudo['rel']['aderencia']['pct'] == 50.0
+    assert 'area_id' not in tudo['links']['pdf']
     with app_module.app.app_context():
         rel = an.fechamento_mensal(recife['client_id'], hoje.year, hoje.month,
                                    area_id=aid)
@@ -277,9 +299,10 @@ def test_o_pdf_do_relatorio_por_area_continua_pdf(mestre, piso, recife):
 # ── A tela de quem lança ─────────────────────────────────────────────────
 
 def test_a_tela_de_passagem_oferece_as_areas(piso, recife):
-    tela = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    assert 'diario-area' in tela
-    assert 'Expedição' in tela and 'Almoxarifado' in tela
+    tela = ler(piso, '/api/v1/passagem/turno')
+    assert tela['areas'] == [
+        {'id': recife['areas']['Almoxarifado']['area'], 'nome': 'Almoxarifado'},
+        {'id': recife['areas']['Expedição']['area'], 'nome': 'Expedição'}]
 
 
 def test_a_area_manda_TODOS_os_seus_modelos_para_a_tela(app_module, piso, recife):
@@ -308,12 +331,8 @@ def test_a_area_manda_TODOS_os_seus_modelos_para_a_tela(app_module, piso, recife
                 tipos_ocorrencia_json='[]', ativo=True, created_by=admin.id))
         app_module.db.session.commit()
 
-    # Lê o payload que a tela recebe, em vez de procurar texto no HTML: o
-    # `|tojson` escapa acento e travessão, e um assert de substring passaria
-    # ou falharia pelo motivo errado.
-    corpo = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    bruto = re.search(r"data-configs='([^']*)'", corpo).group(1)
-    modelos = json.loads(html.unescape(bruto))
+    # O payload que a tela recebe.
+    modelos = ler(piso, '/api/v1/passagem/turno')['configs']
     da_area = {m['nome']: m for m in modelos
                if m['area_id'] == recife['areas']['Expedição']['area']}
     assert set(da_area) == {'Passagem Expedição', 'Expedição — T2',
@@ -328,17 +347,33 @@ def test_a_area_manda_TODOS_os_seus_modelos_para_a_tela(app_module, piso, recife
 def test_area_sem_modelo_nao_e_oferecida_a_quem_lanca(app_module, mestre, piso,
                                                       recife):
     """Oferecer uma área sem modelo levaria a pessoa a uma tela sem pergunta."""
-    mestre.post('/passagem-de-turno/api/areas',
-                json={'client_id': recife['client_id'], 'nome': 'Recebimento'})
-    tela = piso.get('/passagem-de-turno/turno').get_data(as_text=True)
-    assert 'Recebimento' not in tela
+    r = mestre.post('/passagem-de-turno/api/areas',
+                    json={'client_id': recife['client_id'], 'nome': 'Recebimento'})
+    assert r.status_code == 201
+    tela = ler(piso, '/api/v1/passagem/turno')
+    assert [a['nome'] for a in tela['areas']] == ['Almoxarifado', 'Expedição']
+    # A área existe (o cadastro a lista, sem modelo); só não é oferecida.
+    cadastro = ler(mestre, f'/api/v1/passagem/configuracao?client_id={recife["client_id"]}')
+    assert {'nome': 'Recebimento', 'ativo': True, 'modelos': 0} in [
+        {k: a[k] for k in ('nome', 'ativo', 'modelos')} for a in cadastro['areas']]
 
 
 def test_o_cadastro_lista_as_areas_com_quantos_modelos_amparam(mestre, recife):
-    tela = mestre.get('/passagem-de-turno/configuracao'
-                      f'?client_id={recife["client_id"]}').get_data(as_text=True)
-    assert 'Áreas deste contrato' in tela
-    assert 'Expedição' in tela and 'Almoxarifado' in tela
+    tela = ler(mestre, f'/api/v1/passagem/configuracao?client_id={recife["client_id"]}')
+    # "Áreas deste contrato": cada uma com quantos modelos ampara.
+    assert tela['areas'] == [
+        {'id': recife['areas']['Almoxarifado']['area'], 'nome': 'Almoxarifado',
+         'ativo': True, 'modelos': 1},
+        {'id': recife['areas']['Expedição']['area'], 'nome': 'Expedição',
+         'ativo': True, 'modelos': 1}]
+    # Um segundo modelo na Expedição conta para ela, e só para ela.
+    r = mestre.post('/passagem-de-turno/api/configuracoes', json={
+        'client_id': recife['client_id'], 'nome': 'Expedição — noite',
+        'area_id': recife['areas']['Expedição']['area'], 'perguntas': []})
+    assert r.status_code == 201
+    tela = ler(mestre, f'/api/v1/passagem/configuracao?client_id={recife["client_id"]}')
+    assert {a['nome']: a['modelos'] for a in tela['areas']} == {
+        'Almoxarifado': 1, 'Expedição': 2}
 
 
 def test_o_piso_nao_cadastra_area(piso, recife):

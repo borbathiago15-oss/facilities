@@ -25,8 +25,8 @@ def test_passagem_funciona_sem_script_embutido(servidor, navegador, perfil, pass
 
 
 def test_gestao_painel_e_configuracao(servidor, navegador, perfil, passagem):
-    """O painel, o relatório e a configuração da passagem (Fase 2b: antigas e
-    novas) e as outras telas da gestão."""
+    """O painel, o relatório e a configuração da passagem e as outras telas
+    da gestão."""
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()

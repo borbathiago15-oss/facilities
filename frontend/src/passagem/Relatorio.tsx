@@ -1,5 +1,5 @@
 // O relatório executivo mensal da Passagem de turno (Fase 2b da migração
-// para React; a tela antiga é templates/diario_operacional/
+// para React; a tela antiga era templates/diario_operacional/
 // relatorio_mensal.html, com os mesmos textos e as mesmas classes).
 //
 // O fechamento da competência, no padrão que vai para a Diretoria e para o

@@ -5,7 +5,7 @@
   "description": "Facilities do Grupo Trino — passagem de turno e chamados de manutenção.",
   "lang": "pt-BR",
   "dir": "ltr",
-  "start_url": "/?origem=app",
+  "start_url": "/novo/?origem=app",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",

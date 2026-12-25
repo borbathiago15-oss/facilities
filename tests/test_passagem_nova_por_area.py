@@ -5,9 +5,10 @@ Três defeitos da tela de passagem, os três achados no uso:
 * **"O turno anterior deixou" era do contrato inteiro.** O encarregado do
   Almoxarifado chegava e lia, como sendo o turno anterior DELE, a doca
   travada da Expedição — e a passagem do Almoxarifado ficava escondida atrás
-  da outra. Agora cada área tem o seu bloco (``data-area``), e a tela mostra
-  o da área escolhida. Área = ``DiarioConfiguracao.area_id``; os modelos
-  sem área são, juntos, a área do contrato.
+  da outra. Agora cada área tem o seu bloco (``anteriores``, com a ``chave``
+  da área), e a tela mostra o da área escolhida. Área =
+  ``DiarioConfiguracao.area_id``; os modelos sem área são, juntos, a área do
+  contrato.
 * **O turno pré-selecionado era sempre o 1º do modelo.** O encarregado do
   2º Turno abria a passagem no 1º — já encerrado pelo colega —, preenchia
   tudo e levava 409 no envio. O servidor passa a dizer, por modelo e por
@@ -16,10 +17,17 @@ Três defeitos da tela de passagem, os três achados no uso:
   congelada (as obrigatórias) aparecia; a rotina opcional marcada, e a foto
   presa a ela, sumiam. Agora aparecem, marcadas como "opcional", sem mudar a
   aderência.
+
+As telas são as de React: o que elas mostram chega pela API
+(``/api/v1/passagem/turno`` e ``/api/v1/passagem/turno/<id>``, que leem os
+mesmos ``contexto_turno`` e ``contexto_ver_turno``). É no JSON dela que estes
+testes conferem o que cada área vê; o texto que a tela escreve em volta
+("Nenhuma passagem encerrada nesta área ainda.", "opcional", "Não feita") é
+do React e é conferido lá (vitest).
 """
 import io
 import json
-import re
+import os
 import struct
 import zlib
 from datetime import timedelta
@@ -116,39 +124,46 @@ def _lancar(cl, recife, area, dia, turno='1º Turno', finalizar=True, **extra):
 
 
 def _tela(cl, recife):
-    r = cl.get(f"/passagem-de-turno/turno?client_id={recife['client_id']}")
-    assert r.status_code == 200
-    return r.get_data(as_text=True)
+    """O que a tela da nova passagem recebe (``/api/v1/passagem/turno``)."""
+    r = cl.get(f"/api/v1/passagem/turno?client_id={recife['client_id']}")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return r.get_json()
 
 
 def _bloco(tela, chave):
-    """O HTML do bloco "o turno anterior deixou" de UMA área.
+    """O bloco "o turno anterior deixou" de UMA área.
 
-    Cada bloco é um elemento ``.dt-anterior`` com ``data-area``; a fatia vai
-    do atributo até o próximo bloco (ou até as pendências, depois do último).
+    Cada bloco é um item de ``anteriores``, com a ``chave`` da área
+    (``area-<id>`` ou ``contrato-0``); a área sem passagem encerrada vem com
+    ``turno`` vazio.
     """
-    marca = f'data-area="{chave}"'
-    assert tela.count(marca) == 1, f'esperava um bloco {chave}'
-    ini = tela.index(marca)
-    fins = [i for i in (tela.find('class="dt-anterior', ini),
-                        tela.find('Pendências em aberto', ini),
-                        tela.find('dt-sem-pend', ini)) if i != -1]
-    return tela[ini:min(fins)]
+    blocos = [b for b in tela['anteriores'] if b['chave'] == chave]
+    assert len(blocos) == 1, f'esperava um bloco {chave}'
+    return blocos[0]
+
+
+def _texto(bloco):
+    """Tudo o que o bloco carrega, num texto só — para conferir o que NÃO
+    pode estar nele (a observação, a nota fiscal e a foto da outra área)."""
+    return json.dumps(bloco, ensure_ascii=False)
 
 
 def _abre_visivel(tela, chave):
-    """O bloco sai do servidor à vista (sem ``hidden``)?"""
-    m = re.search(r'<(details|div) class="dt-anterior mb-3" data-area="%s"(.*?)>'
-                  % re.escape(chave), tela, re.S)
-    assert m, f'bloco {chave} não encontrado'
-    return 'hidden' not in m.group(2)
+    """É este o bloco que a tela abre à vista (``anterior_inicial``)?"""
+    _bloco(tela, chave)
+    return tela['anterior_inicial'] == chave
 
 
 def _encerrados(tela):
-    m = re.search(r'<script type="application/json" id="dt-turnos-encerrados">'
-                  r'(.*?)</script>', tela, re.S)
-    assert m, 'a tela não trouxe os turnos encerrados'
-    return json.loads(m.group(1))
+    """``{'<modelo>': {'<AAAA-MM-DD>': [turnos]}}``: o que já fechou."""
+    return tela['encerrados']
+
+
+def _leitura(cl, turno_id):
+    """O que a leitura da passagem recebe (``/api/v1/passagem/turno/<id>``)."""
+    r = cl.get(f'/api/v1/passagem/turno/{turno_id}')
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return r.get_json()
 
 
 # ── 1. O bloco "o turno anterior deixou" é da área ───────────────────────
@@ -166,30 +181,34 @@ def test_cada_area_ve_a_sua_ultima_passagem(app_module, piso, recife):
     alm = _bloco(tela, f"area-{recife['areas']['Almoxarifado']['area']}")
     exp = _bloco(tela, f"area-{recife['areas']['Expedição']['area']}")
 
-    assert 'Inventário do corredor B' in alm
-    assert 'Doca 3 travada' not in alm
-    assert 'NF 9912' not in alm
-    assert 'Doca 3 travada' in exp and 'NF 9912' in exp
-    assert 'Inventário do corredor B' not in exp
+    assert alm['turno']['observacao'] == 'Inventário do corredor B conferido.'
+    assert alm['ocorrencias'] == []
+    assert 'Doca 3 travada' not in _texto(alm)
+    assert 'NF 9912' not in _texto(alm)
+    assert exp['turno']['observacao'] == 'Doca 3 travada a tarde inteira.'
+    assert exp['ocorrencias'] == [{'tipo': 'Avaria', 'referencia': 'NF 9912',
+                                   'gravidade': 'normal',
+                                   'descricao': 'Pallet amassado na rua 12.'}]
+    assert 'Inventário do corredor B' not in _texto(exp)
     # O nome da área no cabeçalho confirma de quem é o bloco.
-    assert 'Almoxarifado' in alm and 'Expedição' in exp
+    assert alm['area'] == 'Almoxarifado' and exp['area'] == 'Expedição'
 
 
 def test_area_sem_passagem_diz_que_ainda_nao_tem(app_module, piso, recife):
     _lancar(piso, recife, 'Expedição', tempo.hoje() - timedelta(days=1),
             observacao='Doca 3 travada.')
     tela = _tela(piso, recife)
-    alm = _bloco(tela, f"area-{recife['areas']['Almoxarifado']['area']}")
-    assert 'O turno anterior deixou' in alm
-    assert 'Nenhuma passagem encerrada nesta área ainda.' in alm
-    assert 'Doca 3 travada' not in alm
+    chave = f"area-{recife['areas']['Almoxarifado']['area']}"
+    alm = _bloco(tela, chave)
+    # O bloco da área existe, e vem vazio: é com ``turno`` vazio que a tela
+    # escreve "Nenhuma passagem encerrada nesta área ainda.".
+    assert alm == {'chave': chave, 'turno': None}
+    assert 'Doca 3 travada' not in _texto(alm)
 
 
 def test_contrato_sem_passagem_nenhuma_nao_desenha_o_bloco(piso, recife):
     """Contrato novo continua sem bloco — nada a dizer em área nenhuma."""
-    tela = _tela(piso, recife)
-    assert 'O turno anterior deixou' not in tela
-    assert 'class="dt-anterior' not in tela
+    assert _tela(piso, recife)['anteriores'] == []
 
 
 def test_rascunho_nao_e_turno_anterior(app_module, piso, recife):
@@ -201,8 +220,9 @@ def test_rascunho_nao_e_turno_anterior(app_module, piso, recife):
             observacao='Rascunho ainda sendo escrito.')
     exp = _bloco(_tela(piso, recife),
                  f"area-{recife['areas']['Expedição']['area']}")
-    assert 'Encerrada de verdade.' in exp
-    assert 'Rascunho ainda sendo escrito.' not in exp
+    assert exp['turno']['observacao'] == 'Encerrada de verdade.'
+    assert exp['turno']['data'] == (hoje - timedelta(days=3)).strftime('%d/%m')
+    assert 'Rascunho ainda sendo escrito.' not in _texto(exp)
 
 
 def test_no_mesmo_dia_vale_o_ultimo_lancado_da_area(app_module, piso, recife):
@@ -213,8 +233,9 @@ def test_no_mesmo_dia_vale_o_ultimo_lancado_da_area(app_module, piso, recife):
             observacao='Tarde com fila de carretas.')
     exp = _bloco(_tela(piso, recife),
                  f"area-{recife['areas']['Expedição']['area']}")
-    assert 'Tarde com fila de carretas.' in exp
-    assert 'Manhã tranquila.' not in exp
+    assert exp['turno'] == {'turno': '2º Turno', 'data': hoje.strftime('%d/%m'),
+                            'observacao': 'Tarde com fila de carretas.'}
+    assert 'Manhã tranquila.' not in _texto(exp)
 
 
 def test_modelo_inativo_da_area_continua_contando(app_module, piso, recife):
@@ -239,9 +260,11 @@ def test_modelo_inativo_da_area_continua_contando(app_module, piso, recife):
         app_module.db.session.commit()
     tela = _tela(piso, recife)
     exp = _bloco(tela, f"area-{recife['areas']['Expedição']['area']}")
-    assert 'Lançada no modelo antigo.' in exp
+    assert exp['turno']['observacao'] == 'Lançada no modelo antigo.'
     # E o modelo inativo não vira um bloco próprio: ele não é escolhível.
-    assert 'data-area="modelo-' not in tela
+    assert sorted(b['chave'] for b in tela['anteriores']) == sorted(
+        f"area-{recife['areas'][nome]['area']}"
+        for nome in ('Almoxarifado', 'Expedição'))
 
 
 def test_modelos_sem_area_sao_a_area_do_contrato(app_module, client):
@@ -277,22 +300,25 @@ def test_modelos_sem_area_sao_a_area_do_contrato(app_module, client):
     from tests.conftest import TEST_ADMIN_PASSWORD
     client.post('/login', data={'email': 'admin@grupotrino.com.br',
                                 'password': TEST_ADMIN_PASSWORD})
-    tela = client.get(f'/passagem-de-turno/turno?client_id={cid}').get_data(
-        as_text=True)
-    assert 'Formulários Q conferidos.' in _bloco(tela, 'contrato-0')
+    tela = _tela(client, {'client_id': cid})
+    bloco = _bloco(tela, 'contrato-0')
+    assert bloco['turno'] == {'turno': 'T1', 'data': tempo.hoje().strftime('%d/%m'),
+                              'observacao': 'Formulários Q conferidos.'}
     # Um bloco só: nenhum modelo sem área vira "área" à parte.
-    assert 'data-area="modelo-' not in tela
+    assert [b['chave'] for b in tela['anteriores']] == ['contrato-0']
 
 
 def test_so_o_bloco_da_area_inicial_sai_a_vista(app_module, piso, recife):
     """O seletor abre na primeira área (ordem de nome): Almoxarifado.
 
-    Os outros blocos vêm escondidos; o JS troca quando a área muda.
+    Os outros blocos vêm escondidos; a tela troca quando a área muda.
     """
     hoje = tempo.hoje()
     _lancar(piso, recife, 'Almoxarifado', hoje - timedelta(days=1))
     _lancar(piso, recife, 'Expedição', hoje - timedelta(days=1))
     tela = _tela(piso, recife)
+    assert [a['nome'] for a in tela['areas']] == ['Almoxarifado', 'Expedição']
+    assert tela['areas'][0]['id'] == recife['areas']['Almoxarifado']['area']
     assert _abre_visivel(tela, f"area-{recife['areas']['Almoxarifado']['area']}")
     assert not _abre_visivel(tela, f"area-{recife['areas']['Expedição']['area']}")
 
@@ -365,23 +391,31 @@ def test_turnos_encerrados_cobrem_a_janela_e_nao_o_historico(app_module, piso,
     assert antigo.isoformat() not in exp
 
 
-def test_o_js_le_o_que_a_tela_escreve(app_module):
-    """Template e JS combinam pelo nome: se um muda sozinho, a pré-seleção
+def test_a_tela_le_o_que_o_servidor_manda(app_module, piso, recife):
+    """Servidor e tela combinam pelo nome: se um muda sozinho, a pré-seleção
     e a troca do bloco por área param em silêncio — nenhum erro aparece."""
-    import os
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(raiz, 'facilities', 'static', 'js', 'diario_operacional.js'),
-              encoding='utf-8') as f:
-        js = f.read()
-    assert "getElementById('dt-turnos-encerrados')" in js
-    assert ".dt-anterior[data-area]" in js
+
+    def fonte(nome):
+        with open(os.path.join(raiz, 'frontend', 'src', 'passagem', nome),
+                  encoding='utf-8') as f:
+            return f.read()
+
+    tela = _tela(piso, recife)
+    # Os nomes que a tela espera (``DadosDaPassagem``) são os que a API manda.
+    tipos = fonte('tipos.ts')
+    for nome in ('encerrados', 'anteriores', 'anterior_inicial'):
+        assert nome in tela and f'  {nome}: ' in tipos, nome
+    ts = fonte('regras.ts')
     # A chave da área tem o mesmo formato dos dois lados.
-    assert "'area-' + cfg.area_id" in js and "'contrato-0'" in js
+    assert "return cfg.area_id ? 'area-' + cfg.area_id : 'contrato-0';" in ts
     from facilities.passagem.rotas import _chave_da_area
     assert _chave_da_area(7, 3) == 'area-3'
     assert _chave_da_area(7, None) == 'contrato-0'
+    assert tela['anterior_inicial'] == _chave_da_area(
+        None, recife['areas']['Almoxarifado']['area'])
     # E a pré-seleção não é mais "sempre o primeiro".
-    assert 'primeiroEmAberto(disponiveis)' in js
+    assert 'return primeiroEmAberto(e, disponiveis);' in ts
 
 
 # ── 3. A leitura mostra a rotina opcional e a foto dela ──────────────────
@@ -398,13 +432,17 @@ def test_a_leitura_mostra_a_rotina_opcional_e_a_foto(app_module, piso, recife):
                   content_type='multipart/form-data')
     assert r.status_code == 201
 
-    html = piso.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'Limpeza extra da doca' in html
-    assert 'Doca lavada depois da avaria.' in html
-    assert 'doca-lavada.png' in html
-    assert '>opcional</span>' in html
+    linhas = _leitura(piso, tid)['linhas']
     # A obrigatória continua lá, e vem antes da opcional.
-    assert html.index('DTS direcionados') < html.index('Limpeza extra da doca')
+    assert [(l['nome'], l['opcional']) for l in linhas] == [
+        ('DTS direcionados', False), ('Limpeza extra da doca', True)]
+    limpeza = linhas[1]
+    assert limpeza['feito'] is True
+    assert limpeza['observacao'] == 'Doca lavada depois da avaria.'
+    assert [a['nome'] for a in limpeza['anexos']] == ['doca-lavada.png']
+    # A foto abre pelo endereço de sempre (o arquivo continua no servidor).
+    r = piso.get(limpeza['anexos'][0]['url'])
+    assert r.status_code == 200 and r.data == _png()
 
 
 def test_a_rotina_opcional_nao_mexe_na_aderencia(app_module, piso, recife):
@@ -416,19 +454,25 @@ def test_a_rotina_opcional_nao_mexe_na_aderencia(app_module, piso, recife):
         t = DiarioTurno.query.get(tid)
         pct, cumpridas, exigidas = an.aderencia([t], {})
         assert (pct, cumpridas, exigidas) == (100.0, 1, 1)
-    html = piso.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    # Opcional não feita não é falha: sem o "Não concluído" vermelho.
-    assert 'Não feita' in html
-    assert 'Não concluído' not in html
+    dts, limpeza = _leitura(piso, tid)['linhas']
+    # Opcional não feita não é falha: a linha vem marcada como opcional — a
+    # tela escreve "Não feita", e não o "Não concluído" vermelho, que é só da
+    # obrigatória que faltou. Aqui nenhuma obrigatória faltou.
+    assert (limpeza['codigo'], limpeza['feito'], limpeza['opcional']) == (
+        'limpeza', False, True)
+    assert (dts['codigo'], dts['feito'], dts['opcional']) == ('dts', True, False)
 
 
 def test_rotina_obrigatoria_nao_vira_opcional(app_module, piso, recife):
     tid = _lancar(piso, recife, 'Expedição', tempo.hoje(), dados={
         'atividade:dts': {'concluido': False},
         'atividade:limpeza': {'concluido': True}})
-    html = piso.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert html.count('>opcional</span>') == 1
-    assert 'Não concluído' in html          # a obrigatória que faltou
+    linhas = _leitura(piso, tid)['linhas']
+    assert [l['codigo'] for l in linhas if l['opcional']] == ['limpeza']
+    # A obrigatória que faltou continua obrigatória: é ela que a tela pinta
+    # de "Não concluído".
+    assert [(l['codigo'], l['feito']) for l in linhas if not l['opcional']] == [
+        ('dts', False)]
 
 
 def test_foto_do_campo_e_foto_orfa_tambem_aparecem(app_module, piso, recife):
@@ -444,9 +488,12 @@ def test_foto_do_campo_e_foto_orfa_tambem_aparecem(app_module, piso, recife):
                 storage_key=f'diario/anexos/teste-{codigo}.png', nome=nome,
                 mime='image/png', tamanho=10, uploaded_by=recife['enc_id']))
         app_module.db.session.commit()
-    html = piso.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'mapa-de-pedidos.png' in html
-    assert 'foto-antiga.png' in html
+    d = _leitura(piso, tid)
+    # A do campo numérico vai com o campo; a da pergunta que saiu do modelo,
+    # com as provas gerais do turno.
+    assert [(c['nome'], c['valor'], [a['nome'] for a in c['anexos']])
+            for c in d['campos']] == [('Pedidos', '87', ['mapa-de-pedidos.png'])]
+    assert [a['nome'] for a in d['anexos_gerais']] == ['foto-antiga.png']
 
 
 def test_regua_congelada_vazia_nao_poe_o_checklist_de_hoje(app_module, piso,
@@ -473,7 +520,10 @@ def test_regua_congelada_vazia_nao_poe_o_checklist_de_hoje(app_module, piso,
             {'nome': 'Limpeza extra da doca', 'codigo': 'limpeza',
              'obrigatorio': False}])
         app_module.db.session.commit()
-    html = piso.get(f'/passagem-de-turno/turno/{tid}').get_data(as_text=True)
-    assert 'Rotina nova' not in html
-    assert 'antes de o sistema passar a congelar' not in html
-    assert 'Limpeza extra da doca' in html and '>opcional</span>' in html
+    d = _leitura(piso, tid)
+    assert 'Rotina nova' not in json.dumps(d, ensure_ascii=False)
+    # Régua congelada (vazia): sem o aviso de "turno lançado antes de o
+    # sistema passar a congelar a régua", que a tela só mostra sem ela.
+    assert d['congelada'] is True
+    assert [(l['nome'], l['opcional']) for l in d['linhas']] == [
+        ('Limpeza extra da doca', True)]

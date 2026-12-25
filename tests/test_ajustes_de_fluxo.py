@@ -7,6 +7,9 @@
 4. Cliente desativado: a conta do cliente perde o portal na hora.
 5. Relatório liberado fica congelado; a gestão vê o que mudou.
 6. Tarefa perdida vai para o sino (agrupada), da pessoa e do superior.
+
+O que passa pela tela vai pela API das telas (``/api/v1/...``): o envio
+devolve o recado e a leitura devolve os dados que a tela mostra.
 """
 from datetime import date, time, timedelta
 
@@ -14,6 +17,7 @@ import pytest
 
 from facilities import tempo
 from tests import fabrica
+from tests.fabrica import enviar, frases, ler
 from tests.test_relatorio_cliente import SETEMBRO, cena  # noqa: F401 — fixture
 
 TERCA = date(2026, 11, 3)            # dia comum
@@ -130,13 +134,18 @@ def test_editar_pela_tela_refaz_e_avisa(app_module, rota_do_dia, auth_client):
         s.garantir_hoje([rota_do_dia['local']])
         db.session.commit()
         antes = TarefaDia.query.filter_by(data=hoje).count()
-    r = auth_client.post(f"/rotas/{rota_do_dia['rota']}/itens/{rota_do_dia['item']}",
-                         data={'ativo': '0'}, follow_redirects=True)
-    pagina = r.get_data(as_text=True)
+    corpo = enviar(auth_client,
+                   f"/api/v1/rotas/{rota_do_dia['rota']}/itens/{rota_do_dia['item']}",
+                   {'ativo': '0'})
+    recados = frases(corpo)
+    assert recados[0] == 'Atividade tirada da rota.'
+    assert corpo['destino'] == f"/novo/rotas/{rota_do_dia['rota']}"
     with app_module.app.app_context():
+        from facilities.rotas.models import RotaItem
+        assert db.session.get(RotaItem, rota_do_dia['item']).is_active is False
         depois = TarefaDia.query.filter_by(data=hoje).count()
     if antes > depois:
-        assert 'Agenda de hoje e amanhã refeita' in pagina
+        assert any(f.startswith('Agenda de hoje e amanhã refeita: ') for f in recados[1:])
     assert depois <= antes
 
 
@@ -220,15 +229,27 @@ def test_cadastro_de_feriado_recusa_nacional_e_repetido(app_module, rota_do_dia)
 
 def test_tela_de_feriados(app_module, rota_do_dia, auth_client):
     cid = rota_do_dia['local']
-    pag = auth_client.get(f'/rotas/locais/{cid}/feriados?ano=2026').get_data(as_text=True)
-    assert 'Finados' in pag and 'Sexta-feira Santa' in pag
-    r = auth_client.post(f'/rotas/locais/{cid}/feriados',
-                         data={'data': '2026-07-02', 'nome': 'Independência da Bahia'},
-                         follow_redirects=True)
-    assert 'Independência da Bahia' in r.get_data(as_text=True)
+    from facilities.rotas.models import Feriado
+    url = f'/api/v1/rotas/locais/{cid}/feriados'
+    assert auth_client.get(f'/novo/rotas/locais/{cid}/feriados?ano=2026').status_code == 200
+    tela = ler(auth_client, f'{url}?ano=2026')
+    nomes = {x['data']: x['nome'] for x in tela['lista']}
+    assert nomes['02/11'] == 'Finados' and nomes['03/04'] == 'Sexta-feira Santa'
+    # Os nacionais são calculados (não se removem); nenhum do local ainda.
+    assert tela['ano'] == 2026 and all(x['id'] is None for x in tela['lista'])
+    corpo = enviar(auth_client, url, {'data': '2026-07-02', 'nome': 'Independência da Bahia'})
+    assert frases(corpo) == ['Independência da Bahia (02/07/2026) cadastrado. As rotas que não '
+                             'funcionam em feriado não geram tarefa nesse dia.']
+    assert corpo['destino'] == f'/novo/rotas/locais/{cid}/feriados?ano=2026'
+    with app_module.app.app_context():
+        fid = Feriado.query.filter_by(client_id=cid).one().id
+    do_local = [x for x in ler(auth_client, f'{url}?ano=2026')['lista'] if x['id'] is not None]
+    assert [(x['id'], x['data'], x['nome']) for x in do_local] == \
+        [(fid, '02/07', 'Independência da Bahia')]
     ana = fabrica.entrar(app_module, 'ana.fluxo@trino.com')
-    assert ana.post(f'/rotas/locais/{cid}/feriados',
-                    data={'data': '2026-08-01', 'nome': 'X'}).status_code == 403
+    enviar(ana, url, {'data': '2026-08-01', 'nome': 'X'}, status=403)
+    with app_module.app.app_context():
+        assert Feriado.query.filter_by(client_id=cid).count() == 1
 
 
 # ── 4. Cliente desativado ─────────────────────────────────────────────────
@@ -240,12 +261,14 @@ def test_cliente_desativado_perde_o_portal(app_module, rota_do_dia):
     with app_module.app.app_context():
         fabrica.cliente(app_module, 'cli.fluxo@gl.com', rota_do_dia['cliente'])
     cli = fabrica.entrar_com_codigo(app_module, 'cli.fluxo@gl.com')
-    assert cli.get('/cliente/').status_code == 200
+    assert cli.get('/novo/cliente/').status_code == 200
+    ler(cli, '/api/v1/cliente/')
     with app_module.app.app_context():
         db.session.get(Contratante, rota_do_dia['cliente']).is_active = False
         db.session.commit()
-    r = cli.get('/cliente/')
+    r = cli.get('/novo/cliente/')
     assert r.status_code == 302 and '/login' in r.headers['Location']
+    ler(cli, '/api/v1/cliente/', status=401)
     novo = app_module.app.test_client()
     r = novo.post('/login', data={'email': 'cli.fluxo@gl.com', 'password': fabrica.SENHA})
     assert r.status_code == 401
@@ -277,22 +300,30 @@ def test_relatorio_liberado_fica_congelado(app_module, cena):  # noqa: F811
         db.session.commit()
         assert rel.mudancas(registro, rel.dados(loc, SETEMBRO)) == []
     gestao = fabrica.entrar(app_module, 'coord.rel@trino.com')
-    pag = gestao.get(f"/relatorios/cliente/{cena['local']}/2026-09").get_data(as_text=True)
-    assert 'Os números mudaram' not in pag
+    tela = ler(gestao, f"/api/v1/relatorios/cliente/{cena['local']}/2026-09")
+    # Liberado de novo, a gestão não vê o aviso "os números mudaram".
+    assert tela['pode_gerir'] and tela['mes_fechado'] and tela['liberado_em']
+    assert tela['mudou'] == []
 
 
 def test_tela_da_gestao_mostra_o_que_mudou(app_module, cena):  # noqa: F811
     from app import db
     from facilities.chamados.models import Chamado
     gestao = fabrica.entrar(app_module, 'coord.rel@trino.com')
-    url = f"/relatorios/cliente/{cena['local']}/2026-09"
-    gestao.post(url + '/liberar')
+    url = f"/api/v1/relatorios/cliente/{cena['local']}/2026-09"
+    enviar(gestao, url + '/liberar')
+    tela = ler(gestao, url)
+    assert tela['liberado_em'] and tela['mudou'] == []
     with app_module.app.app_context():
         ch = db.session.get(Chamado, cena['chamado'])
         ch.resolvido_em = ch.prazo + timedelta(days=2)
         db.session.commit()
-    pag = gestao.get(url).get_data(as_text=True)
-    assert 'Os números mudaram depois da liberação' in pag and 'Liberar a versão atual' in pag
+    # A tela avisa "Os números mudaram depois da liberação" e oferece "Liberar
+    # a versão atual" quando há o que mostrar em ``mudou`` (relatório liberado,
+    # de mês fechado, para quem gere).
+    tela = ler(gestao, url)
+    assert tela['pode_gerir'] and tela['mes_fechado'] and tela['liberado_em']
+    assert ['Chamados no prazo', '100.0', '0.0'] in tela['mudou']
 
 
 # ── 6. Tarefa perdida no sino ─────────────────────────────────────────────
@@ -324,9 +355,12 @@ def test_falha_ao_refazer_a_agenda_nao_perde_a_mudanca(app_module, rota_do_dia, 
     def quebra(*_a, **_k):
         raise RuntimeError('concorrência')
     monkeypatch.setattr('facilities.rotas.servico.replanejar', quebra)
-    r = auth_client.post(f"/rotas/{rota_do_dia['rota']}/itens/{rota_do_dia['item']}",
-                         data={'ativo': '0'}, follow_redirects=True)
-    assert r.status_code == 200 and 'a agenda de hoje não pôde ser refeita' in \
-        r.get_data(as_text=True)
+    corpo = enviar(auth_client,
+                   f"/api/v1/rotas/{rota_do_dia['rota']}/itens/{rota_do_dia['item']}",
+                   {'ativo': '0'})
+    assert [r['tipo'] for r in corpo['recados']] == ['success', 'warning']
+    assert frases(corpo)[0] == 'Atividade tirada da rota.'
+    assert 'a agenda de hoje não pôde ser refeita' in frases(corpo)[1]
+    assert 'error' not in corpo and corpo['destino'] == f"/novo/rotas/{rota_do_dia['rota']}"
     with app_module.app.app_context():
         assert db.session.get(RotaItem, rota_do_dia['item']).is_active is False

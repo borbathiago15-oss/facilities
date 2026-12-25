@@ -1,4 +1,4 @@
-// O painel por perfil (Fase 4c; a tela antiga é templates/paineis/painel.html,
+// O painel por perfil (Fase 4c; a tela antiga era templates/paineis/painel.html,
 // com os mesmos textos e classes): a nota de cada local da carteira, os
 // indicadores, os elogios do público e o que está atrasado agora (que leva
 // ao painel de demandas novo). Sem gráfico: a antiga é só tabela.

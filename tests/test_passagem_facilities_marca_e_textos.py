@@ -28,6 +28,7 @@ import uuid
 import pytest
 
 from tests.conftest import TEST_ADMIN_PASSWORD
+from tests.fabrica import ler
 from facilities import tempo
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -100,23 +101,38 @@ def pessoas(app_module):
 
 # ── A marca ──────────────────────────────────────────────────────────────
 
+def _sem_a_marca_antiga(c, tela, api):
+    """A casca da tela e a leitura dela, sem o nome do outro sistema; devolve
+    o que a tela recebe."""
+    casca = c.get(tela)
+    assert casca.status_code == 200
+    assert 'intelligence' not in casca.get_data(as_text=True).lower()
+    r = c.get(api)
+    assert r.status_code == 200
+    assert 'intelligence' not in r.get_data(as_text=True).lower()
+    return r.get_json()
+
+
 def test_o_painel_nao_tem_mais_a_marca_antiga(mestre, contrato):
-    html = mestre.get(f'/passagem-de-turno/?client_id={contrato["cid"]}').get_data(as_text=True)
-    assert 'intelligence' not in html.lower()
-    olho = re.search(r'<div class="pg-olho">([^<]+)</div>', html).group(1)
-    assert 'FACILITIES' in olho
+    busca = f'?client_id={contrato["cid"]}'
+    d = _sem_a_marca_antiga(mestre, '/novo/passagem-de-turno/' + busca,
+                            '/api/v1/passagem/painel' + busca)
+    # O sobretítulo do painel é o nome do sistema (a tela o escreve em
+    # maiúsculas: "TRINO FACILITIES").
+    assert d['nome_do_sistema'] == 'Trino Facilities'
 
 
 def test_o_relatorio_mensal_nao_tem_mais_a_marca_antiga(mestre, contrato):
-    html = mestre.get('/passagem-de-turno/relatorio-mensal'
-                      f'?client_id={contrato["cid"]}').get_data(as_text=True)
-    assert 'intelligence' not in html.lower()
-    cabeca = re.search(r'<div class="rm-cabeca">(.*?)<div class="rm-sub text-end">',
-                       html, re.S).group(1)
-    # A marca é texto — o arquivo de logo traz o nome do outro sistema.
-    assert '<img' not in cabeca
-    assert 'Grupo Trino · Facilities' in cabeca
-    assert 'Grupo Trino · Trino Facilities — documento confidencial' in html
+    busca = f'?client_id={contrato["cid"]}'
+    d = _sem_a_marca_antiga(mestre, '/novo/passagem-de-turno/relatorio-mensal' + busca,
+                            '/api/v1/passagem/relatorio-mensal' + busca)
+    # O rodapé do relatório ("Grupo Trino · Trino Facilities — documento
+    # confidencial…") leva o nome do sistema que o servidor manda.
+    assert d['nome_do_sistema'] == 'Trino Facilities'
+    # A marca é texto — o arquivo de logo traz o nome do outro sistema: o
+    # relatório não recebe imagem nenhuma para o cabeçalho.
+    assert not [k for k in list(d) + list(d['rel']) + list(d['links'])
+                if 'logo' in k or 'imagem' in k]
 
 
 def test_o_pdf_tem_a_marca_em_texto_e_nenhuma_imagem(app_module, mestre, contrato):
@@ -134,13 +150,12 @@ def test_o_pdf_tem_a_marca_em_texto_e_nenhuma_imagem(app_module, mestre, contrat
 
 # ── "Master", "carteira" e as outras palavras de dentro ──────────────────
 
-def test_os_textos_da_passagem_nao_falam_master():
-    for nome in ('diario_operacional.js', 'diario_config.js', 'fila-offline.js'):
-        js = _js(nome)
-        for palavra in PALAVRAS_PROIBIDAS:
-            assert palavra not in js, (nome, palavra)
-    js = _js('diario_operacional.js')
-    assert js.count('Peça ao gestor do contrato ou ao administrador') == 2
+def test_os_textos_da_fila_da_passagem_nao_falam_master():
+    """O que sobrou de JS do servidor na passagem é a fila dos envios
+    guardados (as telas, com os textos delas, são as de React)."""
+    js = _js('fila-offline.js')
+    for palavra in PALAVRAS_PROIBIDAS:
+        assert palavra not in js, palavra
 
 
 def test_as_mensagens_de_erro_da_passagem_nao_falam_master():
@@ -161,31 +176,36 @@ def test_as_mensagens_de_erro_da_passagem_nao_falam_master():
 
 def test_quem_nao_tem_contrato_le_uma_frase_sem_carteira(pessoas):
     _uid, gestor = pessoas('Gestora Sem Contrato', 'pleno')
-    html = gestor.get('/passagem-de-turno/').get_data(as_text=True)
-    assert 'carteira' not in html
-    assert 'Peça ao administrador para' in html
+    assert gestor.get('/novo/passagem-de-turno/').status_code == 200
+    r = gestor.get('/api/v1/passagem/painel')
+    assert r.status_code == 200
+    assert 'carteira' not in r.get_data(as_text=True)
+    # Sem contrato nenhum, o painel vem vazio — é com isto que a tela escreve
+    # "Você ainda não tem nenhum contrato liberado. Peça ao administrador
+    # para vincular os seus contratos ao seu cadastro."
+    d = r.get_json()
+    assert d['clients'] == [] and d['client_id'] is None and d['dados'] is None
+    assert d['turnos'] == [] and d['modelos'] == []
+    assert d['links']['relatorio'] is None
 
 
 # ── O cabeçalho diz o perfil de quem lança ───────────────────────────────
 
-def _rotulo_de(html, nome):
-    m = re.search(r'<div class="dt-cab-rot">([^<]*)</div>\s*'
-                  r'<div class="dt-cab-val">' + re.escape(nome) + '</div>', html)
-    assert m, f'cabeçalho com o nome {nome!r} não encontrado'
-    return m.group(1).strip()
+def _cabecalho_de(c, cid):
+    """Quem lança, como o cabeçalho da nova passagem recebe: nome e perfil."""
+    return ler(c, f'/api/v1/passagem/turno?client_id={cid}')['usuario']
 
 
 def test_o_cabecalho_da_nova_passagem_diz_o_perfil(app_module, mestre, contrato, pessoas):
-    html = mestre.get(f'/passagem-de-turno/turno?client_id={contrato["cid"]}').get_data(as_text=True)
-    assert _rotulo_de(html, 'Administrador') == 'Administrador'
+    assert _cabecalho_de(mestre, contrato['cid']) == {'nome': 'Administrador',
+                                                      'perfil': 'Administrador'}
     # Fase 2: os rótulos da cadeia (o antigo "Gestor" é o Coordenador; o
     # encarregado é também o ASG).
     for nome, role, rotulo in [('Ana Encarregada', 'encarregado', 'Encarregado / ASG'),
                                ('Téo Técnico', 'tecnico', 'Técnico de manutenção'),
                                ('Gil Gestor', 'pleno', 'Coordenador')]:
         _uid, c = pessoas(nome, role, [contrato['cid']])
-        html = c.get(f'/passagem-de-turno/turno?client_id={contrato["cid"]}').get_data(as_text=True)
-        assert _rotulo_de(html, nome) == rotulo
+        assert _cabecalho_de(c, contrato['cid']) == {'nome': nome, 'perfil': rotulo}
 
 
 # ── A confirmação depois de encerrar ─────────────────────────────────────
@@ -200,19 +220,6 @@ def test_o_encerramento_diz_quantas_pendencias_ficaram(mestre, contrato):
         'finalizar': True})
     assert r.status_code == 201
     assert r.get_json()['pendencias_deixadas'] == 2
-
-
-def test_a_tela_deixa_o_recado_antes_de_voltar_ao_painel():
-    js = _js('diario_operacional.js')
-    salvar = js[js.index('function continuarSalvar'):]
-    salvar = salvar[:salvar.index('function resolverPendencia')] \
-        if 'function resolverPendencia' in salvar else salvar
-    recado = salvar.index('avisarNaProximaTela(finalizar, corpo, res.x)')
-    assert recado < salvar.index("window.location = '/passagem-de-turno/?client_id='")
-    funcao = js[js.index('function avisarNaProximaTela'):js.index('function continuarSalvar')]
-    assert "sessionStorage.setItem('fc-aviso'" in funcao
-    assert "tipo: 'success'" in funcao
-    assert 'encerrada.' in funcao and 'pendencias_deixadas' in funcao
 
 
 # ── "Sair" com envio guardado ────────────────────────────────────────────
@@ -235,8 +242,16 @@ def test_a_fila_avisa_tambem_no_sair_por_formulario():
 
 
 def test_o_sair_da_tela_e_o_formulario_que_a_fila_reconhece(mestre, contrato):
-    """O contrato entre o menu (base.html) e a fila: POST para .../logout."""
-    html = mestre.get(f'/passagem-de-turno/?client_id={contrato["cid"]}').get_data(as_text=True)
-    forms = re.findall(r'<form[^>]*method="post"[^>]*action="([^"]+)"', html)
-    assert any(acao.endswith('/logout') for acao in forms), forms
+    """O contrato entre o menu (a casca das telas) e a fila: POST para
+    .../logout. A casca carrega a fila, e o endereço do "Sair" que ela
+    recebe é o que a fila reconhece — um envio, não um link."""
+    html = mestre.get(f'/novo/passagem-de-turno/?client_id={contrato["cid"]}').get_data(as_text=True)
     assert 'js/fila-offline.js' in html
+    sair = ler(mestre, '/api/v1/eu')['links']['sair']
+    assert sair.endswith('/logout')
+    # A mesma expressão com que a fila reconhece o "Sair" (``ehLogout``).
+    assert r"/\/logout$/" in _js('fila-offline.js') and re.search(r'/logout$', sair)
+    assert mestre.get(sair).status_code == 405
+    r = mestre.post(sair)
+    assert r.status_code == 302 and '/login' in r.headers['Location']
+    assert mestre.get('/api/v1/eu').status_code == 401

@@ -128,18 +128,19 @@ def test_no_turno_o_aviso_e_tarefa_sua(app_module, cena):
     _escalar_ana(app_module, cena)
     _reclamar(app_module, cena['qr'])
     ana = fabrica.entrar(app_module, 'ana.el@trino.com')
-    dados = ana.get(f"/app/api/turno?local={cena['local']}").get_json()
-    if 'ocorrencias' not in dados:            # a API do turno pode ser só o resumo
-        html = ana.get('/app/turno').get_data(as_text=True)
-        assert 'Lixeiras esvaziadas?' in html
-    else:
-        [o] = dados['ocorrencias']
-        assert o['minha'] is True and o['tipo'] == 'Lixeiras esvaziadas?'
-    html = ana.get('/app/').get_data(as_text=True)
-    assert 'Checar aviso' in html and 'Sua' in html
+    # No turno e no início do aplicativo, o aviso é tarefa dela ("Sua").
+    [o] = fabrica.ler(ana, '/api/v1/campo/turno')['dados']['ocorrencias']
+    assert o['minha'] is True and o['tipo'] == 'Lixeiras esvaziadas?'
+    assert (o['responsavel'], o['status']) == ('Ana Técnica', 'aberta')
+    [o] = fabrica.ler(ana, '/api/v1/campo/inicio')['ocorrencias']
+    assert o['sua'] is True and o['titulo'] == 'Lixeiras esvaziadas?'
+    # O supervisor vê o mesmo aviso, que não é tarefa dele: é da Ana.
     sup = fabrica.entrar(app_module, 'sup.el@trino.com')
-    html = sup.get(f"/rotas/locais/{cena['local']}/dia").get_data(as_text=True)
-    assert 'Lixeiras esvaziadas?' in html and 'tarefa de Ana Técnica' in html
+    [o] = fabrica.ler(sup, '/api/v1/campo/inicio')['ocorrencias']
+    assert o['sua'] is False and o['titulo'] == 'Lixeiras esvaziadas?'
+    [o] = fabrica.ler(sup, f"/api/v1/rotas/locais/{cena['local']}/dia")['ocorrencias']
+    assert (o['titulo'], o['responsavel'], o['situacao']) == \
+        ('Lixeiras esvaziadas?', 'Ana Técnica', 'Recebida')
 
 
 # ── A aba "Avisos pelo QR" das cobranças ──────────────────────────────────
@@ -149,6 +150,7 @@ def test_aba_avisos_pelo_qr_na_equipe_e_no_cliente(app_module, cena, liberado): 
     from facilities.cadastros import servico
     from facilities.cadastros.models import PontoInspecao
     from facilities.rotas import ocorrencias
+    _escalar_ana(app_module, cena)             # o aviso vira tarefa dela
     _reclamar(app_module, cena['qr'], texto='SO-DO-SHOPPING')
     with app_module.app.app_context():
         admin = fabrica.pessoa(app_module, 'adm.hn@trino.com', 'master')
@@ -160,17 +162,24 @@ def test_aba_avisos_pelo_qr_na_equipe_e_no_cliente(app_module, cena, liberado): 
         ocorrencias.abrir(db.session.get(PontoInspecao, p.id), 'outro', 'SO-DO-HOSPITAL')
         db.session.commit()
     coord = fabrica.entrar(app_module, 'coord.el@trino.com')
-    html = coord.get('/cobrancas/').get_data(as_text=True)
-    assert 'Avisos pelo QR' in html
-    html = coord.get('/cobrancas/?aba=qr').get_data(as_text=True)
-    assert 'Lixeiras esvaziadas?' in html and 'SO-DO-SHOPPING' in html
-    assert 'SO-DO-HOSPITAL' not in html               # fora da carteira dele
-    assert 'SO-DO-SHOPPING' not in coord.get('/cobrancas/?aba=qr&situacao=resolvida').get_data(
-        as_text=True)
+    # A tela de cobranças tem a aba dos avisos pelo QR.
+    assert fabrica.ler(coord, '/api/v1/cobrancas/')['abas'] == {
+        'cobrancas': '/novo/cobrancas/', 'qr': '/novo/cobrancas/?aba=qr'}
+    r = coord.get('/api/v1/cobrancas/?aba=qr')
+    # Só o do Shopping: o do hospital está fora da carteira dele.
+    assert [(a['titulo'], a['texto'], a['situacao'], a['responsavel'])
+            for a in r.get_json()['avisos']] == [
+        ('Lixeiras esvaziadas?', 'SO-DO-SHOPPING', 'Recebida', 'Ana Técnica')]
+    assert 'SO-DO-HOSPITAL' not in r.get_data(as_text=True)
+    assert fabrica.ler(coord, '/api/v1/cobrancas/?aba=qr&situacao=resolvida')['avisos'] == []
     cli = fabrica.entrar_com_codigo(app_module, 'cliente.el@gl.com')
-    html = cli.get('/cliente/cobrancas?aba=qr').get_data(as_text=True)
-    assert 'SO-DO-SHOPPING' in html and 'SO-DO-HOSPITAL' not in html
-    assert 'Ana' not in html                           # nome da equipe não vai ao cliente
+    assert fabrica.ler(cli, '/api/v1/cliente/cobrancas')['abas'] == {
+        'cobrancas': '/novo/cliente/cobrancas', 'qr': '/novo/cliente/cobrancas?aba=qr'}
+    r = cli.get('/api/v1/cliente/cobrancas?aba=qr')
+    assert [(a['titulo'], a['texto'], a['situacao']) for a in r.get_json()['avisos']] == [
+        ('Lixeiras esvaziadas?', 'SO-DO-SHOPPING', 'Recebida')]
+    assert 'SO-DO-HOSPITAL' not in r.get_data(as_text=True)
+    assert 'Ana' not in r.get_data(as_text=True)       # nome da equipe não vai ao cliente
 
 
 # ── Elogio ────────────────────────────────────────────────────────────────
@@ -240,11 +249,14 @@ def test_painel_mostra_a_media_fora_da_nota(app_module, cena):
     _elogiar(app_module, cena, 5)
     _elogiar(app_module, cena, 4)
     coord = fabrica.entrar(app_module, 'coord.el@trino.com')
-    html = coord.get('/painel').get_data(as_text=True)
-    assert 'Elogios do público' in html and '4,5' in html and '2 avaliação(ões)' in html
+    [linha] = fabrica.ler(coord, '/api/v1/painel')['linhas']
+    assert linha['local'] == 'Shopping Centro'
+    # A média e quantas avaliações; a nota do local não muda com o elogio.
+    assert linha['elogios'] == {'media': '4,5', 'total': 2}
+    assert linha['nota'] is None and linha['indicadores'] == [None] * 4
     sup = fabrica.entrar(app_module, 'sup.el@trino.com')
-    html = sup.get(f"/rotas/locais/{cena['local']}/dia").get_data(as_text=True)
-    assert 'Elogios do público' in html and '5 de 5 estrelas' in html
+    elogios = fabrica.ler(sup, f"/api/v1/rotas/locais/{cena['local']}/dia")['elogios']
+    assert sorted(e['nota'] for e in elogios) == [4, 5]
 
 
 def test_relatorio_do_cliente_traz_os_elogios(app_module, cena):

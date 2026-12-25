@@ -96,11 +96,12 @@ def test_aviso_de_chamado_nao_promete_o_que_nao_fez(app_module, cena):
         db.session.get(User, cena['ple']).clients = []
         db.session.commit()
     c = fabrica.entrar(app_module, 'aud.encarregado@trino.com')
-    r = c.post('/chamados/', data={'client_id': cena['local'], 'titulo': 'Vazamento',
-                                   'prioridade': 'media', 'categoria': 'hidraulica'})
-    assert r.status_code == 302
-    with c.session_transaction() as s:
-        recados = ' '.join(t for _, t in s.get('_flashes', []))
+    corpo = fabrica.enviar(c, '/api/v1/chamados/', {
+        'client_id': cena['local'], 'titulo': 'Vazamento', 'prioridade': 'media',
+        'categoria': 'hidraulica'})
+    # O recado que a tela mostra vem na resposta (o da tela antiga ficava na sessão).
+    recados = ' '.join(fabrica.frases(corpo))
+    assert 'aberto' in recados, corpo
     ninguem = not any(_avisos(app_module, u) for u in (cena['ger'], cena['ple']))
     assert not (ninguem and 'foram avisados' in recados)
 
@@ -211,9 +212,9 @@ def test_r1_piso_com_todos_fora_da_cadeia_nao_recebe_aviso_do_local(app_module, 
 def test_r5_diretoria_criada_pelo_administrador_ve_todos_os_locais(app_module, cena):
     cid = _abrir_chamado(app_module, 'aud.encarregado@trino.com', cena['local'])
     adm = fabrica.entrar(app_module, ADMIN_EMAIL, TEST_ADMIN_PASSWORD)
-    r = adm.post('/admin/usuarios', data={'name': 'Diretora', 'email': 'aud.dir@trino.com',
-                                          'role': 'visualizador'})
-    assert r.status_code == 200
+    corpo = fabrica.enviar(adm, '/api/v1/admin/usuarios', {
+        'name': 'Diretora', 'email': 'aud.dir@trino.com', 'role': 'visualizador'})
+    assert corpo['senha']['senha']           # criada: a senha temporária, uma vez só
     with app_module.app.app_context():
         from app import User, db
         u = User.query.filter(User.email == 'aud.dir@trino.com').one()
@@ -262,15 +263,21 @@ def test_r9_agendador_pela_internet_nao_existe(app_module, cena, monkeypatch):
 
 def test_r10_coordenador_autoriza_encarregado_a_configurar(app_module, cena):
     from facilities.core.models import User
+    # Fora o cadastro de pessoas do administrador (as antigas
+    # ``admin.criar_usuario`` e ``admin.editar_usuario`` saíram com as telas).
     rotas_que_concedem = [r for r in app_module.app.url_map.iter_rules()
                           if 'POST' in r.methods and r.endpoint not in (
-                              'admin.criar_usuario', 'admin.editar_usuario',
                               'api_v1.api_admin_criar_usuario', 'api_v1.api_admin_editar_usuario')]
     c = fabrica.entrar(app_module, 'aud.pleno@trino.com')
+    tentadas = []
     for regra in rotas_que_concedem:
         if 'permiss' in regra.rule or 'autoriz' in regra.rule:
+            tentadas.append(regra.rule)
             c.post(regra.rule.replace('<int:uid>', str(cena['enc'])),
                    json={'permissao': 'diario_config', 'user_id': cena['enc']})
+    # A concessão é o gêmeo da API (o envio antigo, ``/convites/pessoas/<id>/
+    # autorizar-passagem``, saiu com a tela).
+    assert tentadas == ['/api/v1/cadastros/convites/pessoas/<int:uid>/autorizar-passagem']
     with app_module.app.app_context():
         from app import db
         assert db.session.get(User, cena['enc']).pode('diario_config')
@@ -294,8 +301,9 @@ def _desativar(app_module, uid):
         dados = {'name': u.name, 'email': u.email, 'role': u.role,
                  'clients': [str(c) for c in u.client_ids],
                  'superior_id': str(u.superior_id or '')}
-    r = adm.post(f'/admin/usuarios/{uid}', data=dados)
-    assert r.status_code == 302
+    # Pelo gêmeo da API (a mesma ``acao_editar_usuario``; sem ``is_active``
+    # no envio, a pessoa fica desativada — como a caixa desmarcada da tela).
+    fabrica.enviar(adm, f'/api/v1/admin/usuarios/{uid}', dados)
     with app_module.app.app_context():
         from app import User, db
         assert not db.session.get(User, uid).is_active
@@ -378,28 +386,84 @@ def test_aviso_de_outra_pessoa_nao_abre(app_module, cena):
         db.session.commit()
         nid = n.id
     c = fabrica.entrar(app_module, 'aud.encarregado@trino.com')
-    assert c.post(f'/avisos/{nid}/abrir').status_code == 404
+    r = c.post(f'/api/v1/avisos/{nid}/abrir')
+    assert r.status_code == 404 and r.is_json and r.get_json()['error']
     with app_module.app.app_context():
         from app import db
         from facilities.core.models import Notification
         assert db.session.get(Notification, nid).status == 'unread'
+    # Contraprova (o 404 não é o endereço errado): o dono do aviso abre, vai
+    # para o link dele e o aviso fica lido.
+    dono = fabrica.entrar(app_module, 'aud.pleno@trino.com')
+    corpo = fabrica.enviar(dono, f'/api/v1/avisos/{nid}/abrir')
+    assert corpo['destino'] == '/novo/chamados/'
+    with app_module.app.app_context():
+        from app import db
+        from facilities.core.models import Notification
+        assert db.session.get(Notification, nid).status == 'read'
+
+
+# A tela de cada item do menu é a de React: a página (``/novo/...``) entrega
+# a casca atrás da porta, e o que a tela mostra vem da leitura dela na API.
+# "A tela abre" são as duas coisas — a tela antiga fazia as duas num pedido só.
+LEITURA_DO_MENU = {
+    'core.inicio': '/api/v1/inicio',
+    'chamados.index': '/api/v1/chamados/',
+    'demandas.painel': '/api/v1/demandas/',
+    'cobrancas.lista': '/api/v1/cobrancas/',
+    'diario_operacional.index': '/api/v1/passagem/painel',
+    'campo.inicio': '/api/v1/campo/inicio',
+    'rotas.inicio': '/api/v1/rotas/inicio',
+    'rotas.biblioteca': '/api/v1/rotas/biblioteca',
+    'materiais.catalogo': '/api/v1/materiais/',
+    'paineis.painel': '/api/v1/painel',
+    'relatorios.inicio': '/api/v1/relatorios/',
+    'cadastros.inicio': '/api/v1/cadastros/inicio',
+    'centros.clientes': '/api/v1/cadastros/centros/clientes',
+    'montagem.inicio': '/api/v1/cadastros/novo-contrato',
+    'montagem.convites': '/api/v1/cadastros/convites',
+}
 
 
 def test_menu_de_cada_perfil_so_leva_a_tela_que_abre(app_module, cena):
     with app_module.app.app_context():
         fabrica.pessoa(app_module, 'aud.dir4@trino.com', 'visualizador', all_clients=True)
+    vistos = set()
     for email in ('aud.gerente@trino.com', 'aud.pleno@trino.com', 'aud.supervisor@trino.com',
                   'aud.encarregado@trino.com', 'aud.tecnico@trino.com', 'aud.dir4@trino.com'):
         c = fabrica.entrar(app_module, email)
         for g in c.get('/api/v1/eu').get_json()['menu']:
             for it in g['itens']:
+                assert it['url'].startswith('/novo/'), (email, it['url'])
                 assert c.get(it['url']).status_code == 200, (email, it['url'])
+                assert it['endpoint'] in LEITURA_DO_MENU, \
+                    f"item novo no menu ({it['endpoint']}): diga aqui qual leitura a tela faz"
+                fabrica.ler(c, LEITURA_DO_MENU[it['endpoint']])
+                vistos.add(it['endpoint'])
+    # A tabela não guarda item que nenhum destes perfis vê mais.
+    assert vistos == set(LEITURA_DO_MENU)
 
 
 # ── R2: o supervisor usa a segunda etapa (obrigatória, como a gestão) ────
 
 def test_r2_supervisor_sem_codigo_so_abre_a_tela_de_seguranca(app_module, cena):
+    from facilities import MSG_SEGUNDA_ETAPA_DA_EQUIPE
     app_module.app.config['MFA_OBRIGATORIO_GESTAO'] = True   # o conftest desliga ao fim
     c = fabrica.entrar(app_module, 'aud.supervisor@trino.com')
-    r = c.get('/')
-    assert r.status_code == 302 and '/conta/seguranca' in r.headers['Location']
+    # Qualquer tela (o endereço antigo ou a tela nova) leva à de segurança...
+    for pagina in ('/', '/novo/', '/chamados/', '/novo/chamados/', '/novo/app'):
+        r = c.get(pagina)
+        assert r.status_code == 302, pagina
+        assert r.headers['Location'] == '/novo/conta/seguranca', pagina
+    # ...que abre, com o aviso; o resto da API responde 403 dizendo para onde ir.
+    assert c.get('/novo/conta/seguranca').status_code == 200
+    assert fabrica.ler(c, '/api/v1/conta/seguranca') == {
+        'ativo': False, 'aviso': MSG_SEGUNDA_ETAPA_DA_EQUIPE}
+    for api in ('/api/v1/inicio', '/api/v1/chamados/', f"/api/v1/chamados/?client_id={cena['local']}"):
+        assert fabrica.ler(c, api, status=403) == {
+            'error': MSG_SEGUNDA_ETAPA_DA_EQUIPE, 'destino': '/novo/conta/seguranca'}, api
+    r = c.post('/api/v1/chamados/', json={'client_id': cena['local'], 'titulo': 'Sem o código'})
+    assert r.status_code == 403 and r.get_json()['destino'] == '/novo/conta/seguranca'
+    with app_module.app.app_context():
+        from facilities.chamados.models import Chamado
+        assert Chamado.query.filter_by(titulo='Sem o código').count() == 0

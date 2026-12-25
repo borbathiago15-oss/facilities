@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from tests import fabrica
+from tests.fabrica import enviar, frases, ler
 
 HOJE = date(2026, 10, 19)
 
@@ -193,8 +194,10 @@ def test_app_mostra_a_preventiva_no_turno(app_module, cena):
         ch = _ordem(app_module, cena)
         numero = ch.numero
     c = fabrica.entrar(app_module, 'caio.prev@trino.com')
-    html = c.get('/app/turno').get_data(as_text=True)
-    assert numero in html and 'preventivas' in html
+    assert c.get('/novo/app/turno').status_code == 200
+    [p] = ler(c, '/api/v1/campo/turno')['dados']['preventivas']
+    assert (p['id'], p['numero'], p['titulo']) == (ch.id, numero, 'Filtro do secador')
+    assert p['ponto'] == cena['qr'] and p['versao'] == cena['versao'] and p['minha'] is True
     r = c.post('/app/api/execucoes', data={'corpo': json.dumps({
         'envio_id': 'envio-prev-tela', 'ponto': cena['qr'], 'chamado_id': ch.id,
         'versao_id': cena['versao'], 'respostas': {'filtro_lavado': 'sim'},
@@ -206,18 +209,27 @@ def test_app_mostra_a_preventiva_no_turno(app_module, cena):
 # ── Telas da gestão ───────────────────────────────────────────────────────
 
 def test_tela_de_planos_gestao_cadastra_tecnico_nao(app_module, cena):
+    from facilities.preventiva.models import PlanoPreventivo
     cid = cena['local']
     coord = fabrica.entrar(app_module, 'coord.prev@trino.com')
-    assert coord.get(f'/preventiva/locais/{cid}').status_code == 200
-    r = coord.post(f'/preventiva/locais/{cid}', data={
+    assert coord.get(f'/novo/preventiva/locais/{cid}').status_code == 200
+    d = ler(coord, f'/api/v1/preventiva/locais/{cid}')
+    assert d['planos'] == [] and d['pode_montar'] is True
+    d = enviar(coord, f'/api/v1/preventiva/locais/{cid}', {
         'nome': 'Filtro do ar', 'ponto_id': cena['ponto'], 'modelo_id': cena['modelo'],
         'intervalo_dias': '15', 'antecedencia_dias': '1', 'proxima_em': '2026-11-01',
         'prioridade': 'alta'})
-    assert r.status_code == 302
-    assert 'Filtro do ar' in coord.get(f'/preventiva/locais/{cid}').get_data(as_text=True)
+    assert d['destino'] == f'/novo/preventiva/locais/{cid}'
+    assert frases(d) == ['Plano preventivo cadastrado. A ordem de serviço abre sozinha na data.']
+    [p] = ler(coord, f'/api/v1/preventiva/locais/{cid}')['planos']
+    assert (p['nome'], p['intervalo_dias'], p['antecedencia_dias'], p['proxima_em'],
+            p['prioridade']) == ('Filtro do ar', 15, 1, '01/11/2026', 'alta')
     caio = fabrica.entrar(app_module, 'caio.prev@trino.com')
-    assert caio.get(f'/preventiva/locais/{cid}').status_code == 403
-    assert caio.post(f'/preventiva/locais/{cid}', data={'nome': 'x'}).status_code == 403
+    assert caio.get(f'/novo/preventiva/locais/{cid}').status_code == 403
+    ler(caio, f'/api/v1/preventiva/locais/{cid}', status=403)
+    enviar(caio, f'/api/v1/preventiva/locais/{cid}', {'nome': 'x'}, status=403)
+    with app_module.app.app_context():
+        assert [x.nome for x in PlanoPreventivo.query] == ['Filtro do ar']
 
 
 def test_plano_de_outro_local_nao_abre(app_module, cena):
@@ -225,7 +237,9 @@ def test_plano_de_outro_local_nao_abre(app_module, cena):
     with app_module.app.app_context():
         outro = fabrica.local(CONTRATOS_SEMEADOS[1]).id
     coord = fabrica.entrar(app_module, 'coord.prev@trino.com')
-    assert coord.get(f'/preventiva/locais/{outro}').status_code in (403, 404)
+    assert coord.get(f'/novo/preventiva/locais/{outro}').status_code in (403, 404)
+    r = coord.get(f'/api/v1/preventiva/locais/{outro}')
+    assert r.status_code in (403, 404) and r.is_json
 
 
 # ── D8: o prazo para em "Aguardando" ──────────────────────────────────────
@@ -369,8 +383,12 @@ def test_painel_junta_chamados_e_preventivas_atrasado_primeiro(app_module, cena)
         assert itens[0]['situacao'] == 'atrasada' and itens[0]['tipo'] == 'chamado'
         assert {'chamado', 'preventiva'} <= {i['tipo'] for i in itens}
     coord = fabrica.entrar(app_module, 'coord.prev@trino.com')
-    html = coord.get('/demandas/?tipo=preventiva').get_data(as_text=True)
-    assert 'Preventiva: Filtro do secador' in html and 'Torneira' not in html
+    assert coord.get('/novo/demandas/').status_code == 200
+    # A fila inteira: o chamado atrasado primeiro, depois a preventiva.
+    assert [(i['tipo'], i['titulo']) for i in ler(coord, '/api/v1/demandas/')['itens']] == [
+        ('chamado', 'Torneira pingando'), ('preventiva', 'Preventiva: Filtro do secador')]
+    d = ler(coord, '/api/v1/demandas/?tipo=preventiva')
+    assert [(i['tipo'], i['titulo']) for i in d['itens']] == [
+        ('preventiva', 'Preventiva: Filtro do secador')]
     fora = fabrica.entrar(app_module, 'fora.prev@trino.com')
-    html = fora.get('/demandas/').get_data(as_text=True)
-    assert 'Filtro do secador' not in html and 'Torneira' not in html
+    assert ler(fora, '/api/v1/demandas/')['itens'] == []
