@@ -356,11 +356,14 @@ def test_painel_junta_chamados_e_preventivas_atrasado_primeiro(app_module, cena)
     from app import db
     from facilities import demandas
     with app_module.app.app_context():
-        _ordem(app_module, cena)
+        ordem = _ordem(app_module, cena)
         ch = _chamado(app_module, cena, 'urgente')
-        # Bem mais vencido que a ordem preventiva (que vence HOJE, numa data
-        # fixa): o teste não pode depender da hora em que roda.
-        ch.prazo = datetime.utcnow() - timedelta(days=30)
+        # Bem mais vencido que a ordem preventiva — contado do prazo DELA (uma
+        # data fixa), não do relógio: "30 dias antes de agora" deixou de ser
+        # mais antigo que a ordem um mês depois de ``HOJE``, e o teste passou
+        # a falhar sozinho (o chamado saía em segundo). Não pode depender do
+        # dia em que roda.
+        ch.prazo = ordem.prazo - timedelta(days=30)
         db.session.commit()
         itens = demandas.demandas([cena['local']])
         assert itens[0]['situacao'] == 'atrasada' and itens[0]['tipo'] == 'chamado'
