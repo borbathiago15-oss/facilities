@@ -24,7 +24,74 @@ lado da antiga e a substitui depois do aceite do dono.
 | 4c. Relatórios, painel e integração | Nos mesmos endereços das antigas, abaixo de `/novo`: `/novo/relatorios/?mes=AAAA-MM` (um por local: liberado ou não, com a hora da liberação, e os meses anterior e seguinte), `/novo/relatorios/cliente/<id>/<AAAA-MM>` (o relatório do mês: a nota e os indicadores, a variação sobre o mês anterior, as rotinas por ambiente, os chamados, o que não estava conforme, os avisos do público, as visitas, as cobranças, os elogios e as fotos; para a gestão, o "Antes de liberar" — recado, liberar, o aviso "Os números mudaram depois da liberação" com "Liberar a versão atual", recolher — e a escolha das fotos), `/novo/painel?de=&ate=` (a nota de cada local, os quatro indicadores, os elogios do público e o "Atrasado agora", que leva ao painel de demandas novo; agrupado por cliente, menos para o supervisor; a antiga não tem gráfico, só tabelas, e a nova também não) e `/novo/admin/integracao/` (as chaves: criar, revogar e os últimos acessos). Mesma porta das antigas (relatórios e painel: supervisão, gestão e diretoria; o relatório confere a carteira; só a gestão libera, escolhe as fotos e deixa o recado; a integração só o administrador, `admin_required` na página, na leitura e nos envios; o cliente do portal não entra). Dados em `GET /api/v1/relatorios/...`, `/api/v1/painel` e `/api/v1/admin/integracao/`, da MESMA função das telas antigas (`contexto_*` em `relatorios/telas.py`, `paineis/telas.py` e `integracao/telas.py`), com os números (`85,3`, `85,3%`, `24,0 h`, "—") e as horas já escritos como as antigas escrevem. Os envios vão ao mesmo caminho abaixo de `/api/v1` e chamam a MESMA ação (`acao_agir`, `acao_criar`, `acao_revogar`), com o mesmo recado, a mesma recusa (400) e o endereço de volta já na tela nova. A chave da integração aparece uma vez só, como na antiga: a leitura nunca traz o texto nem o hash (só o prefixo); o texto vai só na resposta do envio que a cria (`no-store`, sem recado na sessão) e a tela nova o guarda só no estado do componente — nada no endereço, no histórico, na cópia dos dados nem no aparelho —, e qualquer navegação o esquece. O PDF e o Excel do relatório (`.../arquivo.pdf` e `.xlsx`) e as fotos continuam servidos pelo servidor; o portal do cliente (`/cliente/relatorios/...`) fica para a Fase 5. Dentro das telas novas, `/painel`, `/relatorios/` e `/admin/integracao/` passam a levar às novas (o menu não muda). Um pedaço do build por grupo (`relatorios`, `paineis`, `integracao`). Sem cópia no aparelho (gestão). E2e nas duas telas (fixture `relatorios`): `e2e/test_relatorios_integracao_gestao.py` e `test_painel.py` | no `main` (PR #47) |
 | 5. Portal do cliente e cobranças | Nos mesmos endereços das antigas, abaixo de `/novo`: o portal do cliente — `/novo/cliente/?de=&ate=` (seus locais: as cobranças em andamento, a nota de cada local no período e os chamados em aberto), `/novo/cliente/locais/<id>` (a nota, os quatro indicadores, os chamados dos últimos 90 dias, os checklists e as visitas dos últimos 30 dias com as fotos e os POP/FIT que a gestão liberou; quem fez aparece pela função, o nome só com o interruptor do cliente), `/novo/cliente/chamados/<id>` (situação, prazo, solução e só as fotos), `/novo/cliente/relatorios` e `/novo/cliente/relatorios/<id>/<AAAA-MM>` (o relatório liberado, na versão congelada que o cliente recebeu, com o recado; o mesmo corpo da 4c), `/novo/cliente/cobrancas` (as duas abas: abrir uma cobrança com o prazo mínimo de 24 h e a lista; com `?aba=qr`, os avisos pelo QR e o filtro da situação) e `/novo/cliente/cobrancas/<id>` (confirmar ou reabrir, e o histórico, com a equipe assinando "Coordenação") —; e a equipe: `/novo/cobrancas/` (as duas abas, com o filtro da situação; os avisos pelo QR levam ao dia do local na rotina nova) e `/novo/cobrancas/<id>` (responder). Mesma porta das antigas (as checagens moram em `portal.telas.contexto_*` e `acao_*`): só a conta de cliente, com o portal ligado e a segunda etapa, entra no portal; local, chamado, relatório (ou mês não liberado) e cobrança de outro cliente dão o mesmo 404; a equipe recebe 403 no portal; as cobranças da equipe pedem o módulo `chamados` e a carteira, e só a gestão do contrato responde. A porta do cliente (`facilities/__init__._porta_do_cliente`) passa a deixar a conta de cliente abrir, das telas novas, só estas páginas, as APIs delas e o `/api/v1/eu` da casca (`telas/portal.py`, `ENDPOINTS_DO_CLIENTE`); o resto de `/novo` e de `/api/v1` continua 403 para ela. Dados em `GET /api/v1/cliente/...` e `/api/v1/cobrancas/...`, da MESMA função das telas antigas, com as datas, as horas e as notas (`85,3 · Boa`, `50,0%`) já escritas como as antigas escrevem — e só o que a antiga mostra ao cliente (sem custo, material, comentário interno, PDF anexado ao chamado nem nome de quem é da equipe; os avisos pelo QR do cliente não trazem quem ficou com a tarefa). Os envios vão ao mesmo caminho abaixo de `/api/v1` e chamam a MESMA ação (`acao_abrir_cobranca`, `acao_na_cobranca`, `acao_responder`), com o mesmo limite (30 cobranças por hora; o contador é por endereço, como nas outras APIs novas), o mesmo recado, a mesma recusa (400) e o endereço de volta já na tela nova. As fotos (`/cliente/fotos/...`), os POP/FIT (`/cliente/documentos/<id>`) e o PDF e o Excel do relatório continuam servidos pelo servidor. **O QR público (`/q/<código>`, a ocorrência, o elogio e o acompanhar) fica no servidor**: é aberto por qualquer pessoa, sem login, em celular barato; hoje são HTML pronto e 9 KB de script (`publico-qr.js` e `foto-leve.js`) e funcionam até sem JavaScript; em React levariam a biblioteca inteira (~300 KB, a entrada de hoje, ou uma segunda entrada no build só para eles) para mostrar um formulário, e perderiam o envio sem JavaScript. Ele sai do Jinja junto com o login (Fase 6), se fizer sentido. O pedaço do build: `portal` e `cobrancas` (o corpo do relatório, que o portal divide com a 4c, foi para um pedaço próprio). Sem cópia no aparelho. E2e nas duas telas (fixture `portal`): `e2e/test_portal_cliente.py`; `e2e/test_qr_publico.py` continua só no servidor | no `main` (PR #49) |
 | 6a. Conta, avisos, Início e administração | Nos mesmos endereços das antigas, abaixo de `/novo`: `/novo/` (o Início da gestão: "Olá", a data, o perfil e a carteira, "Abrir chamado", os números de "O que espera você hoje" que levam à fila de demandas já filtrada, "Para resolver primeiro", os atalhos do perfil e os primeiros passos do administrador; o substituto da página provisória das fases 0–5), `/novo/avisos` (os avisos da própria pessoa: abrir — marca como lido e leva ao link, já na tela nova quando ela existe — e "Marcar todos como lidos"; o sino da casca se atualiza), `/novo/conta/seguranca` (a segunda etapa: ativar com o QR ou a chave e a senha atual, e desativar com a senha), `/novo/trocar-senha`, `/novo/admin/usuarios` (as pessoas: cadastrar, editar perfil, superior, cliente, locais e permissões, ativar/desativar, "Gerar senha temporária" com a mesma confirmação e "Desligar a segunda etapa", os dois com a senha do próprio administrador) e `/novo/admin/contratos` (os locais: cadastrar e editar, com cliente, estado, gestor responsável e os links da estrutura e da passagem). Mesma porta das antigas (`login_required`; a administração só o administrador, `admin_required` na página, na leitura e nos envios; a conta de cliente abre, como nas antigas, a segurança, a troca de senha e os avisos — sem o "desativar", 403 como na antiga — e o Início novo a leva ao portal novo, `telas/conta.py`, `ENDPOINTS_DO_CLIENTE`). **As travas da sessão continuam levando às telas antigas**: quem ainda precisa trocar a senha ou, na gestão, ativar a segunda etapa obrigatória só abre a troca de senha e a segurança antigas (a casca nova precisa do `/api/v1/eu`, que a trava não abre; abrir o `/api/v1/eu` com a sessão pela metade seria afrouxar a trava) — a 6b decide. Dados em `GET /api/v1/inicio`, `/api/v1/avisos`, `/api/v1/conta/seguranca`, `/api/v1/trocar-senha`, `/api/v1/admin/usuarios` e `/api/v1/admin/contratos`, da MESMA função das telas antigas (`contexto_*` em `core/rotas.py` e `core/admin.py`; `core.auth.preparar_codigo`), com as datas e as horas já escritas como as antigas escrevem. Os envios vão ao mesmo caminho abaixo de `/api/v1` e chamam a MESMA ação (`acao_*` em `core/rotas.py`, `core/auth.py` e `core/admin.py`: a regra, o commit, a rotação da sessão e o recado), com o mesmo recado, a mesma recusa (400) e o endereço de volta já na tela nova. **Segredos:** o segredo da segunda etapa (o texto e o QR) nunca vem numa leitura: só na resposta do `POST /api/v1/conta/seguranca/codigo-novo` (`no-store`, sem recado), o mesmo que a tela antiga mostra (pendente na linha da pessoa até ativar, nunca no cookie — ver `docs/SEGURANCA_DADOS.md`, "Contas e sessões"); a senha temporária (cadastrar e "Gerar senha temporária") só na resposta do envio que a cria (`no-store`, sem recado na sessão — nas duas telas desde a auditoria de 03/11/2026: a antiga desenha a página na resposta do envio, em vez do recado). A tela nova guarda os dois só no estado do componente (o QR é uma imagem `data:` desenhada do SVG do servidor, sem `innerHTML`) — nada no endereço, no histórico, na cópia dos dados nem no aparelho —, e qualquer navegação os esquece. **Senha errada:** trocar a senha, ativar e desligar o código e as duas ações do administrador ("Gerar senha temporária", que recusa a própria conta, e "Desligar a segunda etapa", que contam no contador do administrador) contam o erro da senha atual no MESMO contador das antigas (`failed_login_count`, no banco): 5 erros, somando as duas telas, bloqueiam a conta e derrubam a sessão, e o recado fica para a tela de login. Nenhuma dessas rotas antigas tem limite do Flask-Limiter; as novas também não (nada a compartilhar, e nada dobra). **Ficam no servidor (não migram):** o login (`login.html`), a segunda etapa do login (`login_codigo.html`), o aceite do convite (`convite_aceitar.html`), a página de erro (`erro.html`) e a moldura delas (`_porta.html`) — como o QR público da Fase 5: abrem sem sessão, em qualquer celular, precisam funcionar sem JavaScript e não devem carregar a casca do sistema logado; no servidor, o CSRF, os limites (20/min por IP+e-mail e 60/min por IP no login, 10/min no código, 10/h no convite), o bloqueio e a rotação da sessão continuam num lugar só. Dentro das telas novas, o Início, os avisos, a conta e as pessoas e os locais do administrador passam a levar às novas (o menu, o sino e o menu da pessoa na casca não mudam). Dois pedaços do build: `conta` e `administracao`. Sem cópia no aparelho. E2e nas duas telas (fixture `conta`): `e2e/test_conta_admin.py`; `e2e/test_telas_novas.py` passa a abrir o Início novo | este PR |
-| 6b. Estreia | As telas novas como padrão (o menu, o sino, o depois do login e as travas da sessão apontando para `/novo`) e a saída das antigas — só com o aceite do dono | |
+| 6b.1. Estreia (reversível) | As telas novas como padrão, com o código das antigas intacto — ver "A estreia" abaixo. O menu, a marca, o sino, a conta, o depois do login e as travas da sessão apontam para `/novo`; cada tela antiga com tela nova leva à nova (302) com os mesmos parâmetros e a mesma busca; o que não é tela (envio, arquivo, dado) e as telas sem tela nova ficam onde estão. `TELAS_NOVAS_PADRAO=0` desfaz, sem deploy. `facilities/telas/estreia.py`, `tests/test_estreia.py`, `e2e/test_estreia.py` | este PR |
+| 6b.2. A saída das antigas | Apagar as telas antigas (os templates e as rotas de página que a 6b.1 deixou atrás do redirecionamento) e a chave `TELAS_NOVAS_PADRAO` — só com o aceite do dono, depois de a 6b.1 rodar em produção | |
+
+## A estreia (Fase 6b.1)
+
+Desde a 6b.1 as telas novas são o padrão. O que muda, e só com a estreia
+ligada (`facilities/telas/estreia.py`):
+
+* **As telas antigas levam às novas.** Um `before_request` depois das travas
+  da sessão responde `302` (nunca permanente) para o mesmo endereço abaixo de
+  `/novo`, com a busca como veio (`/chamados/?status=aberto` →
+  `/novo/chamados/?status=aberto`; `/app/turno?ponto=…` →
+  `/novo/app/turno?ponto=…`; `/app/` → `/novo/app`). Só leitura (`GET`) e só
+  as telas da lista `COM_TELA_NOVA`: os envios das telas antigas, os arquivos
+  (PDF, Excel, fotos, etiquetas, POP/FIT; o `?format=pdf` do fechamento do
+  mês) e os dados (`/app/api/...`, `/passagem-de-turno/api/...`) continuam
+  onde estão.
+* **O menu, a marca, o sino e a conta** (`core/menu.py` e os `links` do
+  `/api/v1/eu`) e **o depois do login** (`campo.rotas.destino_depois_do_login`:
+  a gestão em `/novo/`, o campo em `/novo/app`, o cliente em `/novo/cliente/`)
+  já dão o endereço novo. Os links que a API das telas novas devolve (o link
+  de um aviso, o endereço de volta de uma ação) também
+  (`telas.cadastros.nova`). Na casca, todos trocam de tela sem recarregar —
+  e, para o número do sino não ficar o da hora em que a pessoa entrou, a
+  casca busca o `/api/v1/eu` de novo na troca de tela quando ele tem mais de
+  um minuto (`useEuEmDia`; calada: sem sinal, fica com o que tem).
+* **O menu sabe onde a pessoa está.** O `/api/v1/eu` leva o mapa endereço →
+  tela (`telas`, de `estreia.mapa_das_telas`) e a regra de cada item
+  (`acende_em`) e de cada grupo (`aberto_em`, `aberto_fora_de`,
+  `sempre_aberto`): a casca acende o item e abre o grupo com a MESMA regra do
+  `core/menu.py` — também dentro de um chamado, de um local, de um turno
+  (antes, só no endereço exato do item).
+* **As guardas de rota** que devolviam ao Início antigo (`admin_required`,
+  `permissao_requerida`, o login de quem já entrou) e o QR lido por quem é do
+  campo (`/q/<código>` → o turno) levam direto à tela nova. O aviso da guarda
+  ("Acesso restrito ao administrador.") aparece no Início novo (`recados` em
+  `/api/v1/inicio`).
+* **As travas da sessão** levam à tela nova: `/novo/trocar-senha` e
+  `/novo/conta/seguranca`. Para isso abrem, a quem está com a sessão pela
+  metade, o mesmo que abrem nas antigas: a página, o que ela busca e envia
+  (`/api/v1/trocar-senha`; `/api/v1/conta/seguranca`, o `codigo-novo` e o
+  `ativar` — o `desativar` continua fechado) e o `/api/v1/eu` da casca (o
+  nome, o perfil e o menu, que o `base.html` das antigas já mostra a essa
+  sessão). O resto da `/api/v1` continua respondendo 403, agora com o
+  `destino` da tela a abrir (o `api.ts` vai até ela). O aviso do porquê vem
+  com a tela (`aviso` em `/api/v1/conta/seguranca`), no lugar do recado.
+  Nenhuma trava nova, nenhuma trava a menos.
+* **Sem tela nova (ficam no servidor):** o login e a segunda etapa do login,
+  o aceite do convite, a página de instalar o aplicativo (`/app/instalar`), o
+  QR do ponto (`/q/<código>`: o formulário público e a ficha do ponto para a
+  gestão) e as páginas públicas do pedido e do elogio. A lista, com o motivo,
+  é `SEM_TELA_NOVA`; um teste confere que toda rota de leitura está decidida.
+* **O aplicativo instalado** continua abrindo em `/app/?origem=app` (o
+  manifesto não mudou): com sinal, o servidor leva à tela nova; sem sinal, o
+  service worker (`sw.js`, v10) abre a cópia mais recente das duas — a da
+  tela nova, depois da estreia; a da antiga, se a estreia for desligada.
+
+Nas páginas que continuam no servidor (a de erro, a ficha do ponto, a de
+instalar), a marca, o sino e a conta do `base.html` seguem com o endereço
+antigo — que leva ao novo num salto. Os templates antigos não foram tocados.
+
+**Para desfazer:** `TELAS_NOVAS_PADRAO=0` no ambiente e reiniciar — as telas
+antigas voltam a atender nos endereços de sempre, e o menu, o login, o sino e
+as travas voltam a apontar para elas (as telas novas continuam em `/novo`). Um
+servidor sem as telas compiladas (`npm run build`) também fica nas antigas,
+em vez de responder 503. Os testes das telas antigas rodam com a chave
+desligada (`tests/conftest.py`, `e2e/servidor.py`): provam o lugar para onde
+se volta.
 
 ## Como está montado
 
@@ -46,7 +113,8 @@ facilities/static/app/   a compilação (gerada; fora do git)
   `HttpOnly`); os envios levam o CSRF no cabeçalho `X-CSRFToken`. Nenhum token
   novo (nada de JWT no navegador). A CSP continua `script-src 'self'`: o
   build não tem script embutido. As travas da sessão (segunda etapa, senha a
-  trocar, portal do cliente) respondem JSON na `/api/v1`.
+  trocar, portal do cliente) respondem JSON na `/api/v1` — e, na estreia,
+  levam às telas novas (ver "A estreia").
 * **Visual.** As telas novas carregam o mesmo Bootstrap, os mesmos ícones e o
   mesmo `app.css` do site: as cores da marca (bordô `#9d202c`, moldura preta,
   faixa de quatro cores) e a fonte vêm de um lugar só.
@@ -69,8 +137,9 @@ npm run tipos          # TypeScript
 npm test               # testes das telas (vitest)
 ```
 
-Depois, `flask --app facilities run` e abrir `http://localhost:5000/novo/`.
-Sem a compilação, `/novo/` responde 503 dizendo o que falta.
+Depois, `flask --app facilities run` e abrir `http://localhost:5000/` (com a
+estreia, o login já leva a `/novo/`). Sem a compilação, o sistema fica nas
+telas antigas e `/novo/` responde 503 dizendo o que falta.
 
 Testes: `pytest tests/test_telas_novas.py` (servidor) e
 `pytest e2e/test_telas_novas.py` (navegador, celular e PC; precisa do build).

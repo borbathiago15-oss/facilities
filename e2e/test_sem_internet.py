@@ -116,6 +116,16 @@ def test_tela_da_gestao_nunca_abre_da_copia(servidor, navegador, perfil):
         pg.reload()
         assert pg.get_by_role('heading', name='Sem conexão').is_visible()
         assert 'Armazenamento' not in pg.content()
+        # O "Tentar de novo" da página "Sem conexão" funciona (era um botão
+        # com ``onclick``, que a política de conteúdo bloqueia: não fazia
+        # nada). Sem sinal, continua nela; com sinal, abre a tela pedida.
+        pg.get_by_role('link', name='Tentar de novo').click()
+        pg.get_by_role('heading', name='Sem conexão').wait_for()
+        _com_sinal(ctx, servidor)
+        pg.get_by_role('link', name='Tentar de novo').click()
+        pg.wait_for_selector('[data-tela-pronta]')
+        assert pg.url == servidor['base'] + '/novo/admin/armazenamento'
+        assert 'Armazenamento' in pg.content()
     finally:
         b.close()
 

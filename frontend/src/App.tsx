@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { Component, type ComponentType, type ReactNode, Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Component, type ComponentType, type ReactNode, Suspense, lazy, useEffect } from 'react';
+import { Route, Routes, useLocation } from 'react-router';
 import { buscarEu } from './api';
 import { Casca } from './Casca';
 import { NaoEncontrada } from './paginas/NaoEncontrada';
@@ -128,8 +128,27 @@ function Carregar({ children }: { children: ReactNode }) {
   return <FalhaAoCarregar><Suspense fallback={CARREGANDO}>{children}</Suspense></FalhaAoCarregar>;
 }
 
+const EU_VALE_POR_MS = 60_000;
+
+/** O sino e o menu em dia ao trocar de tela. Nas telas antigas, cada página
+ * trazia o número de avisos; aqui a casca não recarrega — e, com o menu, a
+ * marca, o sino e a conta trocando de tela sem recarregar (Fase 6b.1), o
+ * número ficava o da hora em que a pessoa entrou. Ao mudar de endereço, se o
+ * que a casca sabe tem mais de um minuto, busca de novo — calada: sem sinal
+ * ou com falha, fica com o que tem (não derruba a tela nem mostra erro). */
+export function useEuEmDia() {
+  const cliente = useQueryClient();
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const estado = cliente.getQueryState(['eu']);
+    if (!estado?.data || Date.now() - estado.dataUpdatedAt < EU_VALE_POR_MS) return;
+    buscarEu().then((novo) => cliente.setQueryData(['eu'], novo), () => undefined);
+  }, [cliente, pathname]);
+}
+
 export function App() {
-  const eu = useQuery({ queryKey: ['eu'], queryFn: buscarEu, staleTime: 60_000 });
+  const eu = useQuery({ queryKey: ['eu'], queryFn: buscarEu, staleTime: EU_VALE_POR_MS });
+  useEuEmDia();
   if (eu.isPending) {
     return CARREGANDO;
   }

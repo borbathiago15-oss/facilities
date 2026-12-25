@@ -12,7 +12,8 @@ As telas, nos mesmos endereços das antigas, abaixo de ``/novo``:
 
 Cada página tem a mesma porta da antiga (``login_required`` e as travas da
 sessão: quem ainda precisa trocar a senha ou ativar a segunda etapa é levado
-às telas antigas, as únicas que as travas abrem — ver ``docs/REACT.md``). Os
+à tela disso — a nova, desde a estreia da Fase 6b.1; a antiga, com a estreia
+desligada — ver ``docs/REACT.md``). Os
 dados vêm da MESMA função que monta a tela antiga (``core.rotas.contexto_*``
 e ``core.auth.preparar_codigo``); os envios chamam a MESMA ação
 (``acao_*``: a regra, o commit, a rotação da sessão e o recado).
@@ -37,7 +38,7 @@ from facilities.core import auth
 from facilities.core import rotas as core
 from facilities.core.models import MODULO_CHAMADOS
 from facilities.telas import _casca, api, bp
-from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
+from facilities.telas.cadastros import _dados, _feito, _hora, _recados, _sem_cache, nova
 
 
 # ── As páginas (a casca), com a porta das antigas ─────────────────────────
@@ -77,6 +78,9 @@ def api_inicio():
     tipos, situacoes = c['tipos'], c['situacoes']
     admin = papel == 'master'
     return _sem_cache({
+        # O recado de quem foi trazido de volta ao Início ("Acesso restrito
+        # ao administrador."): a tela antiga o mostra pelo ``base.html``.
+        'recados': _recados(),
         'primeiro_nome': (u.name or '').split(' ')[0],
         'data': tempo.agora().strftime('%d/%m/%Y'),
         'perfil': u.perfil_rotulo,
@@ -146,7 +150,15 @@ def _derrubada(destino):
 @login_required
 def api_seguranca():
     # Só o estado: o segredo nunca vem numa leitura.
-    return _sem_cache({'ativo': bool(current_user.totp_ativo)})
+    dados = {'ativo': bool(current_user.totp_ativo)}
+    if not dados['ativo'] and auth.exige_segunda_etapa(current_user):
+        # A trava da segunda etapa trouxe a pessoa para cá (Fase 6b.1): o
+        # porquê vem com a tela, no lugar do recado da tela antiga.
+        from facilities import MSG_SEGUNDA_ETAPA_DA_EQUIPE, MSG_SEGUNDA_ETAPA_DO_CLIENTE
+        dados['aviso'] = (MSG_SEGUNDA_ETAPA_DO_CLIENTE
+                          if current_user._effective_role() == 'cliente'
+                          else MSG_SEGUNDA_ETAPA_DA_EQUIPE)
+    return _sem_cache(dados)
 
 
 @api.post('/conta/seguranca/codigo-novo')

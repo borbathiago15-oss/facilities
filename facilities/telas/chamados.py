@@ -31,6 +31,7 @@ from facilities.core.acesso import module_required
 from facilities.preventiva import telas as prv
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
+from facilities.telas.estreia import url_nova
 
 MODULO = chr_.MODULO
 
@@ -289,7 +290,7 @@ def api_demandas_painel():
         'local': c['cid'], 'tipo': c['tipo'], 'situacao': c['situacao'],
         'tipos': _pares(tipos), 'situacoes': _pares(situacoes),
         'contagem': c['contagem'],
-        'links': {'cobrancas': url_for('cobrancas.lista')},
+        'links': {'cobrancas': url_nova('cobrancas.lista')},
     })
 
 

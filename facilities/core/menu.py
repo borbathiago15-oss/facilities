@@ -112,11 +112,14 @@ def grupos(user):
 
 
 def montar(user, ep=''):
-    """O menu pronto para mostrar: url de cada item e o que está aceso/aberto."""
+    """O menu pronto para mostrar: url de cada item e o que está aceso/aberto.
+    Na estreia das telas novas (Fase 6b.1), o item de uma tela que já tem
+    tela nova leva à nova (``telas/estreia.py``)."""
+    from facilities.telas.estreia import para_nova
     ep = ep or ''
     saida = []
     for g in grupos(user):
-        itens = [{'endpoint': e, 'rotulo': rot, 'icone': ic, 'url': url_for(e),
+        itens = [{'endpoint': e, 'rotulo': rot, 'icone': ic, 'url': para_nova(e, url_for(e)),
                   'ativo': _aceso(e, pref, ep), 'acende_em': list(pref) or [f'={e}']}
                  for e, rot, ic, pref in g['itens']]
         if g.get('fixo'):
@@ -128,5 +131,10 @@ def montar(user, ep=''):
         else:
             aberto = _aceso('', g.get('aberto_em', ()), ep)
         saida.append({'titulo': g['titulo'], 'fixo': bool(g.get('fixo')), 'aberto': aberto,
+                      # A regra do grupo, para a casca nova (que troca de tela
+                      # sem pedir o menu de novo) abrir e fechar como esta.
+                      'sempre_aberto': bool(g.get('fixo') or g.get('sempre_aberto')),
+                      'aberto_em': list(g.get('aberto_em', ())),
+                      'aberto_fora_de': list(g['aberto_fora_de']) if 'aberto_fora_de' in g else None,
                       'itens': itens})
     return saida

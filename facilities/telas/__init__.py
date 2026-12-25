@@ -6,6 +6,8 @@ sempre no ar. Ver ``docs/REACT.md``.
 
 * ``/novo/`` (e tudo abaixo) entrega a casca React. O login, a segunda etapa
   e a troca de senha continuam valendo antes, pelas mesmas travas do site.
+  Desde a Fase 6b.1 são as telas padrão: as antigas levam a elas
+  (``estreia.py``; ``TELAS_NOVAS_PADRAO=0`` desfaz).
 * ``/api/v1/...`` é a API das telas novas: JSON sempre, mesma sessão e o
   mesmo CSRF (cabeçalho ``X-CSRFToken``) — nenhum token novo, nenhuma porta
   nova de entrada.
@@ -71,6 +73,7 @@ def eu():
     from facilities.core.app_instalavel import versao_do_sistema
     from facilities.core.menu import montar
     from facilities.core.models import Notification
+    from facilities.telas.estreia import mapa_das_telas, url_nova
     u = current_user
     papel = u._effective_role()
     nome = (u.name or '').strip()
@@ -84,13 +87,18 @@ def eu():
         'avisos_nao_lidos': Notification.query.filter_by(user_id=u.id,
                                                          status='unread').count(),
         'menu': montar(u),
+        # De que tela é cada endereço: a casca acende o item do menu e abre o
+        # grupo com a mesma regra das telas antigas (``core/menu.py``).
+        'telas': mapa_das_telas(),
         'csrf': generate_csrf(),
         'versao': versao_do_sistema(current_app.root_path),
+        # Na estreia (Fase 6b.1) a marca, o sino e a conta já levam às telas
+        # novas; sem ela, às de sempre.
         'links': {
-            'inicio': url_for('portal.inicio' if papel == 'cliente' else 'core.inicio'),
-            'avisos': url_for('core.avisos'),
-            'trocar_senha': url_for('auth.trocar_senha'),
-            'seguranca': url_for('auth.seguranca'),
+            'inicio': url_nova('portal.inicio' if papel == 'cliente' else 'core.inicio'),
+            'avisos': url_nova('core.avisos'),
+            'trocar_senha': url_nova('auth.trocar_senha'),
+            'seguranca': url_nova('auth.seguranca'),
             'sair': url_for('auth.logout'),
         },
     })

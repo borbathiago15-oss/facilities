@@ -17,8 +17,9 @@
     p{font-size:16px;line-height:1.5;color:#64748b;margin-bottom:12px}
     .aviso{background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:12px;
       font-size:15px;color:#7c2d12;text-align:left}
-    button{margin-top:20px;width:100%;min-height:48px;border:0;border-radius:8px;
-      background:#9d202c;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+    .botao{display:flex;align-items:center;justify-content:center;margin-top:20px;width:100%;
+      min-height:48px;border-radius:8px;background:#9d202c;color:#fff;font-size:16px;
+      font-weight:600;text-decoration:none}
   </style>
 </head>
 <body>
@@ -29,7 +30,11 @@
     <p class="aviso"><b>Estava enviando um formulário?</b> Ele não chegou ao servidor.
       Volte para a tela anterior e envie de novo quando a conexão voltar.
       O que já tinha sido salvo antes continua salvo.</p>
-    <button type="button" onclick="location.reload()">Tentar de novo</button>
+    <!-- Um link para este mesmo endereço, não um botão com ``onclick``: a
+         política de conteúdo do sistema (CSP, ``script-src 'self'``) bloqueia
+         código embutido na página, e o botão não fazia nada. Esta página só
+         responde a uma abertura de tela (GET): abrir de novo é tentar de novo. -->
+    <a class="botao" href="">Tentar de novo</a>
   </main>
 </body>
 </html>

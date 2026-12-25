@@ -16,7 +16,7 @@ As regras são as do Trino, de onde a Passagem de Turno veio:
 """
 from functools import wraps
 
-from flask import flash, jsonify, redirect, request, url_for
+from flask import flash, jsonify, redirect, request
 from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
@@ -89,6 +89,13 @@ def _pede_json():
         or '/api/' in request.path
 
 
+def _ao_inicio():
+    """De volta ao Início — na estreia das telas novas (Fase 6b.1), já o
+    novo, que mostra o aviso (``/api/v1/inicio``)."""
+    from facilities.telas.estreia import url_nova
+    return redirect(url_nova('core.inicio'))
+
+
 def admin_required(f):
     """Só o administrador. A tela volta ao início com um aviso."""
     @wraps(f)
@@ -97,7 +104,7 @@ def admin_required(f):
             if _pede_json():
                 return jsonify({'error': 'Acesso restrito ao administrador.'}), 403
             flash('Acesso restrito ao administrador.', 'danger')
-            return redirect(url_for('core.inicio'))
+            return _ao_inicio()
         return f(*args, **kwargs)
     return decorated
 
@@ -114,7 +121,7 @@ def permissao_requerida(permissao):
                 flash('Esta configuração precisa de permissão do '
                       'administrador. Peça a ele para liberar no seu '
                       'cadastro de usuário.', 'warning')
-                return redirect(url_for('core.inicio'))
+                return _ao_inicio()
             return f(*args, **kwargs)
         return decorated
     return decorator

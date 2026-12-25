@@ -20,6 +20,10 @@ os.environ['RATELIMIT_ENABLED'] = '0'
 # A segunda etapa obrigatória da gestão (auditoria SEC-001) fica desligada na
 # suíte; tests/test_seguranca_login.py liga e confere.
 os.environ['MFA_OBRIGATORIO_GESTAO'] = '0'
+# A estreia das telas novas (Fase 6b.1) fica desligada na suíte: os testes
+# das telas antigas continuam provando que elas funcionam (é para elas que se
+# volta com ``TELAS_NOVAS_PADRAO=0``). tests/test_estreia.py liga e confere.
+os.environ['TELAS_NOVAS_PADRAO'] = '0'
 # Anexos de teste no disco temporário, SEMPRE: com as R2_* no ambiente de
 # quem roda, a suíte gravaria no bucket de verdade; e com Postgres a fábrica
 # exige o destino dos anexos declarado.
@@ -148,6 +152,7 @@ def clean_transactional_data(app_module):
         app_module.db.session.execute(integracao_models.chave_locais.delete())
         app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = False
         app_module.app.config['MFA_OBRIGATORIO_GESTAO'] = False
+        app_module.app.config['TELAS_NOVAS_PADRAO'] = False
         # A área aponta para o checklist dela (cadastro simplificado): solta
         # antes de apagar os checklists.
         cadastros_models.PontoInspecao.query.update({'checklist_id': None})

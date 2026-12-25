@@ -33,7 +33,10 @@
 // v6: cópia por TELA (a mais recente), com idade máxima e tempo-limite de rede.
 // v8: as telas novas do campo (React, /novo/app…) e os dados delas.
 // v9: a nova passagem de turno em React (/novo/passagem-de-turno/turno).
-const VERSAO = 'facilities-app-v9';
+// v10: a estreia das telas novas (Fase 6b.1) — sem sinal, o endereço antigo
+//      (o do aplicativo instalado) abre a cópia da tela nova quando ela é a
+//      mais recente das duas.
+const VERSAO = 'facilities-app-v10';
 const TELAS = 'trino-telas';
 const ESTATICOS = 'trino-estaticos-v3';
 const OFFLINE = '/static/pwa/offline.html';
@@ -118,6 +121,30 @@ function chaveDaTela(url) {
   return url.origin + url.pathname;
 }
 
+function guardadaEm(copia) {
+  return Number(copia.headers.get('x-guardada-em') || 0);
+}
+
+// Fase 6b.1 (a estreia das telas novas): o servidor leva a tela antiga à
+// nova, no mesmo endereço abaixo de /novo. O aplicativo instalado continua
+// abrindo no endereço de sempre (/app/); sem sinal, quem responde é a cópia
+// da tela nova — quando ela é mais recente que a da antiga (``antiga``), ou
+// a antiga não tem cópia boa. É a última tela que o servidor entregou com
+// sinal: com a estreia ligada, a nova (a cópia da antiga parou de se
+// renovar); se a estreia for desligada, a antiga volta a se renovar e volta
+// a valer. Devolve a resposta que leva à nova (com a mesma busca), ou nada.
+async function paraACopiaDaNova(url, cache, antiga) {
+  if (url.pathname.startsWith('/novo/')) return null;
+  const nova = '/novo' + url.pathname.replace(/\/$/, '');
+  for (const caminho of [nova, nova + '/']) {
+    const copia = await cache.match(url.origin + caminho);
+    if (copia && (!antiga || guardadaEm(copia) > guardadaEm(antiga))) {
+      return Response.redirect(url.origin + caminho + url.search, 302);
+    }
+  }
+  return null;
+}
+
 function comLimite(promessa, ms) {
   return new Promise((ok, erro) => {
     const t = setTimeout(() => erro(new Error('rede lenta')), ms);
@@ -147,9 +174,12 @@ async function telaSemInternet(pedido, semCopia = PAGINA_SEM_CONEXAO) {
   } catch (e) {
     const cache = await caches.open(TELAS);
     const guardada = await cache.match(chaveDaTela(url));
-    const idade = guardada ? Date.now() - Number(guardada.headers.get('x-guardada-em') || 0) : 0;
+    const idade = guardada ? Date.now() - guardadaEm(guardada) : 0;
     const velha = COM_IDADE_MAXIMA.some((re) => re.test(url.pathname)) && idade > IDADE_MAXIMA_MS;
-    if (guardada && !velha) return guardada;
+    const boa = guardada && !velha ? guardada : null;
+    const nova = pedido.mode === 'navigate' ? await paraACopiaDaNova(url, cache, boa) : null;
+    if (nova) return nova;
+    if (boa) return boa;
     // Rede só lenta (não caída) e sem cópia boa: espera a rede mesmo.
     try { return await rede; } catch (e2) { return semCopia(); }
   }

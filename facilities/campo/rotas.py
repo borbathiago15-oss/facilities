@@ -24,11 +24,13 @@ PERFIS_DO_CAMPO = ('encarregado', 'tecnico', 'supervisor')
 
 
 def destino_depois_do_login(user):
+    # Na estreia das telas novas (Fase 6b.1), cada porta já é a tela nova.
+    from facilities.telas.estreia import url_nova
     if user._effective_role() == 'cliente':
-        return url_for('portal.inicio')
+        return url_nova('portal.inicio')
     if user._effective_role() in PERFIS_DO_CAMPO:
-        return url_for('campo.inicio')
-    return url_for('core.inicio')
+        return url_nova('campo.inicio')
+    return url_nova('core.inicio')
 
 
 def _hoje_do_posto(locais):

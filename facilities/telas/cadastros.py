@@ -38,6 +38,7 @@ from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required
 from facilities.extensions import limiter
 from facilities.telas import _casca, api, bp
+from facilities.telas.estreia import url_nova
 
 # Os endereços já migrados: dentro das telas novas, levam às novas (a
 # rotina dos locais entrou na Fase 3b; os chamados, as demandas e a
@@ -69,13 +70,19 @@ FORA_DAS_ROTAS = ('/rotas/documentos/', '/rotas/fotos/', '/rotas/referencias/',
 
 def nova(url):
     """O endereço da tela nova para um endereço antigo já migrado; os outros
-    (as etiquetas, os arquivos, as pessoas) ficam como estão."""
+    (as etiquetas, os arquivos, as pessoas) ficam como estão.
+
+    Na estreia (Fase 6b.1), toda tela antiga com tela nova (``estreia.py``):
+    também a passagem de turno e o início, o turno e o leitor do aplicativo
+    de campo, que esta lista não cobre — o link de um aviso ou o endereço de
+    volta de uma ação já chega na tela nova, sem passar pela antiga."""
     if url and url.startswith(MIGRADOS) and not url.split('?')[0].endswith(FORA) \
             and not url.startswith(FORA_DAS_ROTAS):
         return '/novo' + url
     if url and url.split('?')[0] in MIGRADOS_EXATOS:
         return '/novo' + url
-    return url
+    from facilities.telas.estreia import nova_do_endereco
+    return nova_do_endereco(url)
 
 
 def _hora(dt, fmt='%d/%m/%Y %H:%M'):
@@ -211,7 +218,7 @@ def dados_do_inicio(c):
         'pode_novo_contrato': papel in ('master', 'gerente', 'pleno'),
         'n_empresas': c['n_empresas'], 'n_clientes': c['n_clientes'],
         'n_estados': c['n_estados'],
-        'links': {'locais_admin': url_for('admin.contratos')},
+        'links': {'locais_admin': url_nova('admin.contratos')},
     }
 
 

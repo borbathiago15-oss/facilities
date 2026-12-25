@@ -187,6 +187,13 @@ def _chave_do_login():
     return f'{get_remote_address()}|{email}'
 
 
+def _ja_entrou():
+    """Quem já está logado e abre o login vai ao Início — na estreia das
+    telas novas (Fase 6b.1), ao novo."""
+    from facilities.telas.estreia import url_nova
+    return redirect(url_nova('core.inicio'))
+
+
 @bp.route('/login', methods=['GET', 'POST'])
 @limiter.limit('20 per minute', methods=['POST'], key_func=_chave_do_login)
 # Teto por IP, folgado para a troca de turno de um posto inteiro no mesmo
@@ -194,7 +201,7 @@ def _chave_do_login():
 @limiter.limit('60 per minute', methods=['POST'])
 def login():
     if current_user.is_authenticated:
-        return redirect(url_for('core.inicio'))
+        return _ja_entrou()
     if request.method == 'POST':
         email = (request.form.get('email') or '').strip().lower()
         senha = request.form.get('password') or ''
@@ -284,13 +291,16 @@ def _concluir_login(u, lembrar, destino):
     posto no aplicativo de campo, a gestão no site (Fase 3), o cliente no
     portal (Fase 9B) — e o cliente só aceita destino dentro do portal."""
     from facilities.campo.rotas import destino_depois_do_login
-    if u.role == 'cliente' and not (destino or '').startswith('/cliente'):
+    from facilities.telas.estreia import url_nova
+    # O portal nas telas novas (``/novo/cliente``) é o mesmo portal: o link
+    # guardado de uma tela dele volta para ela depois do login.
+    if u.role == 'cliente' and not (destino or '').startswith(('/cliente', '/novo/cliente')):
         destino = None
     u.last_login_at = datetime.utcnow()
     db.session.commit()
     login_user(u, remember=lembrar)
     if u.must_change_password:
-        return redirect(url_for('auth.trocar_senha'))
+        return redirect(url_nova('auth.trocar_senha'))
     return redirect(destino or destino_depois_do_login(u))
 
 
@@ -315,7 +325,7 @@ def _pendente():
 @limiter.limit('10 per minute', methods=['POST'])
 def codigo():
     if current_user.is_authenticated:
-        return redirect(url_for('core.inicio'))
+        return _ja_entrou()
     p, u = _pendente()
     if u is None:
         flash('Entre de novo com o e-mail e a senha.', 'warning')
