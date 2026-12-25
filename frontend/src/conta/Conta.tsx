@@ -27,6 +27,7 @@ export function InicioDaGestao({ dados }: { dados: DadosDoInicio }) {
   return (
     <div data-tela-pronta="inicio">
       <RecadosDoEnvio />
+      {dados.recados && dados.recados.length > 0 && <Recados servidor={dados.recados} />}
       <div className="fc-ola">
         <div>
           <h1 className="fc-titulo">Olá, {dados.primeiro_nome}</h1>
@@ -192,6 +193,7 @@ export function Seguranca({ dados }: { dados: DadosDaSeguranca }) {
   return (
     <div data-tela-pronta={pronta ? 'seguranca' : undefined}>
       <RecadosDoEnvio />{aviso}
+      {dados.aviso && <Recados servidor={[{ tipo: 'warning', texto: dados.aviso }]} />}
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       <h1 className="fc-titulo">Segurança da conta</h1>
       <p className="fc-sub">A segunda etapa pede, além da senha, um código de 6 números que muda a cada 30 segundos no seu celular. Com ela, quem descobrir a sua senha ainda não entra.</p>

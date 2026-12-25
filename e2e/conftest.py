@@ -45,9 +45,10 @@ def _porta_livre():
     return porta
 
 
-def _subir(porta, banco, *extra):
+def _subir(porta, banco, *extra, ambiente=None):
     proc = subprocess.Popen([sys.executable, os.path.join(AQUI, 'servidor.py'), str(porta), banco,
-                             *extra], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             *extra], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env={**os.environ, **(ambiente or {})})
     base = f'http://127.0.0.1:{porta}'
     for _ in range(100):
         try:
@@ -59,25 +60,22 @@ def _subir(porta, banco, *extra):
     pytest.fail('o servidor de teste não subiu')
 
 
-@pytest.fixture()
-def servidor():
-    """Um servidor novo por teste: banco limpo e fila sem resto do anterior.
-
-    ``desligar``/``religar``: a falta de sinal de verdade. O ``set_offline``
-    do Playwright não alcança o service worker — com ele só, as telas com
-    cópia (sw.js) continuariam vindo da rede."""
+def _um_servidor(ambiente=None):
     fd, banco = tempfile.mkstemp(suffix='.db')
     os.close(fd)
     porta = _porta_livre()
     base = f'http://127.0.0.1:{porta}'
-    atual = {'proc': _subir(porta, banco)}
+    atual = {'proc': _subir(porta, banco, ambiente=ambiente)}
 
     def desligar():
         atual['proc'].terminate()
         atual['proc'].wait(timeout=10)
 
-    def religar():
-        atual['proc'] = _subir(porta, banco, '--sem-semear')
+    def religar(**outro_ambiente):
+        # ``outro_ambiente``: o servidor volta com outra configuração (um
+        # deploy que liga ou desliga a estreia das telas novas, por exemplo).
+        atual['proc'] = _subir(porta, banco, '--sem-semear',
+                               ambiente={**(ambiente or {}), **outro_ambiente})
 
     def consultar(sql, *args):
         con = sqlite3.connect(banco)
@@ -93,6 +91,26 @@ def servidor():
     atual['proc'].terminate()
     atual['proc'].wait(timeout=10)
     os.remove(banco)
+
+
+@pytest.fixture()
+def servidor():
+    """Um servidor novo por teste: banco limpo e fila sem resto do anterior.
+
+    ``desligar``/``religar``: a falta de sinal de verdade. O ``set_offline``
+    do Playwright não alcança o service worker — com ele só, as telas com
+    cópia (sw.js) continuariam vindo da rede."""
+    yield from _um_servidor()
+
+
+@pytest.fixture()
+def servidor_na_estreia():
+    """O mesmo servidor, com a estreia das telas novas ligada (Fase 6b.1),
+    como em produção: as telas antigas levam às novas. Precisa das telas
+    compiladas (``npm run build`` em frontend/)."""
+    if not os.path.exists(MANIFESTO):
+        pytest.skip('telas novas não compiladas: rode "npm run build" em frontend/')
+    yield from _um_servidor({'TELAS_NOVAS_PADRAO': '1'})
 
 
 @pytest.fixture(scope='session')

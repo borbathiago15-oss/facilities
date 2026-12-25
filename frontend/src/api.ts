@@ -7,12 +7,18 @@ export type ItemDoMenu = {
   rotulo: string;
   icone: string;
   url: string;
+  // Em que telas o item fica aceso (a regra do core/menu.py, em endpoints).
+  acende_em?: string[];
 };
 
 export type GrupoDoMenu = {
   titulo: string;
   fixo: boolean;
   aberto: boolean;
+  // A regra do grupo (core/menu.py): a casca abre e fecha a cada troca de tela.
+  sempre_aberto?: boolean;
+  aberto_em?: string[];
+  aberto_fora_de?: string[] | null;
   itens: ItemDoMenu[];
 };
 
@@ -25,6 +31,8 @@ export type Eu = {
   cliente: boolean;
   avisos_nao_lidos: number;
   menu: GrupoDoMenu[];
+  // De que tela é cada endereço: [expressão do caminho dentro de /novo, endpoint].
+  telas?: [string, string][];
   csrf: string;
   versao: string;
   links: { inicio: string; avisos: string; trocar_senha: string; seguranca: string; sair: string };
@@ -80,6 +88,15 @@ export async function chamar<T>(caminho: string, opcoes: RequestInit = {}): Prom
   const dados = await resp.json().catch(() => null);
   if (!resp.ok) {
     const msg = (dados && (dados.error || dados.erro)) || 'Algo deu errado. Tente de novo.';
+    // Uma trava da sessão (trocar a senha, ativar a segunda etapa) diz a tela
+    // que a pessoa precisa abrir antes de continuar: vai até ela, como as
+    // telas antigas fazem. Só numa leitura, só endereço do próprio sistema e
+    // nunca de volta para a tela em que já se está.
+    const destino = resp.status === 403 && metodo === 'GET' && dados && dados.destino;
+    if (typeof destino === 'string' && destino.startsWith('/') && !destino.startsWith('//')
+        && destino.split('?')[0] !== window.location.pathname) {
+      window.location.assign(destino);
+    }
     throw new ErroDaApi(resp.status, msg);
   }
   if (metodo === 'GET' && guardadaEm(resp) !== null) copiasLidas.add(url);

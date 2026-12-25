@@ -19,6 +19,7 @@ from flask_login import current_user, login_required
 
 from facilities import tempo
 from facilities.telas import api
+from facilities.telas.estreia import url_nova
 
 
 def _hora(dt, fmt):
@@ -46,7 +47,7 @@ def _links():
     u = current_user
     return {
         'ler_qr': _nova('app/ler-qr'),
-        'site': url_for('core.inicio'),
+        'site': url_nova('core.inicio'),
         'instalar': url_for('campo.instalar'),
         'passagem': _passagem('turno') if u.can_access('diario_operacional') else None,
         'chamados': _chamados(url_for('chamados.index')) if u.can_view('chamados') else None,

@@ -55,6 +55,23 @@ _LIVRES_DO_CLIENTE = _LIVRES_SEM_SEGUNDA_ETAPA | {'core.avisos', 'core.abrir_avi
                                                  'publico.acompanhar', 'publico.elogio'}
 MSG_SO_DA_EQUIPE = 'Esta parte do sistema é da equipe da Trino. Use o portal do cliente.'
 
+# Fase 6b.1 (a estreia das telas novas): as travas levam às telas novas — e
+# abrem nelas o MESMO que abrem nas antigas: a página, o que ela busca e
+# envia, e o ``/api/v1/eu`` da casca (o nome, o perfil e o menu, que o
+# ``base.html`` das antigas já mostra a quem está com a sessão pela metade).
+# Só valem com a estreia ligada; sem ela, tudo como antes. O "desativar" da
+# segunda etapa fica de fora, como nas antigas.
+_NOVAS_NA_TROCA = frozenset({'telas.conta_trocar_senha', 'api_v1.eu',
+                             'api_v1.api_trocar_senha_dados', 'api_v1.api_trocar_senha'})
+_NOVAS_SEM_SEGUNDA_ETAPA = _NOVAS_NA_TROCA | {'telas.conta_seguranca', 'api_v1.api_seguranca',
+                                             'api_v1.api_seguranca_codigo_novo',
+                                             'api_v1.api_ativar_codigo'}
+MSG_SEGUNDA_ETAPA_DO_CLIENTE = ('Para usar o portal, ative antes a segunda etapa do login (o '
+                                'código do aplicativo autenticador).')
+MSG_SEGUNDA_ETAPA_DA_EQUIPE = ('Para continuar, ative a segunda etapa do login: o código do '
+                               'aplicativo autenticador no seu celular. Leva um minuto.')
+MSG_TROCAR_A_SENHA = 'Troque a sua senha antes de continuar.'
+
 
 CSP = ("default-src 'self'; script-src 'self'; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
@@ -252,6 +269,11 @@ def create_app(config=None):
         # Fase 9B: o portal do cliente. Desligado até o jurídico entregar os
         # termos (Grupo C): a conta de cliente não entra.
         CLIENTE_EXTERNO_LIBERADO=_flag('CLIENTE_EXTERNO_LIBERADO', False),
+        # Fase 6b.1: as telas novas (React, ``/novo``) como padrão — o menu, o
+        # sino, o depois do login, as travas e as telas antigas levam a elas.
+        # ``TELAS_NOVAS_PADRAO=0`` volta às antigas na hora, sem deploy (o
+        # código delas continua aqui). Ver ``facilities/telas/estreia.py``.
+        TELAS_NOVAS_PADRAO=_flag('TELAS_NOVAS_PADRAO', True),
     )
     if config:
         app.config.update(config)
@@ -370,6 +392,24 @@ def _quer_json():
     return request.is_json or request.method != 'GET' or request.path.startswith('/api/v1/')
 
 
+def _ate_a_seguranca(msg, quer_json):
+    """A trava da segunda etapa: JSON a quem não navega; quem navega vai à
+    tela de segurança. Na estreia (Fase 6b.1), a tela nova — que mostra o
+    aviso ela mesma (``/api/v1/conta/seguranca``): a casca não tem os recados
+    do ``base.html``, e um recado guardado apareceria depois, noutra tela."""
+    from facilities.telas import estreia
+    nova = estreia.ativa()
+    if quer_json:
+        corpo = {'error': msg}
+        if nova:
+            corpo['destino'] = estreia.url_nova('auth.seguranca')
+        return jsonify(corpo), 403
+    if nova:
+        return redirect(estreia.url_nova('auth.seguranca'))
+    flash(msg, 'warning')
+    return redirect(url_for('auth.seguranca'))
+
+
 def _sessao(app):
     from facilities.core.models import User
 
@@ -413,15 +453,13 @@ def _sessao(app):
             flash(MSG_CLIENTE_SEM_ACESSO, 'warning')
             return redirect(url_for('auth.login'))
         ep = request.endpoint or ''
+        from facilities.telas import estreia
         if not current_user.totp_ativo:
             if ep in _LIVRES_SEM_SEGUNDA_ETAPA:
                 return None
-            msg = ('Para usar o portal, ative antes a segunda etapa do login (o código do '
-                   'aplicativo autenticador).')
-            if quer_json:
-                return jsonify({'error': msg}), 403
-            flash(msg, 'warning')
-            return redirect(url_for('auth.seguranca'))
+            if estreia.ativa() and ep in _NOVAS_SEM_SEGUNDA_ETAPA:
+                return None
+            return _ate_a_seguranca(MSG_SEGUNDA_ETAPA_DO_CLIENTE, quer_json)
         if ep.startswith('portal.') or ep in _LIVRES_DO_CLIENTE:
             return None
         # Fase 5: o portal nas telas novas (as páginas, as APIs dele e o
@@ -436,7 +474,7 @@ def _sessao(app):
         if ep in DA_CONTA:
             return None
         if ep == 'core.inicio':
-            return redirect(url_for('portal.inicio'))
+            return redirect(estreia.url_nova('portal.inicio'))
         if ep == 'telas.inicio':
             return redirect('/novo' + url_for('portal.inicio'))
         if quer_json:
@@ -457,14 +495,13 @@ def _sessao(app):
         from facilities.core.auth import exige_segunda_etapa
         if current_user.totp_ativo or not exige_segunda_etapa(current_user):
             return None
-        if (request.endpoint or '') in _LIVRES_SEM_SEGUNDA_ETAPA:
+        ep = request.endpoint or ''
+        if ep in _LIVRES_SEM_SEGUNDA_ETAPA:
             return None
-        msg = ('Para continuar, ative a segunda etapa do login: o código do aplicativo '
-               'autenticador no seu celular. Leva um minuto.')
-        if _quer_json():
-            return jsonify({'error': msg}), 403
-        flash(msg, 'warning')
-        return redirect(url_for('auth.seguranca'))
+        from facilities.telas import estreia
+        if estreia.ativa() and ep in _NOVAS_SEM_SEGUNDA_ETAPA:
+            return None
+        return _ate_a_seguranca(MSG_SEGUNDA_ETAPA_DA_EQUIPE, _quer_json())
 
     @app.before_request
     def _troca_obrigatoria():
@@ -472,9 +509,30 @@ def _sessao(app):
             return None
         if (current_user.is_authenticated and current_user.must_change_password
                 and request.endpoint not in _LIVRES_NA_TROCA):
+            from facilities.telas import estreia
+            nova = estreia.ativa()
+            if nova and request.endpoint in _NOVAS_NA_TROCA:
+                return None
             if _quer_json():
-                return jsonify({'error': 'Troque a sua senha antes de continuar.'}), 403
-            return redirect(url_for('auth.trocar_senha'))
+                corpo = {'error': MSG_TROCAR_A_SENHA}
+                if nova:
+                    corpo['destino'] = estreia.url_nova('auth.trocar_senha')
+                return jsonify(corpo), 403
+            return redirect(estreia.url_nova('auth.trocar_senha'))
+
+    @app.before_request
+    def _estreia_das_telas_novas():
+        """Fase 6b.1: a tela antiga que já tem tela nova leva à nova, com os
+        mesmos parâmetros e a mesma busca. Depois das travas acima (quem está
+        com a sessão pela metade já foi para a tela dela) e sem perguntar quem
+        é: a porta é a da tela nova, igual à da antiga. ``302``, nunca
+        permanente nem guardado: desligar a estreia volta às antigas na hora."""
+        from facilities.telas import estreia
+        destino = estreia.destino_do_pedido()
+        if destino:
+            resp = redirect(destino)
+            resp.headers['Cache-Control'] = 'no-store'
+            return resp
 
     @app.after_request
     def _cabecalhos(resp):

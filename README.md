@@ -81,9 +81,11 @@ dia com `db upgrade`, e prove ida, volta e ida num Postgres antes do PR.
 Primeiros passos na tela: cadastre um contrato, as pessoas, e em
 **Passagem de Turno → Configurar** use "Começar com um modelo pronto".
 
-**Telas novas (React, em migração módulo por módulo):** `cd frontend && npm ci
-&& npm run build`, depois abra `/novo/`. Arquitetura, fases e regras:
-`docs/REACT.md`.
+**Telas novas (React):** `cd frontend && npm ci && npm run build`. Desde a
+Fase 6b.1 são as telas padrão: o login, o menu, o sino e as telas antigas
+levam a `/novo/...`. `TELAS_NOVAS_PADRAO=0` volta às antigas na hora (o código
+delas continua no repositório); sem a compilação, o sistema também fica nas
+antigas. Arquitetura, fases e regras: `docs/REACT.md`.
 
 ## Testes
 
@@ -166,6 +168,8 @@ Passo a passo do Railway (a hospedagem escolhida): `docs/DEPLOY_RAILWAY.md`.
   (4) × `GUNICORN_THREADS` (8). Tempos limite no papel do banco (passo
   manual), pooler (Neon/Supabase) e `DIRECT_DATABASE_URL`:
   `docs/BANCO_E_POOLER.md`.
+- **Telas novas como padrão**: `TELAS_NOVAS_PADRAO` (padrão ligado). `0`
+  devolve as telas antigas sem deploy — ver `docs/REACT.md`, "A estreia".
 - **Portal do cliente**: `CLIENTE_EXTERNO_LIBERADO=1` deixa a conta de cliente
   entrar (padrão desligado; ligar só com os termos do jurídico). O cliente
   ativa a segunda etapa no primeiro acesso, fica preso ao `/cliente` e vê só

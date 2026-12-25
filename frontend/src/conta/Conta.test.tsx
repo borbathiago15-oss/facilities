@@ -13,15 +13,17 @@ const QR = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><re
 let chamadas: { url: string; init?: RequestInit }[] = [];
 let respostas: Record<string, { status: number; corpo: unknown }> = {};
 let ativo = false;
+let avisoDaTrava: string | undefined;
 beforeEach(() => {
   chamadas = [];
   respostas = {};
   ativo = false;
+  avisoDaTrava = undefined;
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
     chamadas.push({ url: String(url), init });
     if (String(url) === '/api/v1/conta/seguranca') {
-      return new Response(JSON.stringify({ ativo }), { status: 200 });
+      return new Response(JSON.stringify(avisoDaTrava ? { ativo, aviso: avisoDaTrava } : { ativo }), { status: 200 });
     }
     if (String(url) === '/api/v1/conta/seguranca/codigo-novo') {
       return new Response(JSON.stringify({ novo: { segredo: SEGREDO, qr: QR } }), { status: 200 });
@@ -86,6 +88,15 @@ describe('o Início da gestão', () => {
     expect(screen.getByText('02/11/2026 · Gerente')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'pessoas' })).toHaveAttribute('href', '/admin/usuarios');
     expect(screen.queryByRole('link', { name: /Abrir chamado/ })).toBeNull();
+  });
+});
+
+describe('o recado de quem foi trazido de volta ao Início', () => {
+  it('aparece na tela nova, como o da antiga', () => {
+    render(<MemoryRouter><InicioDaGestao dados={inicio({
+      recados: [{ tipo: 'danger', texto: 'Acesso restrito ao administrador.' }] })} /></MemoryRouter>);
+    expect(screen.getByRole('alert')).toHaveTextContent('Acesso restrito ao administrador.');
+    expect(screen.getByRole('alert')).toHaveClass('alert-danger');
   });
 });
 
@@ -196,6 +207,22 @@ describe('a segurança da conta', () => {
     await userEvent.type(senha, 'errada');
     await userEvent.click(screen.getByRole('button', { name: 'Ativar a segunda etapa' }));
     await waitFor(() => expect(ir).toHaveBeenCalledWith('/login'));
+  });
+});
+
+describe('a trava da segunda etapa traz a pessoa para a tela nova', () => {
+  it('a tela diz o porquê (o aviso vem com os dados dela)', async () => {
+    avisoDaTrava = 'Para continuar, ative a segunda etapa do login: o código do aplicativo autenticador no seu celular. Leva um minuto.';
+    comRotas('/conta/seguranca', <PaginaSeguranca />);
+    expect(await screen.findByText(SEGREDO)).toBeInTheDocument();
+    const aviso = screen.getByText(/Para continuar, ative a segunda etapa do login/);
+    expect(aviso.closest('.alert')).toHaveClass('alert-warning');
+  });
+
+  it('sem a trava, sem aviso', async () => {
+    comRotas('/conta/seguranca', <PaginaSeguranca />);
+    expect(await screen.findByText(SEGREDO)).toBeInTheDocument();
+    expect(document.querySelector('.alert-warning')).toBeNull();
   });
 });
 

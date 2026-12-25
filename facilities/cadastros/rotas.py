@@ -394,7 +394,9 @@ def qr(codigo):
         return pagina_publica(ponto)
     require_client(ponto.client_id)
     if _perfil() in PERFIS_DO_CAMPO and ponto.is_active:
-        return redirect(url_for('rotas.turno', ponto=ponto.codigo_qr))
+        # Na estreia das telas novas (Fase 6b.1), já o turno novo.
+        from facilities.telas.estreia import url_nova
+        return redirect(url_nova('rotas.turno', ponto=ponto.codigo_qr))
     from facilities import tempo
     from facilities.rotas.models import Execucao, TarefaDia
     hoje = tempo.hoje()
