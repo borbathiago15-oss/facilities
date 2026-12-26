@@ -303,6 +303,11 @@ def api_materiais_consumo(cid):
 def api_demandas_painel():
     c = dem.contexto_painel(request.args)
     tipos, situacoes = c['tipos'], c['situacoes']
+    # As mesmas regras do menu (``core/menu.py``): a rotina dos locais e a
+    # estrutura com os QR.
+    papel = current_user._effective_role()
+    ve_rotina = current_user.e_gestao() or papel in ('supervisor', 'visualizador')
+    ve_estrutura = current_user.e_gestao() or papel == 'visualizador'
     return _sem_cache({
         'itens': [{'tipo': i['tipo'], 'tipo_rotulo': tipos[i['tipo']],
                    'situacao': i['situacao'], 'situacao_rotulo': situacoes[i['situacao']],
@@ -314,7 +319,18 @@ def api_demandas_painel():
         'local': c['cid'], 'tipo': c['tipo'], 'situacao': c['situacao'],
         'tipos': _pares(tipos), 'situacoes': _pares(situacoes),
         'contagem': c['contagem'],
-        'links': {'cobrancas': url_nova('cobrancas.lista')},
+        'links': {
+            'cobrancas': url_nova('cobrancas.lista'),
+            # "Nova demanda" (teste 360, 26/12/2026): a demanda que se cria à
+            # mão é o chamado — o botão leva ao formulário dele, já no local
+            # do filtro. Só para quem abre chamado (a Diretoria só lê).
+            'novo_chamado': (url_for('telas.chamados_novo', client_id=c['cid'])
+                             if current_user.can_access(chr_.MODULO) else None),
+            # De onde vêm as outras: os atalhos que este perfil abre.
+            'rotina': url_nova('rotas.inicio') if ve_rotina else None,
+            'estrutura': url_nova('cadastros.inicio') if ve_estrutura else None,
+            'app': url_nova('campo.inicio'),
+        },
     })
 
 

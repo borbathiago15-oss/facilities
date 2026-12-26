@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -279,6 +279,35 @@ describe('as demandas', () => {
     expect(screen.getByText('prazo 01/11 08:00')).toBeInTheDocument();
     expect(screen.getByText('CD 1 · Aberto · Caio')).toBeInTheDocument();
     expect(screen.getAllByText('Atrasada')[0].closest('a')).toHaveClass('border-primary');
+  });
+
+  it('"Nova demanda" abre o chamado, e a tela diz de onde vêm as outras', () => {
+    abrir(<Demandas dados={{ ...dados, links: {
+      cobrancas: '/novo/cobrancas/', novo_chamado: '/novo/chamados/novo?client_id=3',
+      rotina: '/novo/rotas/', estrutura: '/novo/cadastros/', app: '/novo/app' } }} />);
+    // O botão leva ao formulário do chamado, já no local do filtro.
+    expect(screen.getByRole('link', { name: 'Nova demanda' })).toHaveAttribute('href', '/chamados/novo?client_id=3');
+    const origem = screen.getByText(/"Nova demanda" abre um chamado\. As outras demandas nascem sozinhas/).closest('details')!;
+    const itens = within(origem).getAllByRole('listitem').map((li) => li.textContent);
+    expect(itens.map((t) => t!.split(':')[0])).toEqual(['Chamado', 'Preventiva', 'Aviso do público',
+      'Visita de supervisão', 'Pedido de insumo', 'Cobrança do cliente']);
+    expect(itens[1]).toContain('nasce sozinha do plano preventivo do local');
+    expect(itens[2]).toContain('lê o QR de uma área');
+    // Os atalhos para a origem de cada uma.
+    const atalhos = within(origem).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
+    expect(atalhos).toEqual([
+      ['Rotina dos locais', '/rotas/'],
+      ['Estrutura e QR dos locais', '/cadastros/'], ['Rotina dos locais', '/rotas/'],
+      ['Aplicativo de campo', '/app'], ['Cobranças do cliente', '/novo/cobrancas/']]);
+  });
+
+  it('quem só acompanha (Diretoria) não tem o botão, mas vê de onde cada demanda vem', () => {
+    abrir(<Demandas dados={{ ...dados, links: { cobrancas: '/novo/cobrancas/', novo_chamado: null,
+      rotina: '/novo/rotas/', estrutura: null, app: '/novo/app' } }} />);
+    expect(screen.queryByRole('link', { name: 'Nova demanda' })).toBeNull();
+    const origem = screen.getByText('De onde vem cada demanda').closest('details')!;
+    expect(within(origem).getAllByRole('listitem')[0]).toHaveTextContent('o seu perfil só acompanha');
+    expect(within(origem).queryByRole('link', { name: 'Estrutura e QR dos locais' })).toBeNull();
   });
 
   it('os cartões e o filtro vão aos endereços da antiga', async () => {

@@ -70,7 +70,12 @@ export type DadosDasDemandas = {
   itens: ItemDaDemanda[]; locais: { id: number; nome: string }[];
   local: number | null; tipo: string; situacao: string;
   tipos: Pares; situacoes: Pares; contagem: Record<string, number>;
-  links: { cobrancas: string };
+  // ``novo_chamado``: o "Nova demanda" (só para quem abre chamado). Os outros
+  // são os atalhos para onde cada demanda nasce, quando o perfil abre a tela.
+  links: {
+    cobrancas: string; novo_chamado?: string | null; rotina?: string | null;
+    estrutura?: string | null; app?: string | null;
+  };
 };
 
 export type PlanoPreventivo = {
