@@ -237,18 +237,66 @@ def _avisar(user_ids, ch, titulo, mensagem, exceto=None):
     A conferência fica AQUI, e não em cada chamador, para nenhum aviso novo
     esquecê-la.
     """
-    ids = {u for u in user_ids if u and u != exceto}
-    if not ids:
-        return set()
     avisados = set()
-    for u in _ativos(User.query.filter(User.id.in_(ids))):
-        if not pode_ver(u, ch):
-            continue
+    for u in _quem_recebe(user_ids, ch.client_id, exceto):
         db.session.add(Notification(user_id=u.id, notification_type=TIPO_AVISO,
                                     title=f'{ch.numero} · {titulo}'[:150],
                                     message=mensagem, link=f'/chamados/{ch.id}',
                                     status='unread'))
         avisados.add(u.id)
+    return avisados
+
+
+def _quem_recebe(user_ids, client_id, exceto=None):
+    """De ``user_ids``, quem recebe um aviso de chamado deste local HOJE:
+    ativo, com o módulo e com o local na carteira (a conta do ``pode_ver``),
+    menos ``exceto`` (quem fez a ação). É a régua única do ``_avisar`` e da
+    lista que a tela mostra ANTES de salvar (``quem_sera_avisado``): o que a
+    tela promete é o que o aviso faz."""
+    ids = {u for u in user_ids if u and u != exceto}
+    if not ids:
+        return []
+    return [u for u in _ativos(User.query.filter(User.id.in_(ids)))
+            if u.can_view(MODULO_CHAMADOS) and _na_carteira(u, client_id)]
+
+
+def quem_sera_avisado(client_id, autor):
+    """Quem recebe "Novo chamado" se ``autor`` abrir um chamado neste local
+    agora (teste 360, 26/12/2026: a tela diz antes de salvar).
+
+    → ``(pessoas, autor_cuida)``: as pessoas em ordem de nome (o autor não
+    recebe aviso do que ele mesmo abriu) e se o próprio autor é da gestão ou
+    da supervisão do local — "ninguém além de você" é diferente de "ninguém
+    cuida deste local"."""
+    ids = avisados_de_chamado_novo(client_id)
+    pessoas = sorted(_quem_recebe(ids, client_id, exceto=autor.id),
+                     key=lambda u: (u.name or '').lower())
+    return pessoas, autor.id in ids
+
+
+# O alerta ao administrador de que um chamado nasceu sem ninguém avisado.
+TIPO_SEM_AVISO = 'chamado_sem_aviso'
+
+
+def alertar_administradores(ch, contrato, exceto=None,
+                            porque='não há gestor nem supervisor ativo ligado a este local'):
+    """Chamado aberto sem NINGUÉM avisado (teste 360, 26/12/2026): os
+    administradores ativos ficam sabendo, no sino — é quem pode ligar um
+    gestor ou um supervisor ao local. ``exceto``: quem abriu (a tela já disse
+    a ele). Devolve os ids avisados."""
+    admins = _ativos(User.query.filter(User.role == 'master')).all()
+    avisados = set()
+    for a in admins:
+        if a.id == exceto:
+            continue
+        db.session.add(Notification(
+            user_id=a.id, notification_type=TIPO_SEM_AVISO,
+            title=f'{ch.numero} · Aberto sem ninguém avisado'[:150],
+            message=(f'{contrato.name}: o chamado "{ch.titulo}" foi aberto e ninguém recebeu '
+                     f'o aviso, porque {porque}. Abra o chamado para dar andamento e ligue '
+                     'um gestor ou um supervisor ao local em Pessoas.'),
+            link=f'/chamados/{ch.id}', status='unread'))
+        avisados.add(a.id)
     return avisados
 
 
@@ -360,7 +408,8 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     db.session.add(ch)
     db.session.flush()
     _evento(ch, 'aberto', user, f'Prioridade {PRIORIDADES[prioridade].lower()}.')
-    avisados = _avisar(avisados_de_chamado_novo(client_id), ch, f'Novo chamado: {ch.titulo}',
+    cuidam = avisados_de_chamado_novo(client_id)
+    avisados = _avisar(cuidam, ch, f'Novo chamado: {ch.titulo}',
                        f'{contrato.name} · prioridade {PRIORIDADES[prioridade].lower()}'
                        f'{" · " + ch.local if ch.local else ""}. Atribua a um técnico.',
                        exceto=user.id)
@@ -371,6 +420,14 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
                               f'/chamados/{ch.id}', marca=f'novo-{ch.id}')
     # Para a tela dizer a verdade (D3): sem ninguém avisado, ela não promete.
     ch.avisados_na_abertura = avisados
+    # Quem abriu é da gestão ou da supervisão do local? Então "ninguém mais
+    # foi avisado" não é chamado perdido: quem cuida do local é quem abriu.
+    ch.autor_cuida_do_local = user.id in cuidam
+    # Ninguém avisado e quem abriu não cuida do local: o chamado ficaria sem
+    # ninguém saber. O administrador recebe o alerta (teste 360, 26/12/2026).
+    ch.administradores_alertados = set()
+    if not avisados and not ch.autor_cuida_do_local:
+        ch.administradores_alertados = alertar_administradores(ch, contrato, exceto=user.id)
     return ch
 
 

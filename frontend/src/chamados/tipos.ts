@@ -27,10 +27,18 @@ export type DadosDaLista = {
   prioridades: Pares; categorias: Pares; numeros: Numeros; pode_abrir: boolean;
 };
 
+/** Quem recebe o aviso de um chamado novo num local (a lista de antes de
+ * salvar). ``so_voce``: ninguém mais, porque só quem abre cuida do local. */
+export type Avisados = {
+  client_id: number; pessoas: { nome: string; perfil: string }[]; so_voce: boolean;
+};
+
 export type DadosDoNovo = {
   contratos: { id: number; nome: string }[];
   areas: Record<string, { id: number; nome: string }[]>;
   client_id: number | null; prioridades: Pares; categorias: Pares;
+  // Do contrato já escolhido (um só, ou o do endereço); dos outros, a tela pede.
+  avisados?: Avisados | null;
 };
 
 export type DadosDoChamado = {

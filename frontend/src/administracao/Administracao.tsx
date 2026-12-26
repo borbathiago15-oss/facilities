@@ -50,7 +50,8 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
           <option value="">—</option>
           {dados.clientes.map((k) => <option value={k.id} key={k.id}>{k.nome}</option>)}
         </select></div>
-      <div className="col-12"><span className="form-label small fw-semibold d-block">Locais</span>
+      <div className="col-12"><span className="form-label small fw-semibold d-block">Locais vinculados (marque um ou vários)</span>
+        <div className="form-text mt-0 mb-1">A pessoa vê e recebe os avisos (chamados, por exemplo) dos locais marcados. Dá para mudar a qualquer momento: abra a pessoa na lista, marque ou desmarque e salve.</div>
         <div className="d-flex flex-wrap gap-2">
           {dados.locais.length ? dados.locais.map((c) => (
             <label className={`border rounded px-2 py-1 small${c.ativo ? '' : ' text-muted'}`} key={c.id}>
@@ -166,6 +167,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
             {u.cadeia.length > 0 && (
               <p className="small text-muted mt-2 mb-0">Cadeia: {u.cadeia.map((p) => `${p.nome} (${p.perfil}) › `).join('')}{u.nome}</p>
             )}
+            <p className="small text-muted mt-2 mb-0">Locais vinculados: {u.locais_nomes.length ? u.locais_nomes.join(', ') : 'nenhum marcado'}{u.todos_os_locais && ' (e a caixa "Todos os locais" está marcada)'}</p>
             <form method="post" className="mt-3" onSubmit={submeter(`${API}/usuarios/${u.id}`)} autoComplete="off">
               <CamposDaPessoa dados={dados} u={u} />
               <div className="form-check mt-2"><input className="form-check-input" type="checkbox" name="is_active" value="1" id={`ativo${u.id}`} defaultChecked={u.ativo} />

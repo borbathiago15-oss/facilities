@@ -187,8 +187,25 @@ def api_chamados_novo():
         'contratos': [{'id': x.id, 'nome': x.name} for x in c['contratos']],
         'areas': {str(k): v for k, v in c['areas'].items()},
         'client_id': c['client_id'],
+        'avisados': _avisados(c['avisados']) if c['avisados'] else None,
         'prioridades': _pares(c['prioridades']), 'categorias': _pares(c['categorias']),
     })
+
+
+def _avisados(c):
+    """Quem será avisado do chamado novo num local: os nomes e o perfil de
+    cada pessoa (a tela mostra antes de salvar) e, sem ninguém, se é porque
+    só quem está abrindo cuida do local."""
+    return {'client_id': c['client_id'],
+            'pessoas': [{'nome': u.name, 'perfil': u.perfil_rotulo} for u in c['pessoas']],
+            'so_voce': bool(c['autor_cuida']) and not c['pessoas']}
+
+
+@api.get('/chamados/avisados')
+@login_required
+@module_required(MODULO)
+def api_chamados_avisados():
+    return _sem_cache(_avisados(chr_.contexto_avisados(request.args)))
 
 
 def _pausa(seg):

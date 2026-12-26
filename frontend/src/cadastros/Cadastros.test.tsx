@@ -149,6 +149,34 @@ describe('o convite', () => {
     expect(screen.getByLabelText('Responde a').closest('[data-so-equipe]')).toHaveAttribute('hidden');
   });
 
+  it('quem já trabalha aqui: mostra os locais da pessoa e deixa a gestão mudar', async () => {
+    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
+    const d = equipe();
+    d.equipe = [
+      { id: 7, nome: 'Rui', perfil: 'Encarregado / ASG', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
+      { id: 8, nome: 'Gil', perfil: 'Gerente', locais: [9, 10], locais_nomes: ['CD 10', 'CD 9'], todos_os_locais: false, pode_alterar: false }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
+    expect(screen.getByText('Locais: CD 10, CD 9')).toBeInTheDocument();
+    // Só de quem a gestão pode alterar.
+    expect(screen.getByText('Alterar os locais de Rui')).toBeInTheDocument();
+    expect(screen.queryByText('Alterar os locais de Gil')).toBeNull();
+    await userEvent.click(document.getElementById('eq7loc10')!);
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar os locais' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/7/locais');
+    expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10']);
+  });
+
+  it('inclui no local quem já tem acesso, pelo e-mail', async () => {
+    abrir(<Equipe dados={equipe()} />);
+    await userEvent.type(screen.getByLabelText('E-mail com que a pessoa entra'), 'rui@x.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Incluir neste local' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/incluir');
+    expect((chamadas[0].init!.body as FormData).get('email')).toBe('rui@x.com');
+  });
+
   it('recusado, o recado aparece e o formulário fica como estava; aceito, a página do link', async () => {
     resposta = { status: 400, corpo: { error: 'Informe o nome da pessoa.' } };
     abrir(<Equipe dados={equipe()} />);

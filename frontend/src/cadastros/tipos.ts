@@ -146,7 +146,10 @@ export type DadosDaEquipe = {
   locais: Id[];
   clientes: Id[];
   convites: { id: number; nome: string; perfil: string; situacao: string }[];
-  equipe: { nome: string; perfil: string }[];
+  equipe: {
+    id: number; nome: string; perfil: string; locais: number[]; locais_nomes: string[];
+    todos_os_locais: boolean; pode_alterar: boolean;
+  }[];
   passos: Passos;
   links: { concluir: string };
 };

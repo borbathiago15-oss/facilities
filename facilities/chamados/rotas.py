@@ -145,8 +145,17 @@ def contexto_novo(args):
     if not current_user.can_access(MODULO):
         abort(403)
     contratos = clientes_visiveis()
+    cid = args.get('client_id', type=int)
+    # Um contrato só (ou o que veio escolhido): a lista de quem será avisado
+    # já vai com a tela; ao trocar de contrato, a tela pede a do outro.
+    escolhido = contratos[0].id if len(contratos) == 1 else (
+        cid if cid in {c.id for c in contratos} else None)
+    avisados = None
+    if escolhido is not None:
+        pessoas, autor_cuida = servico.quem_sera_avisado(escolhido, current_user)
+        avisados = dict(client_id=escolhido, pessoas=pessoas, autor_cuida=autor_cuida)
     return dict(contratos=contratos, areas=_areas_por_contrato(contratos),
-                client_id=args.get('client_id', type=int),
+                client_id=cid, avisados=avisados,
                 prioridades=PRIORIDADES, categorias=CATEGORIAS)
 
 
@@ -181,12 +190,36 @@ def acao_criar(f, arquivos):
         flash(f'Chamado {ch.numero} aberto.', 'success')
     elif getattr(ch, 'avisados_na_abertura', None):
         flash(f'Chamado {ch.numero} aberto. Os gestores do contrato foram avisados.', 'success')
+    elif getattr(ch, 'autor_cuida_do_local', False):
+        # Quem abriu é a gestão (ou a supervisão) do local e não há mais
+        # ninguém para avisar: não é chamado perdido.
+        flash(f'Chamado {ch.numero} aberto. Ninguém mais foi avisado: você é a única pessoa '
+              f'da gestão ou da supervisão ligada a este local.', 'success')
     else:
         # D3: a tela não promete o que não aconteceu. O chamado fica salvo.
+        alerta = (' O administrador recebeu um aviso de que este chamado ficou sem destinatário.'
+                  if getattr(ch, 'administradores_alertados', None) else '')
         flash(f'Chamado {ch.numero} aberto, mas ninguém foi avisado: nenhum gestor está '
               f'ligado a este local para ser avisado. Avise a gestão por telefone ou '
-              f'mensagem e peça ao administrador para ligar um gestor ao local.', 'warning')
+              f'mensagem e peça ao administrador para ligar um gestor ao local.{alerta}',
+              'warning')
     return url_for('chamados.ver', chamado_id=ch.id)
+
+
+def contexto_avisados(args):
+    """Quem será avisado se a pessoa abrir um chamado no local escolhido
+    (teste 360, 26/12/2026): a tela mostra ANTES de salvar. A mesma porta do
+    formulário: quem abre chamado, e só nos locais dela."""
+    if not current_user.can_access(MODULO):
+        abort(403)
+    from facilities.core.models import Client
+    cid = args.get('client_id', type=int)
+    contrato = db.session.get(Client, cid) if cid else None
+    if (contrato is None or not contrato.is_active or contrato.is_deleted
+            or not servico._na_carteira(current_user, cid)):
+        abort(404)
+    pessoas, autor_cuida = servico.quem_sera_avisado(cid, current_user)
+    return dict(client_id=cid, pessoas=pessoas, autor_cuida=autor_cuida)
 
 
 def contexto_ver(chamado_id):

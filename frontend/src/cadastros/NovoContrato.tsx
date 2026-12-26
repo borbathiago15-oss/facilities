@@ -321,6 +321,9 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [criado, setCriado] = useState<DadosDoConviteCriado | null>(null);
+  // Os locais de quem já trabalha aqui e "incluir quem já tem acesso": o
+  // envio comum (recado e volta à tela), não o do convite.
+  const locais = useFormulario();
   const campos = camposDaFuncao(papel);
   const convidar = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
@@ -337,7 +340,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   if (criado) return <ConviteCriado dados={criado} />;
   return (
     <div data-tela-pronta="equipe">
-      <RecadosDoEnvio />
+      <RecadosDoEnvio />{locais.aviso}
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       <h1 className="fc-titulo">Equipe</h1>
       <p className="fc-sub">Convide quem vai trabalhar neste local. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só.</p>
@@ -370,7 +373,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             )}
             <div className="col-12" data-so-equipe hidden={!campos.equipe}>
               <fieldset>
-                <legend className="form-label small fw-semibold">Locais que a pessoa vai ver</legend>
+                <legend className="form-label small fw-semibold">Locais que a pessoa vai ver (marque um ou vários)</legend>
                 <div className="d-flex flex-wrap gap-3">
                   {dados.locais.map((l) => (
                     <div className="form-check" key={l.id}>
@@ -390,9 +393,41 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
         <div className="col-lg-6">
           <div className="fc-cartao p-0 h-100">
             <h2 className="h6 fw-bold px-3 pt-3">Quem já trabalha aqui</h2>
-            {dados.equipe.length ? dados.equipe.map((u, n) => (
-              <div className="border-top px-3 py-2 d-flex flex-wrap gap-2" key={n}><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span></div>
+            <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos dos locais marcados para ela. Uma pessoa pode ter vários locais, e dá para mudar depois.</p>
+            {dados.equipe.length ? dados.equipe.map((u) => (
+              <div className="border-top px-3 py-2" key={u.id}>
+                <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span></div>
+                <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>
+                {u.pode_alterar && (
+                  <details className="mt-1"><summary className="small">Alterar os locais de {u.nome}</summary>
+                    <form method="post" className="mt-2" onSubmit={locais.submeter(`${API}/novo-contrato/${loc.id}/equipe/${u.id}/locais`)}>
+                      <fieldset>
+                        <legend className="form-label small fw-semibold">Locais que {u.nome} vê (marque um ou vários)</legend>
+                        <div className="d-flex flex-wrap gap-3">
+                          {dados.locais.map((l) => (
+                            <div className="form-check" key={l.id}>
+                              <input className="form-check-input" type="checkbox" name="locais" value={l.id} id={`eq${u.id}loc${l.id}`} defaultChecked={u.locais.includes(l.id)} />
+                              <label className="form-check-label" htmlFor={`eq${u.id}loc${l.id}`}>{l.nome}</label>
+                            </div>
+                          ))}
+                        </div>
+                      </fieldset>
+                      <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Salvar os locais</button>
+                    </form>
+                  </details>
+                )}
+              </div>
             )) : <div className="fc-vazio">Ninguém ainda.</div>}
+            <div className="border-top px-3 py-2">
+              <details><summary className="small fw-semibold">Incluir quem já tem acesso ao sistema</summary>
+                <form method="post" className="mt-2" onSubmit={locais.submeter(`${API}/novo-contrato/${loc.id}/equipe/incluir`)}>
+                  <label className="form-label small fw-semibold" htmlFor="incluir-email">E-mail com que a pessoa entra</label>
+                  <input className="form-control form-control-sm" id="incluir-email" name="email" type="email" required maxLength={150} inputMode="email" />
+                  <div className="form-text">Para quem já trabalha em outro local: ela passa a ver também {loc.nome}, sem convite novo.</div>
+                  <button className="btn btn-outline-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Incluir neste local</button>
+                </form>
+              </details>
+            </div>
           </div>
         </div>
         <div className="col-lg-6">

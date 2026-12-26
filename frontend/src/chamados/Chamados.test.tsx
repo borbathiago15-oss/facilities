@@ -145,7 +145,7 @@ describe('abrir', () => {
 
   it('envia o formulário (com as fotos) e vai ao chamado com o recado', async () => {
     respostas['/api/v1/chamados/'] = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Chamado OS-00009 aberto.' }], destino: '/novo/chamados/9' } };
-    abrir(<Novo dados={{ ...dados, client_id: 3 }} />, '/chamados/novo');
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [], so_voce: true } }} />, '/chamados/novo');
     await userEvent.type(screen.getByLabelText('O que está errado?'), 'Lâmpada');
     await userEvent.upload(screen.getByLabelText(/Fotos/), new File(['x'], 'a.png', { type: 'image/png' }));
     await userEvent.click(screen.getByRole('button', { name: 'Abrir chamado' }));
@@ -156,6 +156,49 @@ describe('abrir', () => {
     expect(corpo.get('titulo')).toBe('Lâmpada');
     // (o jsdom não põe no FormData o arquivo do ``upload``: basta o campo ir)
     expect(corpo.has('arquivo')).toBe(true);
+  });
+
+  it('antes de salvar, diz quem será avisado; sem contrato escolhido, pede o contrato', async () => {
+    respostas['/api/v1/chamados/avisados?client_id=3'] = { status: 200, corpo: {
+      client_id: 3, so_voce: false,
+      pessoas: [{ nome: 'Gustavo', perfil: 'Gerente' }, { nome: 'Sueli', perfil: 'Supervisor' }] } };
+    abrir(<Novo dados={dados} />, '/chamados/novo');
+    expect(screen.getByText(/Escolha o contrato para ver quem recebe o aviso/)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Contrato'), '3');
+    expect(await screen.findByText('Gustavo')).toBeInTheDocument();
+    const caixa = screen.getByRole('region', { name: 'Quem será avisado ao salvar' });
+    expect(caixa).toHaveTextContent('2 pessoas recebem o aviso');
+    expect(caixa).toHaveTextContent('Gustavo — Gerente');
+    expect(caixa).toHaveTextContent('Sueli — Supervisor');
+    expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/chamados/avisados?client_id=3']);
+  });
+
+  it('sem ninguém para avisar, o aviso é explícito antes de salvar', async () => {
+    respostas['/api/v1/chamados/avisados?client_id=4'] = { status: 200, corpo: { client_id: 4, pessoas: [], so_voce: false } };
+    // O contrato que já veio escolhido traz a lista com a tela: sem busca.
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [{ nome: 'Gustavo', perfil: 'Gerente' }], so_voce: false } }} />);
+    expect(screen.getByText('Gustavo')).toBeInTheDocument();
+    expect(screen.getByText(/Uma pessoa recebe o aviso/)).toBeInTheDocument();
+    expect(chamadas).toHaveLength(0);
+    await userEvent.selectOptions(screen.getByLabelText('Contrato'), '4');
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('Ninguém será avisado deste chamado.');
+    expect(alerta).toHaveTextContent('o administrador é alertado');
+    expect(screen.queryByText('Gustavo')).toBeNull();
+  });
+
+  it('quando só quem abre cuida do local, diz "ninguém além de você"', () => {
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [], so_voce: true } }} />);
+    expect(screen.getByText('Ninguém além de você.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('se a conferência falhar, o chamado ainda pode ser aberto', async () => {
+    respostas['/api/v1/chamados/avisados?client_id=4'] = { status: 500, corpo: { error: 'x' } };
+    abrir(<Novo dados={dados} />);
+    await userEvent.selectOptions(screen.getByLabelText('Contrato'), '4');
+    expect(await screen.findByText(/Não foi possível conferir agora quem será avisado/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Abrir chamado' })).not.toBeDisabled();
   });
 });
 

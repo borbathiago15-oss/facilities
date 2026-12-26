@@ -50,6 +50,9 @@ def _pessoa(u):
         'perfil_rotulo': u.perfil_rotulo, 'ativo': bool(u.is_active),
         'todos_os_locais': bool(u.all_clients), 'superior_id': u.superior_id,
         'cliente_id': u.cliente_id, 'locais': [c.id for c in u.clients],
+        # Os nomes, para a lista dizer em quais locais a pessoa está sem
+        # abrir o formulário (teste 360, 26/12/2026).
+        'locais_nomes': sorted(c.name for c in u.clients),
         'permissoes': [p for p in u.permissions], 'segunda_etapa': bool(u.totp_ativo),
         # A própria conta: sem "Gerar senha temporária" (a ação recusa), o
         # caminho é "Trocar senha".

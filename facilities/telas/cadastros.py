@@ -650,7 +650,14 @@ def dados_da_equipe(c):
         'convites': [{'id': x.id, 'nome': x.nome,
                       'perfil': c['perfis_nome'].get(x.role, x.role), 'situacao': x.situacao()}
                      for x in c['convites']],
-        'equipe': [{'nome': u.name, 'perfil': u.perfil_rotulo} for u in c['equipe']],
+        # Quem já trabalha aqui, com os locais de cada pessoa: a gestão vê em
+        # quais ela está e muda os da carteira dela (teste 360, 26/12/2026).
+        'equipe': [{'id': u.id, 'nome': u.name, 'perfil': u.perfil_rotulo,
+                    'locais': [x.id for x in u.clients],
+                    'locais_nomes': sorted(x.name for x in u.clients),
+                    'todos_os_locais': bool(u.all_clients),
+                    'pode_alterar': nc.montagem.pode_alterar_locais(eu, u)}
+                   for u in c['equipe']],
         'passos': _passos(c['passos']),
         'links': {'concluir': nova(url_for('rotas.local', cid=loc.id))},
     }
@@ -729,6 +736,18 @@ def api_montagem_convidar(cid):
         return jsonify({'error': str(erro)}), 400
     return _sem_cache(dados_do_convite_criado(
         nc.contexto_convite_criado(convite, token, local=loc, enviado=enviado)))
+
+
+@api.post('/cadastros/novo-contrato/<int:cid>/equipe/<int:uid>/locais')
+@login_required
+def api_montagem_alterar_locais(cid, uid):
+    return _feito(nc.acao_alterar_locais(cid, uid, _dados()))
+
+
+@api.post('/cadastros/novo-contrato/<int:cid>/equipe/incluir')
+@login_required
+def api_montagem_incluir_no_local(cid):
+    return _feito(nc.acao_incluir_no_local(cid, _dados()))
 
 
 @api.post('/cadastros/convites/<int:conv_id>/cancelar')

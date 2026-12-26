@@ -120,8 +120,16 @@ def _abrir_ordem(plano, vencimento, agora_utc):
     quem = {resp} if resp else chamados.gestores_do_contrato(plano.client_id)
     sem_dono = (' O responsável do plano não está mais ativo: escolha quem vai atender.'
                 if plano.responsavel_id and not resp else '')
-    chamados._avisar(quem, ch, f'Preventiva: {plano.nome}',
-                     f'{onde} · vence em {vencimento.strftime("%d/%m")}.{sem_dono}')
+    avisados = chamados._avisar(quem, ch, f'Preventiva: {plano.nome}',
+                                f'{onde} · vence em {vencimento.strftime("%d/%m")}.{sem_dono}')
+    # A ordem nasceu e ninguém ficou sabendo (sem responsável ativo e sem
+    # gestor ligado ao local): o administrador recebe o alerta (teste 360,
+    # 26/12/2026) — como no chamado aberto à mão.
+    ch.avisados_na_abertura = avisados
+    if not avisados:
+        chamados.alertar_administradores(
+            ch, plano.local, porque='o plano não tem responsável ativo e não há gestor ativo '
+                                    'ligado a este local')
     return ch
 
 

@@ -32,10 +32,10 @@ function pessoas(): DadosDasPessoas {
   return {
     pessoas: [
       { id: 1, nome: 'Administrador', email: 'admin@x.com', perfil: 'master', perfil_rotulo: 'Administrador',
-        ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [], permissoes: [],
+        ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [], locais_nomes: [], permissoes: [],
         segunda_etapa: true, propria: false, alcance: 'todos os locais', cadeia: [] },
       { id: 2, nome: 'Ana', email: 'ana@x.com', perfil: 'encarregado', perfil_rotulo: 'Encarregado / ASG',
-        ativo: false, todos_os_locais: false, superior_id: 3, cliente_id: null, locais: [7], permissoes: [],
+        ativo: false, todos_os_locais: false, superior_id: 3, cliente_id: null, locais: [7], locais_nomes: ['CD 1'], permissoes: [],
         segunda_etapa: false, propria: false, alcance: '1 local(is) direto(s)',
         cadeia: [{ nome: 'Gustavo', perfil: 'Gerente' }, { nome: 'Sueli', perfil: 'Supervisor' }] }],
     locais: [{ id: 7, nome: 'CD 1', ativo: true }, { id: 8, nome: 'CD 2', ativo: false }],
@@ -65,6 +65,9 @@ describe('as pessoas', () => {
     expect(screen.getByText('Cadeia: Gustavo (Gerente) › Sueli (Supervisor) › Ana')).toBeInTheDocument();
     expect(screen.getByText('inativo')).toBeInTheDocument();
     expect(screen.getByText('1 local(is) direto(s)')).toBeInTheDocument();
+    // Em quais locais a pessoa está, sem abrir o formulário (teste 360).
+    expect(screen.getByText('Locais vinculados: CD 1')).toBeInTheDocument();
+    expect(screen.getByText('Locais vinculados: nenhum marcado')).toBeInTheDocument();
     expect(screen.getAllByText(/2 etapas/)).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Desligar a segunda etapa/ })).toHaveLength(1);
     expect(screen.getAllByText('(inativo)', { exact: false }).length).toBeGreaterThan(0);
