@@ -319,7 +319,9 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
         'pode_gerir': True, 'mes_fechado': True, 'mudou': [], 'recado': '',
         # O PDF e o Excel: os endereços de sempre, no servidor.
         'links': {'inicio': f'/novo/relatorios/?mes={MES}', 'pdf': url + '/arquivo.pdf',
-                  'xlsx': url + '/arquivo.xlsx'}}
+                  'xlsx': url + '/arquivo.xlsx',
+                  # A prévia "como o cliente vê" (teste 360, 26/12/2026).
+                  'previa': f'/novo{url}/previa'}}
     assert c.get(d['links']['pdf']).mimetype == 'application/pdf'
     _leva_a_nova(c, url)
     # O mês inválido vira o mês passado.
