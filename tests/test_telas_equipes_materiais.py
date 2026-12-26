@@ -155,7 +155,8 @@ def _rotas_novas(app_module):
 
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 12
+    # Com o "Abrir agora" da visita (teste 360, 26/12/2026).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 13
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 8
     assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 8
     for metodo, url in rotas:
@@ -444,12 +445,18 @@ def test_as_visitas_trazem_os_dados_da_tela(app_module, cena, auth_client):
          'modelo_id': cena['modelo'], 'modelo': modelo, 'intervalo_dias': 7,
          'proxima_em': (hoje + timedelta(days=7)).strftime('%d/%m/%Y'),
          'proxima_em_iso': (hoje + timedelta(days=7)).isoformat(),
-         'supervisor_id': cena['sup'], 'supervisor': 'Supervisora Quatro'},
+         'supervisor_id': cena['sup'], 'supervisor': 'Supervisora Quatro',
+         # Quando a visita da próxima data abre (teste 360): no dia, ainda não
+         # aberta, e o administrador pode abrir já. A parada não abre.
+         'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': True},
         {'id': cena['parada'], 'nome': 'Visita parada', 'ativo': False,
          'modelo_id': cena['modelo'], 'modelo': modelo, 'intervalo_dias': 30,
          'proxima_em': (hoje + timedelta(days=5)).strftime('%d/%m/%Y'),
          'proxima_em_iso': (hoje + timedelta(days=5)).isoformat(),
-         'supervisor_id': None, 'supervisor': None}]
+         'supervisor_id': None, 'supervisor': None,
+         'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': False}]
+    assert d['pode_abrir'] is True
+    assert set(d['rotina']) == {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
     # A visita em si leva ao aplicativo do supervisor (Fase 1d).
     assert d['recentes'] == [
         {'id': cena['visita'], 'nome': f'Visita {SEGREDO}',

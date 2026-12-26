@@ -17,12 +17,22 @@ from facilities.visitas.servico import RegraDaVisita
 bp = Blueprint('visitas', __name__)
 
 
-def _local(cid, montar=False):
-    pode = current_user.e_gestao() if montar else (
-        current_user.e_gestao() or current_user._effective_role() in ('supervisor',
-                                                                        'visualizador'))
-    if not pode:
-        raise Forbidden('As visitas de supervisão são programadas pela gestão.')
+def _pode_abrir_agora():
+    """O "Abrir agora" é de quem programa e de quem supervisiona (a
+    Diretoria só consulta)."""
+    return current_user.e_gestao() or current_user._effective_role() == 'supervisor'
+
+
+def _local(cid, montar=False, abrir=False):
+    if abrir:
+        if not _pode_abrir_agora():
+            raise Forbidden('Abrir a visita agora é da gestão e da supervisão.')
+    else:
+        pode = current_user.e_gestao() if montar else (
+            current_user.e_gestao() or current_user._effective_role() in ('supervisor',
+                                                                            'visualizador'))
+        if not pode:
+            raise Forbidden('As visitas de supervisão são programadas pela gestão.')
     loc = db.get_or_404(Client, cid)
     if loc.is_deleted:
         abort(404)
@@ -50,6 +60,7 @@ def _gravar(funcao, *args, destino, sucesso):
 
 def contexto_local(cid):
     from facilities.rotas.models import ChecklistModelo
+    from facilities.rotas.servico import situacao_da_rotina
     loc = _local(cid)
     modelos = [m for m in ChecklistModelo.query.filter_by(client_id=loc.id, is_active=True)
                .order_by(ChecklistModelo.nome)
@@ -61,7 +72,10 @@ def contexto_local(cid):
         recentes=Visita.query.filter_by(client_id=loc.id)
         .order_by(Visita.vencimento.desc()).limit(30).all(),
         supervisores=servico.supervisores_do_local(loc.id), hoje=tempo.hoje().isoformat(),
-        pode_montar=current_user.e_gestao())
+        pode_montar=current_user.e_gestao(),
+        # Quando a visita abre, e o "Abrir agora" (teste 360, 26/12/2026).
+        dia=tempo.hoje(), rotina=situacao_da_rotina(),
+        pode_abrir=_pode_abrir_agora() and bool(loc.is_active))
 
 
 def acao_criar(cid, dados):
@@ -83,6 +97,42 @@ def acao_editar(pid, dados):
         return destino
     return _gravar(servico.salvar_programada, loc, prog, dados, current_user,
                    destino=destino, sucesso='Programação atualizada.')
+
+
+def acao_abrir_agora(pid):
+    """O "Abrir agora" da programação: a visita da próxima data abre já, com
+    o mesmo aviso da rotina. A rotina segue igual (``servico.abrir_agora``)."""
+    from sqlalchemy.exc import IntegrityError
+    from facilities.core.models import User
+    prog = db.get_or_404(VisitaProgramada, pid)
+    loc = _local(prog.client_id, abrir=True)
+    destino = url_for('visitas.local', cid=loc.id)
+    data = prog.proxima_em.strftime('%d/%m/%Y')
+    try:
+        v, abriu = servico.abrir_agora(prog)
+        avisados = (sorted(u.name for u in User.query.filter(
+            User.id.in_(list(getattr(v, 'avisados', None) or ()) or [-1]))) if abriu else [])
+        db.session.commit()
+    except RegraDaVisita as erro:
+        db.session.rollback()
+        flash(erro.mensagem, 'danger')
+        return destino
+    except IntegrityError:
+        # Dois cliques juntos (ou a rotina na mesma hora): a regra de uma
+        # visita por data recusou o segundo — a visita já está aberta.
+        db.session.rollback()
+        flash(f'A visita de {data} já está aberta.', 'info')
+        return destino
+    if not abriu:
+        flash(f'A visita de {data} já foi aberta (veja em "Visitas recentes"). Para abrir '
+              'outra, mude a data da próxima visita na programação.', 'info')
+        return destino
+    quem = (f'Aviso enviado a: {", ".join(avisados)}.' if avisados else
+            'Ninguém foi avisado: não há supervisor nem gestor ligado a este local.')
+    flash(f'Visita "{prog.nome}" aberta agora, para fazer até {data}. {quem} '
+          'A rotina automática continua igual: na data, ela encontra esta visita já aberta '
+          'e só agenda a seguinte.', 'success')
+    return destino
 
 
 # ── Aplicativo ────────────────────────────────────────────────────────────

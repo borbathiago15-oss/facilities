@@ -50,6 +50,13 @@ def _pares(d):
     return [[k, v] for k, v in d.items()]
 
 
+def rotina_para_a_tela(r):
+    """A situação da rotina automática (``rotas.servico.situacao_da_rotina``)
+    como a tela escreve: a hora da última passada em Brasília."""
+    return {'a_cada_min': r['a_cada_min'], 'parada': r['parada'],
+            'ultima': _hora(r['ultima'], '%d/%m/%Y às %H:%M')}
+
+
 def _filtro(nome, *args):
     return current_app.jinja_env.filters[nome](*args)
 
@@ -318,6 +325,22 @@ def api_demandas_painel():
 def api_preventiva_local(cid):
     c = prv.contexto_local(cid)
     loc, prioridades = c['local'], c['prioridades']
+    hoje = c['dia']
+
+    def abertura(p):
+        """Quando a ordem do próximo vencimento abre (teste 360): já aberta
+        (pelo "Abrir agora"), hoje (na próxima passada da rotina) ou no dia."""
+        ciclo = prv.servico.ciclo_do_proximo_vencimento(p)
+        dia = prv.servico.abre_em(p)
+        ch = ciclo.chamado if ciclo is not None else None
+        return {
+            'abre_em': dia.strftime('%d/%m/%Y'),
+            'abre': 'aberta' if ciclo is not None else ('hoje' if dia <= hoje else 'depois'),
+            'ordem_aberta': ({'numero': ch.numero,
+                              'url': nova(url_for('chamados.ver', chamado_id=ch.id))}
+                             if ch is not None else None),
+            'pode_abrir_agora': bool(c['pode_abrir'] and p.is_active and ciclo is None),
+        }
 
     def ciclo(x):
         ch = x.chamado
@@ -340,6 +363,7 @@ def api_preventiva_local(cid):
             'responsavel_id': p.responsavel_id,
             'responsavel': p.responsavel.name if p.responsavel else None,
             'ciclos': [ciclo(x) for x in p.ciclos[:3]],
+            **abertura(p),
         }
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
@@ -352,7 +376,8 @@ def api_preventiva_local(cid):
                          for e in c['equipamentos']],
         'tecnicos': [{'id': t.id, 'nome': t.name} for t in c['tecnicos']],
         'prioridades': _pares(prioridades), 'hoje': c['hoje'],
-        'pode_montar': c['pode_montar'],
+        'pode_montar': c['pode_montar'], 'pode_abrir': c['pode_abrir'],
+        'rotina': rotina_para_a_tela(c['rotina']),
         'links': {'pontos': nova(url_for('cadastros.local', cid=loc.id)),
                   'checklists': nova(url_for('rotas.local', cid=loc.id))},
     })
@@ -368,3 +393,9 @@ def api_preventiva_criar(cid):
 @login_required
 def api_preventiva_editar(pid):
     return _feito(prv.acao_editar(pid, _dados()))
+
+
+@api.post('/preventiva/<int:pid>/abrir-agora')
+@login_required
+def api_preventiva_abrir_agora(pid):
+    return _feito(prv.acao_abrir_agora(pid))

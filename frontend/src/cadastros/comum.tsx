@@ -217,3 +217,31 @@ export function buscaDoFormulario(form: HTMLFormElement): string {
   new FormData(form).forEach((v, k) => q.append(k, typeof v === 'string' ? v : ''));
   return q.toString();
 }
+
+/** A rotina automática do sistema (o agendador): de quanto em quanto tempo
+ *  passa, quando passou pela última vez e se está parada. */
+export type Rotina = { a_cada_min: number; parada: boolean; ultima: string | null };
+
+/** O quadro "quando abre" das preventivas e das visitas (teste 360,
+ *  26/12/2026): diz o dia e a hora em que a rotina abre, quando ela passou
+ *  pela última vez e que existe o "Abrir agora". Rotina parada vira alerta. */
+export function QuandoAbre({ rotina, oQue, noDia, podeAbrir }: {
+  rotina: Rotina; oQue: string; noDia: string; podeAbrir: boolean;
+}) {
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby="tit-quando-abre">
+      <h2 className="h6 fw-bold" id="tit-quando-abre"><i className="bi bi-alarm" aria-hidden="true"></i> Quando {oQue} abre</h2>
+      <p className="small mb-1">{noDia} Nesse dia, abre sozinha <strong>a partir da 0h (horário de Brasília)</strong>, na primeira passada da rotina automática do sistema, que passa <strong>a cada {rotina.a_cada_min} minutos</strong>. Com a data de hoje, abre na próxima passada.</p>
+      {rotina.parada ? (
+        <div className="alert alert-warning small mb-1" role="alert">
+          <strong>A rotina automática está parada.</strong>{' '}
+          {rotina.ultima ? `A última passada foi em ${rotina.ultima}.` : 'Ela ainda não passou nenhuma vez neste sistema.'}{' '}
+          Enquanto ela não voltar, nada abre sozinho{podeAbrir ? ': use o "Abrir agora" e avise o administrador do sistema.' : ': avise o administrador do sistema.'}
+        </div>
+      ) : (
+        <p className="small text-muted mb-1">Última passada da rotina: {rotina.ultima}.</p>
+      )}
+      {podeAbrir && <p className="small text-muted mb-0">Para testar ou adiantar, use o botão <strong>Abrir agora</strong>: abre na hora, com o mesmo aviso, e a rotina continua igual (na data, ela encontra o que já foi aberto e não abre de novo).</p>}
+    </section>
+  );
+}

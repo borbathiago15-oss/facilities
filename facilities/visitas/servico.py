@@ -94,6 +94,43 @@ def _avisar_quem_faz(visita):
     link = f'/app/visitas/{visita.id}'
     quem = avisar(quem, titulo, texto, link, tipo='visita', client_id=visita.client_id)
     push.avisar_ao_gravar(quem, titulo, texto, link, marca=f'visita-{visita.id}')
+    return quem
+
+
+def _abrir(prog, vencimento, agora_utc):
+    """Abre a visita do vencimento e avisa quem faz. Devolve a visita, com
+    ``avisados`` (quem recebeu o aviso)."""
+    v = Visita(programada_id=prog.id, client_id=prog.client_id, vencimento=vencimento,
+               supervisor_id=prog.supervisor_id, status=PREVISTA, criada_em=agora_utc)
+    db.session.add(v)
+    db.session.flush()
+    v.avisados = _avisar_quem_faz(v)
+    return v
+
+
+def visita_da_proxima_data(prog):
+    """A visita já aberta para a próxima data da programação (pelo "Abrir
+    agora": a rotina, quando abre, já empurra a data), ou ``None``."""
+    return Visita.query.filter_by(programada_id=prog.id, vencimento=prog.proxima_em).first()
+
+
+def abrir_agora(prog, agora_utc=None):
+    """O "Abrir agora" (teste 360, 26/12/2026): abre JÁ a visita da próxima
+    data, sem esperar a rotina — para testar a programação ou para a
+    supervisão adiantar a visita. Devolve ``(visita, abriu)``.
+
+    Não quebra a rotina: a próxima data NÃO é empurrada aqui. Na data, a
+    rotina encontra esta visita já aberta (uma visita por data), não abre
+    outra e só agenda a seguinte. Clicar de novo não duplica."""
+    agora_utc = agora_utc or datetime.utcnow()
+    if not prog.is_active:
+        raise RegraDaVisita('Esta programação está desativada: reative para abrir a visita.')
+    if prog.local is None or not prog.local.is_active or prog.local.is_deleted:
+        raise RegraDaVisita('O local desta programação está desativado.')
+    v = visita_da_proxima_data(prog)
+    if v is not None:
+        return v, False
+    return _abrir(prog, prog.proxima_em, agora_utc), True
 
 
 def gerar_visitas(hoje=None, agora_utc=None):
@@ -107,11 +144,7 @@ def gerar_visitas(hoje=None, agora_utc=None):
             continue
         venc = prog.proxima_em
         if Visita.query.filter_by(programada_id=prog.id, vencimento=venc).first() is None:
-            v = Visita(programada_id=prog.id, client_id=prog.client_id, vencimento=venc,
-                       supervisor_id=prog.supervisor_id, status=PREVISTA, criada_em=agora_utc)
-            db.session.add(v)
-            db.session.flush()
-            _avisar_quem_faz(v)
+            _abrir(prog, venc, agora_utc)
             abertas += 1
         while prog.proxima_em <= hoje:
             prog.proxima_em += timedelta(days=prog.intervalo_dias)

@@ -2,6 +2,8 @@
 // (facilities/telas/chamados.py): os mesmos das telas antigas, com as horas,
 // as datas e os números já escritos como elas escrevem.
 
+import type { Rotina } from '../cadastros/comum';
+
 export type Pares = [string, string][];
 
 /** O selo do prazo (templates/chamados/_selo.html). */
@@ -77,9 +79,16 @@ export type PlanoPreventivo = {
   intervalo_dias: number; antecedencia_dias: number; proxima_em: string; proxima_em_iso: string;
   prioridade: string; prioridade_rotulo: string; responsavel_id: number | null; responsavel: string | null;
   ciclos: { vencimento: string; chamado: { url: string; numero: string; status_rotulo: string } | null }[];
+  // Quando a ordem do próximo vencimento abre: o dia; se já está aberta (pelo
+  // "Abrir agora"), se abre hoje ou depois; e se esta pessoa pode abrir já.
+  abre_em: string; abre: 'aberta' | 'hoje' | 'depois';
+  ordem_aberta: { numero: string; url: string } | null;
+  pode_abrir_agora: boolean;
 };
 
 export type DadosDaPreventiva = {
+  // Quando a ordem abre e o "Abrir agora" (teste 360).
+  rotina: Rotina; pode_abrir: boolean;
   local: { id: number; nome: string };
   planos: PlanoPreventivo[];
   // Com o item desativado que um plano ainda usa (só no "Editar" dele).

@@ -963,6 +963,25 @@ def rodar(origem='comando', agora_utc=None):
     return reg
 
 
+# De quanto em quanto tempo a rotina passa (railway/agendador.json: */5) e a
+# partir de quanto tempo sem passar a tela avisa que ela está parada.
+INTERVALO_DA_ROTINA_MIN = 5
+ROTINA_PARADA_APOS = timedelta(minutes=30)
+
+
+def situacao_da_rotina(agora_utc=None):
+    """Para as telas dizerem QUANDO as ordens e as visitas abrem (teste 360,
+    26/12/2026): de quanto em quanto tempo a rotina passa, quando passou pela
+    última vez e se está parada (nunca passou, ou não passa há mais de meia
+    hora — aí nada abre sozinho e a tela manda usar o "Abrir agora")."""
+    agora_utc = agora_utc or datetime.utcnow()
+    ultima = (AgendadorExecucao.query.filter(AgendadorExecucao.concluida_em.isnot(None))
+              .order_by(AgendadorExecucao.concluida_em.desc()).first())
+    quando = ultima.concluida_em if ultima else None
+    return {'a_cada_min': INTERVALO_DA_ROTINA_MIN, 'ultima': quando,
+            'parada': quando is None or agora_utc - quando > ROTINA_PARADA_APOS}
+
+
 def garantir_hoje(client_ids):
     """Gera (se faltar) as tarefas de hoje dos locais pedidos — a rede de
     segurança para quando o agendador ainda não rodou: abrir "Meu turno"

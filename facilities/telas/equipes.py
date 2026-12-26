@@ -171,8 +171,22 @@ def api_equipes_encerrar_escala(eid):
 @api.get('/visitas/locais/<int:cid>')
 @login_required
 def api_visitas_local(cid):
+    from facilities.telas.chamados import rotina_para_a_tela
     c = vst.contexto_local(cid)
     loc = c['local']
+
+    def abertura(p):
+        """Quando a visita da próxima data abre (teste 360): já aberta (pelo
+        "Abrir agora"), hoje (na próxima passada da rotina) ou no dia."""
+        v = vst.servico.visita_da_proxima_data(p)
+        return {
+            'abre': 'aberta' if v is not None else (
+                'hoje' if p.proxima_em <= c['dia'] else 'depois'),
+            'visita_aberta': ({'url': nova(url_for('visitas.ver', vid=v.id)),
+                               'situacao_rotulo': v.situacao_rotulo}
+                              if v is not None else None),
+            'pode_abrir_agora': bool(c['pode_abrir'] and p.is_active and v is None),
+        }
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
         'modelos': [{'id': m.id, 'nome': m.nome} for m in c['modelos']],
@@ -182,7 +196,8 @@ def api_visitas_local(cid):
                          'proxima_em': _data(p.proxima_em),
                          'proxima_em_iso': p.proxima_em.isoformat(),
                          'supervisor_id': p.supervisor_id,
-                         'supervisor': p.supervisor.name if p.supervisor else None}
+                         'supervisor': p.supervisor.name if p.supervisor else None,
+                         **abertura(p)}
                         for p in c['programadas']],
         'recentes': [{'id': v.id, 'nome': v.programada.nome, 'vencimento': _data(v.vencimento),
                       'quem_fez': v.quem_fez.name if v.quem_fez else None,
@@ -192,7 +207,8 @@ def api_visitas_local(cid):
                       'url': nova(url_for('visitas.ver', vid=v.id))} for v in c['recentes']],
         'supervisores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo}
                          for s in c['supervisores']],
-        'hoje': c['hoje'], 'pode_montar': c['pode_montar'],
+        'hoje': c['hoje'], 'pode_montar': c['pode_montar'], 'pode_abrir': c['pode_abrir'],
+        'rotina': rotina_para_a_tela(c['rotina']),
         'links': {'checklists': nova(url_for('rotas.local', cid=loc.id))},
     })
 
@@ -207,4 +223,10 @@ def api_visitas_criar(cid):
 @login_required
 def api_visitas_editar(pid):
     return _feito(vst.acao_editar(pid, _dados()))
+
+
+@api.post('/visitas/programadas/<int:pid>/abrir-agora')
+@login_required
+def api_visitas_abrir_agora(pid):
+    return _feito(vst.acao_abrir_agora(pid))
 

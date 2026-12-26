@@ -565,7 +565,11 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     assert d['convites'] == [{'id': cena['convite'], 'nome': f'Convidada {SEGREDO}',
                               'perfil': 'Encarregado / ASG', 'situacao': 'pendente'}]
     assert [x['nome'] for x in d['equipe']] == equipe
-    assert {'nome': 'Gerente Cadastros', 'perfil': 'Gerente'} in d['equipe']
+    # Cada pessoa com os locais dela (teste 360, 26/12/2026): o gerente não
+    # altera os próprios locais.
+    [eu] = [x for x in d['equipe'] if x['nome'] == 'Gerente Cadastros']
+    assert (eu['perfil'], eu['locais'], eu['locais_nomes'], eu['pode_alterar']) == (
+        'Gerente', [a], [LOCAL_A], False)
     assert d['locais'] == [{'id': a, 'nome': LOCAL_A}]          # a carteira dele
     assert d['clientes'] == [{'id': cena['cliente'], 'nome': 'Grupo GL'}]
     assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente_id': cena['cliente']}

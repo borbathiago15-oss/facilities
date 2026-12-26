@@ -2,6 +2,8 @@
 // (facilities/telas/equipes.py): os mesmos das telas antigas, com as horas e
 // as datas já escritas como elas escrevem.
 
+import type { Rotina } from '../cadastros/comum';
+
 export type Pares = [string, string][];
 export type Local = { id: number; nome: string };
 
@@ -44,6 +46,11 @@ export type Programada = {
   id: number; nome: string; ativo: boolean; modelo_id: number; modelo: string;
   intervalo_dias: number; proxima_em: string; proxima_em_iso: string;
   supervisor_id: number | null; supervisor: string | null;
+  // Quando a visita da próxima data abre: se já está aberta (pelo "Abrir
+  // agora"), se abre hoje ou depois; e se esta pessoa pode abrir já.
+  abre: 'aberta' | 'hoje' | 'depois';
+  visita_aberta: { url: string; situacao_rotulo: string } | null;
+  pode_abrir_agora: boolean;
 };
 
 export type VisitaRecente = {
@@ -58,5 +65,7 @@ export type DadosDasVisitas = {
   recentes: VisitaRecente[];
   supervisores: { id: number; nome: string; perfil: string }[];
   hoje: string; pode_montar: boolean;
+  // Quando a visita abre e o "Abrir agora" (teste 360).
+  rotina: Rotina; pode_abrir: boolean;
   links: { checklists: string };
 };

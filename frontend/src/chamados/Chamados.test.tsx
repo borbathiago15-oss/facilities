@@ -299,12 +299,62 @@ describe('a preventiva', () => {
         modelo_id: 9, modelo: 'Limpeza', intervalo_dias: 30, antecedencia_dias: 2, proxima_em: '10/11/2026',
         proxima_em_iso: '2026-11-10', prioridade: 'alta', prioridade_rotulo: 'Alta', responsavel_id: 11, responsavel: 'Caio',
         ciclos: [{ vencimento: '10/10/2026', chamado: { url: '/novo/chamados/7', numero: 'OS-00007', status_rotulo: 'Fechado' } },
-          { vencimento: '10/09/2026', chamado: null }] }],
+          { vencimento: '10/09/2026', chamado: null }],
+        abre_em: '08/11/2026', abre: 'depois', ordem_aberta: null, pode_abrir_agora: true }],
       modelos: [{ id: 9, nome: 'Limpeza', ativo: true }],
       pontos: [{ id: 1, rotulo: 'Hall · Porta', ativo: true }, { id: 2, rotulo: 'Copa · Pia', ativo: true }],
       equipamentos: [], tecnicos: [{ id: 11, nome: 'Caio' }], prioridades: PRI, hoje: '2026-11-02', pode_montar: true,
+      rotina: { a_cada_min: 5, parada: false, ultima: '02/11/2026 às 09:35' }, pode_abrir: true,
       links: { pontos: '/novo/cadastros/locais/3', checklists: '/novo/rotas/locais/3' }, ...extra };
   }
+
+  it('diz o dia e a hora em que a ordem abre, e a última passada da rotina', () => {
+    abrir(<Preventiva dados={prev()} />);
+    const quadro = screen.getByRole('region', { name: 'Quando a ordem abre' });
+    expect(quadro).toHaveTextContent('a partir da 0h (horário de Brasília)');
+    expect(quadro).toHaveTextContent('a cada 5 minutos');
+    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35.');
+    expect(screen.getByText('08/11/2026').tagName).toBe('STRONG');
+    expect(screen.getByText(/2 dia\(s\) antes do vencimento/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('abre hoje: diz que é na próxima passada; já aberta: mostra a ordem e tira o botão', () => {
+    const base = prev();
+    abrir(<Preventiva dados={prev({ planos: [
+      { ...base.planos[0], abre: 'hoje' },
+      { ...base.planos[0], id: 6, nome: 'Extintor', abre: 'aberta', pode_abrir_agora: false,
+        ordem_aberta: { numero: 'OS-00012', url: '/novo/chamados/12' } }] })} />);
+    expect(screen.getByText(/na próxima passada da rotina \(em até 5 minutos\)/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'OS-00012' })).toHaveAttribute('href', '/chamados/12');
+    expect(screen.getAllByRole('button', { name: /Abrir agora/ })).toHaveLength(1);
+  });
+
+  it('rotina parada vira alerta, com a última passada', () => {
+    abrir(<Preventiva dados={prev({ rotina: { a_cada_min: 5, parada: true, ultima: '01/11/2026 às 08:00' } })} />);
+    const alerta = screen.getByRole('alert');
+    expect(alerta).toHaveTextContent('A rotina automática está parada.');
+    expect(alerta).toHaveTextContent('A última passada foi em 01/11/2026 às 08:00.');
+  });
+
+  it('"Abrir agora" pede confirmação e envia; sem confirmar, não envia', async () => {
+    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    abrir(<Preventiva dados={prev()} />, '/preventiva/locais/3');
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
+    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('"Filtro", com vencimento em 10/11/2026'));
+    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('para Caio'));
+    expect(chamadas).toHaveLength(0);
+    confirma.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/preventiva/5/abrir-agora']));
+  });
+
+  it('quem só consulta não vê o "Abrir agora"', () => {
+    const base = prev();
+    abrir(<Preventiva dados={prev({ pode_montar: false, pode_abrir: false,
+      planos: [{ ...base.planos[0], pode_abrir_agora: false }] })} />);
+    expect(screen.queryByRole('button', { name: /Abrir agora/ })).toBeNull();
+  });
 
   it('mostra o plano como a antiga e os campos de editar já preenchidos', () => {
     abrir(<Preventiva dados={prev()} />);

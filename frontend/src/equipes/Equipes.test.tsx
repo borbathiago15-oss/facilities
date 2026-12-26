@@ -159,12 +159,15 @@ function visitas(extra: Partial<DadosDasVisitas> = {}): DadosDasVisitas {
     local: { id: 3, nome: 'CD 1' }, modelos: [{ id: 4, nome: 'Qualidade' }, { id: 5, nome: 'Limpeza' }],
     programadas: [
       { id: 21, nome: 'Semanal', ativo: true, modelo_id: 5, modelo: 'Limpeza', intervalo_dias: 7, proxima_em: '05/11/2026',
-        proxima_em_iso: '2026-11-05', supervisor_id: 9, supervisor: 'Sueli' },
+        proxima_em_iso: '2026-11-05', supervisor_id: 9, supervisor: 'Sueli',
+        abre: 'depois', visita_aberta: null, pode_abrir_agora: true },
       { id: 22, nome: 'Parada', ativo: false, modelo_id: 4, modelo: 'Qualidade', intervalo_dias: 30, proxima_em: '01/12/2026',
-        proxima_em_iso: '2026-12-01', supervisor_id: null, supervisor: null }],
+        proxima_em_iso: '2026-12-01', supervisor_id: null, supervisor: null,
+        abre: 'depois', visita_aberta: null, pode_abrir_agora: false }],
     recentes: [{ id: 31, nome: 'Semanal', vencimento: '29/10/2026', quem_fez: 'Sueli', status: 'feita', situacao_rotulo: 'Feita',
       n_nao_conformes: 2, url: '/app/visitas/31' }],
     supervisores: [{ id: 9, nome: 'Sueli', perfil: 'Supervisor' }], hoje: '2026-11-02', pode_montar: true,
+    rotina: { a_cada_min: 5, parada: false, ultima: '02/11/2026 às 09:35' }, pode_abrir: true,
     links: { checklists: '/novo/rotas/locais/3' }, ...extra };
 }
 
@@ -199,6 +202,56 @@ describe('as visitas do local', () => {
     expect(classeDoSelo(v('feita'))).toBe('text-bg-success');
     expect(classeDoSelo(v('perdida'))).toBe('text-bg-danger');
     expect(classeDoSelo(v('prevista'))).toBe('text-bg-light');
+  });
+
+  it('diz quando a visita abre e a última passada da rotina', () => {
+    abrir(<Visitas dados={visitas()} />);
+    const quadro = screen.getByRole('region', { name: 'Quando a visita abre' });
+    expect(quadro).toHaveTextContent('a partir da 0h (horário de Brasília)');
+    expect(quadro).toHaveTextContent('a cada 5 minutos');
+    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/A visita abre sozinha em 05\/11\/2026/)).toBeInTheDocument();
+    // A desativada não abre: sem linha de abertura nem botão.
+    expect(screen.getAllByRole('button', { name: /Abrir agora/ })).toHaveLength(1);
+  });
+
+  it('com a data de hoje diz que abre na próxima passada; já aberta, mostra e tira o botão', () => {
+    const base = visitas();
+    abrir(<Visitas dados={visitas({ programadas: [
+      { ...base.programadas[0], abre: 'hoje' },
+      { ...base.programadas[1], id: 23, ativo: true, abre: 'aberta', pode_abrir_agora: false,
+        visita_aberta: { url: '/novo/app/visitas/40', situacao_rotulo: 'A fazer' } }] })} />);
+    expect(screen.getByText(/na próxima passada da rotina \(em até 5 minutos\)/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'A fazer' })).toHaveAttribute('href', '/novo/app/visitas/40');
+    expect(screen.getAllByRole('button', { name: /Abrir agora/ })).toHaveLength(1);
+  });
+
+  it('rotina parada vira alerta e manda usar o "Abrir agora"', () => {
+    abrir(<Visitas dados={visitas({ rotina: { a_cada_min: 5, parada: true, ultima: null } })} />);
+    const alerta = screen.getByRole('alert');
+    expect(alerta).toHaveTextContent('A rotina automática está parada.');
+    expect(alerta).toHaveTextContent('ainda não passou nenhuma vez');
+    expect(alerta).toHaveTextContent('use o "Abrir agora"');
+  });
+
+  it('"Abrir agora" pede confirmação e envia; sem confirmar, não envia', async () => {
+    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    abrir(<Visitas dados={visitas()} />, '/visitas/locais/3');
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a visita Semanal' }));
+    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('"Semanal", para fazer até 05/11/2026'));
+    expect(chamadas).toHaveLength(0);
+    confirma.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a visita Semanal' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/visitas/programadas/21/abrir-agora']));
+  });
+
+  it('quem só consulta não vê o "Abrir agora"', () => {
+    const base = visitas();
+    abrir(<Visitas dados={visitas({ pode_montar: false, pode_abrir: false,
+      programadas: base.programadas.map((p) => ({ ...p, pode_abrir_agora: false })) })} />);
+    expect(screen.queryByRole('button', { name: /Abrir agora/ })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Quando a visita abre' })).not.toHaveTextContent('Abrir agora');
   });
 
   it('desativar envia o "ativo" ao mesmo caminho da antiga', async () => {

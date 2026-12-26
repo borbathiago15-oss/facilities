@@ -3,7 +3,7 @@
 // envios vão ao mesmo caminho da antiga abaixo de /api/v1 e chamam a mesma
 // ação (visitas.telas.acao_*). A visita em si (o checklist do supervisor)
 // é a do aplicativo de campo novo (/novo/app/visitas/<id>, Fase 1d).
-import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
+import { Ir, Migalhas, QuandoAbre, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import type { DadosDasVisitas, Programada, VisitaRecente } from './tipos';
 
 const API = '/api/v1/visitas';
@@ -37,9 +37,29 @@ export function classeDoSelo(v: VisitaRecente): string {
   return 'text-bg-light';
 }
 
+/** Quando a visita da próxima data abre: já aberta (pelo "Abrir agora"),
+ * hoje (na próxima passada da rotina) ou no dia marcado. */
+export function AberturaDaVisita({ p, aCadaMin }: { p: Programada; aCadaMin: number }) {
+  if (p.abre === 'aberta') {
+    return (
+      <span>A visita de {p.proxima_em} <strong>já foi aberta</strong>
+        {p.visita_aberta && <> (<a href={p.visita_aberta.url}>{p.visita_aberta.situacao_rotulo}</a>)</>}. Na data, a rotina só agenda a seguinte.</span>
+    );
+  }
+  if (p.abre === 'hoje') {
+    return <span>A visita <strong>abre hoje</strong>, na próxima passada da rotina (em até {aCadaMin} minutos).</span>;
+  }
+  return <span>A visita abre sozinha em {p.proxima_em}, <strong>a partir da 0h</strong>.</span>;
+}
+
 export function Visitas({ dados }: { dados: DadosDasVisitas }) {
-  const { submeter, ocupado, aviso } = useFormulario();
+  const { submeter, enviarFormulario, ocupado, aviso } = useFormulario();
   const loc = dados.local;
+  const abrirAgora = (p: Programada) => (ev: React.FormEvent<HTMLFormElement>) => {
+    ev.preventDefault();
+    if (!window.confirm(`Abrir agora a visita "${p.nome}", para fazer até ${p.proxima_em}? O aviso sai na hora para ${p.supervisor || 'os supervisores do local'}.`)) return;
+    enviarFormulario(`${API}/programadas/${p.id}/abrir-agora`, ev.currentTarget);
+  };
   const temModelo = dados.modelos.length > 0;
   return (
     <div data-tela-pronta="visitas-local">
@@ -52,6 +72,9 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
         <div className="alert alert-warning">Para programar uma visita, o local precisa de um checklist publicado (sem foto obrigatória). <Ir href={dados.links.checklists}>Checklists do local</Ir></div>
       )}
 
+      <QuandoAbre rotina={dados.rotina} oQue="a visita" podeAbrir={dados.pode_abrir}
+        noDia={'A visita abre no dia marcado em "próxima", em cada programação.'} />
+
       <section className="fc-cartao mb-3" aria-labelledby="tit-prog">
         <h2 className="h6 fw-bold" id="tit-prog"><i className="bi bi-calendar2-week"></i> Programação</h2>
         {dados.programadas.length ? dados.programadas.map((p) => (
@@ -62,6 +85,16 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
               <span className="small text-muted">{p.modelo} · a cada {p.intervalo_dias} dia(s) · {p.supervisor || 'qualquer supervisor'}</span>
               {p.ativo && <span className="small ms-auto">próxima <strong>{p.proxima_em}</strong></span>}
             </div>
+            {p.ativo && (
+              <div className="d-flex flex-wrap gap-2 align-items-center small mt-1" data-abertura={p.abre}>
+                <i className="bi bi-alarm" aria-hidden="true"></i> <AberturaDaVisita p={p} aCadaMin={dados.rotina.a_cada_min} />
+                {p.pode_abrir_agora && (
+                  <form method="post" className="ms-auto" onSubmit={abrirAgora(p)}>
+                    <button className="btn btn-outline-primary btn-sm fw-bold" type="submit" disabled={ocupado} aria-label={`Abrir agora a visita ${p.nome}`}><i className="bi bi-play-fill" aria-hidden="true"></i> Abrir agora</button>
+                  </form>
+                )}
+              </div>
+            )}
             {dados.pode_montar && (
               <details className="mt-1">
                 <summary className="small fw-semibold">Editar</summary>

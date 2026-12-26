@@ -464,3 +464,311 @@ def test_administrador_que_abre_nao_alerta_a_si_mesmo(app_module, auth_client, p
     assert avisos['Outra Administradora'] == 'chamado_sem_aviso'
     assert 'Administrador' not in avisos
     assert set(avisos.values()) == {'chamado_sem_aviso'}
+
+
+# ── 4. Quando a preventiva e a visita abrem, e o "Abrir agora" ────────────
+
+@pytest.fixture()
+def cena_da_abertura(app_module):
+    """Shopping Centro com estrutura, um checklist publicado, o técnico, a
+    coordenação (monta), a supervisora (supervisiona) e a diretoria (consulta)."""
+    from app import db
+    from facilities.rotas import servico as rotas
+    with app_module.app.app_context():
+        ids = fabrica.estrutura(app_module)
+        loc = fabrica.local()
+        ids['tec'] = fabrica.pessoa(app_module, 't360.ab.tec@trino.com', 'tecnico',
+                                    locais=['Shopping Centro'], nome='Caio Técnico')
+        ids['coord'] = fabrica.pessoa(app_module, 't360.ab.coord@trino.com', 'pleno',
+                                      locais=['Shopping Centro'], nome='Coordenação')
+        ids['sup'] = fabrica.pessoa(app_module, 't360.ab.sup@trino.com', 'supervisor',
+                                    locais=['Shopping Centro'], nome='Sueli Supervisora')
+        fabrica.pessoa(app_module, 't360.ab.dir@trino.com', 'visualizador', nome='Diretoria')
+        fabrica.pessoa(app_module, 't360.ab.enc@trino.com', 'encarregado',
+                       locais=['Shopping Centro'])
+        m = rotas.criar_modelo(loc.id, {'nome': 'Limpeza do filtro'}, None)
+        rotas.publicar(m, rotas.normalizar_itens([
+            {'texto': 'Filtro lavado?', 'tipo': 'sim_nao', 'obrigatorio': True,
+             'problema_se': 'nao'}]), {}, None)
+        db.session.commit()
+        ids['modelo'] = m.id
+    return ids
+
+
+def _daqui_a(dias):
+    from datetime import timedelta
+    from facilities import tempo
+    return tempo.hoje() + timedelta(days=dias)
+
+
+def _novo_plano(c, cena, proxima, antecedencia='2', responsavel=True):
+    """Cadastra o plano pela tela e devolve o que a tela mostra dele."""
+    cid = cena['local']
+    fabrica.enviar(c, f'/api/v1/preventiva/locais/{cid}', {
+        'nome': 'Filtro do secador', 'ponto_id': cena['ponto'], 'modelo_id': cena['modelo'],
+        'intervalo_dias': '30', 'antecedencia_dias': antecedencia,
+        'proxima_em': proxima.isoformat(), 'prioridade': 'media',
+        'responsavel_id': cena['tec'] if responsavel else ''})
+    return _plano_na_tela(c, cid)
+
+
+def _plano_na_tela(c, cid):
+    [p] = fabrica.ler(c, f'/api/v1/preventiva/locais/{cid}')['planos']
+    return p
+
+
+def test_preventiva_diz_o_dia_em_que_abre_e_a_situacao_da_rotina(app_module, cena_da_abertura):
+    from datetime import datetime, timedelta
+    from app import db
+    from facilities.rotas.models import AgendadorExecucao
+    cid = cena_da_abertura['local']
+    c = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    p = _novo_plano(c, cena_da_abertura, _daqui_a(10))
+    # Abre no vencimento menos a antecedência; hoje ainda não.
+    assert p['abre_em'] == _daqui_a(8).strftime('%d/%m/%Y')
+    assert (p['abre'], p['ordem_aberta'], p['pode_abrir_agora']) == ('depois', None, True)
+    d = fabrica.ler(c, f'/api/v1/preventiva/locais/{cid}')
+    assert d['pode_abrir'] is True
+    # A rotina nunca passou neste banco: a tela avisa que está parada.
+    assert d['rotina'] == {'a_cada_min': 5, 'parada': True, 'ultima': None}
+    with app_module.app.app_context():
+        agora = datetime.utcnow()
+        db.session.add(AgendadorExecucao(iniciada_em=agora - timedelta(minutes=3),
+                                         concluida_em=agora - timedelta(minutes=3), ok=True))
+        db.session.commit()
+    try:
+        r = fabrica.ler(c, f'/api/v1/preventiva/locais/{cid}')['rotina']
+        assert r['parada'] is False and ' às ' in r['ultima']
+        # A mesma informação na tela das visitas.
+        assert fabrica.ler(c, f'/api/v1/visitas/locais/{cid}')['rotina'] == r
+        with app_module.app.app_context():
+            reg = AgendadorExecucao.query.one()
+            reg.concluida_em = datetime.utcnow() - timedelta(hours=2)
+            db.session.commit()
+        # Mais de meia hora sem passar: parada, com a hora da última.
+        r = fabrica.ler(c, f'/api/v1/preventiva/locais/{cid}')['rotina']
+        assert r['parada'] is True and r['ultima']
+    finally:
+        with app_module.app.app_context():
+            AgendadorExecucao.query.delete()
+            db.session.commit()
+    # Com a data de hoje (antecedência zero): abre na próxima passada.
+    fabrica.enviar(c, f"/api/v1/preventiva/{p['id']}", {
+        'nome': 'Filtro do secador', 'ponto_id': cena_da_abertura['ponto'],
+        'modelo_id': cena_da_abertura['modelo'], 'intervalo_dias': '30',
+        'antecedencia_dias': '0', 'proxima_em': _daqui_a(0).isoformat(), 'prioridade': 'media'})
+    assert _plano_na_tela(c, cid)['abre'] == 'hoje'
+
+
+def test_abrir_agora_abre_a_ordem_avisa_e_nao_duplica(app_module, cena_da_abertura):
+    from app import db
+    from facilities.chamados.models import Chamado, ChamadoEvento
+    from facilities.core.models import Notification
+    from facilities.preventiva.models import PlanoPreventivo, PreventivaOrdem
+    cid, tec = cena_da_abertura['local'], cena_da_abertura['tec']
+    c = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    venc = _daqui_a(10)
+    p = _novo_plano(c, cena_da_abertura, venc)
+    r = fabrica.enviar(c, f"/api/v1/preventiva/{p['id']}/abrir-agora", {})
+    [recado] = r['recados']
+    assert recado['tipo'] == 'success'
+    assert f"com vencimento em {venc.strftime('%d/%m/%Y')}" in recado['texto']
+    assert 'Aviso enviado a: Caio Técnico.' in recado['texto']
+    assert 'A rotina automática continua igual' in recado['texto']
+    assert r['destino'] == f'/novo/preventiva/locais/{cid}'
+    with app_module.app.app_context():
+        [ciclo] = PreventivaOrdem.query.filter_by(plano_id=p['id']).all()
+        ch = db.session.get(Chamado, ciclo.chamado_id)
+        assert (ciclo.vencimento, ch.responsavel_id, ch.origem) == (venc, tec, 'preventiva')
+        # O vencimento do plano NÃO anda: a rotina é quem agenda o próximo.
+        assert db.session.get(PlanoPreventivo, p['id']).proxima_em == venc
+        # O técnico recebeu o aviso, e a trilha diz quem abriu e como.
+        assert Notification.query.filter_by(user_id=tec, link=f'/chamados/{ch.id}').count() == 1
+        ev = ChamadoEvento.query.filter_by(chamado_id=ch.id, tipo='aberto').one()
+        assert ev.created_by == cena_da_abertura['coord'] and 'Abrir agora' in ev.texto
+        numero = ch.numero
+    # A tela mostra a ordem aberta e tira o botão.
+    p = _plano_na_tela(c, cid)
+    assert (p['abre'], p['pode_abrir_agora']) == ('aberta', False)
+    assert p['ordem_aberta']['numero'] == numero
+    # Clicar de novo não duplica: diz qual é a ordem.
+    r = fabrica.enviar(c, f"/api/v1/preventiva/{p['id']}/abrir-agora", {})
+    [recado] = r['recados']
+    assert recado['tipo'] == 'info' and numero in recado['texto']
+    with app_module.app.app_context():
+        assert PreventivaOrdem.query.filter_by(plano_id=p['id']).count() == 1
+        assert Notification.query.filter_by(user_id=tec).count() == 1
+
+
+def test_abrir_agora_nao_quebra_a_rotina(app_module, cena_da_abertura):
+    """Na data, a rotina encontra a ordem já aberta, não abre outra e só
+    agenda o ciclo seguinte; o ciclo seguinte abre normalmente."""
+    from datetime import time, timedelta
+    from app import db
+    from facilities import tempo
+    from facilities.preventiva import servico
+    from facilities.preventiva.models import PlanoPreventivo, PreventivaOrdem
+    c = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    venc = _daqui_a(10)
+    p = _novo_plano(c, cena_da_abertura, venc)
+    fabrica.enviar(c, f"/api/v1/preventiva/{p['id']}/abrir-agora", {})
+    with app_module.app.app_context():
+        # Antes do dia de abrir: a rotina não mexe em nada.
+        assert servico.gerar_ordens(_daqui_a(1), tempo.para_utc(_daqui_a(1), time(8, 0))) == 0
+        assert db.session.get(PlanoPreventivo, p['id']).proxima_em == venc
+        # No dia de abrir (vencimento − 2): nenhuma ordem nova; o plano anda.
+        dia = venc - timedelta(days=2)
+        assert servico.gerar_ordens(dia, tempo.para_utc(dia, time(0, 5))) == 0
+        plano = db.session.get(PlanoPreventivo, p['id'])
+        assert plano.proxima_em == venc + timedelta(days=30)
+        assert PreventivaOrdem.query.filter_by(plano_id=plano.id).count() == 1
+        # O ciclo seguinte abre sozinho, na data dele.
+        dia = plano.proxima_em - timedelta(days=2)
+        assert servico.gerar_ordens(dia, tempo.para_utc(dia, time(0, 5))) == 1
+        assert sorted(o.vencimento for o in PreventivaOrdem.query.filter_by(
+            plano_id=plano.id)) == [venc, venc + timedelta(days=30)]
+        db.session.commit()
+
+
+def test_abrir_agora_e_da_gestao_e_da_supervisao(app_module, cena_da_abertura):
+    from app import db
+    from facilities.preventiva.models import PlanoPreventivo, PreventivaOrdem
+    cid = cena_da_abertura['local']
+    coord = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    p = _novo_plano(coord, cena_da_abertura, _daqui_a(10))
+    url = f"/api/v1/preventiva/{p['id']}/abrir-agora"
+    # A Diretoria consulta, sem o botão; o posto nem abre a tela.
+    diretoria = fabrica.entrar(app_module, 't360.ab.dir@trino.com')
+    d = fabrica.ler(diretoria, f'/api/v1/preventiva/locais/{cid}')
+    assert d['pode_abrir'] is False and d['planos'][0]['pode_abrir_agora'] is False
+    assert diretoria.post(url).status_code == 403
+    assert fabrica.entrar(app_module, 't360.ab.enc@trino.com').post(url).status_code == 403
+    assert app_module.app.test_client().post(url).status_code == 401
+    # Plano que não existe: 404. Plano desativado: a regra recusa, sem abrir.
+    assert coord.post('/api/v1/preventiva/999999/abrir-agora').status_code == 404
+    with app_module.app.app_context():
+        db.session.get(PlanoPreventivo, p['id']).is_active = False
+        db.session.commit()
+    r = fabrica.enviar(coord, url, {}, status=400)
+    assert r['error'].startswith('Este plano está desativado')
+    with app_module.app.app_context():
+        assert PreventivaOrdem.query.filter_by(plano_id=p['id']).count() == 0
+        db.session.get(PlanoPreventivo, p['id']).is_active = True
+        db.session.commit()
+    # A supervisora vê o botão e abre.
+    sup = fabrica.entrar(app_module, 't360.ab.sup@trino.com')
+    assert _plano_na_tela(sup, cid)['pode_abrir_agora'] is True
+    assert fabrica.enviar(sup, url, {})['recados'][0]['tipo'] == 'success'
+
+
+def test_abrir_agora_sem_ninguem_para_avisar_diz_e_alerta_o_administrador(app_module,
+                                                                          cena_da_abertura):
+    """Plano sem responsável num local sem gestor ativo: a ordem abre, a tela
+    diz que ninguém foi avisado e o administrador recebe o alerta (item 8)."""
+    from app import User, db
+    from facilities.core.models import Notification
+    coord = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    p = _novo_plano(coord, cena_da_abertura, _daqui_a(10), responsavel=False)
+    adm = fabrica.entrar(app_module, 'admin@grupotrino.com.br', 'test-admin-pass')
+    with app_module.app.app_context():
+        # A coordenação sai do local: não sobra gestor ligado a ele.
+        db.session.get(User, cena_da_abertura['coord']).clients = []
+        db.session.commit()
+    r = fabrica.enviar(adm, f"/api/v1/preventiva/{p['id']}/abrir-agora", {})
+    assert 'Ninguém foi avisado' in r['recados'][0]['texto']
+    assert 'O administrador recebeu um alerta.' in r['recados'][0]['texto']
+    with app_module.app.app_context():
+        assert Notification.query.filter_by(notification_type='chamado_sem_aviso').count() >= 1
+
+
+def _nova_programacao(c, cena, proxima, supervisor=True):
+    cid = cena['local']
+    fabrica.enviar(c, f'/api/v1/visitas/locais/{cid}', {
+        'nome': 'Visita semanal', 'modelo_id': cena['modelo'], 'intervalo_dias': '7',
+        'proxima_em': proxima.isoformat(),
+        'supervisor_id': cena['sup'] if supervisor else ''})
+    [p] = fabrica.ler(c, f'/api/v1/visitas/locais/{cid}')['programadas']
+    return p
+
+
+def test_visita_diz_quando_abre_e_o_abrir_agora_nao_quebra_a_rotina(app_module,
+                                                                   cena_da_abertura):
+    from datetime import time, timedelta
+    from app import db
+    from facilities import tempo
+    from facilities.core.models import Notification
+    from facilities.visitas import servico
+    from facilities.visitas.models import Visita, VisitaProgramada
+    cid, sup = cena_da_abertura['local'], cena_da_abertura['sup']
+    c = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    # Com a data de hoje: abre na próxima passada da rotina.
+    p = _nova_programacao(c, cena_da_abertura, _daqui_a(0))
+    assert (p['abre'], p['visita_aberta'], p['pode_abrir_agora']) == ('hoje', None, True)
+    data = _daqui_a(5)
+    fabrica.enviar(c, f"/api/v1/visitas/programadas/{p['id']}", {
+        'nome': 'Visita semanal', 'modelo_id': cena_da_abertura['modelo'],
+        'intervalo_dias': '7', 'proxima_em': data.isoformat(), 'supervisor_id': sup})
+    [p] = fabrica.ler(c, f'/api/v1/visitas/locais/{cid}')['programadas']
+    assert p['abre'] == 'depois'
+    # Abrir agora: a visita nasce, a supervisora é avisada, a data não anda.
+    r = fabrica.enviar(c, f"/api/v1/visitas/programadas/{p['id']}/abrir-agora", {})
+    [recado] = r['recados']
+    assert recado['tipo'] == 'success'
+    assert f"para fazer até {data.strftime('%d/%m/%Y')}" in recado['texto']
+    assert 'Aviso enviado a: Sueli Supervisora.' in recado['texto']
+    assert r['destino'] == f'/novo/visitas/locais/{cid}'
+    with app_module.app.app_context():
+        [v] = Visita.query.filter_by(programada_id=p['id']).all()
+        assert (v.vencimento, v.status, v.supervisor_id) == (data, 'prevista', sup)
+        assert db.session.get(VisitaProgramada, p['id']).proxima_em == data
+        assert Notification.query.filter_by(user_id=sup, notification_type='visita').count() == 1
+        vid = v.id
+    # A tela mostra que já abriu, sem o botão; e a visita está na lista do aplicativo.
+    d = fabrica.ler(c, f'/api/v1/visitas/locais/{cid}')
+    [p] = d['programadas']
+    assert (p['abre'], p['pode_abrir_agora']) == ('aberta', False)
+    assert p['visita_aberta']['url'].endswith(f'/visitas/{vid}')
+    assert [x['id'] for x in d['recentes']] == [vid]
+    da_sup = fabrica.entrar(app_module, 't360.ab.sup@trino.com')
+    assert [x['id'] for x in fabrica.ler(da_sup, '/api/v1/campo/visitas')['visitas']] == [vid]
+    # De novo: não duplica.
+    r = fabrica.enviar(c, f"/api/v1/visitas/programadas/{p['id']}/abrir-agora", {})
+    assert r['recados'][0]['tipo'] == 'info' and 'já foi aberta' in r['recados'][0]['texto']
+    with app_module.app.app_context():
+        assert Visita.query.filter_by(programada_id=p['id']).count() == 1
+        # Na data, a rotina não abre outra e agenda a seguinte; a seguinte abre.
+        assert servico.gerar_visitas(data, tempo.para_utc(data, time(0, 5))) == 0
+        prog = db.session.get(VisitaProgramada, p['id'])
+        assert prog.proxima_em == data + timedelta(days=7)
+        assert servico.gerar_visitas(prog.proxima_em,
+                                     tempo.para_utc(prog.proxima_em, time(0, 5))) == 1
+        assert Visita.query.filter_by(programada_id=prog.id).count() == 2
+        db.session.commit()
+
+
+def test_abrir_a_visita_agora_e_da_gestao_e_da_supervisao(app_module, cena_da_abertura):
+    from app import db
+    from facilities.visitas.models import Visita, VisitaProgramada
+    cid = cena_da_abertura['local']
+    coord = fabrica.entrar(app_module, 't360.ab.coord@trino.com')
+    p = _nova_programacao(coord, cena_da_abertura, _daqui_a(5), supervisor=False)
+    url = f"/api/v1/visitas/programadas/{p['id']}/abrir-agora"
+    diretoria = fabrica.entrar(app_module, 't360.ab.dir@trino.com')
+    d = fabrica.ler(diretoria, f'/api/v1/visitas/locais/{cid}')
+    assert d['pode_abrir'] is False and d['programadas'][0]['pode_abrir_agora'] is False
+    assert diretoria.post(url).status_code == 403
+    assert fabrica.entrar(app_module, 't360.ab.enc@trino.com').post(url).status_code == 403
+    assert coord.post('/api/v1/visitas/programadas/999999/abrir-agora').status_code == 404
+    with app_module.app.app_context():
+        db.session.get(VisitaProgramada, p['id']).is_active = False
+        db.session.commit()
+    r = fabrica.enviar(coord, url, {}, status=400)
+    assert r['error'].startswith('Esta programação está desativada')
+    with app_module.app.app_context():
+        assert Visita.query.filter_by(programada_id=p['id']).count() == 0
+        db.session.get(VisitaProgramada, p['id']).is_active = True
+        db.session.commit()
+    # Sem supervisor escolhido: o aviso vai aos supervisores do local.
+    sup = fabrica.entrar(app_module, 't360.ab.sup@trino.com')
+    r = fabrica.enviar(sup, url, {})
+    assert 'Aviso enviado a: Sueli Supervisora.' in r['recados'][0]['texto']
