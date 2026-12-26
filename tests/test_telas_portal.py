@@ -446,7 +446,10 @@ def test_o_relatorio_liberado_e_so_o_corpo_do_cliente(app_module, mais):
         (rotulo, '—', 'sem movimento') for rotulo in (
             'Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes', 'Chamados no prazo')]
     assert corpo['rotinas'] == [] and corpo['fotos'] == [] and corpo['chamados']['lista'] == []
-    assert corpo['elogios'] == {'total': 0, 'media': '—', 'comentarios': []}
+    assert corpo['elogios'] == {
+        'total': 0, 'media': '—', 'comentarios': [],
+        # Os pedidos de limpeza do QR público (teste 360-2).
+        'pedidos_limpeza': {'total': 0, 'concluidos': 0, 'abertos': 0, 'tempo_medio': '—'}}
     # O PDF e o Excel continuam servidos pelo servidor.
     assert c.get(pdf).mimetype == 'application/pdf'
     # Congelado: o recado que a gestão muda depois não chega ao cliente.

@@ -513,8 +513,14 @@ class AgendadorExecucao(db.Model):
 # ponto ("Falta papel") sem escolher um tipo da lista — a ocorrência fica
 # com este tipo e os itens marcados (``OcorrenciaPublica.itens``).
 TIPO_ITENS_DO_CHECKLIST = 'itens'
+# Teste 360-2: quem usou o banheiro ou a área PEDE A LIMPEZA com um toque,
+# sem escolher problema nenhum. É uma ocorrência como as outras (fica aberta
+# até a equipe concluir, com o mesmo acompanhamento), com tipo próprio para
+# aparecer com o nome certo nas Demandas e ser contada no relatório.
+TIPO_PEDIDO_DE_LIMPEZA = 'limpeza'
 TIPOS_OCORRENCIA_PUBLICA = {
     'itens': 'Itens do checklist',
+    'limpeza': 'Pedido de limpeza',
     'falta_papel': 'Falta papel',
     'falta_sabonete': 'Falta sabonete ou álcool',
     'sujo': 'Local sujo',

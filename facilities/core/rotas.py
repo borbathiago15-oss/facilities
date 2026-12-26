@@ -44,8 +44,16 @@ def _avisos_no_topo():
     """O número do sino vai para toda tela."""
     if not current_user.is_authenticated:
         return {}
-    n = Notification.query.filter_by(user_id=current_user.id, status='unread').count()
-    return {'avisos_nao_lidos': n}
+    return {'avisos_nao_lidos': numero_do_sino(current_user)}
+
+
+def numero_do_sino(user):
+    """O número do sino: os avisos não lidos MAIS os alertas fixos (teste
+    360-2: demanda aberta em local sem ninguém para ser avisado — só some
+    quando alguém passa a cuidar do local; ``chamados/sem_aviso.py``)."""
+    from facilities.chamados import sem_aviso
+    return (Notification.query.filter_by(user_id=user.id, status='unread').count()
+            + sem_aviso.quantos(user))
 
 
 @bp.get('/healthz')

@@ -121,7 +121,72 @@ def api_avisos():
         # (o número do sino), não só os 50 da lista.
         'nao_lidos': Notification.query.filter_by(user_id=current_user.id,
                                                   status='unread').count(),
+        **_alertas_fixos(),
     })
+
+
+def _alertas_fixos():
+    """Os alertas fixos do sino (teste 360-2): demanda aberta em local sem
+    ninguém para ser avisado. Ficam no alto dos Avisos até a causa sumir —
+    "Marcar todos como lidos" não os apaga — e trazem a ação que corrige:
+    ligar um gestor ou um supervisor ao local."""
+    from facilities.chamados import sem_aviso
+    from facilities.telas.estreia import url_nova
+    alertas = sem_aviso.pendencias(current_user)
+    if not alertas:
+        return {'fixos': [], 'quem_pode_cuidar': []}
+    return {
+        'fixos': [{
+            'local_id': a['local'].id, 'local': a['local'].name,
+            'texto': sem_aviso.frase(a),
+            'chamados': [{'numero': ch.numero, 'titulo': ch.titulo,
+                          'link': nova(url_for('chamados.ver', chamado_id=ch.id))}
+                         for ch in a['chamados'][:sem_aviso.CHAMADOS_NO_ALERTA]],
+            'mais_chamados': max(0, len(a['chamados']) - sem_aviso.CHAMADOS_NO_ALERTA),
+            'ligar': url_for('api_v1.api_ligar_ao_local', cid=a['local'].id),
+            'demandas': url_nova('demandas.painel', local=a['local'].id),
+        } for a in alertas],
+        'quem_pode_cuidar': [{'id': u.id, 'nome': u.name, 'perfil': u.perfil_rotulo}
+                             for u in sem_aviso.quem_pode_cuidar()],
+        'pessoas': url_nova('admin.usuarios'),
+    }
+
+
+@api.post('/avisos/sem-aviso/<int:cid>/ligar')
+@login_required
+def api_ligar_ao_local(cid):
+    """A ação do alerta fixo: liga a pessoa escolhida ao local (ela passa a
+    receber os avisos dele). Só do administrador, como o cadastro de Pessoas."""
+    from flask import flash
+    from facilities.chamados import sem_aviso
+    from facilities.extensions import db
+    from facilities.core.acesso import ID_MAXIMO, id_do_caminho
+    from facilities.telas.cadastros import _dados
+    # Número que não cabe na coluna é local/pessoa que não existe (nunca 500).
+    cid = id_do_caminho(cid)
+    bruto = str(_dados().get('user_id') or '')
+    uid = int(bruto) if bruto.isdigit() and len(bruto) <= 10 and int(bruto) <= ID_MAXIMO else None
+    try:
+        local, pessoa, ja_estava = sem_aviso.ligar(current_user, cid, uid)
+        db.session.commit()
+    except sem_aviso.RegraDoAlerta as erro:
+        db.session.rollback()
+        if erro.codigo in (403, 404):
+            return jsonify({'error': erro.mensagem}), erro.codigo
+        flash(erro.mensagem, 'danger')
+        return _feito(url_for('core.avisos'))
+    if any(a['local'].id == local.id for a in sem_aviso.pendencias(current_user)):
+        # Ligada, mas o aviso ainda não chegaria a ela (sem o módulo de
+        # chamados, por exemplo): a tela diz, em vez de sumir com o alerta.
+        flash(f'{pessoa.name} foi ligada a {local.name}, mas ainda não receberia os avisos '
+              'de chamado deste local. Confira em Pessoas se ela está ativa e tem acesso '
+              'aos chamados.', 'warning')
+    else:
+        flash(f'{pessoa.name} agora cuida de {local.name} e passa a receber os avisos deste '
+              'local. O que estava aberto foi avisado a ela.'
+              if not ja_estava else
+              f'{pessoa.name} já estava ligada a {local.name}.', 'success')
+    return _feito(url_for('core.avisos'))
 
 
 @api.post('/avisos/<int:aviso_id>/abrir')

@@ -252,7 +252,7 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
                     <span className="d-flex flex-wrap align-items-center gap-2 mt-1" key={i}>
                       <span className="badge text-bg-light">QR {tresDigitos(p.numero)} · {p.nome}{p.entrada && ' · entrada'}</span>
                       <CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} />
-                      <a className="small" href={p.etiqueta} target="_blank" rel="noopener" aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</a>
+                      <Ir className="btn btn-outline-primary btn-sm" href={p.etiqueta_previa} aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</Ir>
                     </span>
                   )) : <span className="text-muted">sem QR</span>}
                 </li>

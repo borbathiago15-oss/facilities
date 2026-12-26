@@ -28,9 +28,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+let comCliente = false;
 function pessoas(): DadosDasPessoas {
   return {
     pessoas: [
+      // A conta de cliente pode ser vista, mas só para ver (teste 360-2).
+      ...(comCliente ? [{ id: 6, nome: 'Carla Cliente', email: 'carla@gl.com', perfil: 'cliente', perfil_rotulo: 'Cliente',
+        ativo: true, todos_os_locais: false, superior_id: null, cliente_id: 9, locais: [], locais_nomes: [], permissoes: [],
+        segunda_etapa: false, propria: false, alcance: 'os locais do cliente', cadeia: [], pode_ver_como: true,
+        ver_como_so_ver: true }] : []),
       { id: 1, nome: 'Administrador', email: 'admin@x.com', perfil: 'master', perfil_rotulo: 'Administrador',
         ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [], locais_nomes: [], permissoes: [],
         segunda_etapa: true, propria: false, alcance: 'todos os locais', cadeia: [], pode_ver_como: false },
@@ -181,6 +187,21 @@ describe('o "Ver como"', () => {
     vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign: ir } as Location);
     return ir;
   }
+  afterEach(() => { comCliente = false; });
+
+  it('a conta de cliente só tem o "só ver": abre o portal dela, sem "testar envios"', async () => {
+    comCliente = true;
+    respostas['/api/v1/admin/usuarios/6/ver-como'] = { status: 200, corpo: { destino: '/novo/cliente/', recados: [] } };
+    const ir = comLocation();
+    abrirPessoas();
+    await screen.findByText('Carla Cliente');
+    expect(screen.queryByRole('button', { name: 'Ver como Carla Cliente e testar envios' })).toBeNull();
+    expect(screen.getByText(/Abre o portal do cliente como Carla Cliente vê/)).toHaveTextContent('somente para ver');
+    await userEvent.click(screen.getByRole('button', { name: 'Ver como Carla Cliente, só para ver' }));
+    await waitFor(() => expect(ir).toHaveBeenCalledWith('/novo/cliente/'));
+    const envio = chamadas.find((c) => c.url === '/api/v1/admin/usuarios/6/ver-como')!;
+    expect(JSON.parse(String(envio.init!.body))).toEqual({});
+  });
 
   it('só quem pode ser visto tem os botões; "só ver" entra e recarrega já como a pessoa', async () => {
     respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 200, corpo: { destino: '/novo/app', recados: [] } };

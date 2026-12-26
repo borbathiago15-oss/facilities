@@ -118,6 +118,42 @@ export function coletar(perguntas: Pergunta[], respostas: Record<string, Respost
   return dados;
 }
 
+/** O caminho de volta de ``coletar``: as respostas de um rascunho salvo, como
+ * a tela as guarda. Pergunta de sim/não sem marca nem observação fica de
+ * fora (é "ainda não respondi"); as chaves do servidor (``_envio``…) também. */
+export function valoresDoRascunho(dados: Record<string, unknown> | null | undefined): Record<string, Resposta> {
+  const v: Record<string, Resposta> = {};
+  Object.entries(dados || {}).forEach(([k, x]) => {
+    if (k.startsWith('_')) return;
+    if (k.startsWith('atividade:')) {
+      if (x && typeof x === 'object') {
+        const o = x as { concluido?: unknown; observacao?: unknown };
+        const observacao = typeof o.observacao === 'string' ? o.observacao : '';
+        if (o.concluido || observacao) v[k] = { concluido: !!o.concluido, observacao };
+      }
+      return;
+    }
+    if (typeof x === 'string') { if (x) v[k] = x; } else if (typeof x === 'number') v[k] = String(x);
+  });
+  return v;
+}
+
+/** Por que não dá para salvar nem encerrar agora (teste 360-2) — ou ``null``.
+ * Sem modelo ou sem turno os botões ficam bloqueados e a tela diz por quê,
+ * em vez de deixar tocar e responder com um erro. */
+export function bloqueioDoEnvio(temModelo: boolean, turno: string, dia: string): string | null {
+  if (!temModelo) {
+    return 'Este local ainda não tem um modelo de passagem para esta área. Sem o modelo não dá para ' +
+      'salvar nem encerrar: peça ao gestor do local ou ao administrador para cadastrar o modelo de passagem.';
+  }
+  if (!(turno || '').trim()) {
+    return 'Falta o turno. Sem o turno não dá para salvar nem encerrar: escolha o turno no alto da tela — ' +
+      'se a lista está vazia, peça ao gestor do local para cadastrar os turnos no modelo de passagem.';
+  }
+  if (!dia) return 'Falta a data do turno. Informe a data no alto da tela para salvar ou encerrar.';
+  return null;
+}
+
 function diaMes(data: string) {
   const d = (data || '').split('-');
   return d.length === 3 ? d[2] + '/' + d[1] : data;

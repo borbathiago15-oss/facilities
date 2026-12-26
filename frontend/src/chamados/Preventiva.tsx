@@ -2,7 +2,8 @@
 // templates/preventiva/local.html, com os mesmos textos, campos e classes).
 // Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e chamam a
 // mesma ação (preventiva.telas.acao_*).
-import { Ir, Migalhas, QuandoAbre, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
+import { useState } from 'react';
+import { Confirmacao, Ir, Migalhas, QuandoAbre, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import type { DadosDaPreventiva, PlanoPreventivo } from './tipos';
 
 const API = '/api/v1/preventiva';
@@ -60,12 +61,14 @@ export function AberturaDoPlano({ p, aCadaMin }: { p: PlanoPreventivo; aCadaMin:
 }
 
 export function Preventiva({ dados }: { dados: DadosDaPreventiva }) {
-  const { submeter, enviarFormulario, ocupado, aviso } = useFormulario();
+  const { submeter, mandar, ocupado, aviso } = useFormulario();
   const loc = dados.local;
-  const abrirAgora = (p: PlanoPreventivo) => (ev: React.FormEvent<HTMLFormElement>) => {
-    ev.preventDefault();
-    if (!window.confirm(`Abrir agora a ordem de "${p.nome}", com vencimento em ${p.proxima_em}? O aviso sai na hora para ${p.responsavel || 'a gestão do local'}.`)) return;
-    enviarFormulario(`${API}/${p.id}/abrir-agora`, ev.currentTarget);
+  // "Abrir agora": a pergunta aparece NA TELA, embaixo do plano (teste 360-2
+  // — a caixa do navegador não aparecia em todo aparelho e o botão parecia
+  // morto). Confirmou: abre a ordem e a tela volta com o recado e o link dela.
+  const [perguntando, setPerguntando] = useState<number | null>(null);
+  const abrirAgora = (p: PlanoPreventivo) => {
+    mandar(`${API}/${p.id}/abrir-agora`);
   };
   const podeCadastrar = dados.pontos.some((x) => x.ativo) && dados.modelos.some((x) => x.ativo);
   return (
@@ -97,10 +100,15 @@ export function Preventiva({ dados }: { dados: DadosDaPreventiva }) {
             {p.ativo && (
               <div className="d-flex flex-wrap gap-2 align-items-center small mt-1" data-abertura={p.abre}>
                 <i className="bi bi-alarm" aria-hidden="true"></i> <AberturaDoPlano p={p} aCadaMin={dados.rotina.a_cada_min} />
-                {p.pode_abrir_agora && (
-                  <form method="post" className="ms-auto" onSubmit={abrirAgora(p)}>
-                    <button className="btn btn-outline-primary btn-sm fw-bold" type="submit" disabled={ocupado} aria-label={`Abrir agora a ordem de ${p.nome}`}><i className="bi bi-play-fill" aria-hidden="true"></i> Abrir agora</button>
-                  </form>
+                {p.pode_abrir_agora && perguntando !== p.id && (
+                  <button className="btn btn-outline-primary btn-sm fw-bold ms-auto" type="button" disabled={ocupado}
+                    aria-label={`Abrir agora a ordem de ${p.nome}`} onClick={() => setPerguntando(p.id)}>
+                    <i className="bi bi-play-fill" aria-hidden="true"></i> Abrir agora</button>
+                )}
+                {p.pode_abrir_agora && perguntando === p.id && (
+                  <Confirmacao sim="Sim, abrir a ordem agora" ocupado={ocupado}
+                    pergunta={<>Abrir agora a ordem de <strong>{p.nome}</strong>, com vencimento em {p.proxima_em}? O aviso sai na hora para {p.responsavel || 'a gestão do local'}.</>}
+                    aoConfirmar={() => abrirAgora(p)} aoCancelar={() => setPerguntando(null)} />
                 )}
               </div>
             )}

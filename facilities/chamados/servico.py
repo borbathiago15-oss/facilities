@@ -325,6 +325,26 @@ def regua_do_contrato(client_id):
     return regua
 
 
+def foto_de_conclusao_exigida(ch):
+    """Por que este chamado só se conclui COM a foto do serviço feito — ou
+    ``None`` (o padrão: a foto é opcional). A regra é do cliente do local,
+    por tipo de chamado e por área (teste 360-2;
+    ``cadastros.servico.foto_de_conclusao_de``)."""
+    from facilities.cadastros.servico import foto_de_conclusao_de
+    c = db.session.get(Client, ch.client_id) if ch.client_id else None
+    regra = foto_de_conclusao_de(getattr(c, 'contratante', None))
+    if ch.categoria in regra['tipos']:
+        return f'o tipo "{CATEGORIAS.get(ch.categoria, ch.categoria)}"'
+    if ch.area_id and ch.area_id in regra['areas']:
+        return f'a área "{ch.area.nome if ch.area else ch.area_id}"'
+    return None
+
+
+def msg_falta_a_foto(motivo):
+    return (f'Falta a foto do serviço feito: neste cliente, {motivo} só se conclui com foto. '
+            'Anexe a foto (JPG, PNG ou WebP) e toque em concluir de novo — nada foi gravado.')
+
+
 def prazo_para(prioridade, a_partir=None, client_id=None):
     return (a_partir or datetime.utcnow()) + regua_do_contrato(client_id)[prioridade]
 

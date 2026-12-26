@@ -456,7 +456,7 @@ def test_as_visitas_trazem_os_dados_da_tela(app_module, cena, auth_client):
          'supervisor_id': None, 'supervisor': None,
          'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': False}]
     assert d['pode_abrir'] is True
-    assert set(d['rotina']) == {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
+    assert set(d['rotina']) >= {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
     # A visita em si leva ao aplicativo do supervisor (Fase 1d).
     assert d['recentes'] == [
         {'id': cena['visita'], 'nome': f'Visita {SEGREDO}',

@@ -21,6 +21,18 @@ from flask_login import current_user
 
 bp = Blueprint('app_instalavel', __name__)
 
+# O NOME e o ÍCONE do aplicativo instalado (teste 360-2): os mesmos nos dois
+# manifestos (o do site e o do aplicativo de campo — só muda a tela em que
+# cada um abre), nas marcas do iPhone (``_app_instalavel.html``, que todo
+# ``<head>`` inclui) e na página "Instalar no celular". Antes a página
+# prometia o ícone "Facilities Campo", o manifesto do site instalava
+# "Facilities" e, no iPhone, as telas novas nem tinham ícone (o Safari usava
+# uma foto da tela). ``tests/test_teste_360_2.py`` confere que tudo bate.
+NOME_DO_APP = 'Trino Facilities'        # o nome inteiro (``name``)
+NOME_CURTO_DO_APP = 'Facilities'        # o que aparece embaixo do ícone (``short_name``)
+ICONE_DO_APP = 'pwa/icone-192.png'      # Android (os do manifesto são a mesma arte)
+ICONE_DO_IPHONE = 'pwa/apple-touch-icon.png'
+
 ENDPOINTS = frozenset({'app_instalavel.service_worker', 'app_instalavel.manifesto',
                        'app_instalavel.versao', 'app_instalavel.sessao'})
 EXTENSOES_DA_VERSAO = ('.py', '.html', '.js', '.css', '.webmanifest')

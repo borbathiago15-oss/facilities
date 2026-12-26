@@ -194,6 +194,37 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
           ))}
         </div>
       </details>
+      {/* Teste 360-2: a foto do serviço feito é opcional por padrão; aqui o
+          cliente passa a exigi-la por tipo de chamado e/ou por área. */}
+      <details className="col-12" data-testid="foto-de-conclusao">
+        <summary className="small fw-semibold">Foto de conclusão obrigatória nos chamados
+          {((c?.foto_conclusao?.tipos.length || 0) + (c?.foto_conclusao?.areas.length || 0)) > 0 && <span className="badge text-bg-primary ms-2">ligada</span>}
+        </summary>
+        <p className="form-text">Por padrão a foto do serviço feito é opcional. Marque onde o chamado <strong>só pode ser concluído com foto</strong>: basta o chamado ser de um tipo marcado <em>ou</em> de uma área marcada. Vale para as conclusões daqui em diante.</p>
+        <input type="hidden" name="foto_conclusao_enviada" value="1" />
+        <div className="small fw-semibold mb-1">Por tipo de chamado</div>
+        <div className="row g-1 mb-2">
+          {(dados.categorias_de_chamado || []).map(([k, v]) => (
+            <div className="col-6 col-md-4" key={k}><div className="form-check">
+              <input className="form-check-input" type="checkbox" id={`ft${sfx}${k}`} name="foto_tipo" value={k}
+                defaultChecked={!!c?.foto_conclusao?.tipos.includes(k)} />
+              <label className="form-check-label small" htmlFor={`ft${sfx}${k}`}>{v}</label>
+            </div></div>
+          ))}
+        </div>
+        <div className="small fw-semibold mb-1">Por área dos locais deste cliente</div>
+        {c && (c.areas || []).length > 0 ? (
+          <div className="row g-1">
+            {(c.areas || []).map((a) => (
+              <div className="col-12 col-md-6" key={a.id}><div className="form-check">
+                <input className="form-check-input" type="checkbox" id={`fa${sfx}${a.id}`} name="foto_area" value={a.id}
+                  defaultChecked={!!c.foto_conclusao?.areas.includes(a.id)} />
+                <label className="form-check-label small" htmlFor={`fa${sfx}${a.id}`}>{a.nome}</label>
+              </div></div>
+            ))}
+          </div>
+        ) : <p className="form-text mb-0">{c ? 'Os locais deste cliente ainda não têm áreas cadastradas (as áreas ficam em Passagem de Turno → Configurar).' : 'Depois de cadastrar o cliente e os locais dele, as áreas aparecem aqui.'}</p>}
+      </details>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`ppi${sfx}`}>Prazo do pedido de insumo (horas)</label>
         <input className="form-control" id={`ppi${sfx}`} name="prazo_pedido_insumo_horas" type="number" min={1} max={720}
           defaultValue={c && c.prazo_pedido_insumo_horas ? c.prazo_pedido_insumo_horas : ''} placeholder="Vazio = 48 h" /></div>

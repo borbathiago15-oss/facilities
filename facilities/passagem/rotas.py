@@ -61,6 +61,18 @@ def _client_allowed(client_id):
     require_client(client_id)
 
 
+# O que a recusa diz quando falta o modelo ou o turno (teste 360-2). A tela
+# já bloqueia os botões com o mesmo recado; isto é para o envio que chegar
+# assim mesmo (a fila do aparelho, uma tela antiga aberta).
+MSG_SEM_MODELO = ('Este local ainda não tem um modelo de passagem para esta área. Sem o modelo '
+                  'não dá para salvar nem encerrar: peça ao gestor do local ou ao '
+                  'administrador para cadastrar o modelo de passagem.')
+MSG_SEM_TURNO = ('Escolha o turno antes de salvar ou encerrar a passagem. Se a lista de turnos '
+                 'está vazia, peça ao gestor do local para cadastrar os turnos no modelo.')
+# Quantos rascunhos da pessoa a tela recebe para restaurar (os mais recentes).
+RASCUNHOS_NA_TELA = 10
+
+
 def _id_do_corpo(data, campo):
     """O id que veio no JSON, ou 400 em JSON — nunca o 500 de ``int(None)``
     quando o corpo chega vazio ou sem o campo (a varredura de isolamento
@@ -837,7 +849,40 @@ def contexto_turno(client_id_pedido):
         anteriores=_o_que_o_turno_anterior_deixou(client_id, configs),
         anterior_inicial=anterior_inicial,
         encerrados=_turnos_ja_encerrados(client_id, configs, hoje),
+        rascunhos=_rascunhos_da_pessoa(client_id, configs),
         hoje=hoje.isoformat())
+
+
+def _rascunhos_da_pessoa(client_id, configs):
+    """Os rascunhos que ESTA pessoa salvou neste local (teste 360-2).
+
+    "Salvar rascunho" sempre gravou a passagem em aberto — mas a tela da nova
+    passagem abria vazia, e quem voltava para terminar achava que tinha
+    perdido tudo (e, ao salvar de novo em branco, perdia mesmo: o envio
+    regrava as respostas). Agora a tela recebe o que foi salvo e devolve as
+    respostas e a observação quando a pessoa escolhe a mesma área, data e
+    turno. Só os dela: o rascunho é de quem o abriu (``salvar_turno``).
+
+    As pendências e ocorrências do rascunho já estão no banco e não se
+    repetem no reenvio; a tela só diz quantas são."""
+    if not client_id or not configs or not current_user.is_authenticated:
+        return []
+    internas = {analitico.CHAVE_EXIGIDAS, analitico.CHAVE_ENVIO, CHAVE_ENCERRADO_NO_APARELHO}
+    lista = (DiarioTurno.query
+             .filter(DiarioTurno.client_id == client_id, DiarioTurno.status == 'aberto',
+                     DiarioTurno.created_by == current_user.id,
+                     DiarioTurno.configuracao_id.in_([c.id for c in configs]))
+             .order_by(DiarioTurno.updated_at.desc(), DiarioTurno.id.desc())
+             .limit(RASCUNHOS_NA_TELA).all())
+    return [{
+        'id': t.id, 'configuracao_id': t.configuracao_id,
+        'data_turno': t.data_turno.isoformat(), 'turno': t.turno,
+        'dados': {k: v for k, v in _json(t.dados_json, {}).items() if k not in internas},
+        'observacao': t.observacao or '',
+        'salvo_em': t.updated_at or t.created_at,
+        'pendencias': DiarioPendencia.query.filter_by(turno_id=t.id).count(),
+        'ocorrencias': DiarioOcorrencia.query.filter_by(turno_id=t.id).count(),
+    } for t in lista]
 
 
 @bp.post('/api/turnos')
@@ -847,6 +892,10 @@ def salvar_turno():
     data = request.get_json(silent=True) or {}
     client_id = _id_do_corpo(data, 'client_id')
     _client_allowed(client_id)
+    # Teste 360-2: sem modelo ou sem turno, nada é salvo nem encerrado — e a
+    # recusa diz o que falta, em vez de "falta o configuracao_id".
+    if data.get('configuracao_id') in (None, ''):
+        return jsonify({'error': MSG_SEM_MODELO}), 400
     cfg = DiarioConfiguracao.query.get_or_404(_id_do_corpo(data, 'configuracao_id'))
     if cfg.client_id != client_id or not cfg.ativo:
         return jsonify({'error': 'Configuração inválida para este cliente.'}), 400
@@ -856,7 +905,7 @@ def salvar_turno():
         return jsonify({'error': 'Data do turno inválida.'}), 400
     turno_nome = (data.get('turno') or '').strip()
     if not turno_nome:
-        return jsonify({'error': 'Informe o turno.'}), 400
+        return jsonify({'error': MSG_SEM_TURNO}), 400
 
     dados = data.get('dados') or {}
     if not isinstance(dados, dict):

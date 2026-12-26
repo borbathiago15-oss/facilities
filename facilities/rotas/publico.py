@@ -25,8 +25,8 @@ from facilities.core.acesso import allowed_client_ids_or_none, require_client
 from facilities.cadastros.models import PontoInspecao
 from facilities.rotas import ocorrencias, presenca
 from facilities.rotas.models import (SITUACOES_OCORRENCIA, TIPO_ITENS_DO_CHECKLIST,
-                                     TIPOS_OCORRENCIA_PUBLICA, ConfirmacaoPresenca,
-                                     OcorrenciaPublica)
+                                     TIPO_PEDIDO_DE_LIMPEZA, TIPOS_OCORRENCIA_PUBLICA,
+                                     ConfirmacaoPresenca, OcorrenciaPublica)
 from facilities.rotas.servico import PERFIS_QUE_EXECUTAM, RegraDaRota
 
 bp = Blueprint('publico', __name__)
@@ -39,12 +39,16 @@ def _ponto_ativo(codigo):
     return p
 
 
-def pagina_publica(ponto, erro=None, status=200):
+def pagina_publica(ponto, erro=None, status=200, da_equipe=False):
     """A página do QR (etapa 2): "É aqui?" → os itens do checklist do ponto
     para marcar → foto → enviar. Sem checklist no ponto, a lista de tipos de
-    antes continua valendo (o tipo "itens" é só do caminho com checklist)."""
+    antes continua valendo (o tipo "itens" é só do caminho com checklist).
+
+    ``da_equipe``: quem abriu está logado e veio pelo "Abrir link" (teste
+    360-2) — a página é a do visitante, com um recado de que o envio vale."""
     tipos = {k: v for k, v in TIPOS_OCORRENCIA_PUBLICA.items() if k != TIPO_ITENS_DO_CHECKLIST}
     return render_template('publico/ocorrencia.html', ponto=ponto, tipos=tipos, erro=erro,
+                           da_equipe=da_equipe,
                            local=ponto.ambiente.setor.local.name if ponto.ambiente else '',
                            itens_reportaveis=ocorrencias.itens_reportaveis(ponto)), status
 
@@ -62,8 +66,12 @@ def abrir_ocorrencia(codigo):
     # Campo-isca: invisível para gente, preenchido por robô.
     if (request.form.get('site') or '').strip():
         return pagina_publica(ponto, 'Não foi possível enviar.', 400)
+    # "Pedir limpeza" (teste 360-2): o botão manda ``pedido=limpeza`` e vale
+    # sozinho — a pessoa não precisa marcar problema nem escrever.
+    tipo = (TIPO_PEDIDO_DE_LIMPEZA if request.form.get('pedido') == TIPO_PEDIDO_DE_LIMPEZA
+            else request.form.get('tipo'))
     try:
-        oc = ocorrencias.abrir(ponto, request.form.get('tipo'), request.form.get('texto'),
+        oc = ocorrencias.abrir(ponto, tipo, request.form.get('texto'),
                                request.files.get('foto'), itens=request.form.getlist('itens'),
                                autor=current_user)
         db.session.commit()
@@ -108,7 +116,9 @@ def acompanhar(codigo, token):
         abort(404)
     return render_template('publico/acompanhar.html', oc=oc, tipos=TIPOS_OCORRENCIA_PUBLICA,
                            situacoes=SITUACOES_OCORRENCIA,
-                           atrasada=ocorrencias.atrasada(oc))
+                           atrasada=ocorrencias.atrasada(oc),
+                           pedido_de_limpeza=oc.tipo == TIPO_PEDIDO_DE_LIMPEZA,
+                           historico=ocorrencias.historico(oc, com_nomes=False))
 
 
 # ── A equipe e a gestão atendem ───────────────────────────────────────────

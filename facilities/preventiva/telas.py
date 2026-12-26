@@ -4,7 +4,7 @@ from flask import Blueprint, abort, flash, url_for
 from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
-from facilities import tempo
+from facilities import recados, tempo
 from facilities.extensions import db
 from facilities.core.acesso import id_do_caminho, require_client
 from facilities.core.models import Client
@@ -142,6 +142,11 @@ def acao_abrir_agora(pid):
         db.session.rollback()
         flash(f'A ordem do vencimento {vencimento} já está aberta.', 'info')
         return destino
+    # Teste 360-2: o recado leva o botão para abrir a ordem — a pessoa não
+    # precisa procurar na lista a ordem que acabou de nascer.
+    if ch is not None:
+        recados.ligar(url_for('chamados.ver', chamado_id=ch.id),
+                      f'Abrir a ordem {numero}' if numero else 'Abrir a ordem')
     if not abriu:
         flash(f'A ordem do vencimento {vencimento} já está aberta'
               + (f': {numero}.' if numero else '.')

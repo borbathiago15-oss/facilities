@@ -22,7 +22,20 @@ export type DadosDoInicio = {
 
 export type Aviso = { id: number; titulo: string; mensagem: string; nao_lido: boolean; em: string };
 
-export type DadosDosAvisos = { avisos: Aviso[]; nao_lidos: number };
+/** O alerta FIXO do sino (teste 360-2): demanda aberta num local sem ninguém
+ * para ser avisado. Só some quando alguém passa a cuidar do local. */
+export type AlertaFixo = {
+  local_id: number; local: string; texto: string;
+  chamados: { numero: string; titulo: string; link: string }[]; mais_chamados: number;
+  ligar: string; demandas: string;
+};
+
+export type DadosDosAvisos = {
+  avisos: Aviso[]; nao_lidos: number;
+  fixos?: AlertaFixo[];
+  quem_pode_cuidar?: { id: number; nome: string; perfil: string }[];
+  pessoas?: string;
+};
 
 /** ``aviso``: só quando a segunda etapa é obrigatória no perfil e ainda não
  * está ativa — é o porquê de a trava ter trazido a pessoa para esta tela. */

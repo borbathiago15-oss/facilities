@@ -209,7 +209,7 @@ describe('as visitas do local', () => {
     const quadro = screen.getByRole('region', { name: 'Quando a visita abre' });
     expect(quadro).toHaveTextContent('a partir da 0h (horário de Brasília)');
     expect(quadro).toHaveTextContent('a cada 5 minutos');
-    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35.');
+    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35 — sem erro.');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText(/A visita abre sozinha em 05\/11\/2026/)).toBeInTheDocument();
     // A desativada não abre: sem linha de abertura nem botão.
@@ -235,15 +235,21 @@ describe('as visitas do local', () => {
     expect(alerta).toHaveTextContent('use o "Abrir agora"');
   });
 
-  it('"Abrir agora" pede confirmação e envia; sem confirmar, não envia', async () => {
-    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('"Abrir agora" pergunta na própria tela e envia; cancelando, não envia', async () => {
+    // A caixa do navegador não aparece em todo aparelho (teste 360-2).
+    const caixaDoNavegador = vi.spyOn(window, 'confirm');
     abrir(<Visitas dados={visitas()} />, '/visitas/locais/3');
     await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a visita Semanal' }));
-    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('"Semanal", para fazer até 05/11/2026'));
+    const pergunta = screen.getByRole('alertdialog', { name: 'Confirmação' });
+    expect(pergunta).toHaveTextContent('Abrir agora a visita Semanal, para fazer até 05/11/2026?');
+    expect(pergunta).toHaveTextContent('O aviso sai na hora para Sueli.');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(chamadas).toHaveLength(0);
-    confirma.mockReturnValue(true);
     await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a visita Semanal' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, abrir a visita agora' }));
     await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/visitas/programadas/21/abrir-agora']));
+    expect(caixaDoNavegador).not.toHaveBeenCalled();
   });
 
   it('quem só consulta não vê o "Abrir agora"', () => {

@@ -1,6 +1,7 @@
 // A página pública do QR (sem login), passo a passo no celular:
-//   "É aqui?" → avisar um problema ou elogiar (o elogio é outra página) →
-//   o que está acontecendo (itens do checklist) → foto → enviar.
+//   "É aqui?" → avisar um problema, pedir limpeza (um toque: envia na hora)
+//   ou elogiar (o elogio é outra página) → o que está acontecendo (itens do
+//   checklist) → foto → enviar.
 // Sem JavaScript o formulário inteiro aparece de uma vez e funciona igual.
 (function () {
   'use strict';
@@ -57,7 +58,12 @@
   // Marcou ou escreveu algo: o aviso de "marque o que está acontecendo" some.
   form.addEventListener('change', function () { if (problemaOk()) form.querySelector('[data-erro-problema]').hidden = true; });
   form.addEventListener('input', function () { if (problemaOk()) form.querySelector('[data-erro-problema]').hidden = true; });
+  // "Pedir limpeza": um toque e o pedido vai (não precisa marcar problema).
+  var pedindoLimpeza = false;
+  var limpeza = form.querySelector('[data-pedir-limpeza]');
+  if (limpeza) limpeza.addEventListener('click', function () { pedindoLimpeza = true; });
   form.addEventListener('submit', function (ev) {
+    if (pedindoLimpeza || (ev.submitter && ev.submitter.hasAttribute('data-pedir-limpeza'))) return;
     if (!problemaOk()) {
       ev.preventDefault();
       mostrar(passos.indexOf(form.querySelector('[data-passo=problema]')));

@@ -111,8 +111,9 @@ def acao_ativo_empresa(eid, dados):
 def contexto_clientes():
     lista = (Contratante.query.order_by(Contratante.is_active.desc(), Contratante.nome).all())
     from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
-    from facilities.chamados.models import PRAZO_POR_PRIORIDADE, PRIORIDADES
-    return dict(clientes=lista,
+    from facilities.chamados.models import CATEGORIAS, PRAZO_POR_PRIORIDADE, PRIORIDADES
+    return dict(clientes=lista, categorias=CATEGORIAS,
+                foto_de=servico.foto_de_conclusao_de, areas_de=servico.areas_do_cliente,
                 empresas=Empresa.query.order_by(Empresa.nome).all(),
                 gerentes=servico.gerentes_possiveis(),
                 tipos_ocorrencia=TIPOS_OCORRENCIA_PUBLICA, prazos_de=servico.prazos_de,
@@ -219,32 +220,51 @@ def acao_ativo_item(cid, entidade, oid, dados):
                    sucesso=msg, destino=_destino_local(loc, dados))
 
 
+def pontos_pedidos(args):
+    """Os ``?ponto=<id>`` do endereço das etiquetas (vazio = todos)."""
+    return {int(x) for x in args.getlist('ponto') if x.isdigit()}
+
+
+def itens_das_etiquetas(loc, ids=()):
+    """O que vai em cada etiqueta do local (ou só dos pontos pedidos), na
+    ordem de colar: a entrada primeiro, depois pelo número. É a MESMA lista
+    para o PDF e para a prévia na tela (teste 360-2)."""
+    from facilities.cadastros.montagem import numeros_dos_pontos
+    ids = set(ids or ())
+    pontos = [p for s in servico.arvore(loc) for a in s.ambientes if a.is_active
+              for p in a.pontos if p.is_active and (not ids or p.id in ids)]
+    numeros = numeros_dos_pontos(loc.id)
+    pontos.sort(key=lambda p: (not p.entrada_do_local, numeros.get(p.id, 0)))
+    return [{'id': p.id, 'nome': p.nome, 'ambiente': p.ambiente.nome,
+             'setor': p.ambiente.setor.nome,
+             'codigo': p.codigo_qr, 'numero': numeros.get(p.id),
+             'entrada': bool(p.entrada_do_local),
+             'url': url_for('cadastros.qr', codigo=p.codigo_qr, _external=True)}
+            for p in pontos]
+
+
 @bp.get('/cadastros/locais/<int:cid>/etiquetas.pdf')
 @login_required
 def etiquetas(cid):
+    """O PDF das etiquetas. ``?ponto=<id>`` = só esses pontos; ``?baixar=1``
+    = o navegador SALVA o arquivo (anexo) em vez de tentar abrir — é o
+    caminho que funciona em todo aparelho, também no aplicativo instalado e
+    no celular sem leitor de PDF no navegador (teste 360-2)."""
     from facilities.cadastros.etiquetas import gerar
     loc = _local_para_ler(cid)
-    ids = {int(x) for x in request.args.getlist('ponto') if x.isdigit()}
-    pontos = [p for s in servico.arvore(loc) for a in s.ambientes if a.is_active
-              for p in a.pontos if p.is_active and (not ids or p.id in ids)]
-    if not pontos:
+    itens = itens_das_etiquetas(loc, pontos_pedidos(request.args))
+    if not itens:
         from facilities.telas.estreia import url_nova
         flash('Não há ponto ativo para imprimir. Cadastre os pontos nos ambientes.', 'warning')
         return redirect(url_nova('cadastros.local', cid=loc.id))
-    from facilities.cadastros.montagem import logo_de, numeros_dos_pontos
-    numeros = numeros_dos_pontos(loc.id)
-    # A entrada primeiro (é a primeira etiqueta a colar); depois, pelo número.
-    pontos.sort(key=lambda p: (not p.entrada_do_local, numeros.get(p.id, 0)))
-    itens = [{'nome': p.nome, 'ambiente': p.ambiente.nome, 'setor': p.ambiente.setor.nome,
-              'codigo': p.codigo_qr, 'numero': numeros.get(p.id),
-              'entrada': bool(p.entrada_do_local),
-              'url': url_for('cadastros.qr', codigo=p.codigo_qr, _external=True)}
-             for p in pontos]
+    from facilities.cadastros.montagem import logo_de
     cliente = loc.contratante
     pdf = gerar(loc.name, itens, cliente=cliente.nome if cliente else None,
                 logo_cliente=logo_de(cliente))
-    return send_file(pdf, mimetype='application/pdf', as_attachment=False,
-                     download_name=f'etiquetas-qr-local-{loc.id}.pdf')
+    nome = (f'etiqueta-qr-{itens[0]["codigo"]}.pdf' if len(itens) == 1
+            else f'etiquetas-qr-local-{loc.id}.pdf')
+    return send_file(pdf, mimetype='application/pdf',
+                     as_attachment=request.args.get('baixar') == '1', download_name=nome)
 
 
 @bp.get('/cadastros/qr/ponto/<int:pid>/etiqueta.pdf')
@@ -289,6 +309,9 @@ def qr(codigo):
     * Sem login (o público, Fase 4B): o formulário de ocorrência.
     * Quem executa (posto e supervisor): direto ao turno, já no ponto.
     * A gestão: o ponto e o que foi feito ali hoje (D57).
+    * ``?publico=1`` (teste 360-2): a página pública, como o visitante vê,
+      também para quem está logado — é o "Abrir link" dos cadastros. A
+      página é a mesma que qualquer pessoa abre sem senha: nada novo aparece.
     """
     from flask_login import current_user as atual
     from facilities.campo.rotas import PERFIS_DO_CAMPO
@@ -300,6 +323,9 @@ def qr(codigo):
         # cliente logado fica registrado como autor da ocorrência).
         from facilities.rotas.publico import pagina_publica
         return pagina_publica(ponto)
+    if request.args.get('publico') == '1':
+        from facilities.rotas.publico import pagina_publica
+        return pagina_publica(ponto, da_equipe=True)
     require_client(ponto.client_id)
     if _perfil() in PERFIS_DO_CAMPO and ponto.is_active:
         from facilities.telas.estreia import url_nova

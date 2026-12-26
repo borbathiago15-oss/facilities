@@ -109,12 +109,20 @@ function VerComo({ u, ocupado, aoEntrar }: {
           aria-label={`Ver como ${u.nome}, só para ver`} onClick={() => aoEntrar(u, false)}>
           <i className="bi bi-eye" aria-hidden="true"></i> Ver como (só ver)
         </button>
-        <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
-          aria-label={`Ver como ${u.nome} e testar envios`} onClick={() => aoEntrar(u, true)}>
-          <i className="bi bi-eye" aria-hidden="true"></i> Ver como e testar envios
-        </button>
+        {/* O cliente é somente leitura: não existe "testar envios" em nome dele. */}
+        {!u.ver_como_so_ver && (
+          <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
+            aria-label={`Ver como ${u.nome} e testar envios`} onClick={() => aoEntrar(u, true)}>
+            <i className="bi bi-eye" aria-hidden="true"></i> Ver como e testar envios
+          </button>
+        )}
       </div>
-      <p className="small text-muted mt-1 mb-0">Abre o sistema como {u.nome} vê, sem senha temporária: a senha e a segunda etapa da pessoa não mudam. Uma faixa no alto mostra o modo e o botão para voltar, e cada entrada fica no registro no fim desta tela.</p>
+      <p className="small text-muted mt-1 mb-0">
+        {u.ver_como_so_ver
+          ? <>Abre o portal do cliente como {u.nome} vê, <strong>somente para ver</strong>: nada é enviado em nome do cliente, e a senha e a segunda etapa da conta não mudam.</>
+          : <>Abre o sistema como {u.nome} vê, sem senha temporária: a senha e a segunda etapa da pessoa não mudam.</>}
+        {' '}Uma faixa no alto mostra o modo e o botão para voltar, e cada entrada fica no registro no fim desta tela.
+      </p>
     </div>
   );
 }

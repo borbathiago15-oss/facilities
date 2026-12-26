@@ -165,13 +165,43 @@ describe('nova passagem', () => {
       return new Response(JSON.stringify({ tarefas: [{ id: 5, titulo: 'Conferir a câmara', forma_resposta: 'numero',
         status: 'pendente', descricao: '' }] }), { status: 200 });
     });
-    const confirmar = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    // A pergunta é um quadro da própria tela (teste 360-2): a caixa do
+    // navegador não aparece em todo aparelho.
+    const caixaDoNavegador = vi.spyOn(window, 'confirm');
     abrir(dados({ pendencias: [] }));
     await screen.findByText('Conferir a câmara');
     expect(chamadas[0].url).toBe('/passagem-de-turno/api/tarefas-turno?client_id=1&configuracao_id=7' +
       '&data_turno=2026-11-01&turno=2%C2%BA%20Turno');
     await userEvent.click(screen.getByRole('button', { name: 'Encerrar turno' }));
-    expect(confirmar).toHaveBeenCalledWith(expect.stringMatching(/^Há 1 tarefa da gestão sem resposta/));
+    const pergunta = screen.getByRole('alertdialog', { name: 'Confirmação' });
+    expect(pergunta).toHaveTextContent(/^Há 1 tarefa da gestão sem resposta/);
+    await userEvent.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(chamadas.some((c) => c.url === '/passagem-de-turno/api/turnos')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Encerrar turno' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, encerrar assim' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url === '/passagem-de-turno/api/turnos')).toBe(true));
+    expect(caixaDoNavegador).not.toHaveBeenCalled();
+  });
+
+  it('sem turno no modelo: os botões ficam bloqueados e a tela diz por quê', () => {
+    abrir(dados({ pendencias: [], configs: [modelo(7, 10, 'Expedição — rotina', [], [])],
+      areas: [{ id: 10, nome: 'Expedição' }], encerrados: {} }));
+    const bloqueio = screen.getByTestId('passagem-bloqueio');
+    expect(bloqueio).toHaveTextContent('Não dá para salvar nem encerrar ainda.');
+    expect(bloqueio).toHaveTextContent('Falta o turno.');
+    expect(screen.getByRole('button', { name: 'Salvar rascunho' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Encerrar turno' })).toBeDisabled();
+  });
+
+  it('o rascunho salvo volta para a tela, com o aviso', async () => {
+    abrir(dados({ pendencias: [], rascunhos: [{ id: 90, configuracao_id: 7, data_turno: '2026-11-01',
+      turno: '2º Turno', dados: { sit: 'CRÍTICO' }, observacao: 'Doca 3 parada', salvo_em: '01/11 às 14:10',
+      pendencias: 1, ocorrencias: 0 }] }));
+    const aviso = await screen.findByTestId('rascunho-recuperado');
+    expect(aviso).toHaveTextContent('Rascunho recuperado.');
+    expect(aviso).toHaveTextContent('em 01/11 às 14:10');
+    expect(aviso).toHaveTextContent('1 pendência(s) e 0 ocorrência(s)');
+    expect(document.getElementById('diario-observacao')).toHaveValue('Doca 3 parada');
   });
 });

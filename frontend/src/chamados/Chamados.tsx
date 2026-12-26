@@ -332,8 +332,14 @@ export function Ver({ dados }: { dados: DadosDoChamado }) {
               <summary>Resolver</summary>
               <Acao nome="resolver" url={url} enviar={submeter} encType="multipart/form-data">
                 <textarea className="form-control mb-2" name="texto" rows={2} required placeholder="O que foi feito (ex.: troquei o reparo da torneira)" aria-label="O que foi feito"></textarea>
-                <label className="form-label small" htmlFor="arq-resolver">Foto do serviço feito <span className="text-muted">(opcional)</span></label>
-                <input className="form-control mb-2" id="arq-resolver" name="arquivo" type="file" accept="image/*,application/pdf" multiple />
+                {/* Teste 360-2: a foto é obrigatória onde o cliente pediu (tipo ou área). */}
+                <label className="form-label small" htmlFor="arq-resolver">Foto do serviço feito{' '}
+                  {ch.foto_de_conclusao
+                    ? <span className="text-danger fw-semibold" data-testid="foto-obrigatoria">(obrigatória: neste cliente, {ch.foto_de_conclusao} só se conclui com foto)</span>
+                    : <span className="text-muted">(opcional)</span>}
+                </label>
+                <input className="form-control mb-2" id="arq-resolver" name="arquivo" type="file"
+                  accept={ch.foto_de_conclusao ? 'image/*' : 'image/*,application/pdf'} multiple required={!!ch.foto_de_conclusao} />
                 <button className="btn btn-success fw-bold" type="submit" disabled={ocupado}>Marcar como resolvido</button>
               </Acao>
             </details>

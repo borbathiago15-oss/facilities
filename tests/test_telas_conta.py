@@ -242,7 +242,9 @@ def test_a_conta_de_cliente_abre_a_conta_e_os_avisos(app_module):
         assert r.status_code == 302 and r.headers['Location'] == '/novo/cliente/', inicio
     for pagina in ('/novo/avisos', '/novo/conta/seguranca', '/novo/trocar-senha'):
         assert c.get(pagina).status_code == 200, pagina
-    assert fabrica.ler(c, '/api/v1/avisos') == {'avisos': [], 'nao_lidos': 0}
+    # Sem alerta fixo (teste 360-2): o de "ninguém é avisado" é da gestão.
+    assert fabrica.ler(c, '/api/v1/avisos') == {'avisos': [], 'nao_lidos': 0, 'fixos': [],
+                                                'quem_pode_cuidar': []}
     assert fabrica.ler(c, '/api/v1/conta/seguranca') == {'ativo': True}
     assert fabrica.ler(c, '/api/v1/trocar-senha') == {'primeiro_acesso': False, 'minimo': 8}
     assert fabrica.enviar(c, '/api/v1/avisos/ler-todos') == {'recados': [],
@@ -369,7 +371,9 @@ def test_os_avisos_sao_os_da_pessoa_do_mais_novo_ao_mais_velho(app_module, auth_
                     'em': '03/11/2026 12:35'},
                    {'id': lido, 'titulo': 'Lido', 'mensagem': 'm Lido', 'nao_lido': False,
                     'em': '03/11/2026 12:30'}],
-        'nao_lidos': 1}                                # o "Marcar todos como lidos" aparece
+        'nao_lidos': 1,                                # o "Marcar todos como lidos" aparece
+        # Os alertas fixos (teste 360-2): nenhum chamado ou demanda sem aviso.
+        'fixos': [], 'quem_pode_cuidar': []}
     # O sino da casca conta os mesmos.
     assert fabrica.ler(auth_client, '/api/v1/eu')['avisos_nao_lidos'] == 1
 
@@ -693,6 +697,8 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
         'todos_os_locais': False, 'superior_id': sup, 'cliente_id': None, 'locais': [local],
         # Teste 360 (26/12/2026): os nomes dos locais na lista e o "Ver como".
         'locais_nomes': ['Shopping Centro'], 'pode_ver_como': True,
+        # Teste 360-2: só a conta de cliente é vista "só para ver".
+        'ver_como_so_ver': False,
         'permissoes': [], 'segunda_etapa': True, 'propria': False,
         'alcance': '1 local(is) direto(s)',
         'cadeia': [{'nome': 'Sueli Supervisora', 'perfil': 'Supervisor'}]}

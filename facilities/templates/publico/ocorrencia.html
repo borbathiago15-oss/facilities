@@ -10,6 +10,7 @@
 <form method="post" action="{{ url_for('publico.abrir_ocorrencia', codigo=ponto.codigo_qr) }}" enctype="multipart/form-data" id="fc-qr-form" class="fc-qr-passos" data-passos>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if erro %}<div class="alert alert-danger" role="alert">{{ erro }}</div>{% endif %}
+  {% if da_equipe %}<div class="alert alert-info small" role="status" data-previa-da-equipe>Esta é a página que o visitante vê ao ler o QR, sem senha. Você está logado: o que enviar daqui entra como um aviso de verdade, para a equipe do local.</div>{% endif %}
 
   <section class="fc-qr-passo" data-passo="lugar">
     <h1 class="h4 fw-bold">Você está no {{ ponto.nome }} · {{ local or ponto.ambiente.nome }}. É aqui?</h1>
@@ -22,6 +23,10 @@
     <h2 class="h5 fw-bold">O que você quer fazer?</h2>
     <p class="text-muted small">Leva menos de um minuto. Não pedimos seu nome nem seu contato.</p>
     <button class="btn btn-primary btn-lg w-100 fw-bold fc-app-acao mb-2" type="button" data-proximo><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Avisar um problema</button>
+    {# Teste 360-2: quem usou o banheiro ou a área pede a limpeza com UM toque
+       (sem marcar problema nem escrever). O pedido fica aberto até a equipe
+       concluir; a página seguinte mostra o andamento. #}
+    <button class="btn btn-outline-primary btn-lg w-100 fw-bold fc-app-acao mb-2" type="submit" name="pedido" value="limpeza" formnovalidate data-pedir-limpeza><i class="bi bi-droplet" aria-hidden="true"></i> Pedir limpeza</button>
     <a class="btn btn-outline-primary btn-lg w-100 fw-bold fc-app-acao" href="{{ url_for('publico.elogio', codigo=ponto.codigo_qr) }}"><i class="bi bi-star" aria-hidden="true"></i> Fazer um elogio</a>
   </section>
 

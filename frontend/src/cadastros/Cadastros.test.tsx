@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Estados } from './Cadastros';
+import { DesenhoDoQr, Etiquetas } from './Etiquetas';
 import { Local } from './Local';
 import { Convites, Equipe } from './NovoContrato';
-import type { DadosDaEquipe, DadosDoLocal } from './tipos';
+import type { DadosDaEquipe, DadosDasEtiquetas, DadosDoLocal } from './tipos';
 
 let chamadas: { url: string; init?: RequestInit }[] = [];
 let resposta: { status: number; corpo: unknown };
@@ -58,25 +59,79 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
       id: 3, nome: 'Copa', descricao: '', ativo: true,
       pontos: [{ id: 4, nome: 'Pia', descricao: '', ativo: true, equipamento_id: null, equipamento: null,
         codigo: 'abc123def456', link_publico: 'https://facilities.exemplo/q/abc123def456',
-        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=4' },
+        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=4',
+        etiqueta_previa: '/novo/cadastros/locais/1/etiquetas?ponto=4' },
       { id: 5, nome: 'Velho', descricao: '', ativo: false, equipamento_id: null, equipamento: null,
         codigo: 'zzz999', link_publico: 'https://facilities.exemplo/q/zzz999',
-        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=5' }],
+        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=5',
+        etiqueta_previa: '/novo/cadastros/locais/1/etiquetas?ponto=5' }],
       equipamentos: [],
     }] }],
     todos_setores: [{ id: 2, nome: 'Administrativo', ambientes: [{ id: 3, nome: 'Copa' }] }],
     com_inativos: false, pode_alterar: true,
-    links: { etiquetas: '/cadastros/locais/1/etiquetas.pdf' },
+    links: { etiquetas: '/cadastros/locais/1/etiquetas.pdf',
+      etiquetas_previa: '/novo/cadastros/locais/1/etiquetas' },
     ...extra,
   };
 }
+
+describe('as etiquetas de QR do local (teste 360-2)', () => {
+  function etiquetas(extra: Partial<DadosDasEtiquetas> = {}): DadosDasEtiquetas {
+    return {
+      local: { id: 1, nome: 'CD 1' }, cliente: 'Grupo GL', so_alguns: false,
+      etiquetas: [{ id: 4, nome: 'Pia', ambiente: 'Copa', setor: 'Administrativo', codigo: 'abc123def456', numero: 7,
+        entrada: false, link_publico: 'https://facilities.exemplo/q/abc123def456', qr: ['101', '010', '111'] }],
+      links: { abrir: '/cadastros/locais/1/etiquetas.pdf', baixar: '/cadastros/locais/1/etiquetas.pdf?baixar=1',
+        todas: '/novo/cadastros/locais/1/etiquetas', local: '/novo/cadastros/locais/1' },
+      ...extra,
+    };
+  }
+
+  it('mostra a prévia de cada etiqueta e os dois caminhos do PDF', () => {
+    abrir(<Etiquetas dados={etiquetas()} />);
+    const previa = screen.getByRole('article', { name: 'Etiqueta de Pia' });
+    expect(previa).toHaveTextContent('QR 007');
+    expect(previa).toHaveTextContent('Administrativo · Copa');
+    expect(previa).toHaveTextContent('abc123def456');
+    expect(screen.getByRole('img', { name: 'QR de Pia' })).toBeInTheDocument();
+    // Baixar (o caminho que funciona em todo aparelho) e abrir em outra aba.
+    expect(screen.getByTestId('baixar-pdf')).toHaveAttribute('href', '/cadastros/locais/1/etiquetas.pdf?baixar=1');
+    const abrirPdf = screen.getByTestId('abrir-pdf');
+    expect(abrirPdf).toHaveAttribute('href', '/cadastros/locais/1/etiquetas.pdf');
+    expect(abrirPdf).toHaveAttribute('target', '_blank');
+    expect(screen.getByText(/O arquivo para imprimir \(1 etiqueta\)/)).toBeInTheDocument();
+    // O link público do ponto, à vista e com o "Abrir link".
+    expect(screen.getByTestId('url-publica-qr')).toHaveTextContent('https://facilities.exemplo/q/abc123def456');
+    expect(screen.queryByRole('link', { name: 'Ver todas as etiquetas do local' })).toBeNull();
+  });
+
+  it('de um ponto só, oferece a folha inteira; sem ponto ativo, diz o que fazer', () => {
+    const { unmount } = abrir(<Etiquetas dados={etiquetas({ so_alguns: true })} />);
+    expect(screen.getByRole('link', { name: 'Ver todas as etiquetas do local' })).toHaveAttribute('href', '/cadastros/locais/1/etiquetas');
+    unmount();
+    abrir(<Etiquetas dados={etiquetas({ etiquetas: [] })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Não há ponto ativo para imprimir.');
+    expect(screen.queryByTestId('baixar-pdf')).toBeNull();
+  });
+
+  it('o QR da tela tem as mesmas casas do PDF: uma faixa por sequência de casas escuras', () => {
+    const { container } = render(<DesenhoDoQr casas={['1101', '0000', '0110']} nome="Pia" />);
+    const faixas = [...container.querySelectorAll('rect[fill="#000"]')].map((r) =>
+      [r.getAttribute('x'), r.getAttribute('y'), r.getAttribute('width')].join(','));
+    // Margem branca de 4 casas: "11" em (4,4), "1" em (7,4), "11" em (5,6).
+    expect(faixas).toEqual(['4,4,2', '7,4,1', '5,6,2']);
+    expect(container.querySelector('svg')).toHaveAttribute('viewBox', '0 0 11 11');
+  });
+});
 
 describe('a estrutura do local', () => {
   it('esconde os desativados como a antiga, e a diretoria não vê as ações', () => {
     const { unmount } = abrir(<Local dados={local()} />);
     expect(screen.getByText('Pia')).toBeInTheDocument();
     expect(screen.queryByText('Velho')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Etiqueta' })).toHaveAttribute('href', '/cadastros/locais/1/etiquetas.pdf?ponto=4');
+    // A etiqueta abre a prévia na tela (de lá se abre ou se baixa o PDF).
+    expect(screen.getByRole('link', { name: 'Etiqueta de Pia' })).toHaveAttribute('href', '/cadastros/locais/1/etiquetas?ponto=4');
+    expect(screen.getByRole('link', { name: /Imprimir as etiquetas de QR/ })).toHaveAttribute('href', '/cadastros/locais/1/etiquetas');
     unmount();
     abrir(<Local dados={local({ com_inativos: true, pode_alterar: false })} />);
     expect(screen.getByText('Velho')).toBeInTheDocument();
@@ -90,6 +145,13 @@ describe('a estrutura do local', () => {
     abrir(<Local dados={local()} />);
     // O código impresso embaixo do QR: o que a pessoa digita quando a câmera não abre.
     expect(screen.getByText('abc123def456')).toBeInTheDocument();
+    // "Abrir link" (a página pública, em outra aba) e o endereço escrito na tela.
+    const abrirLink = screen.getByRole('link', { name: 'Abrir o link público do QR de Pia em outra aba' });
+    expect(abrirLink).toHaveTextContent('Abrir link');
+    // Com ``?publico=1``: quem está logado também vê a página do visitante.
+    expect(abrirLink).toHaveAttribute('href', 'https://facilities.exemplo/q/abc123def456?publico=1');
+    expect(abrirLink).toHaveAttribute('target', '_blank');
+    expect(screen.getByTestId('url-publica-qr')).toHaveTextContent('https://facilities.exemplo/q/abc123def456');
     const botao = screen.getByRole('button', { name: 'Copiar o link público do QR de Pia' });
     expect(botao).toHaveTextContent('Copiar link');
     await usuario.click(botao);

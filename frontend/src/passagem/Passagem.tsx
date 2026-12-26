@@ -14,12 +14,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { enviarBruto } from '../api';
+import { Confirmacao } from '../cadastros/comum';
 import {
-  avisoDoEnvio, chaveDaArea, chaveDe, coletar, confirmacaoDasTarefas, type Escolha,
+  avisoDoEnvio, bloqueioDoEnvio, chaveDaArea, chaveDe, coletar, confirmacaoDasTarefas, type Escolha,
   escolherTurno, idadeDaPendencia, jaEncerrado, modeloEmUso, perguntasDe, type Resposta, rotuloDoTurno,
-  tarefasSemResposta, textoDosEscolhidos, turnosDaArea,
+  tarefasSemResposta, textoDosEscolhidos, turnosDaArea, valoresDoRascunho,
 } from './regras';
-import type { Anterior, DadosDaPassagem, Modelo, Pendencia, Pergunta, TarefaDaGestao } from './tipos';
+import type { Anterior, DadosDaPassagem, Modelo, Pendencia, Pergunta, Rascunho, TarefaDaGestao } from './tipos';
 import './passagem.css';
 
 const SEM_MODELO_NA_AREA = 'Esta área ainda não tem um modelo de passagem cadastrado. ' +
@@ -381,6 +382,29 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
   const mudar = (k: string, v: Resposta) => setRespostas({ de: desenho, v: { ...valores, [k]: v } });
 
   const [observacao, setObservacao] = useState('');
+
+  // ── O rascunho salvo (teste 360-2) ──
+  // "Salvar rascunho" grava a passagem em aberto; ao voltar com a mesma área,
+  // data e turno, as respostas e a observação voltam como estavam. Com algo
+  // já digitado na tela, nada é trocado sozinho: a pessoa decide no botão.
+  const rascunho: Rascunho | undefined = (cfg && turno && dia)
+    ? (dados.rascunhos || []).find((r) => r.configuracao_id === cfg.id && r.data_turno === dia && r.turno === turno)
+    : undefined;
+  const [rascunhoNaTela, setRascunhoNaTela] = useState<number | null>(null);
+  const carregarRascunho = (r: Rascunho) => {
+    setRespostas({ de: desenho, v: valoresDoRascunho(r.dados) });
+    setObservacao(r.observacao || '');
+    setRascunhoNaTela(r.id);
+  };
+  const rascunhoId = rascunho ? rascunho.id : null;
+  useEffect(() => {
+    if (!rascunho || rascunhoNaTela === rascunho.id) return;
+    if (Object.keys(valores).length === 0 && !observacao) carregarRascunho(rascunho);
+    // Só quando o rascunho da escolha muda (área, data ou turno): digitar
+    // não dispara de novo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rascunhoId]);
+
   const seq = useRef(0);
   const [pendRows, setPendRows] = useState<LinhaPend[]>([]);
   const [ocoRows, setOcoRows] = useState<LinhaOco[]>([]);
@@ -519,21 +543,42 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
     });
   };
 
+  // Teste 360-2: sem modelo ou sem turno os botões ficam bloqueados e a tela
+  // diz por quê. Os recados de salvar aparecem NA TELA (``erroAoSalvar``) e a
+  // pergunta das tarefas também (``perguntando``): a caixa do navegador
+  // (alert/confirm) não aparece em todo aparelho — no aplicativo instalado
+  // ela pode ser engolida, e o botão parecia não fazer nada.
+  const bloqueio = bloqueioDoEnvio(!!cfg, turno, dia);
+  const [erroAoSalvar, setErroAoSalvar] = useState<string | null>(null);
+  const [perguntando, setPerguntando] = useState<{ texto: string; tocadoEm: string } | null>(null);
+  const reclamar = (texto: string) => {
+    setErroAoSalvar(texto);
+    // O recado fica junto dos botões; quem está no alto da tela é levado até ele.
+    window.setTimeout(() => {
+      const el = document.getElementById('passagem-erro');
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+    }, 0);
+  };
+
   const salvarTurno = (finalizar: boolean) => {
-    if (!cfg) {
-      window.alert('Este contrato ainda não tem um modelo de passagem cadastrado. ' +
-        'Peça ao gestor do contrato ou ao administrador para cadastrar o modelo.');
-      return;
-    }
+    if (bloqueio || !cfg) { reclamar(bloqueio || bloqueioDoEnvio(false, turno, dia)!); return; }
+    setErroAoSalvar(null);
     // A hora do TOQUE em "Encerrar", pelo relógio do aparelho.
     const tocadoEm = new Date().toISOString();
     if (finalizar) {
       // Só conta o que a lista MOSTRA: sem sinal ela não carregou, e nada bloqueia.
       const semResposta = tarefas ? tarefasSemResposta(tarefas) : 0;
-      if (semResposta && !window.confirm(confirmacaoDasTarefas(semResposta))) return;
+      if (semResposta) { setPerguntando({ texto: confirmacaoDasTarefas(semResposta), tocadoEm }); return; }
     }
     setOcupado(true);
     fotosProntas().then(() => continuarSalvar(cfg, finalizar, tocadoEm));
+  };
+  const encerrarMesmoAssim = () => {
+    if (!perguntando || !cfg) return;
+    const { tocadoEm } = perguntando;
+    setPerguntando(null);
+    setOcupado(true);
+    fotosProntas().then(() => continuarSalvar(cfg, true, tocadoEm));
   };
 
   const continuarSalvar = (modelo: Modelo, finalizar: boolean, tocadoEm: string) => {
@@ -558,10 +603,15 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
     const liberar = () => setOcupado(false);
 
     const semConexao = () => {
-      if (!filaDisponivel()) { liberar(); window.alert('Falha de rede ao salvar o turno.'); return; }
+      if (!filaDisponivel()) {
+        liberar();
+        reclamar('Sem conexão: a passagem NÃO foi salva. Confira o sinal e toque de novo em salvar — ' +
+          'o que você preencheu continua na tela.');
+        return;
+      }
       guardarNoAparelho(corpo, grupos).catch(() => {
         liberar();
-        window.alert('Sem conexão, e não foi possível guardar neste aparelho. ' +
+        reclamar('Sem conexão, e não foi possível guardar neste aparelho. ' +
           'Não feche a tela: tente de novo quando o sinal voltar.');
       });
     };
@@ -576,22 +626,28 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
     }, (): RespostaDoEnvio => ({ conexao: true }))
       .then((res: RespostaDoEnvio) => {
         if (res.conexao) { semConexao(); return null; }
-        if (!res.ok) { liberar(); window.alert((res.x && res.x.error) || 'Não foi possível salvar.'); return null; }
+        if (!res.ok) {
+          liberar();
+          reclamar((res.x && res.x.error) || 'Não foi possível salvar a passagem. Tente de novo.');
+          return null;
+        }
         const x = res.x || {};
         return enviarAnexos(x.id, grupos).then((envios) => {
           const semRede = envios.filter((v) => v.conexao);
           const recusados = envios.filter((v) => !v.ok && !v.conexao);
-          if (recusados.length) {
-            // O turno JÁ está salvo: avisar e seguir é honesto.
-            window.alert('O turno foi salvo, mas ' + (recusados.length === 1
-              ? '1 anexo não subiu: ' : recusados.length + ' anexos não subiram: ') +
-              (recusados[0].x.error || 'tente anexar de novo pela tela do turno.'));
-          }
+          // O turno JÁ está salvo: o recado do painel diz isso — e, se algum
+          // anexo foi recusado, diz qual foi o problema (antes era uma caixa
+          // do navegador, que nem todo aparelho mostra).
+          const dosAnexos = recusados.length
+            ? ' Atenção: ' + (recusados.length === 1 ? '1 anexo não subiu: ' : recusados.length + ' anexos não subiram: ') +
+              (recusados[0].x.error || 'tente anexar de novo pela tela do turno.')
+            : '';
           if (semRede.length && filaDisponivel()) {
             return guardarNoAparelho(corpo, semRede.map((v) => v.grupo), x.id);
           }
           try {
-            sessionStorage.setItem('fc-aviso', JSON.stringify({ texto: avisoDoEnvio(corpo, x), tipo: 'success' }));
+            sessionStorage.setItem('fc-aviso', JSON.stringify({
+              texto: avisoDoEnvio(corpo, x) + dosAnexos, tipo: recusados.length ? 'warning' : 'success' }));
           } catch { /* sem sessionStorage (aba privada): segue sem o recado */ }
           // O painel novo (Fase 2b), que mostra o recado como o antigo.
           window.location.assign('/novo/passagem-de-turno/?client_id=' + corpo.client_id);
@@ -704,6 +760,23 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
             </div>
           </div>
         </div>
+
+        {/* O rascunho salvo desta área, data e turno (teste 360-2) */}
+        {rascunho && (rascunhoNaTela === rascunho.id ? (
+          <div className="alert alert-info" role="status" data-testid="rascunho-recuperado">
+            <i className="bi bi-arrow-counterclockwise" aria-hidden="true"></i> <strong>Rascunho recuperado.</strong>{' '}
+            Você salvou esta passagem{rascunho.salvo_em && ` em ${rascunho.salvo_em}`}: as respostas e a observação voltaram como estavam.
+            {(rascunho.pendencias > 0 || rascunho.ocorrencias > 0) && (
+              <> Já estão guardadas no rascunho {rascunho.pendencias} pendência(s) e {rascunho.ocorrencias} ocorrência(s) — não precisa lançar de novo.</>
+            )}{' '}
+            Ele só conta quando você tocar em "Encerrar turno".
+          </div>
+        ) : (
+          <div className="alert alert-warning d-flex flex-wrap gap-2 align-items-center" role="status" data-testid="rascunho-disponivel">
+            <span>Há um rascunho salvo desta passagem{rascunho.salvo_em && ` (${rascunho.salvo_em})`}. Carregar troca o que está na tela pelo que foi salvo.</span>
+            <button type="button" className="btn btn-sm btn-outline-dark" onClick={() => carregarRascunho(rascunho)}>Carregar o rascunho</button>
+          </div>
+        ))}
 
         {/* As duas abas: o que eu RECEBI e o que eu ENTREGO */}
         <div className="dt-abas" role="tablist">
@@ -864,13 +937,27 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
               </div>
             </div>
 
+            {!guardado && bloqueio && (
+              <div className="alert alert-warning mb-2" role="alert" data-testid="passagem-bloqueio">
+                <i className="bi bi-lock-fill" aria-hidden="true"></i> <strong>Não dá para salvar nem encerrar ainda.</strong> {bloqueio}
+              </div>
+            )}
+            {!guardado && erroAoSalvar && !bloqueio && (
+              <div className="alert alert-danger mb-2" role="alert" id="passagem-erro" data-testid="passagem-erro">
+                {erroAoSalvar}
+              </div>
+            )}
+            {!guardado && perguntando && (
+              <Confirmacao pergunta={perguntando.texto} sim="Sim, encerrar assim" ocupado={ocupado}
+                aoConfirmar={encerrarMesmoAssim} aoCancelar={() => setPerguntando(null)} />
+            )}
             <div className="d-flex justify-content-end gap-2 dt-acoes" id="diario-salvar"
               style={guardado ? { position: 'static' } : undefined}>
               {guardado ? <CaixaGuardado g={guardado} verTurno={dados.links.ver_turno} /> : (
                 <>
-                  <button className="btn btn-outline-secondary" type="button" disabled={ocupado}
+                  <button className="btn btn-outline-secondary" type="button" disabled={ocupado || !!bloqueio}
                     onClick={() => salvarTurno(false)}>Salvar rascunho</button>
-                  <button className="btn btn-primary px-4" type="button" disabled={ocupado}
+                  <button className="btn btn-primary px-4" type="button" disabled={ocupado || !!bloqueio}
                     onClick={() => salvarTurno(true)}>Encerrar turno</button>
                 </>
               )}

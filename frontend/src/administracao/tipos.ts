@@ -8,6 +8,8 @@ export type Pessoa = {
   segunda_etapa: boolean; propria: boolean; alcance: string; cadeia: { nome: string; perfil: string }[];
   // "Ver como": a equipe ativa (fora a própria conta, outro administrador e o cliente).
   pode_ver_como: boolean;
+  /** O "Ver como" desta pessoa é somente leitura (a conta de cliente). */
+  ver_como_so_ver?: boolean;
 };
 
 /** Uma linha do registro do "Ver como": quem viu como quem, quando e como saiu. */

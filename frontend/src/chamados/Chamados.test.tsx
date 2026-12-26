@@ -258,6 +258,20 @@ describe('o chamado', () => {
     expect(screen.getByText('Manutenção preventiva programada')).toBeInTheDocument();
     expect(screen.queryByText(/Para fazer esta preventiva/)).toBeNull();      // só aberta ou em atendimento
     expect(screen.getByText('Resolver').closest('details')).toHaveAttribute('open');
+    // Sem regra no cliente, a foto do serviço feito é opcional.
+    expect(screen.queryByTestId('foto-obrigatoria')).toBeNull();
+    expect(document.getElementById('arq-resolver')).not.toBeRequired();
+  });
+
+  it('onde o cliente pediu, a foto de conclusão é obrigatória e a tela diz por quê', () => {
+    const d = chamado({ acoes: ['resolver'] });
+    d.chamado = { ...d.chamado, status: 'em_atendimento', foto_de_conclusao: 'o tipo "Limpeza"' };
+    abrir(<Ver dados={d} />);
+    expect(screen.getByTestId('foto-obrigatoria')).toHaveTextContent(
+      '(obrigatória: neste cliente, o tipo "Limpeza" só se conclui com foto)');
+    const campo = document.getElementById('arq-resolver') as HTMLInputElement;
+    expect(campo).toBeRequired();
+    expect(campo).toHaveAttribute('accept', 'image/*');
   });
 });
 
@@ -342,7 +356,7 @@ describe('a preventiva', () => {
     const quadro = screen.getByRole('region', { name: 'Quando a ordem abre' });
     expect(quadro).toHaveTextContent('a partir da 0h (horário de Brasília)');
     expect(quadro).toHaveTextContent('a cada 5 minutos');
-    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35.');
+    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35 — sem erro.');
     expect(screen.getByText('08/11/2026').tagName).toBe('STRONG');
     expect(screen.getByText(/2 dia\(s\) antes do vencimento/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -366,16 +380,55 @@ describe('a preventiva', () => {
     expect(alerta).toHaveTextContent('A última passada foi em 01/11/2026 às 08:00.');
   });
 
-  it('"Abrir agora" pede confirmação e envia; sem confirmar, não envia', async () => {
-    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('"Abrir agora" pergunta na própria tela e envia; cancelando, não envia', async () => {
+    // A caixa do navegador não aparece em todo aparelho (teste 360-2): a
+    // pergunta é um quadro da página.
+    const caixaDoNavegador = vi.spyOn(window, 'confirm');
     abrir(<Preventiva dados={prev()} />, '/preventiva/locais/3');
     await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
-    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('"Filtro", com vencimento em 10/11/2026'));
-    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('para Caio'));
+    const pergunta = screen.getByRole('alertdialog', { name: 'Confirmação' });
+    expect(pergunta).toHaveTextContent('Abrir agora a ordem de Filtro, com vencimento em 10/11/2026?');
+    expect(pergunta).toHaveTextContent('O aviso sai na hora para Caio.');
+    await userEvent.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(chamadas).toHaveLength(0);
-    confirma.mockReturnValue(true);
     await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, abrir a ordem agora' }));
     await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/preventiva/5/abrir-agora']));
+    expect(caixaDoNavegador).not.toHaveBeenCalled();
+  });
+
+  it('o servidor recusou o "Abrir agora": o erro aparece na tela', async () => {
+    respostas['/api/v1/preventiva/5/abrir-agora'] = { status: 400, corpo: {
+      error: 'O checklist deste plano não está publicado.',
+      recados: [{ tipo: 'danger', texto: 'O checklist deste plano não está publicado.' }] } };
+    abrir(<Preventiva dados={prev()} />, '/preventiva/locais/3');
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, abrir a ordem agora' }));
+    expect(await screen.findByText('O checklist deste plano não está publicado.')).toBeInTheDocument();
+  });
+
+  it('a última passada com erro mostra o que o servidor registrou', () => {
+    abrir(<Preventiva dados={prev({ rotina: { a_cada_min: 5, parada: false, ultima: '02/11/2026 às 09:35',
+      origem: 'pelo servidor do sistema', ok: false, erro: 'preventivas: RuntimeError: plano sem checklist' } })} />);
+    expect(screen.getByTestId('rotina-ultima')).toHaveTextContent(
+      'Última passada da rotina: 02/11/2026 às 09:35, pelo servidor do sistema.');
+    const erro = screen.getByTestId('rotina-erro');
+    expect(erro).toHaveTextContent('A última passada da rotina teve erro em uma etapa');
+    expect(erro).toHaveTextContent('preventivas: RuntimeError: plano sem checklist');
+  });
+
+  it('"Rodar a rotina agora" envia com a tela de volta; quem não pode, não vê o botão', async () => {
+    const { unmount } = abrir(<Preventiva dados={prev()} />, '/preventiva/locais/3');
+    expect(screen.queryByRole('button', { name: /Rodar a rotina agora/ })).toBeNull();
+    unmount();
+    abrir(<Preventiva dados={prev({ rotina: { a_cada_min: 5, parada: true, ultima: null, pode_rodar: true,
+      so_os_seus: true, rodar: '/api/v1/rotina/rodar' } })} />, '/preventiva/locais/3');
+    expect(screen.getByRole('alert')).toHaveTextContent('use o botão "Rodar a rotina agora"');
+    expect(screen.getByText(/nos locais que você cuida/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Rodar a rotina agora/ }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/rotina/rodar']));
+    expect(String(chamadas[0].init?.body)).toContain('volta');
   });
 
   it('quem só consulta não vê o "Abrir agora"', () => {

@@ -34,7 +34,11 @@ bp_interno = Blueprint('cobrancas', __name__, url_prefix='/cobrancas')
 
 
 def _so_cliente():
-    if not servico.e_cliente(current_user) or not servico.liberado():
+    # O portal abre para a conta de cliente com o portal ligado — e para o
+    # administrador que está vendo COMO o cliente (teste 360-2, só para ver:
+    # ``core/ver_como.py``), mesmo com o portal ainda desligado para o login.
+    from facilities.core import ver_como
+    if not servico.e_cliente(current_user) or not (servico.liberado() or ver_como.estado()):
         raise Forbidden('O portal é do cliente.')
 
 

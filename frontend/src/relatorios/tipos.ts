@@ -30,6 +30,8 @@ export type CorpoDoRelatorio = {
   elogios: {
     total: number; media: string;
     comentarios: { texto: string; nota: number; estrelas: string; onde: string; quando: string }[];
+    // Os pedidos de limpeza pelo QR (teste 360-2); relatório de antes: sem.
+    pedidos_limpeza?: { total: number; concluidos: number; abertos: number; tempo_medio: string } | null;
   } | null;
   fotos: Foto[];
 };

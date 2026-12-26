@@ -41,7 +41,7 @@ def demandas(client_ids, agora=None, com_visitas=True, com_pedidos=True, acompan
     from facilities.chamados.models import (AGUARDANDO, ORIGEM_PREVENTIVA, STATUS_EM_ABERTO,
                                             Chamado)
     from facilities.rotas.models import SITUACOES_OCORRENCIA
-    from facilities.rotas.ocorrencias import abertas
+    from facilities.rotas.ocorrencias import abertas, historico
     agora = agora or datetime.utcnow()
     q = Chamado.query.filter(Chamado.status.in_(STATUS_EM_ABERTO))
     if client_ids is not None:
@@ -67,6 +67,9 @@ def demandas(client_ids, agora=None, com_visitas=True, com_pedidos=True, acompan
                             oc.responsavel.name if oc.responsavel else ''),
             'prazo': oc.prazo, 'estado': SITUACOES_OCORRENCIA[oc.status],
             'situacao': _situacao(oc.prazo, agora),
+            # Teste 360-2: o andamento do aviso (recebido → em atendimento),
+            # para a fila mostrar há quanto tempo espera e quem pegou.
+            'historico': historico(oc),
             # Quem não acompanha as rotas (encarregado, técnico) atende o
             # aviso no aplicativo; a tela "Hoje" do local é da gestão.
             'link': f'/rotas/locais/{oc.client_id}/dia' if acompanha_rotas else '/app/'})

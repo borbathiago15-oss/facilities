@@ -28,9 +28,9 @@ from datetime import datetime, timedelta
 from facilities import tempo
 from facilities.extensions import db
 from facilities.rotas.models import (OCORRENCIA_ABERTA, OCORRENCIA_EM_ATENDIMENTO,
-                                     OCORRENCIA_RESOLVIDA, PREVISTA, TIPO_ITENS_DO_CHECKLIST,
-                                     TIPOS_OCORRENCIA_PUBLICA, ElogioPublico, OcorrenciaPublica,
-                                     Rota, RotaItem, TarefaDia)
+                                     OCORRENCIA_RESOLVIDA, PREVISTA, TIPOS_OCORRENCIA_PUBLICA,
+                                     TIPO_ITENS_DO_CHECKLIST, TIPO_PEDIDO_DE_LIMPEZA,
+                                     ElogioPublico, OcorrenciaPublica, Rota, RotaItem, TarefaDia)
 
 TEXTO_MAX = 300
 ITENS_MAX = 30
@@ -158,6 +158,10 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
         _guardar_foto(oc, foto)
     if marcados:
         oc.resumo = ', '.join(rotulos_dos_itens(oc, ponto))[:300]
+        if tipo == TIPO_PEDIDO_DE_LIMPEZA:
+            # O pedido de limpeza continua com o nome dele na fila, mesmo
+            # quando a pessoa também marcou itens do checklist.
+            oc.resumo = f'{TIPOS_OCORRENCIA_PUBLICA[tipo]}: {oc.resumo}'[:300]
     oc.responsavel_id = escalado_no_ponto(ponto, agora_utc)
     db.session.add(oc)
     db.session.flush()
@@ -265,6 +269,30 @@ def abertas(client_ids):
             .filter(OcorrenciaPublica.client_id.in_(list(client_ids) or [-1]),
                     OcorrenciaPublica.status != OCORRENCIA_RESOLVIDA)
             .order_by(OcorrenciaPublica.criada_em).all())
+
+
+def historico(oc, com_nomes=True):
+    """O que aconteceu com o aviso, em ordem (teste 360-2): recebido, em
+    atendimento, concluído — com a hora de cada passo. O pedido fica ABERTO
+    até a equipe concluir; é isto que a página de acompanhamento, as Demandas
+    e a tela do dia mostram.
+
+    ``com_nomes=False`` é a página pública: quem pediu vê os passos e as
+    horas, sem o nome de ninguém da equipe e sem a anotação interna de quem
+    concluiu (a página de antes também não a mostrava)."""
+    def por(pessoa):
+        return f'por {pessoa.name}' if (com_nomes and pessoa) else 'pela equipe do local'
+
+    passos = [{'quando': oc.criada_em, 'passo': 'recebido',
+               'texto': 'Recebido pelo QR do local'}]
+    if oc.atendida_em:
+        passos.append({'quando': oc.atendida_em, 'passo': 'em_atendimento',
+                       'texto': f'Em atendimento {por(oc.quem_atendeu)}'})
+    if oc.status == OCORRENCIA_RESOLVIDA and oc.resolvida_em:
+        anotacao = f': {oc.resolucao}' if (com_nomes and oc.resolucao) else ''
+        passos.append({'quando': oc.resolvida_em, 'passo': 'resolvida',
+                       'texto': f'Concluído {por(oc.quem_resolveu)}{anotacao}'})
+    return passos
 
 
 def atrasada(oc, agora_utc=None):

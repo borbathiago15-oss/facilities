@@ -69,10 +69,20 @@ export type DadosDaPassagem = {
   areas: { id: number | string; nome: string }[];
   hoje: string;
   encerrados: Encerrados;
+  /** Os rascunhos que a própria pessoa salvou neste local (teste 360-2). */
+  rascunhos?: Rascunho[];
   anterior_inicial: string;
   anteriores: Anterior[];
   pendencias: Pendencia[];
   links: { painel: string; trocar_contrato: string; ver_turno: string };
+};
+
+/** A passagem em aberto que a pessoa salvou: a tela devolve as respostas e a
+ * observação quando ela escolhe a mesma área, data e turno. */
+export type Rascunho = {
+  id: number; configuracao_id: number; data_turno: string; turno: string;
+  dados: Record<string, unknown>; observacao: string; salvo_em: string;
+  pendencias: number; ocorrencias: number;
 };
 
 export type TarefaDaGestao = {

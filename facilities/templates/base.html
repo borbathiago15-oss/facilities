@@ -13,7 +13,7 @@
   <meta name="theme-color" content="#0b0d0f">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='pwa/icone-192.png') }}">
   <link rel="manifest" href="{% block manifesto %}/manifest.webmanifest{% endblock %}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='pwa/apple-touch-icon.png') }}">
+  {% include '_app_instalavel.html' %}
   <title>{% block title %}Início{% endblock %} — {{ NOME_DO_SISTEMA }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

@@ -49,7 +49,8 @@ def _casca():
     entrada = manifesto[ENTRADA]
     # As telas do aplicativo de campo (``/novo/app…``) ligam o manifesto do
     # campo, como as antigas ligavam: quem instala a partir delas instala o
-    # "Facilities Campo" (abre no início do aplicativo), não o site.
+    # aplicativo que abre no início do campo, não no site. O NOME e o ÍCONE
+    # são os mesmos nos dois manifestos (``core/app_instalavel.py``).
     do_campo = request.path == '/novo/app' or request.path.startswith('/novo/app/')
     return render_template('telas/casca.html',
                            js=url_for('static', filename=f'app/{entrada["file"]}'),
@@ -85,7 +86,7 @@ def eu():
     from facilities.core.menu import montar
     from facilities import tempo
     from facilities.core import ver_como
-    from facilities.core.models import Notification
+    from facilities.core.rotas import numero_do_sino
     from facilities.telas.estreia import mapa_das_telas, url_nova
     u = current_user
     modo = ver_como.para_a_casca()
@@ -98,8 +99,8 @@ def eu():
         'perfil': u.perfil_rotulo,
         'papel': papel,
         'cliente': papel == 'cliente',
-        'avisos_nao_lidos': Notification.query.filter_by(user_id=u.id,
-                                                         status='unread').count(),
+        # Os não lidos mais os alertas fixos (demanda sem ninguém avisado).
+        'avisos_nao_lidos': numero_do_sino(u),
         'menu': montar(u),
         # De que tela é cada endereço: a casca acende o item do menu e abre o
         # grupo pela regra do ``core/menu.py``.

@@ -35,7 +35,7 @@ from facilities.cadastros import centros_telas as centros
 from facilities.cadastros import novo_contrato as nc
 from facilities.cadastros import rotas as cad
 from facilities.cadastros.servico import CadastroInvalido
-from facilities.core.acesso import admin_required
+from facilities.core.acesso import admin_required, id_do_caminho
 from facilities.extensions import limiter
 from facilities.telas import _casca, api, bp
 from facilities.telas.estreia import url_nova
@@ -113,8 +113,17 @@ def _dados():
 
 
 def _recados():
-    return [{'tipo': 'danger' if t == 'error' else t, 'texto': x}
-            for t, x in get_flashed_messages(with_categories=True)]
+    """Os recados que a ação deixou (o ``flash``). O link que a ação ligou
+    (``facilities.recados.ligar``: "abrir a ordem OS-12") vai no último
+    recado que não é de erro, já com o endereço da tela nova."""
+    from facilities import recados as ligados
+    recados = [{'tipo': 'danger' if t == 'error' else t, 'texto': x}
+               for t, x in get_flashed_messages(with_categories=True)]
+    link = ligados.retirar()
+    alvo = next((r for r in reversed(recados) if r['tipo'] != 'danger'), None)
+    if link and alvo is not None:
+        alvo['link'] = {'url': nova(link['url']), 'rotulo': link['rotulo']}
+    return recados
 
 
 def _feito(destino):
@@ -152,6 +161,13 @@ def cadastros_do_administrador():
 @login_required
 def cadastros_local(cid):
     cad._local_para_ler(cid)
+    return _casca()
+
+
+@bp.get('/novo/cadastros/locais/<int:cid>/etiquetas')
+@login_required
+def cadastros_etiquetas(cid):
+    cad._local_para_ler(id_do_caminho(cid))
     return _casca()
 
 
@@ -247,6 +263,11 @@ def dados_dos_clientes(c):
             'prazo_pedido_insumo_horas': x.prazo_pedido_insumo_horas,
             'mostrar_nome_executor': bool(x.mostrar_nome_executor),
             'regua': c['regua_de'](x), 'prazos': c['prazos_de'](x),
+            # Teste 360-2: onde a foto de conclusão do chamado é obrigatória
+            # (por tipo e por área) e as áreas dos locais deste cliente.
+            'foto_conclusao': c['foto_de'](x),
+            'areas': [{'id': a.id, 'nome': f'{loc.name} · {a.nome}'}
+                      for a, loc in c['areas_de'](x)],
             'locais': [{'id': loc.id, 'nome': loc.name,
                         'estado': loc.estado.sigla if loc.estado else None} for loc in x.locais],
         } for x in c['clientes']],
@@ -255,6 +276,7 @@ def dados_dos_clientes(c):
         'gerentes': [{'id': g.id, 'nome': g.name} for g in c['gerentes']],
         'tipos_ocorrencia': [[k, v] for k, v in c['tipos_ocorrencia'].items()],
         'prioridades': [[k, v] for k, v in c['prioridades'].items()],
+        'categorias_de_chamado': [[k, v] for k, v in c['categorias'].items()],
         'regua_padrao': c['regua_padrao'],
         'pode_mostrar_nome': current_user._effective_role() == 'master',
     }
@@ -284,7 +306,16 @@ def _do_qr(p):
     (``/cadastros/locais/<local>/etiquetas.pdf?ponto=<ponto>``)."""
     return {'codigo': p.codigo_qr,
             'link_publico': url_for('cadastros.qr', codigo=p.codigo_qr, _external=True),
-            'etiqueta': url_for('cadastros.etiquetas', cid=p.client_id, ponto=p.id)}
+            'etiqueta': url_for('cadastros.etiquetas', cid=p.client_id, ponto=p.id),
+            # Teste 360-2: a tela da etiqueta (a prévia, "Abrir" e "Baixar").
+            'etiqueta_previa': previa_das_etiquetas(p.client_id, p.id)}
+
+
+def previa_das_etiquetas(cid, ponto=None):
+    """O endereço da TELA das etiquetas do local (a prévia e os botões do
+    PDF); com ``ponto``, a de uma etiqueta só."""
+    url = f'/novo/cadastros/locais/{cid}/etiquetas'
+    return url + (f'?ponto={ponto}' if ponto else '')
 
 
 def _setor(s):
@@ -319,8 +350,37 @@ def dados_do_local(c):
                           for s in c['todos_setores']],
         'com_inativos': c['com_inativos'],
         'pode_alterar': c['pode_alterar'],
-        'links': {'etiquetas': url_for('cadastros.etiquetas', cid=loc.id)},
+        'links': {'etiquetas': url_for('cadastros.etiquetas', cid=loc.id),
+                  'etiquetas_previa': previa_das_etiquetas(loc.id)},
     }
+
+
+@api.get('/cadastros/locais/<int:cid>/etiquetas')
+@login_required
+def api_cadastros_etiquetas(cid):
+    """A prévia das etiquetas de QR na tela (teste 360-2): o que sai em cada
+    etiqueta e as casas do QR (as mesmas do PDF), mais os dois endereços do
+    arquivo — o que ABRE numa aba e o que BAIXA (anexo). A porta é a do PDF
+    (quem lê a estrutura do local)."""
+    from facilities.cadastros.etiquetas import matriz_do_qr
+    loc = cad._local_para_ler(id_do_caminho(cid))
+    ids = sorted(cad.pontos_pedidos(request.args))
+    itens = cad.itens_das_etiquetas(loc, ids)
+    cliente = loc.contratante
+    pdf = url_for('cadastros.etiquetas', cid=loc.id, ponto=ids or None)
+    baixar = url_for('cadastros.etiquetas', cid=loc.id, ponto=ids or None, baixar=1)
+    return _sem_cache({
+        'local': {'id': loc.id, 'nome': loc.name},
+        'cliente': cliente.nome if cliente else None,
+        'so_alguns': bool(ids),
+        'etiquetas': [{'id': i['id'], 'nome': i['nome'], 'ambiente': i['ambiente'],
+                       'setor': i['setor'], 'codigo': i['codigo'], 'numero': i['numero'],
+                       'entrada': i['entrada'], 'link_publico': i['url'],
+                       'qr': matriz_do_qr(i['url'])} for i in itens],
+        'links': {'abrir': pdf, 'baixar': baixar,
+                  'todas': previa_das_etiquetas(loc.id),
+                  'local': nova(url_for('cadastros.local', cid=loc.id))},
+    })
 
 
 @api.get('/cadastros/locais/<int:cid>')
@@ -484,7 +544,8 @@ def dados_do_centro(c):
         'rotas': [{'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
                    'fim': _hm(r.hora_fim), 'ativa': bool(r.is_active),
                    'areas': len([i for i in r.itens if i.is_active])} for r in c['rotas']],
-        'links': {'etiquetas': url_for('cadastros.etiquetas', cid=loc.id)},
+        'links': {'etiquetas': url_for('cadastros.etiquetas', cid=loc.id),
+                  'etiquetas_previa': previa_das_etiquetas(loc.id)},
     }
 
 
@@ -630,6 +691,7 @@ def api_montagem_estrutura(cid):
         'passos': _passos(c['passos']),
         'links': {'importar': nova(url_for('rotas.importar_plano', cid=loc.id)),
                   'etiquetas': url_for('cadastros.etiquetas', cid=loc.id),
+                  'etiquetas_previa': previa_das_etiquetas(loc.id),
                   'rotas': nova(url_for('rotas.local', cid=loc.id))},
     })
 

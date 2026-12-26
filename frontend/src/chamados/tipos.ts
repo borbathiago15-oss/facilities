@@ -48,6 +48,8 @@ export type DadosDoChamado = {
     client_id: number; solicitante: string; aberto_em: string; responsavel_id: number | null;
     prazo: string; origem: string; visita: string | null; pausa: string | null;
     descricao: string; motivo_espera: string; solucao: string;
+    /** Por que só se conclui com foto (regra do cliente) — ou nulo: opcional. */
+    foto_de_conclusao?: string | null;
   };
   acoes: string[];
   tecnicos: { id: number; nome: string; perfil: string }[];
@@ -64,6 +66,8 @@ export type ItemDaDemanda = {
   tipo: string; tipo_rotulo: string; situacao: string; situacao_rotulo: string;
   numero: string; titulo: string; local: string; estado: string; responsavel: string;
   prazo: string | null; link: string;
+  // O andamento do aviso do público ("26/12 10:02 — Recebido pelo QR do local").
+  historico?: string[];
 };
 
 export type DadosDasDemandas = {

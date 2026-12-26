@@ -1,0 +1,8 @@
+{# O ícone e o nome do aplicativo instalado, iguais em toda tela (teste 360-2).
+   Android lê o manifesto; o iPhone (Safari → "Adicionar à Tela de Início")
+   lê ESTAS marcas: sem o ``apple-touch-icon`` ele usa uma foto da tela como
+   ícone, e sem o título ele sugere o título da página. A fonte do nome e do
+   ícone é uma só: ``core/app_instalavel.py``. #}
+<link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename=ICONE_DO_IPHONE) }}">
+<meta name="apple-mobile-web-app-title" content="{{ NOME_CURTO_DO_APP }}">
+<meta name="application-name" content="{{ NOME_CURTO_DO_APP }}">

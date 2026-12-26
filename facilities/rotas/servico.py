@@ -936,10 +936,20 @@ def rodar(origem='comando', agora_utc=None):
     def _perdidas():
         reg.tarefas_perdidas = fechar_perdidas(agora_utc)
 
+    # Quantas ordens e visitas ESTA rodada abriu: só para quem a chamou dizer
+    # (o comando e o "Rodar agora" da tela) — não são colunas do registro.
+    reg.ordens_abertas = reg.visitas_abertas = 0
+
+    def _preventivas():
+        reg.ordens_abertas = gerar_ordens(hoje, agora_utc) or 0
+
+    def _visitas():
+        reg.visitas_abertas = gerar_visitas(hoje, agora_utc) or 0
+
     etapas = (
         ('tarefas', _gerar),
-        ('preventivas', lambda: gerar_ordens(hoje, agora_utc)),
-        ('visitas', lambda: gerar_visitas(hoje, agora_utc)),
+        ('preventivas', _preventivas),
+        ('visitas', _visitas),
         ('visitas vencidas', lambda: fechar_vencidas(agora_utc)),
         ('avisos das tarefas', lambda: avisar_tarefas(agora_utc)),
         ('presença', lambda: presenca.avisar_e_fechar(agora_utc)),
@@ -963,23 +973,112 @@ def rodar(origem='comando', agora_utc=None):
     return reg
 
 
+def rodar_nos_locais(client_ids, agora_utc=None):
+    """O "Rodar a rotina agora" de quem cuida de ALGUNS locais (teste 360-2):
+    faz, só nos locais dela, o que a pessoa espera ver na tela — as tarefas
+    de rota de hoje e de amanhã, as ordens preventivas e as visitas da data.
+
+    Não é a rodada do agendador: não mexe em local de mais ninguém, não
+    manda os avisos da hora nem fecha as perdidas (isso é da rotina de
+    verdade) e não fica no registro — a "última passada" da tela continua
+    sendo a da rotina automática. A mesma trava da rodada vale aqui.
+
+    → ``None`` se uma rodada está em andamento; senão
+    ``{'tarefas': n, 'ordens': n, 'visitas': n, 'erros': [...]}``. Cada etapa
+    roda separada: a que falha é desfeita e entra em ``erros``."""
+    from facilities.preventiva.servico import gerar_ordens
+    from facilities.visitas.servico import gerar_visitas
+    agora_utc = agora_utc or datetime.utcnow()
+    if _outra_rodada_em_andamento():
+        return None
+    hoje = tempo.local(agora_utc).date()
+    ids = sorted(set(client_ids or ()))
+    feito = {'tarefas': 0, 'ordens': 0, 'visitas': 0, 'erros': []}
+    if not ids:
+        return feito
+    erros = feito['erros']
+
+    def _tarefas():
+        return (gerar(hoje, ids, agora_utc=agora_utc, erros=erros)
+                + gerar(hoje + timedelta(days=1), ids, agora_utc=agora_utc, erros=erros))
+
+    etapas = (('tarefas', _tarefas),
+              ('ordens', lambda: gerar_ordens(hoje, agora_utc, client_ids=ids) or 0),
+              ('visitas', lambda: gerar_visitas(hoje, agora_utc, client_ids=ids) or 0))
+    nomes = {'tarefas': 'tarefas', 'ordens': 'preventivas', 'visitas': 'visitas'}
+    for chave, etapa in etapas:
+        try:
+            with db.session.begin_nested():
+                feito[chave] = etapa()
+        except Exception as erro:          # noqa: BLE001 — registrada e o resto segue
+            current_app.logger.exception('rotina nos locais: etapa %s falhou', nomes[chave])
+            erros.append(f'{nomes[chave]}: {type(erro).__name__}: {erro}')
+    return feito
+
+
+def resumo_dos_locais(feito):
+    """O que o "Rodar a rotina agora" fez nos locais da pessoa, numa frase."""
+    def n(q, um, varios):
+        return f'{q} {um if q == 1 else varios}'
+    return (f'{n(feito["tarefas"], "tarefa de rota gerada", "tarefas de rota geradas")}, '
+            f'{n(feito["ordens"], "ordem preventiva aberta", "ordens preventivas abertas")} e '
+            f'{n(feito["visitas"], "visita aberta", "visitas abertas")}')
+
+
 # De quanto em quanto tempo a rotina passa (railway/agendador.json: */5) e a
 # partir de quanto tempo sem passar a tela avisa que ela está parada.
 INTERVALO_DA_ROTINA_MIN = 5
 ROTINA_PARADA_APOS = timedelta(minutes=30)
 
 
+# Quem chamou a rodada (``AgendadorExecucao.origem``), como a tela escreve.
+ORIGENS_DA_ROTINA = {
+    'comando': 'pelo serviço agendador',
+    'web': 'pelo servidor do sistema',
+    'tela': 'pelo botão "Rodar a rotina agora"',
+}
+
+
 def situacao_da_rotina(agora_utc=None):
     """Para as telas dizerem QUANDO as ordens e as visitas abrem (teste 360,
     26/12/2026): de quanto em quanto tempo a rotina passa, quando passou pela
     última vez e se está parada (nunca passou, ou não passa há mais de meia
-    hora — aí nada abre sozinho e a tela manda usar o "Abrir agora")."""
+    hora — aí nada abre sozinho e a tela manda usar o "Abrir agora").
+
+    Teste 360-2: a última passada vem com QUEM a chamou, quantas tarefas de
+    rota gerou e, se alguma etapa falhou, o erro — para a tela mostrar por
+    que nada abriu, e não só que "está parada"."""
     agora_utc = agora_utc or datetime.utcnow()
     ultima = (AgendadorExecucao.query.filter(AgendadorExecucao.concluida_em.isnot(None))
               .order_by(AgendadorExecucao.concluida_em.desc()).first())
     quando = ultima.concluida_em if ultima else None
     return {'a_cada_min': INTERVALO_DA_ROTINA_MIN, 'ultima': quando,
-            'parada': quando is None or agora_utc - quando > ROTINA_PARADA_APOS}
+            'parada': quando is None or agora_utc - quando > ROTINA_PARADA_APOS,
+            'origem': ultima.origem if ultima else None,
+            'ok': bool(ultima.ok) if ultima else None,
+            'erro': (ultima.erro or None) if ultima else None,
+            'tarefas_geradas': (ultima.tarefas_geradas or 0) if ultima else 0}
+
+
+def passou_ha_pouco(minutos, agora_utc=None):
+    """A rotina concluiu uma rodada há menos de ``minutos``? É o que deixa o
+    laço do servidor do site (``docker-entrypoint.sh``) e o serviço agendador
+    conviverem: quem chega logo depois do outro não repete o trabalho."""
+    if not minutos or minutos <= 0:
+        return False
+    ultima = situacao_da_rotina(agora_utc)['ultima']
+    agora_utc = agora_utc or datetime.utcnow()
+    return ultima is not None and agora_utc - ultima < timedelta(minutes=minutos)
+
+
+def resumo_da_rodada(reg):
+    """O que a rodada fez, numa frase (o comando e o "Rodar agora")."""
+    def n(q, um, varios):
+        return f'{q} {um if q == 1 else varios}'
+    return (f'{n(reg.tarefas_geradas or 0, "tarefa de rota gerada", "tarefas de rota geradas")}, '
+            f'{n(getattr(reg, "ordens_abertas", 0), "ordem preventiva aberta", "ordens preventivas abertas")}, '
+            f'{n(getattr(reg, "visitas_abertas", 0), "visita aberta", "visitas abertas")} e '
+            f'{n(reg.tarefas_perdidas or 0, "tarefa marcada como perdida", "tarefas marcadas como perdidas")}')
 
 
 def garantir_hoje(client_ids):

@@ -6,7 +6,7 @@ from flask import (Blueprint, abort, flash, send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
-from facilities import tempo
+from facilities import recados, tempo
 from facilities.extensions import db
 from facilities.core.acesso import clientes_visiveis, id_do_caminho, require_client
 from facilities.core.models import Client
@@ -123,6 +123,9 @@ def acao_abrir_agora(pid):
         db.session.rollback()
         flash(f'A visita de {data} já está aberta.', 'info')
         return destino
+    # Teste 360-2: o recado leva o botão para abrir a visita.
+    if v is not None:
+        recados.ligar(url_for('visitas.ver', vid=v.id), 'Abrir a visita')
     if not abriu:
         flash(f'A visita de {data} já foi aberta (veja em "Visitas recentes"). Para abrir '
               'outra, mude a data da próxima visita na programação.', 'info')

@@ -119,6 +119,34 @@ describe('os avisos', () => {
     comRotas('/avisos', <Avisos dados={{ nao_lidos: 0, avisos: [] }} />);
     expect(screen.queryByRole('button', { name: 'Marcar todos como lidos' })).toBeNull();
     expect(screen.getByText('Nenhum aviso por aqui.')).toBeInTheDocument();
+    expect(screen.queryByTestId('alerta-fixo')).toBeNull();
+  });
+
+  it('o alerta fixo (ninguém é avisado) mostra o que está aberto e liga alguém ao local', async () => {
+    // Teste 360-2: não é um aviso que se lê e some — fica até o local ter
+    // quem receba os avisos, e a correção se faz daqui.
+    respostas['/api/v1/avisos/sem-aviso/7/ligar'] = { status: 200, corpo: {
+      recados: [{ tipo: 'success', texto: 'Sueli agora cuida de CD 1.' }], destino: '/novo/avisos' } };
+    comRotas('/avisos', <Avisos dados={{ nao_lidos: 0, avisos: [],
+      fixos: [{ local_id: 7, local: 'CD 1', texto: 'Há 2 chamado(s) aberto(s) e ninguém recebe o aviso.',
+        chamados: [{ numero: 'OS-00012', titulo: 'Torneira vazando', link: '/novo/chamados/12' }], mais_chamados: 1,
+        ligar: '/api/v1/avisos/sem-aviso/7/ligar', demandas: '/novo/demandas/?local=7' }],
+      quem_pode_cuidar: [{ id: 3, nome: 'Sueli', perfil: 'Supervisor' }], pessoas: '/novo/admin/usuarios' }} />);
+    const alerta = screen.getByTestId('alerta-fixo');
+    expect(alerta).toHaveTextContent('CD 1: ninguém está sendo avisado');
+    expect(alerta).toHaveTextContent('Há 2 chamado(s) aberto(s) e ninguém recebe o aviso.');
+    expect(alerta).toHaveTextContent('e mais 1');
+    expect(alerta).toHaveTextContent('não some com "Marcar todos como lidos"');
+    expect(screen.getByRole('link', { name: 'OS-00012' })).toHaveAttribute('href', '/chamados/12');
+    expect(screen.getByRole('link', { name: 'Ver as demandas do local' })).toHaveAttribute('href', '/demandas/?local=7');
+    expect(screen.getByRole('link', { name: 'Abrir Pessoas' })).toHaveAttribute('href', '/admin/usuarios');
+    // O alerta não é um aviso: não acende o "Marcar todos como lidos".
+    expect(screen.queryByRole('button', { name: 'Marcar todos como lidos' })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText(/Quem vai cuidar deste local/), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Ligar ao local' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/avisos/sem-aviso/7/ligar')).toBe(true));
+    const envio = chamadas.find((c) => c.url === '/api/v1/avisos/sem-aviso/7/ligar')!;
+    expect((envio.init!.body as FormData).get('user_id')).toBe('3');
   });
 });
 

@@ -56,6 +56,17 @@ def _qr(c, url, x, y, lado):
     renderPDF.draw(d, c, x, y)
 
 
+def matriz_do_qr(url):
+    """As casas do QR, linha a linha (``'1'`` = casa escura): as MESMAS que
+    saem no PDF (mesmo conteúdo, mesmo nível de correção). É o que a prévia
+    da etiqueta desenha na tela (teste 360-2) — a tela não embute o PDF (a
+    política de conteúdo do site não deixa) nem depende do leitor de PDF do
+    aparelho para a pessoa conferir o que vai imprimir."""
+    widget = QrCodeWidget(url, barLevel='M')
+    widget.qr.make()
+    return [''.join('1' if casa else '0' for casa in linha) for linha in widget.qr.modules]
+
+
 def _imagem(dados):
     if not dados:
         return None

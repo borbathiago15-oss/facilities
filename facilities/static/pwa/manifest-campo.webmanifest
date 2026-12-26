@@ -1,7 +1,7 @@
 {
   "id": "/app/",
-  "name": "Trino Facilities — Campo",
-  "short_name": "Facilities Campo",
+  "name": "Trino Facilities",
+  "short_name": "Facilities",
   "description": "Aplicativo de campo do Trino Facilities: rotina do posto, leitura de QR e chamados, também sem internet.",
   "lang": "pt-BR",
   "dir": "ltr",
