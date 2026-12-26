@@ -56,8 +56,12 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
     local: { id: 1, nome: 'CD 1', cliente: 'Grupo GL', estado: 'Bahia', subcentro: 'GL-01' },
     setores: [{ id: 2, nome: 'Administrativo', ativo: true, ambientes: [{
       id: 3, nome: 'Copa', descricao: '', ativo: true,
-      pontos: [{ id: 4, nome: 'Pia', descricao: '', ativo: true, equipamento_id: null, equipamento: null },
-        { id: 5, nome: 'Velho', descricao: '', ativo: false, equipamento_id: null, equipamento: null }],
+      pontos: [{ id: 4, nome: 'Pia', descricao: '', ativo: true, equipamento_id: null, equipamento: null,
+        codigo: 'abc123def456', link_publico: 'https://facilities.exemplo/q/abc123def456',
+        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=4' },
+      { id: 5, nome: 'Velho', descricao: '', ativo: false, equipamento_id: null, equipamento: null,
+        codigo: 'zzz999', link_publico: 'https://facilities.exemplo/q/zzz999',
+        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=5' }],
       equipamentos: [],
     }] }],
     todos_setores: [{ id: 2, nome: 'Administrativo', ambientes: [{ id: 3, nome: 'Copa' }] }],
@@ -78,6 +82,30 @@ describe('a estrutura do local', () => {
     expect(screen.getByText('Velho')).toBeInTheDocument();
     expect(screen.queryByText('Cadastrar setor')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Desativar' })).toBeNull();
+  });
+
+  it('mostra o código da etiqueta e copia o link público do QR, com a confirmação à vista', async () => {
+    const usuario = userEvent.setup();
+    const copiar = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    abrir(<Local dados={local()} />);
+    // O código impresso embaixo do QR: o que a pessoa digita quando a câmera não abre.
+    expect(screen.getByText('abc123def456')).toBeInTheDocument();
+    const botao = screen.getByRole('button', { name: 'Copiar o link público do QR de Pia' });
+    expect(botao).toHaveTextContent('Copiar link');
+    await usuario.click(botao);
+    expect(copiar).toHaveBeenCalledWith('https://facilities.exemplo/q/abc123def456');
+    await waitFor(() => expect(botao).toHaveTextContent('Link copiado'));
+    expect(screen.getByRole('status')).toHaveTextContent('Link do QR de Pia copiado.');
+  });
+
+  it('se o navegador não deixa copiar, mostra o link para copiar à mão', async () => {
+    const usuario = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('negado'));
+    document.execCommand = vi.fn(() => false);
+    abrir(<Local dados={local()} />);
+    await usuario.click(screen.getByRole('button', { name: 'Copiar o link público do QR de Pia' }));
+    expect(await screen.findByDisplayValue('https://facilities.exemplo/q/abc123def456')).toBeInTheDocument();
+    expect(screen.getByText(/não deixou copiar/)).toBeInTheDocument();
   });
 
   it('com os desativados à mostra, o envio leva a volta (inativos=1)', async () => {

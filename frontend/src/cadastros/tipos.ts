@@ -38,6 +38,8 @@ export type DadosDosEstados = { estados: { id: number; nome: string; sigla: stri
 export type Ponto = {
   id: number; nome: string; descricao: string; ativo: boolean; equipamento_id: number | null;
   equipamento: string | null;
+  // O código impresso embaixo do QR, o endereço público dele e o da etiqueta.
+  codigo: string; link_publico: string; etiqueta: string;
 };
 export type Equipamento = {
   id: number; nome: string; patrimonio: string; fabricante: string; modelo: string; ativo: boolean;
@@ -84,7 +86,10 @@ export type DadosDoCentro = {
     marcada_em: string | null;
   };
   aba: string;
-  areas: { id: number; nome: string; numero: number; entrada: boolean; checklist_id: number | null }[];
+  areas: {
+    id: number; nome: string; numero: number; entrada: boolean; checklist_id: number | null;
+    codigo: string; link_publico: string; etiqueta: string;
+  }[];
   checklists: Id[];
   raio: number;
   rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; ativa: boolean; areas: number }[];
@@ -127,7 +132,7 @@ export type DadosDoNovoLocal = {
 
 export type DadosDaEstrutura = {
   local: Id;
-  setores: { id: number; nome: string; ambientes: { nome: string; pontos: { numero: number; nome: string; entrada: boolean }[] }[] }[];
+  setores: { id: number; nome: string; ambientes: { nome: string; pontos: { numero: number; nome: string; entrada: boolean; codigo: string; link_publico: string; etiqueta: string }[] }[] }[];
   andamento: Andamento;
   passos: Passos;
   links: { importar: string; etiquetas: string; rotas: string };

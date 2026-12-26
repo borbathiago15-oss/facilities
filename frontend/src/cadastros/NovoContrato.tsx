@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { Recados } from '../passagem/Recados';
-import { enviar, Ir, Pagina, RecadosDoEnvio, tresDigitos, useFormulario, useIr } from './comum';
+import { CodigoDoQr, enviar, Ir, Pagina, RecadosDoEnvio, tresDigitos, useFormulario, useIr } from './comum';
 import { camposDaFuncao, continuar, etapas, situacao } from './regras';
 import type {
   ConviteCriado as DadosDoConviteCriado, DadosDaEquipe, DadosDaEstrutura, DadosDoNovoContrato, DadosDoNovoLocal,
@@ -249,7 +249,11 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
               {s.ambientes.map((amb, n) => (
                 <li className="mt-1" key={n}>{amb.nome}:{' '}
                   {amb.pontos.length ? amb.pontos.map((p, i) => (
-                    <span key={i}><span className="badge text-bg-light">QR {tresDigitos(p.numero)} · {p.nome}{p.entrada && ' · entrada'}</span>{' '}</span>
+                    <span className="d-flex flex-wrap align-items-center gap-2 mt-1" key={i}>
+                      <span className="badge text-bg-light">QR {tresDigitos(p.numero)} · {p.nome}{p.entrada && ' · entrada'}</span>
+                      <CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} />
+                      <a className="small" href={p.etiqueta} target="_blank" rel="noopener" aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</a>
+                    </span>
                   )) : <span className="text-muted">sem QR</span>}
                 </li>
               ))}

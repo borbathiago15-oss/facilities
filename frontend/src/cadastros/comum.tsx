@@ -144,6 +144,68 @@ export function useFormulario() {
   return { submeter, enviarFormulario, ocupado, aviso };
 }
 
+/** Copia um texto para a área de transferência. ``navigator.clipboard`` só
+ *  existe em endereço seguro (https); fora dele, tenta o jeito antigo (um
+ *  campo escondido e ``copy``). Devolve se copiou. */
+export async function copiarTexto(texto: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch {
+    // Sem permissão: cai no jeito antigo.
+  }
+  try {
+    const campo = document.createElement('textarea');
+    campo.value = texto;
+    campo.setAttribute('readonly', '');
+    campo.style.position = 'fixed';
+    campo.style.opacity = '0';
+    document.body.appendChild(campo);
+    campo.select();
+    const copiou = document.execCommand('copy');
+    campo.remove();
+    return copiou;
+  } catch {
+    return false;
+  }
+}
+
+/** O código da etiqueta (o que sai impresso embaixo do QR e a pessoa digita
+ *  no aplicativo quando a câmera não abre) e o botão que copia o endereço
+ *  público do QR, com a confirmação à vista (teste 360, 26/12/2026). Se o
+ *  navegador não deixar copiar, o endereço aparece num campo para copiar à
+ *  mão: o botão nunca falha em silêncio. */
+export function CodigoDoQr({ codigo, link, nome }: { codigo: string; link: string; nome: string }) {
+  const [estado, setEstado] = useState<'' | 'copiado' | 'falhou'>('');
+  useEffect(() => {
+    if (estado !== 'copiado') return;
+    const t = window.setTimeout(() => setEstado(''), 2500);
+    return () => window.clearTimeout(t);
+  }, [estado]);
+  const copiou = estado === 'copiado';
+  return (
+    <span className="d-inline-flex flex-wrap align-items-center gap-2 fc-codigo-qr">
+      <span className="small text-muted">Código da etiqueta: <code className="user-select-all">{codigo}</code></span>
+      <button type="button" className={`btn btn-sm ${copiou ? 'btn-success' : 'btn-outline-secondary'}`}
+        aria-label={`Copiar o link público do QR de ${nome}`}
+        onClick={async () => setEstado(await copiarTexto(link) ? 'copiado' : 'falhou')}>
+        <i className={`bi ${copiou ? 'bi-check2' : 'bi-clipboard'}`} aria-hidden="true"></i>{' '}
+        {copiou ? 'Link copiado' : 'Copiar link'}
+      </button>
+      <span className="visually-hidden" role="status">{copiou ? `Link do QR de ${nome} copiado.` : ''}</span>
+      {estado === 'falhou' && (
+        <span className="d-flex flex-wrap align-items-center gap-1 w-100">
+          <span className="small text-danger">Este navegador não deixou copiar. Copie daqui:</span>
+          <input className="form-control form-control-sm" readOnly value={link} aria-label={`Link público do QR de ${nome}`}
+            onFocus={(ev) => ev.currentTarget.select()} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** ``%03d`` do número da etiqueta (QR 001). */
 export function tresDigitos(n: number): string {
   return String(n).padStart(3, '0');

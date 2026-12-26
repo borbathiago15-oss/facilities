@@ -247,6 +247,25 @@ def etiquetas(cid):
                      download_name=f'etiquetas-qr-local-{loc.id}.pdf')
 
 
+@bp.get('/cadastros/qr/ponto/<int:pid>/etiqueta.pdf')
+@login_required
+def etiqueta_do_ponto(pid):
+    """A etiqueta de UM ponto, pelo número dele (achado do teste 360,
+    26/12/2026: este endereço respondia 404 nos locais antigos).
+
+    O endereço das etiquetas é um só — ``/cadastros/locais/<local>/
+    etiquetas.pdf?ponto=<ponto>`` — e este leva a ele: o local sai do próprio
+    ponto, então serve para ponto de local antigo e de local novo. Quem pode
+    abrir é quem abre o endereço de sempre (a mesma regra de leitura do
+    local); ponto que não existe responde 404."""
+    from facilities.cadastros.models import PontoInspecao
+    ponto = db.session.get(PontoInspecao, pid)
+    if ponto is None:
+        abort(404)
+    loc = _local_para_ler(ponto.client_id)
+    return redirect(url_for('cadastros.etiquetas', cid=loc.id, ponto=ponto.id))
+
+
 # ── Trilha ────────────────────────────────────────────────────────────────
 
 
