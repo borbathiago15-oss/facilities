@@ -134,7 +134,7 @@ def clean_transactional_data(app_module):
         # Os cadastros da estrutura: desliga os locais dos clientes e apaga
         # do filho para o pai. Os estados ficam (são a lista fixa), desativados.
         from facilities.rotas import models as rotas_models
-        from facilities.core.models import PushInscricao
+        from facilities.core.models import PushInscricao, VerComoRegistro
         # A preventiva aponta para pontos, checklists e chamados: sai antes.
         from facilities.preventiva import models as preventiva_models
         # Fase 6: equipe e visitas apontam para rotas, checklists e chamados.
@@ -159,7 +159,8 @@ def clean_transactional_data(app_module):
                       + equipes_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + visitas_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + preventiva_models.MODELOS_EM_ORDEM_DE_LIMPEZA
-                      + rotas_models.MODELOS_EM_ORDEM_DE_LIMPEZA + (PushInscricao,)):
+                      + rotas_models.MODELOS_EM_ORDEM_DE_LIMPEZA
+                      + (PushInscricao, VerComoRegistro)):
             model.query.delete()
         app_module.app.extensions.pop('facilities_push', None)
         Client.query.update({'contratante_id': None, 'estado_id': None, 'latitude': None,

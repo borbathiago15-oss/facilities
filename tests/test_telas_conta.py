@@ -691,6 +691,8 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
         'id': enc, 'nome': 'Eva Encarregada', 'email': 'lista.enc@trino.com',
         'perfil': 'encarregado', 'perfil_rotulo': 'Encarregado / ASG', 'ativo': True,
         'todos_os_locais': False, 'superior_id': sup, 'cliente_id': None, 'locais': [local],
+        # Teste 360 (26/12/2026): os nomes dos locais na lista e o "Ver como".
+        'locais_nomes': ['Shopping Centro'], 'pode_ver_como': True,
         'permissoes': [], 'segunda_etapa': True, 'propria': False,
         'alcance': '1 local(is) direto(s)',
         'cadeia': [{'nome': 'Sueli Supervisora', 'perfil': 'Supervisor'}]}
@@ -698,6 +700,8 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
     assert not por_id[sup]['segunda_etapa']
     eu = por_id[admin]
     assert (eu['perfil'], eu['alcance'], eu['propria']) == ('master', 'todos os locais', True)
+    # A própria conta não entra no "Ver como"; sem uso, o registro vem vazio.
+    assert eu['pode_ver_como'] is False and d['ver_como'] == []
     # Quem pode ser superior: gerente, coordenador e supervisor ativos.
     assert [s['nome'] for s in d['superiores']] == superiores
     assert {'id': sup, 'nome': 'Sueli Supervisora', 'perfil': 'Supervisor'} in d['superiores']

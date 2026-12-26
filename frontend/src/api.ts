@@ -36,6 +36,11 @@ export type Eu = {
   csrf: string;
   versao: string;
   links: { inicio: string; avisos: string; trocar_senha: string; seguranca: string; sair: string };
+  // "Ver como": o administrador ``admin`` está vendo o sistema como esta
+  // pessoa (``agir``: os envios valem). Fora do modo, não vem ou vem nulo.
+  ver_como?: {
+    pessoa: string; perfil: string; admin: string; agir: boolean; desde: string; sair: string;
+  } | null;
 };
 
 export class ErroDaApi extends Error {

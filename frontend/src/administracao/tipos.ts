@@ -6,6 +6,14 @@ export type Pessoa = {
   ativo: boolean; todos_os_locais: boolean; superior_id: number | null;
   cliente_id: number | null; locais: number[]; locais_nomes: string[]; permissoes: string[];
   segunda_etapa: boolean; propria: boolean; alcance: string; cadeia: { nome: string; perfil: string }[];
+  // "Ver como": a equipe ativa (fora a própria conta, outro administrador e o cliente).
+  pode_ver_como: boolean;
+};
+
+/** Uma linha do registro do "Ver como": quem viu como quem, quando e como saiu. */
+export type RegistroDoVerComo = {
+  id: number; admin: string; pessoa: string; perfil: string; inicio: string;
+  fim: string | null; como_terminou: string | null; agir: boolean; envios: number;
 };
 
 export type DadosDasPessoas = {
@@ -15,6 +23,7 @@ export type DadosDasPessoas = {
   permissoes: [string, string][];
   superiores: { id: number; nome: string; perfil: string }[];
   clientes: { id: number; nome: string }[];
+  ver_como: RegistroDoVerComo[];
 };
 
 /** A senha temporária recém-criada: só na memória da tela, até sair dela. */

@@ -296,6 +296,10 @@ def _concluir_login(u, lembrar, destino):
     if u.role == 'cliente' and not (destino or '').startswith(('/cliente', '/novo/cliente')):
         destino = None
     u.last_login_at = datetime.utcnow()
+    # Quem entra agora entra como si mesmo: um "Ver como" que tenha ficado
+    # na sessão deste navegador termina aqui (``core/ver_como.py``).
+    from facilities.core import ver_como
+    ver_como.esquecer_marca()
     db.session.commit()
     login_user(u, remember=lembrar)
     if u.must_change_password:
@@ -355,7 +359,12 @@ def codigo():
 def logout():
     # A época sobe: o cookie desta sessão (e qualquer cópia dele, e o
     # "Manter conectado") deixa de valer. Vale em todos os aparelhos.
-    u = current_user._get_current_object()
+    # No "Ver como" quem está logado é o administrador: é a sessão DELE que
+    # termina (e o modo, com o registro fechado). A pessoa que ele estava
+    # vendo não é derrubada nem perde os avisos no celular.
+    from facilities.core import ver_como
+    u = ver_como.quem_esta_logado(current_user)
+    ver_como.encerrar('saiu')
     u.session_epoch = (u.session_epoch or 0) + 1
     # Os avisos no celular param junto com a sessão: num aparelho
     # compartilhado, quem sai não continua recebendo chamado e cobrança na

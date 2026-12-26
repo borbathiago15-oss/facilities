@@ -59,7 +59,8 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
             <li><hr className="dropdown-divider" /></li>
             {links && <li><a className="dropdown-item" href={links.site}><i className="bi bi-display"></i> Abrir o site</a></li>}
             {links && <li><a className="dropdown-item" href={links.instalar}><i className="bi bi-phone"></i> Instalar no celular</a></li>}
-            <li><a className="dropdown-item" href={eu.links.trocar_senha}><i className="bi bi-key"></i> Trocar senha</a></li>
+            {/* No "Ver como" a senha é da pessoa: não aparece nem muda por aqui. */}
+            {!eu.ver_como && <li><a className="dropdown-item" href={eu.links.trocar_senha}><i className="bi bi-key"></i> Trocar senha</a></li>}
             <li><hr className="dropdown-divider" /></li>
             <li>
               <form method="post" action={eu.links.sair} className="m-0">

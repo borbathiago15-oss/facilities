@@ -355,6 +355,12 @@ SEMENTES_DEPOIS_DA_CIFRA = [
     "INSERT INTO arquivo_fotos_falhas (storage_key,origem,origem_id,lote_id,tentativas,erro,em) "
     "SELECT 'chamados/1/b.jpg','chamado_anexos',2,l.id,3,'OSError: fora do ar',now() "
     "FROM arquivo_fotos_lotes l",
+    # "Ver como" (26/12/2026): uma entrada encerrada, com envios, e uma em aberto.
+    "INSERT INTO ver_como_registros (admin_id,pessoa_id,perfil,iniciado_em,encerrado_em,"
+    "motivo_fim,pode_agir,envios) SELECT u.id,u.id,'supervisor',now() - interval '1 hour',"
+    "now(),'voltou',true,3 FROM users u WHERE u.name='Gerente'",
+    "INSERT INTO ver_como_registros (admin_id,pessoa_id,perfil,iniciado_em,pode_agir,envios) "
+    "SELECT u.id,u.id,'encarregado',now(),false,0 FROM users u WHERE u.name='Gerente'",
 ]
 
 

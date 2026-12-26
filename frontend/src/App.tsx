@@ -4,6 +4,7 @@ import { Route, Routes, useLocation } from 'react-router';
 import { buscarEu } from './api';
 import { Casca } from './Casca';
 import { NaoEncontrada } from './paginas/NaoEncontrada';
+import { FaixaVerComo } from './VerComo';
 
 // Cada grupo de telas é um pedaço próprio do build, carregado só quando uma
 // tela dele abre: o celular do posto não baixa a gestão. Os pedaços são
@@ -164,6 +165,9 @@ export function App() {
     );
   }
   return (
+    <>
+    {/* "Ver como": a faixa do modo fica no alto de TODA tela (site e aplicativo de campo). */}
+    {eu.data.ver_como && <FaixaVerComo modo={eu.data.ver_como} />}
     <Routes>
       {/* O aplicativo de campo tem a moldura própria (topo curto, navegação embaixo). */}
       <Route path="/app" element={<Carregar><PaginaInicioCampo eu={eu.data} /></Carregar>} />
@@ -250,5 +254,6 @@ export function App() {
         </Casca>
       } />
     </Routes>
+    </>
   );
 }

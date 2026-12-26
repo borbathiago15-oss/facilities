@@ -137,4 +137,16 @@ describe('Casca', () => {
     expect(form).toHaveAttribute('method', 'post');
     expect(form.querySelector('input[name="csrf_token"]')).toHaveValue('tok');
   });
+  it('no "Ver como", a senha e a segurança da pessoa saem do menu da conta; o sair fica', async () => {
+    const u = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Casca eu={{ ...EU, ver_como: { pessoa: 'Ana Souza', perfil: 'Supervisor', admin: 'Administrador',
+          agir: false, desde: '26/12/2026 às 15:10', sair: '/api/v1/ver-como/sair' } }}><h1>Início</h1></Casca>
+      </MemoryRouter>);
+    await u.click(screen.getByRole('button', { name: /Ana/ }));
+    expect(screen.queryByRole('link', { name: /Trocar senha/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Segurança da conta/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Sair/ })).toBeInTheDocument();
+  });
 });

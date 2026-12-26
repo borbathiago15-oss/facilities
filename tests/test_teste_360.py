@@ -900,3 +900,298 @@ def test_previa_abre_para_quem_le_o_relatorio(app_module, cena_do_relatorio):  #
     # O arquivo da versão liberada de um mês não liberado não existe.
     assert sup.get(url + '/arquivo.pdf?versao=liberada').status_code == 404
     assert sup.get(url + '/arquivo.pdf').status_code == 200
+
+
+# ── 6. "Ver como": o administrador vê o sistema como outra pessoa ─────────
+
+EU = '/api/v1/eu'
+SAIR_DO_MODO = '/api/v1/ver-como/sair'
+
+
+def _ver_como(uid):
+    return f'/api/v1/admin/usuarios/{uid}/ver-como'
+
+
+def _conta(app_module, uid):
+    """O que o "Ver como" NÃO pode mexer na conta da pessoa."""
+    from app import User, db
+    with app_module.app.app_context():
+        u = db.session.get(User, uid)
+        return (u.password_hash, u.session_epoch, u.must_change_password, u.totp_ativo,
+                u.totp_segredo, u.failed_login_count, u.is_active, u.role)
+
+
+def _registros(app_module):
+    from facilities.core.models import VerComoRegistro
+    with app_module.app.app_context():
+        return [(r.admin.name, r.pessoa.name, r.perfil, r.pode_agir, r.envios, r.motivo_fim,
+                 r.encerrado_em is not None)
+                for r in VerComoRegistro.query.order_by(VerComoRegistro.id).all()]
+
+
+@pytest.fixture()
+def equipe_para_ver(app_module):
+    """Shopping Centro: um supervisor, uma encarregada e um coordenador."""
+    with app_module.app.app_context():
+        ids = {
+            'sup': fabrica.pessoa(app_module, 't360.vc.sup@trino.com', 'supervisor',
+                                  nome='Sílvia Supervisora', locais=['Shopping Centro']),
+            'asg': fabrica.pessoa(app_module, 't360.vc.asg@trino.com', 'encarregado',
+                                  nome='Ana ASG', locais=['Shopping Centro']),
+            'coord': fabrica.pessoa(app_module, 't360.vc.coord@trino.com', 'pleno',
+                                    nome='Carlos Coordenador', locais=['Shopping Centro']),
+        }
+        ids['shopping'] = _locais('Shopping Centro')[0]
+    return ids
+
+
+def test_ver_como_mostra_o_sistema_da_pessoa_registra_e_volta(app_module, auth_client,
+                                                               equipe_para_ver):
+    sup = equipe_para_ver['sup']
+    # O que a própria supervisora vê quando entra com a senha dela.
+    dela = fabrica.ler(fabrica.entrar(app_module, 't360.vc.sup@trino.com'), EU)
+    antes = _conta(app_module, sup)
+    eu_admin = fabrica.ler(auth_client, EU)
+    assert eu_admin['ver_como'] is None and eu_admin['papel'] == 'master'
+    # A tela de Pessoas diz quem pode ser visto: a equipe, não a própria conta.
+    pessoas = {p['email']: p for p in fabrica.ler(auth_client, '/api/v1/admin/usuarios')['pessoas']}
+    assert pessoas['t360.vc.sup@trino.com']['pode_ver_como'] is True
+    assert pessoas['admin@grupotrino.com.br']['pode_ver_como'] is False
+
+    r = fabrica.enviar(auth_client, _ver_como(sup))
+    # A porta de entrada do perfil dela: o aplicativo de campo.
+    assert r['destino'] == '/novo/app'
+    eu = fabrica.ler(auth_client, EU)
+    # O menu, o perfil e a pessoa são os dela — pelas mesmas regras de sempre.
+    for chave in ('id', 'nome', 'perfil', 'papel', 'menu', 'cliente'):
+        assert eu[chave] == dela[chave], chave
+    modo = eu['ver_como']
+    assert (modo['pessoa'], modo['perfil'], modo['admin'], modo['agir']) == (
+        'Sílvia Supervisora', 'Supervisor', 'Administrador', False)
+    assert modo['sair'] == SAIR_DO_MODO and ' às ' in modo['desde']
+    # O que é só do administrador deixa de abrir: ele está vendo como ela.
+    assert auth_client.get('/api/v1/admin/usuarios').status_code == 403
+    # O registro: quem, como quem, com que perfil, só para ver, em aberto.
+    assert _registros(app_module) == [
+        ('Administrador', 'Sílvia Supervisora', 'supervisor', False, 0, None, False)]
+
+    # A saída: uma chamada, de qualquer tela, e volta para Pessoas.
+    assert fabrica.enviar(auth_client, SAIR_DO_MODO)['destino'] == '/novo/admin/usuarios'
+    de_volta = fabrica.ler(auth_client, EU)
+    assert de_volta['ver_como'] is None and de_volta['id'] == eu_admin['id']
+    assert _registros(app_module) == [
+        ('Administrador', 'Sílvia Supervisora', 'supervisor', False, 0, 'voltou', True)]
+    # A lista da auditoria, na tela de Pessoas.
+    lista = fabrica.ler(auth_client, '/api/v1/admin/usuarios')['ver_como']
+    assert len(lista) == 1
+    linha = lista[0]
+    assert (linha['admin'], linha['pessoa'], linha['perfil'], linha['agir'], linha['envios'],
+            linha['como_terminou']) == ('Administrador', 'Sílvia Supervisora', 'Supervisor',
+                                        False, 0, 'Voltou ao Administrador')
+    assert ' às ' in linha['inicio'] and ' às ' in linha['fim']
+    # Sair fora do modo não faz nada (e não vira erro).
+    assert fabrica.enviar(auth_client, SAIR_DO_MODO)['destino'] == '/novo/'
+    # A conta da pessoa não foi tocada: senha, sessão, segunda etapa.
+    assert _conta(app_module, sup) == antes
+
+
+def test_ver_como_so_ver_nao_envia_e_ver_e_testar_grava_em_nome_da_pessoa(app_module, auth_client,
+                                                                          equipe_para_ver):
+    from facilities.chamados.models import Chamado
+    asg, shopping = equipe_para_ver['asg'], equipe_para_ver['shopping']
+    chamado = {'client_id': shopping, 'titulo': 'Lâmpada queimada', 'prioridade': 'media',
+               'categoria': 'outro'}
+
+    def chamados():
+        with app_module.app.app_context():
+            return [(c.titulo, c.solicitante_id) for c in Chamado.query.all()]
+
+    # Só ver: a leitura abre, o envio é recusado e nada é gravado.
+    fabrica.enviar(auth_client, _ver_como(asg))
+    assert fabrica.ler(auth_client, f'{CH}/novo?client_id={shopping}')['avisados'] is not None
+    recusa = fabrica.enviar(auth_client, f'{CH}/', chamado, status=403)
+    assert 'só para ver: nada foi enviado' in recusa['error']
+    assert chamados() == []
+    fabrica.enviar(auth_client, SAIR_DO_MODO)
+
+    # Ver e testar envios: o chamado nasce em nome da pessoa, e fica contado.
+    fabrica.enviar(auth_client, _ver_como(asg), {'agir': '1'})
+    assert fabrica.ler(auth_client, EU)['ver_como']['agir'] is True
+    fabrica.enviar(auth_client, f'{CH}/', chamado)
+    assert chamados() == [('Lâmpada queimada', asg)]
+    fabrica.enviar(auth_client, SAIR_DO_MODO)
+    assert _registros(app_module) == [
+        ('Administrador', 'Ana ASG', 'encarregado', False, 0, 'voltou', True),
+        ('Administrador', 'Ana ASG', 'encarregado', True, 1, 'voltou', True)]
+
+
+def test_ver_como_nao_mexe_na_conta_da_pessoa(app_module, auth_client, equipe_para_ver):
+    from app import User, db
+    from facilities.core.models import PushInscricao
+    sup = equipe_para_ver['sup']
+    with app_module.app.app_context():
+        # A pessoa de teste recém-criada: senha temporária por trocar.
+        db.session.get(User, sup).must_change_password = True
+        db.session.commit()
+    antes = _conta(app_module, sup)
+    fabrica.enviar(auth_client, _ver_como(sup), {'agir': '1'})
+    # A troca obrigatória e a segunda etapa são da pessoa: o administrador,
+    # que já entrou com as dele, não é barrado (era o motivo da senha temporária).
+    app_module.app.config['MFA_OBRIGATORIO_GESTAO'] = True
+    assert fabrica.ler(auth_client, EU)['papel'] == 'supervisor'
+    assert auth_client.get('/api/v1/inicio').status_code == 200
+    # A senha e a segunda etapa da pessoa: nem ler (a leitura sorteia o
+    # segredo dela), nem mudar.
+    for metodo, url in (('get', '/api/v1/conta/seguranca'), ('get', '/api/v1/trocar-senha'),
+                        ('post', '/api/v1/conta/seguranca/codigo-novo'),
+                        ('post', '/api/v1/conta/seguranca/ativar'),
+                        ('post', '/api/v1/conta/seguranca/desativar'),
+                        ('post', '/api/v1/trocar-senha')):
+        r = getattr(auth_client, metodo)(url, json={} if metodo == 'post' else None)
+        assert r.status_code == 403, url
+        assert 'a senha e a segunda etapa da pessoa não aparecem nem mudam' in r.get_json()['error']
+    # O aviso no celular é do aparelho do administrador: não passa para a pessoa.
+    r = auth_client.post('/app/api/push', json={
+        'endpoint': 'https://fcm.googleapis.com/fcm/send/abc', 'keys': {'p256dh': 'x', 'auth': 'y'}})
+    assert r.status_code == 200 and r.get_json() == {'ok': True}
+    with app_module.app.app_context():
+        assert PushInscricao.query.count() == 0
+    assert _conta(app_module, sup) == antes
+    fabrica.enviar(auth_client, SAIR_DO_MODO)
+    assert _conta(app_module, sup) == antes
+
+
+def test_ver_como_e_so_do_administrador_e_so_para_a_equipe(app_module, auth_client,
+                                                           equipe_para_ver):
+    from app import User, db
+    sup, coord = equipe_para_ver['sup'], equipe_para_ver['coord']
+    # Quem não é administrador não entra no modo (nem a gestão), e sem entrar, 401.
+    gestor = fabrica.entrar(app_module, 't360.vc.coord@trino.com')
+    assert gestor.post(_ver_como(sup), json={}).status_code == 403
+    assert app_module.app.test_client().post(_ver_como(sup), json={}).status_code == 401
+    with app_module.app.app_context():
+        outro_admin = fabrica.pessoa(app_module, 't360.vc.adm@trino.com', 'master',
+                                     nome='Outra Administradora')
+        cliente = fabrica.pessoa(app_module, 't360.vc.cli@gl.com', 'cliente', nome='Cliente GL')
+        inativa = fabrica.pessoa(app_module, 't360.vc.off@trino.com', 'encarregado',
+                                 nome='Inês Inativa', locais=['Shopping Centro'])
+        db.session.get(User, inativa).is_active = False
+        eu = User.query.filter_by(email='admin@grupotrino.com.br').one().id
+        db.session.commit()
+    recusas = {
+        eu: 'Esta é a sua própria conta.',
+        outro_admin: 'não vale para outro administrador',
+        cliente: 'use a prévia do relatório',
+        inativa: 'Inês Inativa está desativada',
+    }
+    for uid, frase in recusas.items():
+        assert frase in fabrica.enviar(auth_client, _ver_como(uid), status=400)['error']
+    assert fabrica.enviar(auth_client, _ver_como(999999), status=404)['error'] == \
+        'Pessoa não encontrada.'
+    assert _registros(app_module) == []
+    assert fabrica.ler(auth_client, EU)['ver_como'] is None
+    # Dentro do modo, quem pede é a pessoa: não dá para "ver como" outra por dentro.
+    fabrica.enviar(auth_client, _ver_como(coord), {'agir': '1'})
+    assert fabrica.ler(auth_client, EU)['papel'] == 'pleno'
+    assert auth_client.post(_ver_como(sup), json={}).status_code == 403
+    assert fabrica.ler(auth_client, EU)['nome'] == 'Carlos Coordenador'
+
+
+def test_sair_do_sistema_no_ver_como_encerra_o_modo_sem_derrubar_a_pessoa(app_module, auth_client,
+                                                                          equipe_para_ver):
+    from app import User, db
+    from facilities.core.models import PushInscricao
+    asg = equipe_para_ver['asg']
+    # A própria pessoa está usando o sistema, com o aviso no celular ligado.
+    dela = fabrica.entrar(app_module, 't360.vc.asg@trino.com')
+    with app_module.app.app_context():
+        db.session.add(PushInscricao(user_id=asg, endpoint='https://fcm.googleapis.com/x',
+                                     p256dh='p', auth='a'))
+        admin = User.query.filter_by(email='admin@grupotrino.com.br').one()
+        epoca_do_admin = admin.session_epoch or 0
+        db.session.commit()
+    antes = _conta(app_module, asg)
+    fabrica.enviar(auth_client, _ver_como(asg))
+    assert auth_client.post('/logout').status_code == 302
+    # Quem saiu foi o administrador: a sessão dele acabou, o modo fechou.
+    assert auth_client.get(EU).status_code == 401
+    assert _registros(app_module) == [
+        ('Administrador', 'Ana ASG', 'encarregado', False, 0, 'saiu', True)]
+    with app_module.app.app_context():
+        admin = User.query.filter_by(email='admin@grupotrino.com.br').one()
+        assert (admin.session_epoch or 0) == epoca_do_admin + 1
+        # A pessoa continua com a sessão e com os avisos no celular.
+        assert PushInscricao.query.filter_by(user_id=asg).count() == 1
+    assert _conta(app_module, asg) == antes
+    assert fabrica.ler(dela, EU)['nome'] == 'Ana ASG'
+    # O administrador entra de novo: é ele mesmo, fora do modo.
+    de_novo = app_module.app.test_client()
+    de_novo.post('/login', data={'email': 'admin@grupotrino.com.br',
+                                 'password': 'test-admin-pass'})
+    assert fabrica.ler(de_novo, EU)['ver_como'] is None
+
+
+def test_ver_como_acaba_se_a_pessoa_e_desativada_ou_se_o_admin_troca_de_pessoa(
+        app_module, auth_client, equipe_para_ver):
+    from app import User, db
+    sup, asg = equipe_para_ver['sup'], equipe_para_ver['asg']
+    fabrica.enviar(auth_client, _ver_como(sup))
+    with app_module.app.app_context():
+        db.session.get(User, sup).is_active = False
+        db.session.commit()
+    # A pessoa foi desativada no meio: o pedido seguinte já é do administrador.
+    eu = fabrica.ler(auth_client, EU)
+    assert eu['papel'] == 'master' and eu['ver_como'] is None
+    assert _registros(app_module) == [
+        ('Administrador', 'Sílvia Supervisora', 'supervisor', False, 0, 'pessoa', True)]
+    # O mesmo administrador, em dois navegadores: entrar como outra pessoa no
+    # segundo fecha o registro do primeiro, que volta a ser o administrador.
+    fabrica.enviar(auth_client, _ver_como(asg))
+    outro = app_module.app.test_client()
+    outro.post('/login', data={'email': 'admin@grupotrino.com.br', 'password': 'test-admin-pass'})
+    fabrica.enviar(outro, _ver_como(asg), {'agir': '1'})
+    assert fabrica.ler(auth_client, EU)['ver_como'] is None
+    assert fabrica.ler(outro, EU)['nome'] == 'Ana ASG'
+    assert _registros(app_module)[1:] == [
+        ('Administrador', 'Ana ASG', 'encarregado', False, 0, 'trocou', True),
+        ('Administrador', 'Ana ASG', 'encarregado', True, 0, None, False)]
+
+
+# ── 7. "Nova demanda": o botão e de onde cada demanda vem ─────────────────
+
+def test_demandas_tem_o_nova_demanda_para_quem_abre_chamado(app_module, auth_client,
+                                                           posto_com_gestao):
+    shopping = posto_com_gestao['shopping']
+    # O administrador: o botão e os atalhos para onde as outras demandas nascem.
+    links = fabrica.ler(auth_client, '/api/v1/demandas/')['links']
+    assert links == {'cobrancas': '/novo/cobrancas/', 'novo_chamado': '/novo/chamados/novo',
+                     'rotina': '/novo/rotas/', 'estrutura': '/novo/cadastros/',
+                     'app': '/novo/app'}
+    # Com o local no filtro, o formulário já abre nele.
+    links = fabrica.ler(auth_client, f'/api/v1/demandas/?local={shopping}')['links']
+    assert links['novo_chamado'] == f'/novo/chamados/novo?client_id={shopping}'
+    assert auth_client.get(links['novo_chamado']).status_code == 200
+    assert fabrica.ler(auth_client, f'{CH}/novo?client_id={shopping}')['client_id'] == shopping
+    # O caminho inteiro: a demanda criada pelo botão aparece na fila.
+    fabrica.enviar(auth_client, f'{CH}/', {'client_id': shopping, 'titulo': 'Demanda pelo botão',
+                                           'prioridade': 'media', 'categoria': 'outro'})
+    fila = fabrica.ler(auth_client, f'/api/v1/demandas/?local={shopping}')['itens']
+    assert [(i['tipo'], i['titulo']) for i in fila] == [('chamado', 'Demanda pelo botão')]
+    # Quem é do posto abre chamado: tem o botão; a rotina e a estrutura, que
+    # ele não abre, não viram atalho.
+    posto = fabrica.ler(posto_com_gestao['c'], '/api/v1/demandas/')['links']
+    assert posto['novo_chamado'] == '/novo/chamados/novo'
+    assert (posto['rotina'], posto['estrutura'], posto['app']) == (None, None, '/novo/app')
+
+
+def test_demandas_sem_botao_para_quem_so_acompanha(app_module):
+    with app_module.app.app_context():
+        fabrica.pessoa(app_module, 't360.dem.dir@trino.com', 'visualizador', nome='Dora Diretora',
+                       locais=['Shopping Centro'])
+    c = fabrica.entrar(app_module, 't360.dem.dir@trino.com')
+    links = fabrica.ler(c, '/api/v1/demandas/')['links']
+    # A Diretoria só lê: sem "Nova demanda" (e o formulário recusa), com os
+    # atalhos das telas que ela abre.
+    assert links['novo_chamado'] is None
+    assert c.get('/api/v1/chamados/novo').status_code == 403
+    assert (links['rotina'], links['estrutura']) == ('/novo/rotas/', '/novo/cadastros/')
