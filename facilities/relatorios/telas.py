@@ -11,7 +11,7 @@ from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.core.acesso import clientes_visiveis, require_client
+from facilities.core.acesso import clientes_visiveis, id_do_caminho, require_client
 from facilities.core.models import Client
 from facilities.relatorios import cliente as rel
 from facilities.relatorios.cliente import RegraDoRelatorio
@@ -156,7 +156,7 @@ def contexto_previa(cid, mes, versao=None):
     Sem versão pedida (ou pedindo a liberada sem haver uma): a liberada, se
     o mês está liberado; senão a atual."""
     _so_quem_le()
-    loc = _local(cid)
+    loc = _local(id_do_caminho(cid))
     primeiro = rel.mes_de(mes)
     registro = rel.relatorio_do_mes(loc.id, primeiro)
     liberado = bool(registro and registro.liberado_em)

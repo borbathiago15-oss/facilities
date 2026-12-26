@@ -12,7 +12,8 @@ from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
 from facilities.extensions import db
-from facilities.core.acesso import allowed_client_ids_or_none, clientes_visiveis, module_required
+from facilities.core.acesso import (ID_MAXIMO, allowed_client_ids_or_none, clientes_visiveis,
+                                    module_required)
 from facilities.core.anexos import (ANEXO_ASSINATURA, ANEXO_MAX, ANEXO_TIPOS,
                                     foto_leve, imagem_aceitavel, storage)
 from facilities.chamados import servico
@@ -214,7 +215,8 @@ def contexto_avisados(args):
         abort(403)
     from facilities.core.models import Client
     cid = args.get('client_id', type=int)
-    contrato = db.session.get(Client, cid) if cid else None
+    # Número que não cabe na coluna é local que não existe (nunca erro 500).
+    contrato = db.session.get(Client, cid) if cid and 0 < cid <= ID_MAXIMO else None
     if (contrato is None or not contrato.is_active or contrato.is_deleted
             or not servico._na_carteira(current_user, cid)):
         abort(404)

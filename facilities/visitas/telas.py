@@ -8,7 +8,7 @@ from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.core.acesso import clientes_visiveis, require_client
+from facilities.core.acesso import clientes_visiveis, id_do_caminho, require_client
 from facilities.core.models import Client
 from facilities.visitas import servico
 from facilities.visitas.models import PREVISTA, Visita, VisitaFoto, VisitaProgramada
@@ -104,7 +104,7 @@ def acao_abrir_agora(pid):
     o mesmo aviso da rotina. A rotina segue igual (``servico.abrir_agora``)."""
     from sqlalchemy.exc import IntegrityError
     from facilities.core.models import User
-    prog = db.get_or_404(VisitaProgramada, pid)
+    prog = db.get_or_404(VisitaProgramada, id_do_caminho(pid))
     loc = _local(prog.client_id, abrir=True)
     destino = url_for('visitas.local', cid=loc.id)
     data = prog.proxima_em.strftime('%d/%m/%Y')

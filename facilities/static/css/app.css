@@ -912,3 +912,9 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 body.fc-em-ver-como { padding-top: var(--ver-como-h, 44px); }
 body.fc-em-ver-como .fc-barra, body.fc-em-ver-como .fc-app-topo { top: var(--ver-como-h, 44px); }
 body.fc-em-ver-como .fc-lateral { top: var(--ver-como-h, 44px); }
+/* No celular a faixa não toma a tela: letra menor e sem o "desde". */
+@media (max-width: 575.98px) {
+  .fc-ver-como { padding: 6px 12px; font-size: 13px; }
+  .fc-ver-como-desde { display: none; }
+  .fc-ver-como .btn { padding: 2px 8px; font-size: 13px; }
+}

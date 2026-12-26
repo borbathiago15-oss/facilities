@@ -16,11 +16,27 @@ As regras são as do Trino, de onde a Passagem de Turno veio:
 """
 from functools import wraps
 
-from flask import flash, jsonify, redirect, request
+from flask import abort, flash, jsonify, redirect, request
 from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
 from facilities.core.models import Client
+
+
+# A coluna ``integer`` do Postgres vai até aqui.
+ID_MAXIMO = 2 ** 31 - 1
+
+
+def id_do_caminho(valor):
+    """O id que veio do endereço, se ele cabe na coluna; senão 404.
+
+    O conversor ``int`` do Flask aceita qualquer tamanho e o banco não: acima
+    de 2^63 o SQLite estoura (``OverflowError``, erro 500 — o defeito E7 da
+    auditoria de entradas). Id fora da faixa é registro que não existe: 404,
+    nunca 500. Para rota nova com id no caminho."""
+    if not 0 < valor <= ID_MAXIMO:
+        abort(404)
+    return valor
 
 
 def allowed_client_ids_or_none(user=None):

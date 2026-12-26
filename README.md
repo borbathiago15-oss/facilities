@@ -60,6 +60,36 @@ Regras de permissão do dono (05/11/2026, leva L3):
   preventiva nasce sem responsável e os avisos de prazo e de reabertura vão
   à gestão do local até ela escolher outra pessoa.
 
+Do teste 360 de 26/12/2026:
+
+* **Etiqueta do QR**: o endereço é um só, `/cadastros/locais/<local>/etiquetas.pdf`
+  (`?ponto=<id>` para uma etiqueta); `/cadastros/qr/ponto/<id>/etiqueta.pdf`
+  leva a ele. Em Estrutura e QR, cada ponto mostra o código da etiqueta e o
+  botão "Copiar link" (o link público do QR).
+* **Pessoa em vários locais**: o administrador marca os locais ao cadastrar e
+  ao editar; a gestão, em "Novo contrato" › equipe, muda os locais de quem já
+  trabalha no local e inclui quem já tem acesso.
+* **Quem será avisado**: ao abrir um chamado, a tela mostra antes de salvar
+  quem recebe o aviso. Chamado (ou ordem preventiva) que nasce sem ninguém
+  para avisar gera um aviso ao administrador.
+* **Quando abre**: Preventivas e Visitas mostram o dia em que a ordem e a
+  visita abrem (a partir da 0h, na passada da rotina, a cada 5 minutos) e se
+  a rotina parou. "Abrir agora" (gestão e supervisor) abre na hora, sem mudar
+  a data do plano; na data, a rotina encontra o que já está aberto e não
+  duplica.
+* **Prévia do relatório**: "Ver como o cliente vê" mostra o relatório como o
+  portal entrega, sem liberar nada — vale também para o mês em andamento. A
+  liberação real tem bloco próprio e pede confirmação.
+* **Ver como** (`core/ver_como.py`): em Pessoas e acessos, o administrador vê
+  o sistema como alguém da equipe, sem senha temporária — "só ver" (os envios
+  ficam bloqueados) ou "ver e testar envios" (o envio fica em nome da pessoa).
+  Uma faixa em toda tela mostra o modo e o "Voltar ao Administrador"; cada
+  entrada fica em `ver_como_registros` e aparece no fim da tela de Pessoas. A
+  senha, a segunda etapa e as sessões da pessoa não mudam. Fora: outro
+  administrador e o cliente (para o cliente, a prévia do relatório).
+* **Nova demanda**: em Demandas, o botão abre um chamado (a demanda que se
+  cria à mão) e a tela explica de onde nascem as outras.
+
 ## Rodar localmente
 
 ```bash

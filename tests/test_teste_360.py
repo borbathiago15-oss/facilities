@@ -14,6 +14,7 @@ blocos abaixo, cada um com o seu título.
 """
 import pytest
 
+from facilities import tempo
 from tests import fabrica
 from tests.test_centros import montado  # noqa: F401  (fixture: o local novo)
 from tests.test_novo_contrato import base  # noqa: F401  (fixture do ``montado``)
@@ -673,10 +674,22 @@ def test_abrir_agora_sem_ninguem_para_avisar_diz_e_alerta_o_administrador(app_mo
     p = _novo_plano(coord, cena_da_abertura, _daqui_a(10), responsavel=False)
     adm = fabrica.entrar(app_module, 'admin@grupotrino.com.br', 'test-admin-pass')
     with app_module.app.app_context():
-        # A coordenação sai do local: não sobra gestor ligado a ele.
-        db.session.get(User, cena_da_abertura['coord']).clients = []
+        # Não sobra gestor para avisar. Na suíte inteira, o banco é um só e
+        # ficam gestores de outros arquivos ligados ao local semeado: para
+        # este teste, todos (menos o administrador) ficam inativos — e voltam
+        # ao final.
+        desligados = [u.id for u in User.query.filter(User.is_active.is_(True),
+                                                      User.role != 'master')]
+        User.query.filter(User.id.in_(desligados)).update({'is_active': False},
+                                                          synchronize_session=False)
         db.session.commit()
-    r = fabrica.enviar(adm, f"/api/v1/preventiva/{p['id']}/abrir-agora", {})
+    try:
+        r = fabrica.enviar(adm, f"/api/v1/preventiva/{p['id']}/abrir-agora", {})
+    finally:
+        with app_module.app.app_context():
+            User.query.filter(User.id.in_(desligados)).update({'is_active': True},
+                                                              synchronize_session=False)
+            db.session.commit()
     assert 'Ninguém foi avisado' in r['recados'][0]['texto']
     assert 'O administrador recebeu um alerta.' in r['recados'][0]['texto']
     with app_module.app.app_context():
@@ -1195,3 +1208,26 @@ def test_demandas_sem_botao_para_quem_so_acompanha(app_module):
     assert links['novo_chamado'] is None
     assert c.get('/api/v1/chamados/novo').status_code == 403
     assert (links['rotina'], links['estrutura']) == ('/novo/rotas/', '/novo/cadastros/')
+
+
+# ── Nenhuma entrada dá 500: as rotas novas com id que não cabe na coluna ───
+
+@pytest.mark.parametrize('inteiro', [2 ** 31, 10 ** 20])
+def test_rotas_novas_com_id_gigante_respondem_404(app_module, auth_client, inteiro):
+    """A regra da auditoria de entradas (nenhuma entrada do usuário dá 500)
+    nas rotas que o teste 360 criou: id que não cabe na coluna é registro
+    que não existe."""
+    mes = tempo.hoje().strftime('%Y-%m')
+    assert auth_client.get(f'/cadastros/qr/ponto/{inteiro}/etiqueta.pdf').status_code == 404
+    assert auth_client.get(f'/novo/relatorios/cliente/{inteiro}/{mes}/previa').status_code == 404
+    for url in (f'/api/v1/relatorios/cliente/{inteiro}/{mes}/previa',
+                f'/api/v1/chamados/avisados?client_id={inteiro}'):
+        r = auth_client.get(url)
+        assert r.status_code == 404 and r.get_json()['error'], url
+    for url in (f'/api/v1/preventiva/{inteiro}/abrir-agora',
+                f'/api/v1/visitas/programadas/{inteiro}/abrir-agora',
+                f'/api/v1/admin/usuarios/{inteiro}/ver-como',
+                f'/api/v1/cadastros/novo-contrato/{inteiro}/equipe/incluir',
+                f'/api/v1/cadastros/novo-contrato/{inteiro}/equipe/1/locais'):
+        r = auth_client.post(url, json={})
+        assert r.status_code == 404 and r.get_json()['error'], url

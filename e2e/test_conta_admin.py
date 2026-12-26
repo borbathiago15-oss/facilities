@@ -220,3 +220,95 @@ def test_as_pessoas_e_os_locais(servidor, navegador, perfil, conta):
         pg.wait_for_url(f'**{conta}/cadastros/locais/*')
     finally:
         b.close()
+
+
+def test_o_ver_como(servidor, navegador, perfil, conta):
+    """Teste 360 (26/12/2026), item 6: o administrador vê o sistema como a
+    Sueli sem senha temporária — a faixa do modo em toda tela, o envio
+    bloqueado no "só ver", a volta ao Administrador e o registro."""
+    base = servidor['base']
+    b, ctx = abrir_contexto(navegador, perfil)
+    try:
+        pg = ctx.new_page()
+        entrar(pg, base, 'admin@e2e.test')
+        abrir(pg, base + conta + '/admin/usuarios', 'pessoas')
+        assert pg.locator('text=Ninguém usou o "Ver como" ainda.').is_visible()
+        pg.locator('summary', has_text='Sueli Supervisora').click()
+        pg.get_by_role('button', name='Ver como Sueli Supervisora, só para ver').click()
+        pg.wait_for_url('**/novo/app')
+        pg.get_by_role('heading', name='Olá, Sueli').wait_for()
+        faixa = pg.get_by_test_id('faixa-ver-como')
+        faixa.wait_for()
+        assert 'está vendo o sistema como Sueli Supervisora (Supervisor)' in faixa.inner_text()
+        assert 'Só para ver: os envios ficam bloqueados.' in faixa.inner_text()
+        _sem_rolagem(pg, 'o aplicativo no Ver como')
+        # A faixa não cobre o topo da tela: o cabeçalho começa onde ela acaba.
+        assert pg.evaluate("document.querySelector('.fc-app-topo').getBoundingClientRect().top"
+                           " >= document.querySelector('[data-testid=faixa-ver-como]')"
+                           ".getBoundingClientRect().bottom - 1")
+        # O site é o da Sueli: o menu dela (sem Pessoas), o nome dela, a faixa.
+        abrir(pg, base + conta + '/', 'inicio')
+        assert pg.get_by_role('heading', name='Olá, Sueli').is_visible()
+        assert pg.get_by_test_id('faixa-ver-como').is_visible()
+        assert pg.locator('#fc-lateral a', has_text='Pessoas e acessos').count() == 0
+        _sem_rolagem(pg, 'o início no Ver como')
+        # A tela das pessoas é do administrador: a Sueli não abre, e ele, no modo, também não.
+        assert pg.evaluate("fetch('/api/v1/admin/usuarios').then(r => r.status)") == 403
+        # "Só ver": o envio volta com o recado e nada é gravado.
+        abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')
+        pg.select_option('select[name=client_id]', label='GL Armazém 1')
+        pg.locator('section[aria-labelledby=quem-avisado] li').first.wait_for()
+        pg.fill('input[name=titulo]', 'Envio no modo só ver')
+        pg.locator('form button[type=submit]', has_text='Abrir chamado').click()
+        pg.wait_for_selector('.alert:has-text("nada foi enviado")')
+        assert servidor['sql']("SELECT COUNT(*) FROM chamados WHERE titulo = 'Envio no modo só ver'") \
+            == [(0,)]
+        # Volta ao Administrador: a faixa some e o registro mostra a entrada e a saída.
+        pg.get_by_role('button', name='Voltar ao Administrador').click()
+        pg.wait_for_url('**/novo/admin/usuarios')
+        tela_pronta(pg, 'pessoas')
+        assert pg.get_by_test_id('faixa-ver-como').count() == 0
+        linha = pg.locator('section[aria-labelledby=tit-registro-ver-como] tbody tr')
+        assert linha.count() == 1
+        texto = ' '.join(linha.inner_text().split())
+        assert 'Administrador' in texto and 'Sueli Supervisora (Supervisor)' in texto
+        assert 'Só ver' in texto and 'Voltou ao Administrador' in texto
+        _sem_rolagem(pg, 'o registro do Ver como')
+        [(admin, pessoa, perfil_visto, fim, motivo, agir, envios)] = servidor['sql'](
+            'SELECT a.name, p.name, r.perfil, r.encerrado_em, r.motivo_fim, r.pode_agir, r.envios'
+            ' FROM ver_como_registros r JOIN users a ON a.id = r.admin_id'
+            ' JOIN users p ON p.id = r.pessoa_id')
+        assert (admin, pessoa, perfil_visto, motivo, agir, envios) == (
+            'Administrador', 'Sueli Supervisora', 'supervisor', 'voltou', 0, 0)
+        assert fim
+
+        # "Ver e testar envios": pede confirmação, e o chamado fica em nome da Sueli.
+        pg.locator('summary', has_text='Sueli Supervisora').click()
+        avisos = []
+        pg.once('dialog', lambda d: (avisos.append(d.message), d.accept()))
+        pg.get_by_role('button', name='Ver como Sueli Supervisora e testar envios').click()
+        pg.wait_for_url('**/novo/app')
+        pg.get_by_role('heading', name='Olá, Sueli').wait_for()
+        assert 'fica gravado em nome de Sueli Supervisora' in avisos[0]
+        pg.get_by_test_id('faixa-ver-como').wait_for()
+        assert 'Os envios valem' in pg.get_by_test_id('faixa-ver-como').inner_text()
+        abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')
+        pg.select_option('select[name=client_id]', label='GL Armazém 1')
+        pg.locator('section[aria-labelledby=quem-avisado] li').first.wait_for()
+        pg.fill('input[name=titulo]', 'Envio no modo de teste')
+        pg.locator('form button[type=submit]', has_text='Abrir chamado').click()
+        pg.wait_for_url(re.compile(r'/novo/chamados/\d+$'))
+        assert servidor['sql'](
+            'SELECT u.name FROM chamados c JOIN users u ON u.id = c.solicitante_id'
+            " WHERE c.titulo = 'Envio no modo de teste'") == [('Sueli Supervisora',)]
+        # Sair do sistema no modo: é o administrador que sai, e o registro fecha.
+        pg.locator('.fc-usuario button.dropdown-toggle').click()
+        pg.locator('form[action$="/logout"] button').click()
+        pg.wait_for_url('**/login')
+        assert servidor['sql'](
+            'SELECT motivo_fim, pode_agir, envios FROM ver_como_registros ORDER BY id') == [
+            ('voltou', 0, 0), ('saiu', 1, 1)]
+        pg.goto(base + conta + '/')
+        pg.wait_for_url('**/login**')
+    finally:
+        b.close()

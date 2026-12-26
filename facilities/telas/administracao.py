@@ -29,7 +29,7 @@ from flask_login import current_user, login_required
 from facilities import tempo
 from facilities.core import admin as adm
 from facilities.core import ver_como
-from facilities.core.acesso import admin_required
+from facilities.core.acesso import ID_MAXIMO, admin_required
 from facilities.core.hierarquia import alcance, cadeia_acima
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _recados, _sem_cache, nova
@@ -111,7 +111,8 @@ def api_ver_como_entrar(uid):
     from facilities.campo.rotas import destino_depois_do_login
     from facilities.core.models import User
     from facilities.extensions import db
-    pessoa = db.session.get(User, uid)
+    # Id que não cabe na coluna é pessoa que não existe (nunca erro 500).
+    pessoa = db.session.get(User, uid) if 0 < uid <= ID_MAXIMO else None
     admin = current_user._get_current_object()
     motivo = ver_como.pode_ser_vista(admin, pessoa)
     if motivo:

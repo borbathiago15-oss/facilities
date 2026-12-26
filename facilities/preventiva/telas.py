@@ -6,7 +6,7 @@ from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.core.acesso import require_client
+from facilities.core.acesso import id_do_caminho, require_client
 from facilities.core.models import Client
 from facilities.preventiva import servico
 from facilities.preventiva.models import PlanoPreventivo
@@ -123,7 +123,7 @@ def acao_abrir_agora(pid):
     """O "Abrir agora" do plano: a ordem do próximo vencimento abre já, com o
     mesmo aviso da rotina. A rotina segue igual (``servico.abrir_agora``)."""
     from sqlalchemy.exc import IntegrityError
-    plano = db.get_or_404(PlanoPreventivo, pid)
+    plano = db.get_or_404(PlanoPreventivo, id_do_caminho(pid))
     loc = _local(plano.client_id, abrir=True)
     destino = url_for('preventiva.local', cid=loc.id)
     vencimento = plano.proxima_em.strftime('%d/%m/%Y')

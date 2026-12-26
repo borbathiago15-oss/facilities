@@ -81,7 +81,7 @@ export function FaixaVerComo({ modo }: { modo: ModoVerComo }) {
       <p className="fc-ver-como-texto">
         <i className="bi bi-eye-fill" aria-hidden="true"></i>{' '}
         <strong>Modo Ver como</strong> · você ({modo.admin}) está vendo o sistema como{' '}
-        <strong>{modo.pessoa}</strong> ({modo.perfil}), desde {modo.desde}.{' '}
+        <strong>{modo.pessoa}</strong> ({modo.perfil})<span className="fc-ver-como-desde">, desde {modo.desde}</span>.{' '}
         {modo.agir
           ? `Os envios valem: o que você enviar fica gravado em nome de ${modo.pessoa}.`
           : 'Só para ver: os envios ficam bloqueados.'}

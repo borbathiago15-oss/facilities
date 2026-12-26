@@ -71,7 +71,7 @@ def relatorios_cliente(cid, mes):
 @login_required
 def relatorios_previa(cid, mes):
     rlt._so_quem_le()
-    rlt._local(cid)
+    rlt._local(rlt.id_do_caminho(cid))
     return _casca()
 
 
