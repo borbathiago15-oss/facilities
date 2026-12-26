@@ -6,6 +6,9 @@
 2. A equipe convidada trabalha antes de aceitar: a conta nasce com o convite
    (sem senha), entra em "Responde a", como responsável e na escala, e o
    administrador vê o sistema como ela pelo "Ver como".
+3. "Tarefa para um turno" num contrato sem modelo de passagem: o servidor
+   recusa dizendo o que falta e quem resolve (a tela desliga o botão — a
+   prova dela está em ``frontend/src/passagem/Painel.test.tsx``).
 """
 from datetime import date, datetime, time, timedelta
 
@@ -395,3 +398,28 @@ def test_cancelar_o_convite_desliga_a_conta_e_o_link_novo_religa(app_module, bas
     assert r.status_code == 302
     fabrica.CRIADAS.add('nina.360@trino.com')
     fabrica.entrar(app_module, 'nina.360@trino.com', 'senha-forte-3')
+
+
+# ── 3. Tarefa para um turno sem modelo de passagem ────────────────────────
+
+def test_tarefa_para_um_turno_sem_modelo_diz_o_que_falta(app_module, auth_client, base):
+    """O contrato acabou de nascer: não tem modelo de passagem. O painel não
+    oferece modelo nenhum (é o que desliga o botão na tela), e o servidor, se
+    o pedido chegar assim mesmo, responde o que falta — nada é gravado."""
+    from facilities.passagem.models import DiarioTarefaTurno
+    _c, _ctid, cid = _cliente_e_local(app_module, base)
+
+    painel = ler(auth_client, f'/api/v1/passagem/painel?client_id={cid}')
+    assert painel['client_id'] == cid and painel['e_gestao'] is True
+    assert painel['modelos'] == []
+
+    r = auth_client.post('/passagem-de-turno/api/tarefas-turno', json={
+        'client_id': cid, 'configuracao_id': '', 'data_turno': tempo.hoje().isoformat(),
+        'turno': '', 'titulo': 'Conferir a câmara', 'forma_resposta': 'sim_nao'})
+    assert r.status_code == 400
+    erro = r.get_json()['error']
+    assert erro.startswith('Este contrato ainda não tem um modelo de passagem.')
+    assert 'Sem o modelo não dá para atribuir tarefa a um turno' in erro
+    assert 'cadastrar o modelo de passagem' in erro
+    with app_module.app.app_context():
+        assert DiarioTarefaTurno.query.filter_by(client_id=cid).count() == 0

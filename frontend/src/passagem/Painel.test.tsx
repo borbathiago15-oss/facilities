@@ -122,6 +122,41 @@ describe('painel', () => {
       data_turno: '2026-11-01', turno: '1º Turno', titulo: 'Conferir a câmara', descricao: '', forma_resposta: 'numero' });
   });
 
+  it('sem modelo de passagem, a tarefa para um turno fica bloqueada e diz por quê (teste 360-3)', async () => {
+    abrir(dados({ modelos: [] }));
+    await userEvent.click(screen.getByRole('button', { name: /Tarefa para um turno/ }));
+    const bloqueio = screen.getByTestId('tarefa-bloqueio');
+    expect(bloqueio).toHaveAttribute('role', 'alert');
+    expect(bloqueio.textContent).toContain('Não dá para atribuir a tarefa ainda.');
+    expect(bloqueio.textContent).toContain('Este contrato ainda não tem um modelo de passagem.');
+    expect(bloqueio.textContent).toContain('cadastre o modelo de passagem em Configurar');
+    expect(bloqueio.querySelector('a')).toHaveAttribute('href', '/novo/passagem-de-turno/configuracao?client_id=1');
+    // O botão não aceita o toque: antes ele ficava ativo e não fazia nada.
+    expect(screen.getByRole('button', { name: 'Atribuir ao turno' })).toBeDisabled();
+    expect(chamadas).toHaveLength(0);
+    expect(window.alert).not.toHaveBeenCalled();
+  });
+
+  it('quem não configura lê a quem pedir o modelo; modelo sem turno também bloqueia', async () => {
+    abrir(dados({ modelos: [{ id: 7, nome: 'Expedição — rotina', turnos: [] }], pode_configurar: false }));
+    await userEvent.click(screen.getByRole('button', { name: /Tarefa para um turno/ }));
+    const bloqueio = screen.getByTestId('tarefa-bloqueio');
+    expect(bloqueio.textContent).toContain('ainda não tem turno cadastrado');
+    expect(bloqueio.textContent).toContain('peça ao gestor do local ou ao administrador');
+    expect(bloqueio.querySelector('a')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Atribuir ao turno' })).toBeDisabled();
+  });
+
+  it('o que falta na tarefa aparece na janela, e não numa caixa do navegador', async () => {
+    abrir();
+    await userEvent.click(screen.getByRole('button', { name: /Tarefa para um turno/ }));
+    expect(screen.queryByTestId('tarefa-bloqueio')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Atribuir ao turno' }));
+    expect(screen.getByTestId('tarefa-erro').textContent).toBe('Escreva o que precisa ser feito.');
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(chamadas).toHaveLength(0);
+  });
+
   it('mostra o recado deixado pela passagem encerrada', () => {
     sessionStorage.setItem('fc-aviso', JSON.stringify({ texto: 'Passagem encerrada.', tipo: 'success' }));
     abrir();

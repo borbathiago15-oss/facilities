@@ -1722,6 +1722,15 @@ def criar_tarefa_turno():
         return jsonify({'error': 'Contrato inválido.'}), 400
     _client_allowed(client_id)
 
+    # Contrato sem modelo de passagem: a tela manda o campo vazio. A resposta
+    # diz o que falta e quem resolve — a mesma conversa do bloqueio da
+    # passagem —, e não "falta o configuracao_id" (teste 360-3).
+    if not str(data.get('configuracao_id') or '').strip():
+        return jsonify({'error': 'Este contrato ainda não tem um modelo de '
+                                 'passagem. Sem o modelo não dá para atribuir '
+                                 'tarefa a um turno: peça ao gestor do local '
+                                 'ou ao administrador para cadastrar o modelo '
+                                 'de passagem.'}), 400
     cfg = DiarioConfiguracao.query.get_or_404(_id_do_corpo(data, 'configuracao_id'))
     if cfg.client_id != client_id or not cfg.ativo:
         return jsonify({'error': 'Área inválida para este contrato.'}), 400

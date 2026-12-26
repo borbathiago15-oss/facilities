@@ -12,7 +12,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { enviarBruto } from '../api';
 import {
-  decimal, faixaDoPainel, faltaNaTarefa, idade, pct, plural, prioridadeDoPainel, recorte, turnosDoModelo,
+  bloqueioDaTarefa, decimal, faixaDoPainel, faltaNaTarefa, idade, pct, plural, prioridadeDoPainel, recorte,
+  turnosDoModelo,
 } from './gestao';
 import { carregarChart, configDoBurndown, configDoPareto, configDosTurnos, padroes } from './graficos';
 import { Recados } from './Recados';
@@ -143,10 +144,17 @@ function ModalTarefa({ dados, fechar }: { dados: DadosDoPainel; fechar: () => vo
   const [descricao, setDescricao] = useState('');
   const [forma, setForma] = useState('sim_nao');
   const [ocupado, setOcupado] = useState(false);
-  const trocarArea = (v: string) => { setArea(v); setTurno(turnosDoModelo(dados.modelos, v)[0] || ''); };
+  // O recado fica NA JANELA, e não numa caixa do navegador (alert): no
+  // aplicativo instalado ela pode ser engolida, e o botão parecia não fazer
+  // nada (teste 360-3) — a mesma lição da passagem (``bloqueioDoEnvio``).
+  const [erro, setErro] = useState<string | null>(null);
+  const bloqueio = bloqueioDaTarefa(!!dados.modelos.length, !!turnos.length, dados.pode_configurar);
+  const trocarArea = (v: string) => { setArea(v); setTurno(turnosDoModelo(dados.modelos, v)[0] || ''); setErro(null); };
   const enviar = () => {
+    if (bloqueio) return;
     const falta = faltaNaTarefa(area, turno, titulo);
-    if (falta) { window.alert(falta); return; }
+    if (falta) { setErro(falta); return; }
+    setErro(null);
     setOcupado(true);
     enviarBruto('/passagem-de-turno/api/tarefas-turno', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -154,20 +162,34 @@ function ModalTarefa({ dados, fechar }: { dados: DadosDoPainel; fechar: () => vo
         titulo, descricao, forma_resposta: forma }),
     }).then((r) => r.json().then((x) => ({ ok: r.ok, x })))
       .then((res) => {
-        if (!res.ok) { window.alert(res.x.error || 'Não foi possível atribuir.'); setOcupado(false); return; }
+        if (!res.ok) { setErro(res.x.error || 'Não foi possível atribuir.'); setOcupado(false); return; }
         window.location.reload();
-      }).catch(() => { window.alert('Falha de rede.'); setOcupado(false); });
+      }).catch(() => { setErro('Falha de rede. Confira a internet e tente de novo.'); setOcupado(false); });
   };
   return (
     <Janela id="modalTarefaTurno" titulo="Tarefa para um turno" centrado fechar={fechar} rodape={<>
       <button className="btn btn-light" type="button" onClick={fechar}>Cancelar</button>
-      <button className="btn btn-primary" type="button" id="tt-enviar" data-acao="ttCriarTarefa" disabled={ocupado}
-        onClick={enviar}>Atribuir ao turno</button>
+      <button className="btn btn-primary" type="button" id="tt-enviar" data-acao="ttCriarTarefa"
+        disabled={ocupado || !!bloqueio} onClick={enviar}>Atribuir ao turno</button>
     </>}>
       <p className="text-muted small">
         Ela aparece na passagem daquele turno, e volta respondida — ou vira
         pendência, se não for possível fazer.
       </p>
+      {bloqueio && (
+        <div className="alert alert-warning" role="alert" data-testid="tarefa-bloqueio">
+          <i className="bi bi-lock-fill" aria-hidden="true"></i> <strong>Não dá para atribuir a tarefa ainda.</strong> {bloqueio}
+          {dados.pode_configurar && (
+            <div className="mt-2">
+              <a className="btn btn-sm btn-outline-secondary" href={dados.links.configurar}>
+                <i className="bi bi-sliders" aria-hidden="true"></i> Abrir Configurar</a>
+            </div>
+          )}
+        </div>
+      )}
+      {erro && !bloqueio && (
+        <div className="alert alert-danger" role="alert" data-testid="tarefa-erro">{erro}</div>
+      )}
       <div className="row g-2">
         <div className="col-12 tsel">
           <label htmlFor="tt-area">Área</label>

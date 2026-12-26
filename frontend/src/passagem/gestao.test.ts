@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  avisoDeUso, codigoDe, decimal, faixaDoPainel, faixaDoRelatorio, faltaNaTarefa, idade, linhaDaPergunta, mover,
+  avisoDeUso, bloqueioDaTarefa, codigoDe, decimal, faixaDoPainel, faixaDoRelatorio, faltaNaTarefa, idade, linhaDaPergunta, mover,
   nModelos, opcoesDoTipo, parada, pct, perguntasParaSalvar, plural, prioridadeDoPainel, prioridadeDoRelatorio,
   recorte, turnosDoModelo,
 } from './gestao';
@@ -60,6 +60,13 @@ describe('a tarefa para um turno', () => {
     expect(faltaNaTarefa('7', '', 'x')).toMatch(/não tem turno cadastrado/);
     expect(faltaNaTarefa('7', '1º Turno', '  ')).toBe('Escreva o que precisa ser feito.');
     expect(faltaNaTarefa('7', '1º Turno', 'Conferir')).toBeNull();
+  });
+  it('sem modelo ou sem turno a tarefa fica bloqueada, e o recado diz quem resolve (teste 360-3)', () => {
+    expect(bloqueioDaTarefa(false, false)).toMatch(/ainda não tem um modelo de passagem\. Sem o modelo não dá para atribuir/);
+    expect(bloqueioDaTarefa(false, false)).toMatch(/peça ao gestor do local ou ao administrador/);
+    expect(bloqueioDaTarefa(false, false, true)).toMatch(/cadastre o modelo de passagem em Configurar/);
+    expect(bloqueioDaTarefa(true, false)).toMatch(/ainda não tem turno cadastrado/);
+    expect(bloqueioDaTarefa(true, true)).toBeNull();
   });
 });
 
