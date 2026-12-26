@@ -66,6 +66,14 @@ describe('a rota', () => {
     expect(screen.getByText('seg, qua · desde 01/11/2026')).toBeInTheDocument();
   });
 
+  it('diz as tarefas de hoje ou, sem nenhuma, por quê e quando é a primeira (teste 360-3)', () => {
+    const { unmount } = abrir(<Rota dados={rota({ agenda: { texto: 'Hoje: 1 tarefa na agenda para Ana — 07:00.', tem_hoje: true } })} />);
+    expect(screen.getByText(/Hoje: 1 tarefa na agenda para Ana — 07:00\./)).toHaveClass('alert-info');
+    unmount();
+    abrir(<Rota dados={rota({ agenda: { texto: 'Hoje não há tarefa desta rota: o turno de hoje (06:00 às 14:00) já terminou. A primeira é amanhã, 02/11, às 07:00.', tem_hoje: false } })} />);
+    expect(screen.getByText(/o turno de hoje \(06:00 às 14:00\) já terminou\. A primeira é amanhã, 02\/11, às 07:00\./)).toHaveClass('alert-warning');
+  });
+
   it('inclui vários pontos com o mesmo formulário da tela antiga', async () => {
     abrir(<Rota dados={rota()} />, '/rotas/7');
     await userEvent.click(screen.getByText('+ Incluir pontos na rota'));

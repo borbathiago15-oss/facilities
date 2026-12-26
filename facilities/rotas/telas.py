@@ -120,6 +120,12 @@ def _replanejar(rota):
     if partes:
         flash('Agenda de hoje e amanhã refeita: ' + ', '.join(partes) + '. O que já foi '
               'feito ficou como estava.', 'info')
+    # Teste 360-3: a rota mexida que fica SEM tarefa hoje diz por quê e quando
+    # é a primeira — antes a tela dizia "hoje: 08:00" e nada aparecia no app.
+    if rota.is_active and any(i.is_active for i in rota.itens):
+        agenda = servico.agenda_de_hoje(rota)
+        if not agenda['horas']:
+            flash(agenda['texto'], 'warning')
 
 
 # As telas (React, Fase 3b: ``/novo/rotas/...`` e
@@ -565,7 +571,7 @@ def contexto_rota(rid):
     return dict(rota=r, pontos=pontos, modelos=[m for m in modelos if m.versao_atual],
                 pessoas=servico.pessoas_escalaveis(r.client_id),
                 pode_montar=_pode_montar(), dias=servico.DIAS_DA_SEMANA,
-                hoje=tempo.hoje().isoformat(),
+                hoje=tempo.hoje().isoformat(), agenda=servico.agenda_de_hoje(r),
                 horarios=lambda it: servico.horarios_do_item(r, it, tempo.hoje()))
 
 

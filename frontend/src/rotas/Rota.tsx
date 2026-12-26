@@ -67,6 +67,11 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">{r.nome}</h1>
       <p className="fc-sub">{r.turno} · {r.inicio} às {r.fim}{r.intervalo_inicio && r.intervalo_fim && ` · intervalo ${r.intervalo_inicio} às ${r.intervalo_fim}`} · tolerância de {r.tolerancia_min} min · {nomesDosDias(r.dias_semana, dados.dias)}{!r.ativa && <> · <strong>desativada</strong></>}</p>
+      {dados.agenda && (
+        <p className={`alert ${dados.agenda.tem_hoje ? 'alert-info' : 'alert-warning'} small py-2`} data-agenda-de-hoje={dados.agenda.tem_hoje ? 'sim' : 'nao'}>
+          <i className="bi bi-calendar-check"></i> {dados.agenda.texto}
+        </p>
+      )}
       {r.observacoes && (
         <section className="fc-cartao mb-3" aria-labelledby="tit-obs">
           <h2 className="h6 fw-bold" id="tit-obs"><i className="bi bi-info-circle"></i> Observações do plano</h2>

@@ -115,6 +115,9 @@ export type DadosDaRota = {
   pode_montar: boolean;
   dias: Dias;
   hoje: string;
+  // As tarefas de hoje que já estão na agenda ou, sem nenhuma, por quê e
+  // quando é a primeira (teste 360-3).
+  agenda?: { texto: string; tem_hoje: boolean };
   links: { estrutura: string };
 };
 

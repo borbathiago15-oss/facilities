@@ -1,0 +1,397 @@
+"""As correções do teste 360-3 — um bloco por item.
+
+1. Rota criada (ou atividade incluída) no MEIO do turno gera a tarefa de hoje:
+   uma por atividade, no último horário que passou, com prazo até o fim do
+   turno. Com o turno encerrado, a tela diz por quê e quando é a primeira.
+2. A equipe convidada trabalha antes de aceitar: a conta nasce com o convite
+   (sem senha), entra em "Responde a", como responsável e na escala, e o
+   administrador vê o sistema como ela pelo "Ver como".
+"""
+from datetime import date, datetime, time, timedelta
+
+import pytest
+
+from facilities import tempo
+from tests import fabrica
+from tests.fabrica import enviar, frases, ler
+from tests.test_novo_contrato import (  # noqa: F401  (fixture e auxiliares)
+    _cliente_e_local, _convidar, _token, base)
+
+EU = '/api/v1/eu'
+CADASTROS = '/api/v1/cadastros'
+
+TERCA = date(2026, 11, 3)            # dia comum
+QUARTA = date(2026, 11, 4)
+
+
+def _utc(dia, hhmm):
+    h, m = map(int, hhmm.split(':'))
+    return tempo.para_utc(dia, time(h, m))
+
+
+def _s():
+    from facilities.rotas import servico
+    return servico
+
+
+def _tarefas(rota_id, dia):
+    from facilities.rotas.models import TarefaDia
+    return {tempo.fmt(t.previsto_para, '%H:%M'): t
+            for t in TarefaDia.query.filter_by(rota_id=rota_id, data=dia)
+            .order_by(TarefaDia.previsto_para)}
+
+
+# ── 1. A rota criada hoje gera a tarefa de hoje ───────────────────────────
+
+@pytest.fixture()
+def rota_nova(app_module):
+    """Um local com o checklist publicado e uma rota (06h–22h, tolerância 15)
+    recém-criada, ainda SEM atividade e sem escala; a Lia é a auxiliar."""
+    from app import db
+    s = _s()
+    with app_module.app.app_context():
+        ids = fabrica.estrutura(app_module)
+        loc = fabrica.local()
+        lia = fabrica.pessoa(app_module, 'lia.360@trino.com', 'encarregado', locais=[loc.id],
+                             nome='Lia Auxiliar')
+        m = s.criar_modelo(loc.id, {'nome': 'Banheiro 360-3'}, None)
+        s.publicar(m, s.normalizar_itens([{'texto': 'Piso limpo?', 'tipo': 'sim_nao'}]), {},
+                   None)
+        rota = s.salvar_rota(loc, None, {'nome': 'Limpeza 360-3', 'turno': 'T1',
+                                         'hora_inicio': '06:00', 'hora_fim': '22:00',
+                                         'tolerancia_min': '15', 'dias_semana': '1234567'})
+        db.session.commit()
+        ids.update(rota=rota.id, modelo=m.id, lia=lia)
+    return ids
+
+
+def _montar(ids, horarios, agora, escalar=True):
+    """Inclui a atividade e escala a Lia, replanejando como a tela faz."""
+    from app import db
+    from facilities.rotas.models import Rota
+    s = _s()
+    rota = db.session.get(Rota, ids['rota'])
+    item = s.salvar_item(rota, None, {'ponto_id': ids['ponto'], 'modelo_id': ids['modelo'],
+                                      'horarios': horarios})
+    s.replanejar(rota, agora_utc=agora)
+    if escalar:
+        s.salvar_escala(rota, {'user_id': ids['lia'], 'dias_semana': '1234567',
+                               'data_inicio': TERCA.isoformat()})
+        s.replanejar(rota, agora_utc=agora + timedelta(minutes=2))
+    db.session.commit()
+    return rota, item
+
+
+def test_rota_criada_no_meio_do_turno_gera_a_tarefa_de_hoje(app_module, rota_nova):
+    """O defeito: rota criada às 14h com a atividade das 8h não gerava nada
+    para hoje (só amanhã) e a tela não dizia. Agora a de hoje nasce, uma só,
+    para a auxiliar escalada, e pode ser feita até o fim do turno."""
+    from app import User, db
+    s = _s()
+    with app_module.app.app_context():
+        rota, _item = _montar(rota_nova, '08:00', _utc(TERCA, '14:00'))
+        hoje = _tarefas(rota.id, TERCA)
+        assert list(hoje) == ['08:00']
+        t = hoje['08:00']
+        assert t.user_id == rota_nova['lia'] and t.status == 'prevista'
+        # Não nasce atrasada: vale até o fim do turno (22h), e some depois.
+        assert s.situacao(t, _utc(TERCA, '14:30')) == 'no_horario'
+        assert s.situacao(t, _utc(TERCA, '21:59')) == 'no_horario'
+        assert t.fim_do_turno == _utc(TERCA, '22:00')
+        # Amanhã segue a agenda normal, com a tolerância da rota.
+        amanha = _tarefas(rota.id, QUARTA)
+        assert list(amanha) == ['08:00'] and amanha['08:00'].tolerancia_min == 15
+        # A auxiliar vê a tarefa no turno dela.
+        lia = db.session.get(User, rota_nova['lia'])
+        turno = s.turno_de_hoje(lia, rota_nova['local'], agora_utc=_utc(TERCA, '14:30'))
+        minhas = [x for x in turno['tarefas'] if x['rota'] == 'Limpeza 360-3']
+        assert [(x['hora'], x['minha'], x['situacao']) for x in minhas] == \
+            [('08:00', True, 'no_horario')]
+        # A tela da rota diz o que há hoje.
+        agenda = s.agenda_de_hoje(rota, _utc(TERCA, '14:30'))
+        assert agenda['texto'] == 'Hoje: 1 tarefa na agenda para Lia Auxiliar — 08:00.'
+
+
+def test_a_tarefa_de_hoje_nao_se_repete_nem_some(app_module, rota_nova):
+    """Mexer de novo na rota, a rotina e a rede de segurança das telas não
+    criam outra "de hoje"; a que existe continua com a mesma pessoa."""
+    from app import db
+    s = _s()
+    with app_module.app.app_context():
+        rota, _item = _montar(rota_nova, '08:00, 10:00', _utc(TERCA, '14:00'))
+        # Só o ÚLTIMO horário que passou — não uma tarefa por horário perdido.
+        assert list(_tarefas(rota.id, TERCA)) == ['10:00']
+        s.replanejar(rota, agora_utc=_utc(TERCA, '15:00'))
+        s.gerar(TERCA, agora_utc=_utc(TERCA, '15:05'))
+        s.gerar(TERCA, agora_utc=_utc(TERCA, '23:30'))
+        db.session.commit()
+        hoje = _tarefas(rota.id, TERCA)
+        assert list(hoje) == ['10:00'] and hoje['10:00'].user_id == rota_nova['lia']
+
+
+def test_com_horario_ainda_por_vir_nao_nasce_a_que_passou(app_module, rota_nova):
+    """A decisão de 23/10/2026 continua: mudar a rota às 14h não faz nascer a
+    tarefa das 9h quando a atividade ainda tem horário hoje (a das 17h)."""
+    with app_module.app.app_context():
+        rota, _item = _montar(rota_nova, '09:00, 17:00', _utc(TERCA, '14:00'))
+        hoje = _tarefas(rota.id, TERCA)
+        assert list(hoje) == ['17:00'] and hoje['17:00'].tolerancia_min == 15
+
+
+def test_atividade_que_ja_teve_tarefa_hoje_nao_ganha_outra(app_module, rota_nova):
+    """Rota que já rodava: a das 8h foi feita; trocar o horário para 9h às
+    14h não cria uma segunda tarefa do mesmo ponto no mesmo dia."""
+    from app import db
+    from facilities.rotas.models import CONCLUIDA_NO_PRAZO
+    s = _s()
+    with app_module.app.app_context():
+        rota, item = _montar(rota_nova, '08:00', _utc(TERCA, '05:00'))
+        hoje = _tarefas(rota.id, TERCA)
+        assert list(hoje) == ['08:00'] and hoje['08:00'].tolerancia_min == 15
+        hoje['08:00'].status = CONCLUIDA_NO_PRAZO
+        db.session.commit()
+        s.salvar_item(rota, item, {'ponto_id': rota_nova['ponto'],
+                                   'modelo_id': rota_nova['modelo'], 'horarios': '09:00'})
+        s.replanejar(rota, agora_utc=_utc(TERCA, '14:00'))
+        db.session.commit()
+        assert list(_tarefas(rota.id, TERCA)) == ['08:00']
+        assert list(_tarefas(rota.id, QUARTA)) == ['09:00']
+
+
+def test_com_o_turno_encerrado_nao_gera_e_a_tela_diz_quando_comeca(app_module, rota_nova):
+    """Rota criada depois do fim do turno: nada hoje (nasceria perdida); a
+    tela diz por quê e quando é a primeira."""
+    from app import db
+    s = _s()
+    with app_module.app.app_context():
+        rota, _item = _montar(rota_nova, '08:00', _utc(TERCA, '22:30'))
+        assert _tarefas(rota.id, TERCA) == {}
+        assert list(_tarefas(rota.id, QUARTA)) == ['08:00']
+        agenda = s.agenda_de_hoje(rota, _utc(TERCA, '22:40'))
+        assert agenda['horas'] == []
+        assert agenda['texto'] == ('Hoje não há tarefa desta rota: o turno de hoje (06:00 às '
+                                   '22:00) já terminou. A primeira é amanhã, 04/11, às 08:00.')
+        # A rodada que chega depois do fim do turno também não cria a de hoje
+        # (ela nasceria já perdida, com aviso de "tarefa não feita").
+        rota.vale_a_partir = _utc(TERCA, '14:00')
+        db.session.commit()
+        s.gerar(TERCA, agora_utc=_utc(TERCA, '23:00'))
+        db.session.commit()
+        assert _tarefas(rota.id, TERCA) == {}
+
+
+def test_a_tela_da_rota_explica_o_dia_sem_tarefa(app_module, rota_nova):
+    with app_module.app.app_context():
+        from app import db
+        from facilities.rotas.models import Rota
+        s = _s()
+        rota = db.session.get(Rota, rota_nova['rota'])
+        # Sem atividade ainda.
+        assert s.agenda_de_hoje(rota, _utc(TERCA, '10:00'))['texto'] == \
+            'Hoje não há tarefa desta rota: a rota ainda não tem atividade.'
+        # Rota só de segunda a sexta, vista num sábado.
+        rota.dias_semana = '12345'
+        _montar(rota_nova, '08:00', _utc(TERCA, '05:00'))
+        sabado = date(2026, 11, 7)
+        assert s.agenda_de_hoje(rota, _utc(sabado, '10:00'))['texto'] == (
+            'Hoje não há tarefa desta rota: hoje (sáb) não é dia desta rota. '
+            'A primeira é seg, 09/11, às 08:00.')
+        rota.is_active = False
+        assert s.agenda_de_hoje(rota, _utc(sabado, '10:00'))['motivo'] == \
+            'a rota está desativada'
+
+
+def test_pela_tela_a_rota_de_hoje_aparece_no_turno_da_auxiliar(app_module, auth_client,
+                                                               rota_nova):
+    """De ponta a ponta, pela API das telas e na hora de agora: a gestão cria
+    a rota (turno do dia inteiro), inclui a atividade da meia-noite — que já
+    passou — e escala a auxiliar; ela abre o aplicativo e a tarefa de hoje
+    está lá, no horário."""
+    if tempo.local(datetime.utcnow()).time() >= time(23, 50):
+        pytest.skip('a menos de 10 minutos da meia-noite o turno de hoje está acabando')
+    cid = rota_nova['local']
+    corpo = enviar(auth_client, f'/api/v1/rotas/locais/{cid}/rotas',
+                   {'nome': 'Rota do dia 360-3', 'turno': 'Dia', 'hora_inicio': '00:00',
+                    'hora_fim': '23:59', 'tolerancia_min': '1',
+                    'dias_semana': list('1234567')})
+    rid = int(corpo['destino'].rsplit('/', 1)[1])
+    enviar(auth_client, f'/api/v1/rotas/{rid}/itens',
+           {'ponto_id': rota_nova['ponto'], 'modelo_id': rota_nova['modelo'],
+            'horarios': '00:00'})
+    recados = frases(enviar(auth_client, f'/api/v1/rotas/{rid}/escalas',
+                            {'user_id': rota_nova['lia'], 'dias_semana': list('1234567'),
+                             'data_inicio': tempo.hoje().isoformat()}))
+    assert recados[0] == 'Lia Auxiliar escalado(a) nesta rota.'
+    assert not any(f.startswith('Hoje não há tarefa') for f in recados)
+    agenda = ler(auth_client, f'/api/v1/rotas/{rid}')['agenda']
+    assert agenda == {'texto': 'Hoje: 1 tarefa na agenda para Lia Auxiliar — 00:00.',
+                      'tem_hoje': True}
+    lia = fabrica.entrar(app_module, 'lia.360@trino.com')
+    turno = ler(lia, '/api/v1/campo/turno')['dados']
+    minhas = [t for t in turno['tarefas'] if t['rota'] == 'Rota do dia 360-3']
+    assert [(t['hora'], t['minha'], t['situacao']) for t in minhas] == \
+        [('00:00', True, 'no_horario')]
+
+
+# ── 2. A equipe convidada trabalha antes de aceitar ───────────────────────
+
+def _pessoa_do_email(app_module, email):
+    from app import User
+    with app_module.app.app_context():
+        u = User.por_email(email)
+        return None if u is None else {
+            'id': u.id, 'ativo': u.is_active, 'pendente': u.convite_pendente, 'perfil': u.role,
+            'superior': u.superior_id, 'locais': sorted(c.id for c in u.clients)}
+
+
+def test_convidado_pendente_ja_e_superior_responsavel_e_entra_na_escala(app_module, auth_client,
+                                                                         base):  # noqa: F811
+    """O defeito: quem foi convidado e ainda não aceitou não era ninguém —
+    não aparecia em "Responde a", nem como responsável, nem na escala."""
+    c, _ctid, cid = _cliente_e_local(app_module, base)
+    r, j = _convidar(c, cid, role='supervisor', nome='Sara Convidada',
+                     email='sara.360@trino.com')
+    assert r.status_code == 200, j
+    sara = _pessoa_do_email(app_module, 'sara.360@trino.com')
+    # A conta nasceu com o convite: ativa, no perfil e no local, sem senha.
+    assert sara == {'id': sara['id'], 'ativo': True, 'pendente': True, 'perfil': 'supervisor',
+                    'superior': base['gerente'], 'locais': [cid]}
+    # Ninguém entra por ela: nenhuma senha abre, nem vazia.
+    porta = app_module.app.test_client()
+    for senha in ('', '!convite-pendente', 'senha12345'):
+        assert porta.post('/login', data={'email': 'sara.360@trino.com',
+                                          'password': senha}).status_code == 401
+    # "Responde a": a convidada aparece, marcada; e vale como superior.
+    equipe = ler(c, f'{CADASTROS}/novo-contrato/{cid}/equipe')
+    assert {'id': sara['id'], 'nome': 'Sara Convidada', 'perfil': 'Supervisor',
+            'pendente': True} in equipe['superiores']
+    assert [(u['nome'], u['pendente']) for u in equipe['equipe']] == [('Sara Convidada', True)]
+    r, j = _convidar(c, cid, role='encarregado', nome='Enzo Convidado',
+                     email='enzo.360@trino.com', superior_id=str(sara['id']))
+    assert r.status_code == 200, j
+    enzo = _pessoa_do_email(app_module, 'enzo.360@trino.com')
+    assert enzo['superior'] == sara['id'] and enzo['pendente'] and enzo['locais'] == [cid]
+    # Na escala das rotas do local, o convidado já está.
+    with app_module.app.app_context():
+        from facilities.rotas import servico
+        assert [p.name for p in servico.pessoas_escalaveis(cid)] == \
+            ['Enzo Convidado', 'Sara Convidada']
+    # Gestor responsável do local: o coordenador convidado, ainda pendente.
+    r, j = _convidar(c, cid, role='pleno', nome='Caio Convidado', email='caio.360@trino.com')
+    assert r.status_code == 200, j
+    caio = _pessoa_do_email(app_module, 'caio.360@trino.com')
+    contratos = ler(auth_client, '/api/v1/admin/contratos')
+    assert {'id': caio['id'], 'nome': 'Caio Convidado', 'pendente': True} in contratos['gestores']
+    local = next(x for x in contratos['locais'] if x['id'] == cid)
+    enviar(auth_client, f'/api/v1/admin/contratos/{cid}',
+           {'name': local['nome'], 'cost_center': local['centro_de_custo'],
+            'responsible_user_id': str(caio['id']), 'contratante_id': str(local['cliente_id']),
+            'estado_id': str(local['estado_id'])})
+    local = next(x for x in ler(auth_client, '/api/v1/admin/contratos')['locais']
+                 if x['id'] == cid)
+    assert local['responsavel_id'] == caio['id']
+    # A lista de Pessoas marca quem ainda não aceitou.
+    pessoas = {p['email']: p for p in ler(auth_client, '/api/v1/admin/usuarios')['pessoas']}
+    assert pessoas['sara.360@trino.com']['convite_pendente'] is True
+    assert pessoas['gerente.nc@trino.com']['convite_pendente'] is False
+
+
+def test_ver_como_de_convidado_pendente_sem_senha(app_module, auth_client, base):  # noqa: F811
+    """O administrador simula o papel de quem foi convidado e ainda não
+    aceitou: sem senha temporária, e a conta continua sem senha."""
+    c, _ctid, cid = _cliente_e_local(app_module, base)
+    r, j = _convidar(c, cid, role='encarregado', nome='Lara Convidada',
+                     email='lara.360@trino.com')
+    assert r.status_code == 200, j
+    lara = _pessoa_do_email(app_module, 'lara.360@trino.com')
+    pessoas = {p['email']: p for p in ler(auth_client, '/api/v1/admin/usuarios')['pessoas']}
+    assert pessoas['lara.360@trino.com']['pode_ver_como'] is True
+    destino = enviar(auth_client, f"/api/v1/admin/usuarios/{lara['id']}/ver-como")['destino']
+    assert destino == '/novo/app'
+    eu = ler(auth_client, EU)
+    assert (eu['nome'], eu['papel']) == ('Lara Convidada', 'encarregado')
+    assert eu['ver_como']['pessoa'] == 'Lara Convidada'
+    # O aplicativo de campo abre com o local dela.
+    assert ler(auth_client, '/api/v1/campo/turno')['dados']['usuario'] == lara['id']
+    assert enviar(auth_client, '/api/v1/ver-como/sair')['destino'] == '/novo/admin/usuarios'
+    depois = _pessoa_do_email(app_module, 'lara.360@trino.com')
+    assert depois == lara and depois['pendente'] is True
+
+
+def test_aceitar_o_convite_e_criar_a_senha_da_conta_que_ja_existia(app_module, base):  # noqa: F811
+    """A conta é a MESMA do convite: o que a gestão ligou a ela antes do aceite
+    (ser superior de alguém) continua valendo."""
+    from app import User, db
+    from facilities.cadastros.models import Convite
+    c, _ctid, cid = _cliente_e_local(app_module, base)
+    r, j = _convidar(c, cid, role='supervisor', nome='Sofia Convidada',
+                     email='sofia.360@trino.com')
+    token = _token(j['link'])
+    sofia = _pessoa_do_email(app_module, 'sofia.360@trino.com')
+    r, _j = _convidar(c, cid, role='encarregado', nome='Edu Convidado',
+                      email='edu.360@trino.com', superior_id=str(sofia['id']))
+    assert r.status_code == 200
+    publico = app_module.app.test_client()
+    r = publico.post(f'/convite/{token}', data={'senha': 'senha-forte-1',
+                                                'confirma': 'senha-forte-1'})
+    assert r.status_code == 302 and '/login' in r.headers['Location']
+    depois = _pessoa_do_email(app_module, 'sofia.360@trino.com')
+    assert depois == {**sofia, 'pendente': False}
+    with app_module.app.app_context():
+        assert User.query.filter(User.email == 'sofia.360@trino.com').count() == 1
+        conv = Convite.query.filter_by(email='sofia.360@trino.com').one()
+        assert conv.situacao() == 'aceito' and conv.usuario_id == sofia['id']
+        assert User.por_email('edu.360@trino.com').superior_id == sofia['id']
+        fabrica.CRIADAS.update({'sofia.360@trino.com'})
+    fabrica.entrar(app_module, 'sofia.360@trino.com', 'senha-forte-1')
+    # O link é de uso único, e não toma a conta que já tem senha.
+    assert publico.get(f'/convite/{token}').status_code == 404
+    # Convite de antes desta mudança (sem conta): aceitar ainda cria a conta.
+    r, j = _convidar(c, cid, role='encarregado', nome='Ana Antiga', email='ana.antiga@trino.com')
+    token = _token(j['link'])
+    with app_module.app.app_context():
+        conv = Convite.query.filter_by(email='ana.antiga@trino.com').one()
+        conta = db.session.get(User, conv.usuario_id)
+        conv.usuario_id = None
+        db.session.flush()
+        conta.clients = []
+        db.session.delete(conta)
+        db.session.commit()
+    assert _pessoa_do_email(app_module, 'ana.antiga@trino.com') is None
+    r = publico.post(f'/convite/{token}', data={'senha': 'senha-forte-2',
+                                                'confirma': 'senha-forte-2'})
+    assert r.status_code == 302
+    ana = _pessoa_do_email(app_module, 'ana.antiga@trino.com')
+    assert ana['ativo'] and not ana['pendente'] and ana['locais'] == [cid]
+    fabrica.CRIADAS.add('ana.antiga@trino.com')
+
+
+def test_cancelar_o_convite_desliga_a_conta_e_o_link_novo_religa(app_module, base):  # noqa: F811
+    from app import User
+    from facilities.cadastros.models import Convite
+    c, _ctid, cid = _cliente_e_local(app_module, base)
+    r, j = _convidar(c, cid, role='encarregado', nome='Nina Convidada',
+                     email='nina.360@trino.com')
+    nina = _pessoa_do_email(app_module, 'nina.360@trino.com')
+    with app_module.app.app_context():
+        conv_id = Convite.query.filter_by(email='nina.360@trino.com').one().id
+    enviar(c, f'{CADASTROS}/convites/{conv_id}/cancelar')
+    assert _pessoa_do_email(app_module, 'nina.360@trino.com') == {**nina, 'ativo': False}
+    # Link novo: o convite volta a valer, e a conta com ele.
+    novo = _token(enviar(c, f'{CADASTROS}/convites/{conv_id}/novo-link')['link'])
+    assert _pessoa_do_email(app_module, 'nina.360@trino.com') == nina
+    # Convidar de novo o mesmo e-mail fica com a MESMA conta (no perfil novo).
+    enviar(c, f'{CADASTROS}/convites/{conv_id}/cancelar')
+    r, j = _convidar(c, cid, role='tecnico', nome='Nina Convidada', email='nina.360@trino.com')
+    assert r.status_code == 200, j
+    assert _pessoa_do_email(app_module, 'nina.360@trino.com') == {**nina, 'perfil': 'tecnico'}
+    with app_module.app.app_context():
+        assert User.query.filter(User.email == 'nina.360@trino.com').count() == 1
+    # O link cancelado não abre; o do convite novo cria a senha.
+    publico = app_module.app.test_client()
+    assert publico.get(f'/convite/{novo}').status_code == 404
+    r = publico.post(f"/convite/{_token(j['link'])}", data={'senha': 'senha-forte-3',
+                                                           'confirma': 'senha-forte-3'})
+    assert r.status_code == 302
+    fabrica.CRIADAS.add('nina.360@trino.com')
+    fabrica.entrar(app_module, 'nina.360@trino.com', 'senha-forte-3')

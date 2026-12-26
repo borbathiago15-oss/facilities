@@ -10,6 +10,8 @@ export type Pessoa = {
   pode_ver_como: boolean;
   /** O "Ver como" desta pessoa é somente leitura (a conta de cliente). */
   ver_como_so_ver?: boolean;
+  /** Convidada que ainda não criou a senha (teste 360-3). */
+  convite_pendente?: boolean;
 };
 
 /** Uma linha do registro do "Ver como": quem viu como quem, quando e como saiu. */
@@ -41,7 +43,8 @@ export type Local = {
 
 export type DadosDosLocais = {
   locais: Local[];
-  gestores: { id: number; nome: string }[];
+  // ``pendente``: convidado que ainda não aceitou o convite (teste 360-3).
+  gestores: { id: number; nome: string; pendente?: boolean }[];
   clientes: { id: number; nome: string; ativo: boolean }[];
   estados: { id: number; nome: string; ativo: boolean }[];
   links: { empresas: string; clientes: string; estados: string };

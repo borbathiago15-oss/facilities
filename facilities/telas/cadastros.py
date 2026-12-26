@@ -705,7 +705,10 @@ def dados_da_equipe(c):
         # A primeira opção de "Responde a" e a lista sem a própria pessoa,
         # como a tela antiga escreve.
         'eu': {'nome': eu.name, 'e_admin': eu._effective_role() == 'master'},
-        'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo}
+        # ``pendente``: convidada que ainda não aceitou — já pode ser o
+        # "Responde a" de outro convite (teste 360-3).
+        'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
+                        'pendente': bool(s.convite_pendente)}
                        for s in c['superiores'] if s.id != eu.id],
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
         'clientes': [{'id': x.id, 'nome': x.nome} for x in c['clientes']],
@@ -718,6 +721,7 @@ def dados_da_equipe(c):
                     'locais': [x.id for x in u.clients],
                     'locais_nomes': sorted(x.name for x in u.clients),
                     'todos_os_locais': bool(u.all_clients),
+                    'pendente': bool(u.convite_pendente),
                     'pode_alterar': nc.montagem.pode_alterar_locais(eu, u)}
                    for u in c['equipe']],
         'passos': _passos(c['passos']),

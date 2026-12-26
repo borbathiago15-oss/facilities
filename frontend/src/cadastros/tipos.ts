@@ -147,13 +147,14 @@ export type DadosDaEquipe = {
   local: { id: number; nome: string; cliente_id: number | null };
   perfis: [string, string][];
   eu: { nome: string; e_admin: boolean };
-  superiores: { id: number; nome: string; perfil: string }[];
+  // ``pendente``: convidada que ainda não aceitou o convite (teste 360-3).
+  superiores: { id: number; nome: string; perfil: string; pendente?: boolean }[];
   locais: Id[];
   clientes: Id[];
   convites: { id: number; nome: string; perfil: string; situacao: string }[];
   equipe: {
     id: number; nome: string; perfil: string; locais: number[]; locais_nomes: string[];
-    todos_os_locais: boolean; pode_alterar: boolean;
+    todos_os_locais: boolean; pode_alterar: boolean; pendente?: boolean;
   }[];
   passos: Passos;
   links: { concluir: string };

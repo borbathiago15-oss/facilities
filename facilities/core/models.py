@@ -201,6 +201,16 @@ class User(db.Model, UserMixin):
         return cls.query.filter(cls.email == email).first()
 
     # ── Senha ─────────────────────────────────────────────────────────
+    # A conta que nasce com o CONVITE (teste 360-3) ainda não tem senha: o
+    # que fica no lugar do hash não confere com senha nenhuma, então ninguém
+    # entra por ela até a pessoa aceitar o convite e criar a própria senha.
+    SENHA_DE_CONVITE = '!convite-pendente'
+
+    @property
+    def convite_pendente(self):
+        """A pessoa foi convidada e ainda não criou a senha."""
+        return (self.password_hash or '').startswith(self.SENHA_DE_CONVITE)
+
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
 

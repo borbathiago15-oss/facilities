@@ -235,6 +235,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
               <strong>{u.nome}</strong>
               <span className="badge text-bg-light">{u.perfil_rotulo}</span>
               {!u.ativo && <span className="badge text-bg-secondary">inativo</span>}
+              {u.convite_pendente && <span className="badge text-bg-warning" title="A pessoa ainda não aceitou o convite (não criou a senha). Já pode ser responsável, superior de alguém e vista pelo Ver como.">convite pendente</span>}
               <span className="small text-muted">{u.email}</span>
               {u.segunda_etapa && <span className="badge text-bg-success" title="Segunda etapa ativada"><i className="bi bi-shield-check"></i> 2 etapas</span>}
               <span className="small text-muted ms-auto">{u.alcance}</span>
@@ -286,7 +287,7 @@ function CamposDoLocal({ dados, c }: { dados: DadosDosLocais; c: Local | null })
       <div className="col-md-3"><label className="form-label small fw-semibold" htmlFor={`lresp${sfx}`}>Gestor responsável</label>
         <select className="form-select" id={`lresp${sfx}`} name="responsible_user_id" defaultValue={c && c.responsavel_id !== null ? String(c.responsavel_id) : ''}>
           <option value="">—</option>
-          {dados.gestores.map((g) => <option value={g.id} key={g.id}>{g.nome}</option>)}
+          {dados.gestores.map((g) => <option value={g.id} key={g.id}>{g.nome}{g.pendente ? ' (convite pendente)' : ''}</option>)}
         </select></div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`lcli${sfx}`}>Cliente</label>
         <select className="form-select" id={`lcli${sfx}`} name="contratante_id" defaultValue={c && c.cliente_id !== null ? String(c.cliente_id) : ''}>

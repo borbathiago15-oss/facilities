@@ -694,6 +694,8 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
     assert por_id[enc] == {
         'id': enc, 'nome': 'Eva Encarregada', 'email': 'lista.enc@trino.com',
         'perfil': 'encarregado', 'perfil_rotulo': 'Encarregado / ASG', 'ativo': True,
+        # Teste 360-3: a conta de convite ainda não aceito vem marcada.
+        'convite_pendente': False,
         'todos_os_locais': False, 'superior_id': sup, 'cliente_id': None, 'locais': [local],
         # Teste 360 (26/12/2026): os nomes dos locais na lista e o "Ver como".
         'locais_nomes': ['Shopping Centro'], 'pode_ver_como': True,
