@@ -144,6 +144,68 @@ export function useFormulario() {
   return { submeter, enviarFormulario, ocupado, aviso };
 }
 
+/** Copia um texto para a área de transferência. ``navigator.clipboard`` só
+ *  existe em endereço seguro (https); fora dele, tenta o jeito antigo (um
+ *  campo escondido e ``copy``). Devolve se copiou. */
+export async function copiarTexto(texto: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch {
+    // Sem permissão: cai no jeito antigo.
+  }
+  try {
+    const campo = document.createElement('textarea');
+    campo.value = texto;
+    campo.setAttribute('readonly', '');
+    campo.style.position = 'fixed';
+    campo.style.opacity = '0';
+    document.body.appendChild(campo);
+    campo.select();
+    const copiou = document.execCommand('copy');
+    campo.remove();
+    return copiou;
+  } catch {
+    return false;
+  }
+}
+
+/** O código da etiqueta (o que sai impresso embaixo do QR e a pessoa digita
+ *  no aplicativo quando a câmera não abre) e o botão que copia o endereço
+ *  público do QR, com a confirmação à vista (teste 360, 26/12/2026). Se o
+ *  navegador não deixar copiar, o endereço aparece num campo para copiar à
+ *  mão: o botão nunca falha em silêncio. */
+export function CodigoDoQr({ codigo, link, nome }: { codigo: string; link: string; nome: string }) {
+  const [estado, setEstado] = useState<'' | 'copiado' | 'falhou'>('');
+  useEffect(() => {
+    if (estado !== 'copiado') return;
+    const t = window.setTimeout(() => setEstado(''), 2500);
+    return () => window.clearTimeout(t);
+  }, [estado]);
+  const copiou = estado === 'copiado';
+  return (
+    <span className="d-inline-flex flex-wrap align-items-center gap-2 fc-codigo-qr">
+      <span className="small text-muted">Código da etiqueta: <code className="user-select-all">{codigo}</code></span>
+      <button type="button" className={`btn btn-sm ${copiou ? 'btn-success' : 'btn-outline-secondary'}`}
+        aria-label={`Copiar o link público do QR de ${nome}`}
+        onClick={async () => setEstado(await copiarTexto(link) ? 'copiado' : 'falhou')}>
+        <i className={`bi ${copiou ? 'bi-check2' : 'bi-clipboard'}`} aria-hidden="true"></i>{' '}
+        {copiou ? 'Link copiado' : 'Copiar link'}
+      </button>
+      <span className="visually-hidden" role="status">{copiou ? `Link do QR de ${nome} copiado.` : ''}</span>
+      {estado === 'falhou' && (
+        <span className="d-flex flex-wrap align-items-center gap-1 w-100">
+          <span className="small text-danger">Este navegador não deixou copiar. Copie daqui:</span>
+          <input className="form-control form-control-sm" readOnly value={link} aria-label={`Link público do QR de ${nome}`}
+            onFocus={(ev) => ev.currentTarget.select()} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** ``%03d`` do número da etiqueta (QR 001). */
 export function tresDigitos(n: number): string {
   return String(n).padStart(3, '0');
@@ -154,4 +216,32 @@ export function buscaDoFormulario(form: HTMLFormElement): string {
   const q = new URLSearchParams();
   new FormData(form).forEach((v, k) => q.append(k, typeof v === 'string' ? v : ''));
   return q.toString();
+}
+
+/** A rotina automática do sistema (o agendador): de quanto em quanto tempo
+ *  passa, quando passou pela última vez e se está parada. */
+export type Rotina = { a_cada_min: number; parada: boolean; ultima: string | null };
+
+/** O quadro "quando abre" das preventivas e das visitas (teste 360,
+ *  26/12/2026): diz o dia e a hora em que a rotina abre, quando ela passou
+ *  pela última vez e que existe o "Abrir agora". Rotina parada vira alerta. */
+export function QuandoAbre({ rotina, oQue, noDia, podeAbrir }: {
+  rotina: Rotina; oQue: string; noDia: string; podeAbrir: boolean;
+}) {
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby="tit-quando-abre">
+      <h2 className="h6 fw-bold" id="tit-quando-abre"><i className="bi bi-alarm" aria-hidden="true"></i> Quando {oQue} abre</h2>
+      <p className="small mb-1">{noDia} Nesse dia, abre sozinha <strong>a partir da 0h (horário de Brasília)</strong>, na primeira passada da rotina automática do sistema, que passa <strong>a cada {rotina.a_cada_min} minutos</strong>. Com a data de hoje, abre na próxima passada.</p>
+      {rotina.parada ? (
+        <div className="alert alert-warning small mb-1" role="alert">
+          <strong>A rotina automática está parada.</strong>{' '}
+          {rotina.ultima ? `A última passada foi em ${rotina.ultima}.` : 'Ela ainda não passou nenhuma vez neste sistema.'}{' '}
+          Enquanto ela não voltar, nada abre sozinho{podeAbrir ? ': use o "Abrir agora" e avise o administrador do sistema.' : ': avise o administrador do sistema.'}
+        </div>
+      ) : (
+        <p className="small text-muted mb-1">Última passada da rotina: {rotina.ultima}.</p>
+      )}
+      {podeAbrir && <p className="small text-muted mb-0">Para testar ou adiantar, use o botão <strong>Abrir agora</strong>: abre na hora, com o mesmo aviso, e a rotina continua igual (na data, ela encontra o que já foi aberto e não abre de novo).</p>}
+    </section>
+  );
 }

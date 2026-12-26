@@ -3,10 +3,11 @@
 // mesmos textos, campos e classes (app.css). Os envios levam o próprio
 // formulário (FormData, com as fotos) para o MESMO caminho da antiga abaixo
 // de /api/v1, que chama a MESMA ação (chamados.rotas.acao_*).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { chamar } from '../api';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
-import type { DadosDaLista, DadosDoChamado, DadosDoNovo, ResumoDoChamado, SeloDoPrazo } from './tipos';
+import type { Avisados, DadosDaLista, DadosDoChamado, DadosDoNovo, ResumoDoChamado, SeloDoPrazo } from './tipos';
 
 export const API = '/api/v1/chamados';
 
@@ -124,6 +125,64 @@ export function Lista({ dados }: { dados: DadosDaLista }) {
 
 // ── Abrir ─────────────────────────────────────────────────────────────────
 
+/** Quem será avisado deste chamado, ANTES de salvar (teste 360, 26/12/2026):
+ * a lista sai da mesma regra do aviso (os vínculos de cada pessoa com o
+ * local). Sem ninguém, a tela diz com todas as letras. */
+export function QuemSeraAvisado({ contrato, inicial }: { contrato: string; inicial: Avisados | null }) {
+  const [estado, setEstado] = useState<{ de: string; avisados: Avisados | null; erro: boolean }>(
+    { de: inicial ? String(inicial.client_id) : '', avisados: inicial, erro: false });
+  useEffect(() => {
+    if (!contrato || estado.de === contrato) return;
+    let vale = true;
+    chamar<Avisados>(`/chamados/avisados?client_id=${encodeURIComponent(contrato)}`)
+      // Resposta fora do formato (um servidor antigo, um proxy): vale como
+      // "não deu para conferir" — a tela nunca quebra o formulário por isto.
+      .then((a) => {
+        if (!vale) return;
+        const ok = !!a && Array.isArray(a.pessoas);
+        setEstado({ de: contrato, avisados: ok ? a : null, erro: !ok });
+      })
+      .catch(() => { if (vale) setEstado({ de: contrato, avisados: null, erro: true }); });
+    return () => { vale = false; };
+  }, [contrato, estado.de]);
+
+  const titulo = <h2 className="h6 fw-bold mb-1" id="quem-avisado">Quem será avisado ao salvar</h2>;
+  if (!contrato) {
+    return <section className="fc-quem-avisado small text-muted" aria-labelledby="quem-avisado">{titulo}Escolha o contrato para ver quem recebe o aviso deste chamado.</section>;
+  }
+  if (estado.de !== contrato) {
+    return <section className="fc-quem-avisado small text-muted" aria-labelledby="quem-avisado" aria-busy="true">{titulo}Conferindo quem será avisado…</section>;
+  }
+  const a = estado.avisados;
+  if (estado.erro || !a) {
+    return (
+      <section className="fc-quem-avisado alert alert-secondary small mb-0" aria-labelledby="quem-avisado">{titulo}
+        Não foi possível conferir agora quem será avisado. O chamado pode ser aberto assim mesmo: depois de salvar, a tela diz se alguém foi avisado.
+      </section>
+    );
+  }
+  if (a.pessoas.length) {
+    return (
+      <section className="fc-quem-avisado alert alert-info small mb-0" aria-labelledby="quem-avisado">{titulo}
+        <p className="mb-1">{a.pessoas.length === 1 ? 'Uma pessoa recebe' : `${a.pessoas.length} pessoas recebem`} o aviso no sino do sistema (são a gestão e a supervisão ligadas a este local):</p>
+        <ul className="mb-0">{a.pessoas.map((p, n) => <li key={n}><strong>{p.nome}</strong> — {p.perfil}</li>)}</ul>
+      </section>
+    );
+  }
+  if (a.so_voce) {
+    return (
+      <section className="fc-quem-avisado alert alert-secondary small mb-0" aria-labelledby="quem-avisado">{titulo}
+        <strong>Ninguém além de você.</strong> Você é a única pessoa da gestão ou da supervisão ligada a este local: o chamado fica salvo na sua fila, sem aviso para mais ninguém.
+      </section>
+    );
+  }
+  return (
+    <section className="fc-quem-avisado alert alert-warning small mb-0" role="alert" aria-labelledby="quem-avisado">{titulo}
+      <strong>Ninguém será avisado deste chamado.</strong> Não há gestor nem supervisor ligado a este local. O chamado fica salvo e o administrador é alertado de que ele ficou sem destinatário — mas, se for urgente, avise a gestão por telefone ou mensagem.
+    </section>
+  );
+}
+
 export function Novo({ dados }: { dados: DadosDoNovo }) {
   const { submeter, ocupado, aviso } = useFormulario();
   const um = dados.contratos.length === 1;
@@ -137,7 +196,7 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
       <RecadosDoEnvio />{aviso}
       <div className="fc-cartao" style={{ maxWidth: '720px' }}>
         <h1 className="fc-titulo">Abrir chamado</h1>
-        <p className="fc-sub">Diga o que está errado e onde. A gestão e a supervisão do local são avisadas e escolhem quem vai atender.</p>
+        <p className="fc-sub">Diga o que está errado e onde. A gestão e a supervisão do local são avisadas e escolhem quem vai atender — antes de salvar, a tela mostra quem recebe o aviso.</p>
         <form method="post" encType="multipart/form-data" onSubmit={submeter(`${API}/`)}>
           <div className="row g-3">
             <div className="col-md-6">
@@ -184,6 +243,9 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
             <div className="col-12">
               <label className="form-label small fw-semibold" htmlFor="arquivo">Fotos <span className="text-muted fw-normal">(opcional, até 6)</span></label>
               <input className="form-control" id="arquivo" name="arquivo" type="file" accept="image/*,application/pdf" multiple />
+            </div>
+            <div className="col-12">
+              <QuemSeraAvisado contrato={contrato} inicial={dados.avisados ?? null} />
             </div>
           </div>
           <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Abrir chamado</button>

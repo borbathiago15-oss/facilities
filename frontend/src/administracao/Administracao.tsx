@@ -12,7 +12,8 @@
 import { useState } from 'react';
 import { Ir, RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
 import { Recados } from '../passagem/Recados';
-import type { DadosDasPessoas, DadosDosLocais, Local, Pessoa, SenhaNova } from './tipos';
+import { trocarDePessoa } from '../VerComo';
+import type { DadosDasPessoas, DadosDosLocais, Local, Pessoa, RegistroDoVerComo, SenhaNova } from './tipos';
 
 const API = '/api/v1/admin';
 
@@ -50,7 +51,8 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
           <option value="">—</option>
           {dados.clientes.map((k) => <option value={k.id} key={k.id}>{k.nome}</option>)}
         </select></div>
-      <div className="col-12"><span className="form-label small fw-semibold d-block">Locais</span>
+      <div className="col-12"><span className="form-label small fw-semibold d-block">Locais vinculados (marque um ou vários)</span>
+        <div className="form-text mt-0 mb-1">A pessoa vê e recebe os avisos (chamados, por exemplo) dos locais marcados. Dá para mudar a qualquer momento: abra a pessoa na lista, marque ou desmarque e salve.</div>
         <div className="d-flex flex-wrap gap-2">
           {dados.locais.length ? dados.locais.map((c) => (
             <label className={`border rounded px-2 py-1 small${c.ativo ? '' : ' text-muted'}`} key={c.id}>
@@ -94,6 +96,58 @@ function RecadoDaSenha({ senha }: { senha: SenhaNova }) {
   );
 }
 
+/** "Ver como": o administrador vê o sistema como a pessoa, sem senha
+ * temporária. Dois jeitos: só ver (os envios ficam bloqueados) e ver e testar
+ * envios (o que for enviado fica em nome dela — por isso pergunta antes). */
+function VerComo({ u, ocupado, aoEntrar }: {
+  u: Pessoa; ocupado: boolean; aoEntrar: (u: Pessoa, agir: boolean) => void;
+}) {
+  return (
+    <div className="mt-2 mb-2">
+      <div className="d-flex flex-wrap gap-2">
+        <button className="btn btn-outline-primary btn-sm" type="button" disabled={ocupado}
+          aria-label={`Ver como ${u.nome}, só para ver`} onClick={() => aoEntrar(u, false)}>
+          <i className="bi bi-eye" aria-hidden="true"></i> Ver como (só ver)
+        </button>
+        <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
+          aria-label={`Ver como ${u.nome} e testar envios`} onClick={() => aoEntrar(u, true)}>
+          <i className="bi bi-eye" aria-hidden="true"></i> Ver como e testar envios
+        </button>
+      </div>
+      <p className="small text-muted mt-1 mb-0">Abre o sistema como {u.nome} vê, sem senha temporária: a senha e a segunda etapa da pessoa não mudam. Uma faixa no alto mostra o modo e o botão para voltar, e cada entrada fica no registro no fim desta tela.</p>
+    </div>
+  );
+}
+
+function RegistroVerComo({ linhas }: { linhas: RegistroDoVerComo[] }) {
+  return (
+    <section className="fc-cartao mt-3" aria-labelledby="tit-registro-ver-como">
+      <h2 className="h6 fw-bold" id="tit-registro-ver-como">Registro do "Ver como"</h2>
+      <p className="small text-muted">Cada vez que um administrador vê o sistema como outra pessoa fica anotado aqui: quem, como quem, de quando a quando e se podia enviar. As 30 entradas mais recentes.</p>
+      {linhas.length ? (
+        <div className="table-responsive">
+          <table className="table table-sm align-middle mb-0">
+            <thead>
+              <tr><th scope="col">Entrou</th><th scope="col">Administrador</th><th scope="col">Viu como</th><th scope="col">Modo</th><th scope="col">Saiu</th></tr>
+            </thead>
+            <tbody>
+              {linhas.map((r) => (
+                <tr key={r.id}>
+                  <td>{r.inicio}</td>
+                  <td>{r.admin}</td>
+                  <td>{r.pessoa} <span className="text-muted">({r.perfil})</span></td>
+                  <td>{r.agir ? `Ver e testar envios · ${r.envios} envio${r.envios === 1 ? '' : 's'}` : 'Só ver'}</td>
+                  <td>{r.fim ? `${r.fim}${r.como_terminou ? ` · ${r.como_terminou}` : ''}` : <span className="text-muted">Em andamento, ou a sessão acabou sem a saída</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="small text-muted mb-0">Ninguém usou o "Ver como" ainda.</p>}
+    </section>
+  );
+}
+
 export function Pessoas({ dados, senha, aoGerar }: {
   dados: DadosDasPessoas; senha: SenhaNova | null; aoGerar: (s: SenhaNova) => void;
 }) {
@@ -130,6 +184,20 @@ export function Pessoas({ dados, senha, aoGerar }: {
       if (detalhes) detalhes.open = false;
     });
   };
+  // "Ver como": entra e a página recarrega já como a pessoa (o menu dela).
+  const [entrando, setEntrando] = useState(false);
+  const verComo = (u: Pessoa, agir: boolean) => {
+    if (entrando) return;
+    if (agir && !window.confirm(`Ver como ${u.nome} e testar envios?\n\nNesse modo, o que você enviar (abrir chamado, concluir tarefa, passar o turno) fica gravado em nome de ${u.nome}. Para só olhar as telas, use "Ver como (só ver)".`)) return;
+    setEntrando(true);
+    setErro(null);
+    trocarDePessoa(`${API}/usuarios/${u.id}/ver-como`, agir ? { agir: '1' } : {}).then((falha) => {
+      if (!falha) return;
+      setEntrando(false);
+      setErro(falha);
+      window.scrollTo(0, 0);
+    });
+  };
   const gerar = (u: Pessoa) => (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (!window.confirm(`Gerar uma senha temporária nova para ${u.nome}? A atual deixa de valer.`)) return;
@@ -141,7 +209,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       {senha && <RecadoDaSenha senha={senha} />}
       <h1 className="fc-titulo">Pessoas</h1>
-      <p className="fc-sub">Quem entra no sistema, com que perfil, abaixo de quem e em quais locais. Ninguém é apagado: desative quem saiu, e o histórico continua com o nome certo.</p>
+      <p className="fc-sub">Quem entra no sistema, com que perfil, abaixo de quem e em quais locais. Ninguém é apagado: desative quem saiu, e o histórico continua com o nome certo. Para conferir o que uma pessoa da equipe vê, abra a pessoa e use "Ver como" — não precisa de senha temporária.</p>
 
       <details className="fc-cartao mb-3">
         <summary className="fw-bold">Cadastrar pessoa</summary>
@@ -166,6 +234,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
             {u.cadeia.length > 0 && (
               <p className="small text-muted mt-2 mb-0">Cadeia: {u.cadeia.map((p) => `${p.nome} (${p.perfil}) › `).join('')}{u.nome}</p>
             )}
+            <p className="small text-muted mt-2 mb-0">Locais vinculados: {u.locais_nomes.length ? u.locais_nomes.join(', ') : 'nenhum marcado'}{u.todos_os_locais && ' (e a caixa "Todos os locais" está marcada)'}</p>
             <form method="post" className="mt-3" onSubmit={submeter(`${API}/usuarios/${u.id}`)} autoComplete="off">
               <CamposDaPessoa dados={dados} u={u} />
               <div className="form-check mt-2"><input className="form-check-input" type="checkbox" name="is_active" value="1" id={`ativo${u.id}`} defaultChecked={u.ativo} />
@@ -186,9 +255,12 @@ export function Pessoas({ dados, senha, aoGerar }: {
                 <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}><i className="bi bi-shield-x"></i> Desligar a segunda etapa (perdeu o celular)</button>
               </form>
             )}
+            {u.pode_ver_como && <VerComo u={u} ocupado={entrando} aoEntrar={verComo} />}
           </details>
         )) : <div className="fc-vazio">Nenhuma pessoa cadastrada.</div>}
       </div>
+
+      <RegistroVerComo linhas={dados.ver_como} />
     </div>
   );
 }

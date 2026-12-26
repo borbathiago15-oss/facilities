@@ -38,7 +38,8 @@ NAO_E_TELA = {
     'app_instalavel.service_worker', 'app_instalavel.sessao', 'app_instalavel.versao',
     'campo.manifesto',
     # Arquivos: PDF, Excel, fotos, logo, POP/FIT.
-    'cadastros.etiquetas', 'montagem.logo', 'chamados.baixar_anexo',
+    'cadastros.etiquetas', 'cadastros.etiqueta_do_ponto', 'montagem.logo',
+    'chamados.baixar_anexo',
     'diario_operacional.baixar_anexo', 'materiais.foto', 'visitas.foto',
     'portal.documento', 'portal.foto_chamado', 'portal.foto_checklist', 'portal.foto_visita',
     'portal.relatorio_arquivo', 'relatorios.baixar', 'rotas.documento', 'rotas.foto',

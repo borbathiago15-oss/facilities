@@ -83,9 +83,12 @@ def eu():
     from flask_wtf.csrf import generate_csrf
     from facilities.core.app_instalavel import versao_do_sistema
     from facilities.core.menu import montar
+    from facilities import tempo
+    from facilities.core import ver_como
     from facilities.core.models import Notification
     from facilities.telas.estreia import mapa_das_telas, url_nova
     u = current_user
+    modo = ver_como.para_a_casca()
     papel = u._effective_role()
     nome = (u.name or '').strip()
     resp = jsonify({
@@ -110,6 +113,15 @@ def eu():
             'trocar_senha': url_nova('auth.trocar_senha'),
             'seguranca': url_nova('auth.seguranca'),
             'sair': url_for('auth.logout'),
+        },
+        # "Ver como" (teste 360, 26/12/2026): quando o administrador está
+        # vendo o sistema como esta pessoa, a casca mostra a faixa do modo em
+        # toda tela, com a saída. Fora do modo, ``None``.
+        'ver_como': modo and {
+            'pessoa': modo['pessoa'], 'perfil': modo['perfil'], 'admin': modo['admin'],
+            'agir': modo['agir'],
+            'desde': tempo.fmt(modo['desde'], '%d/%m/%Y às %H:%M'),
+            'sair': url_for('api_v1.api_ver_como_sair'),
         },
     })
     resp.headers['Cache-Control'] = 'no-store'

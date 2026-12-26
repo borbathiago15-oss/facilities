@@ -5,7 +5,7 @@
 // (relatorios.telas.acao_agir). O PDF, o Excel e as fotos continuam servidos
 // pelo servidor (só links); o portal do cliente continua o antigo.
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
-import type { CorpoDoRelatorio, DadosDoInicio, DadosDoRelatorio } from './tipos';
+import type { CorpoDoRelatorio, DadosDaPrevia, DadosDoInicio, DadosDoRelatorio } from './tipos';
 
 const API = '/api/v1/relatorios';
 
@@ -130,10 +130,69 @@ export function CorpoDoRelatorioDoMes({ c, recado }: { c: CorpoDoRelatorio; reca
 
 // ── O relatório do mês na gestão ──────────────────────────────────────────
 
+/** A PRÉVIA do relatório como o cliente vê (teste 360, 26/12/2026): a mesma
+ * página do portal (o título, o recado e o corpo), dentro de uma moldura que
+ * diz com todas as letras que é prévia. Só leitura: nada é liberado aqui. */
+export function PreviaDoRelatorio({ dados }: { dados: DadosDaPrevia }) {
+  const p = dados.previa;
+  const liberada = p.versao === 'liberada';
+  return (
+    <div data-tela-pronta="relatorio-previa">
+      <Migalhas itens={[['Relatórios', '/novo/relatorios'], [dados.local.nome, dados.links.relatorio], ['Prévia', null]]} />
+      <section className="fc-previa-faixa mb-3" role="note" aria-labelledby="previa-tit">
+        <div>
+          <h1 className="h5 fw-bold mb-1" id="previa-tit"><i className="bi bi-eye" aria-hidden="true"></i> PRÉVIA · como o cliente vê</h1>
+          <p className="mb-1">
+            {liberada
+              ? <>Esta é a versão que <strong>o cliente tem hoje no portal</strong>, liberada em {p.liberado_em}.</>
+              : p.liberado
+                ? <>Assim o relatório <strong>ficaria se fosse liberado de novo agora</strong>. O cliente continua vendo a versão liberada em {p.liberado_em}.</>
+                : <>Assim o cliente <strong>veria</strong> o relatório se ele fosse liberado agora. <strong>Ele ainda não foi liberado</strong>: o cliente não vê nada deste mês.</>}
+          </p>
+          <p className="small mb-0">Abrir esta prévia <strong>não libera nem muda nada</strong>: só a equipe vê esta página.
+            {!p.mes_fechado && ' O mês ainda está em andamento: os números mudam até o fim dele, e a liberação real só abre no dia 1º do mês seguinte.'}
+            {' '}A liberação de verdade fica na tela do relatório, no botão "Liberar para o cliente".</p>
+        </div>
+        <div className="d-flex flex-wrap gap-2 mt-2">
+          <Ir className="btn btn-dark btn-sm fw-bold" href={dados.links.relatorio}><i className="bi bi-arrow-left" aria-hidden="true"></i> Voltar ao relatório</Ir>
+          {p.liberado && (liberada
+            ? <Ir className="btn btn-outline-dark btn-sm" href={dados.links.atual}>Ver como ficaria com os números de agora</Ir>
+            : <Ir className="btn btn-outline-dark btn-sm" href={dados.links.liberada}>Ver a versão que o cliente tem hoje</Ir>)}
+        </div>
+      </section>
+
+      <div className="fc-previa-moldura" aria-label="O que o cliente vê">
+        <div className="fc-ola"><div>
+          <h2 className="fc-titulo">{dados.local.nome}</h2>
+          <p className="fc-sub mb-0">{dados.nome_do_mes}</p>
+        </div>
+        <div className="d-flex flex-wrap gap-2">
+          <a className="btn btn-primary" href={dados.links.pdf}><i className="bi bi-file-earmark-pdf" aria-hidden="true"></i> Baixar PDF</a>
+          <a className="btn btn-outline-primary" href={dados.links.xlsx}><i className="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Excel</a>
+        </div></div>
+        <CorpoDoRelatorioDoMes c={dados.corpo} recado={dados.recado} />
+      </div>
+    </div>
+  );
+}
+
+/** A pergunta da liberação REAL (teste 360): diz quem passa a ver, o quê e
+ * que não é prévia nem teste. */
+export function perguntaDaLiberacao(dados: DadosDoRelatorio): string {
+  return `LIBERAÇÃO REAL — não é prévia nem teste.\n\n${dados.cliente || 'O cliente'} passa a ver no portal o relatório de ${dados.nome_do_mes} de ${dados.local.nome}, com os números, as fotos e o recado de agora. A versão fica congelada como está.\n\nLiberar para o cliente?`;
+}
+
 export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
-  const { submeter, ocupado, aviso } = useFormulario();
+  const { submeter, enviarFormulario, ocupado, aviso } = useFormulario();
   const loc = dados.local;
   const agir = (acao: string) => submeter(`${API}/cliente/${loc.id}/${dados.mes}/${acao}`);
+  // A liberação é de verdade: pede a confirmação com o cliente, o mês e o
+  // local escritos. A prévia (o botão ao lado) não passa por aqui.
+  const liberar = (ev: React.FormEvent<HTMLFormElement>) => {
+    ev.preventDefault();
+    if (!window.confirm(perguntaDaLiberacao(dados))) return;
+    enviarFormulario(`${API}/cliente/${loc.id}/${dados.mes}/liberar`, ev.currentTarget);
+  };
   const e = dados.escolha;
   return (
     <div data-tela-pronta="relatorio-cliente">
@@ -146,6 +205,7 @@ export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
           : 'ainda não liberado ao cliente'}</p>
       </div>
       <div className="d-flex flex-wrap gap-2">
+        <Ir className="btn btn-outline-dark fw-semibold" href={dados.links.previa}><i className="bi bi-eye" aria-hidden="true"></i> Ver como o cliente vê (prévia)</Ir>
         <a className="btn btn-outline-primary" href={dados.links.pdf}><i className="bi bi-file-earmark-pdf" aria-hidden="true"></i> PDF</a>
         <a className="btn btn-outline-primary" href={dados.links.xlsx}><i className="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Excel</a>
       </div></div>
@@ -153,12 +213,14 @@ export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
       {dados.pode_gerir && (
         <section className="fc-cartao mb-3 fc-rel-gestao" aria-labelledby="r-ges">
           <h2 className="h6 fw-bold" id="r-ges">Antes de liberar</h2>
-          <ol className="small mb-2"><li>Confira os números abaixo.</li><li>Troque as fotos, se quiser (a amostra automática já vem escolhida).</li><li>Deixe um recado, se quiser.</li><li>Libere: o cliente passa a ver no portal.</li></ol>
+          <ol className="small mb-2"><li>Confira os números abaixo.</li><li>Troque as fotos, se quiser (a amostra automática já vem escolhida).</li><li>Deixe um recado, se quiser.</li><li>Veja a <Ir href={dados.links.previa}>prévia como o cliente vê</Ir>: ela não libera nada.</li><li>Libere: o cliente passa a ver no portal.</li></ol>
           <form method="post" className="mb-2" onSubmit={agir('recado')}>
             <label className="form-label small fw-semibold" htmlFor="recado">Recado ao cliente (opcional)</label>
             <textarea className="form-control mb-2" id="recado" name="recado" rows={2} maxLength={1500} defaultValue={dados.recado} placeholder="Ex.: Em setembro reforçamos a limpeza do 2º andar por causa do evento."></textarea>
             <button className="btn btn-sm btn-outline-primary" type="submit" disabled={ocupado}>Salvar recado</button>
           </form>
+          <h3 className="h6 fw-bold mt-3 mb-1" id="r-lib"><i className="bi bi-send-check" aria-hidden="true"></i> Liberação real</h3>
+          <p className="small mb-2">Liberar é de verdade: o cliente passa a ver este relatório no portal e a versão fica congelada. Para só conferir como fica, use a <Ir href={dados.links.previa}>prévia</Ir> — ela não libera nada.</p>
           {dados.mes_fechado ? (
             <div className="d-flex flex-wrap gap-2">
               {dados.liberado_em ? (
@@ -170,16 +232,16 @@ export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
                         <ul className="mb-1">{dados.mudou.map(([oQue, antes, agora]) => <li key={oQue}>{oQue}: {antes} → {agora}</li>)}</ul>
                         Se a correção deve chegar ao cliente, libere de novo.
                       </div>
-                      <form method="post" onSubmit={agir('liberar')}><button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar a versão atual</button></form>
+                      <form method="post" onSubmit={liberar}><button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar a versão atual</button></form>
                     </>
                   )}
                   <form method="post" onSubmit={agir('recolher')}><button className="btn btn-outline-danger" type="submit" disabled={ocupado}>Recolher do portal</button></form>
                 </>
               ) : (
-                <form method="post" onSubmit={agir('liberar')}><button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar para o cliente</button></form>
+                <form method="post" onSubmit={liberar}><button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar para o cliente</button></form>
               )}
             </div>
-          ) : <p className="small text-muted mb-0">O mês ainda não acabou: a liberação abre no dia 1º do mês seguinte.</p>}
+          ) : <p className="small text-muted mb-0">O mês ainda não acabou: a liberação abre no dia 1º do mês seguinte. Até lá, a prévia mostra como o cliente veria.</p>}
         </section>
       )}
 

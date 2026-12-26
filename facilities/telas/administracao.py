@@ -26,8 +26,10 @@ telas; a errada conta no bloqueio da conta dele e, no limite, a sessão cai
 from flask import jsonify, url_for
 from flask_login import current_user, login_required
 
+from facilities import tempo
 from facilities.core import admin as adm
-from facilities.core.acesso import admin_required
+from facilities.core import ver_como
+from facilities.core.acesso import ID_MAXIMO, admin_required
 from facilities.core.hierarquia import alcance, cadeia_acima
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _recados, _sem_cache, nova
@@ -50,10 +52,16 @@ def _pessoa(u):
         'perfil_rotulo': u.perfil_rotulo, 'ativo': bool(u.is_active),
         'todos_os_locais': bool(u.all_clients), 'superior_id': u.superior_id,
         'cliente_id': u.cliente_id, 'locais': [c.id for c in u.clients],
+        # Os nomes, para a lista dizer em quais locais a pessoa está sem
+        # abrir o formulário (teste 360, 26/12/2026).
+        'locais_nomes': sorted(c.name for c in u.clients),
         'permissoes': [p for p in u.permissions], 'segunda_etapa': bool(u.totp_ativo),
         # A própria conta: sem "Gerar senha temporária" (a ação recusa), o
         # caminho é "Trocar senha".
         'propria': u.id == current_user.id,
+        # "Ver como" (teste 360, 26/12/2026): a equipe ativa, fora o próprio
+        # administrador, outro administrador e o cliente.
+        'pode_ver_como': ver_como.pode_ser_vista(current_user, u) is None,
         'alcance': alcance(u),
         'cadeia': [{'nome': p.name, 'perfil': p.perfil_rotulo}
                    for p in reversed(cadeia_acima(u))],
@@ -74,7 +82,59 @@ def api_admin_usuarios():
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo}
                        for s in c['superiores']],
         'clientes': [{'id': k.id, 'nome': k.nome} for k in c['clientes']],
+        # O registro do "Ver como": quem viu como quem, quando e como saiu.
+        'ver_como': [_registro_do_ver_como(r) for r in ver_como.ultimos()],
     })
+
+
+# ── Ver como ─────────────────────────────────────────────────────────────
+
+def _registro_do_ver_como(r):
+    quando = '%d/%m/%Y às %H:%M'
+    return {
+        'id': r.id, 'admin': r.admin.name, 'pessoa': r.pessoa.name,
+        'perfil': ver_como.rotulo_do_perfil(r.perfil),
+        'inicio': tempo.fmt(r.iniciado_em, quando),
+        'fim': tempo.fmt(r.encerrado_em, quando) if r.encerrado_em else None,
+        'como_terminou': ver_como.MOTIVOS.get(r.motivo_fim, r.motivo_fim) if r.motivo_fim else None,
+        'agir': bool(r.pode_agir), 'envios': r.envios or 0,
+    }
+
+
+@api.post('/admin/usuarios/<int:uid>/ver-como')
+@login_required
+@admin_required
+def api_ver_como_entrar(uid):
+    """O administrador passa a ver o sistema como a pessoa. ``agir`` = "ver
+    e testar envios"; sem ele, "só ver". O destino é a porta de entrada do
+    perfil dela (o aplicativo de campo ou o Início)."""
+    from facilities.campo.rotas import destino_depois_do_login
+    from facilities.core.models import User
+    from facilities.extensions import db
+    # Id que não cabe na coluna é pessoa que não existe (nunca erro 500).
+    pessoa = db.session.get(User, uid) if 0 < uid <= ID_MAXIMO else None
+    admin = current_user._get_current_object()
+    motivo = ver_como.pode_ser_vista(admin, pessoa)
+    if motivo:
+        resp = jsonify({'error': motivo, 'recados': [{'tipo': 'danger', 'texto': motivo}]})
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp, 404 if pessoa is None or pessoa.is_deleted else 400
+    r = ver_como.iniciar(admin, pessoa, agir=_dados().get('agir') in ('1', 'true', 'on'))
+    return _sem_cache({'destino': destino_depois_do_login(pessoa), 'registro': r.id,
+                       'recados': []})
+
+
+@api.post('/ver-como/sair')
+@login_required
+def api_ver_como_sair():
+    """Volta ao Administrador. Vale de qualquer tela do modo (quem pede é,
+    neste pedido, a pessoa assumida); fora do modo não faz nada."""
+    from facilities.extensions import db
+    from facilities.telas.estreia import url_nova
+    estava = ver_como.encerrar('voltou') is not None
+    db.session.commit()
+    return _sem_cache({'destino': url_nova('admin.usuarios' if estava else 'core.inicio'),
+                       'recados': []})
 
 
 def _com_senha(feito, texto, destino):

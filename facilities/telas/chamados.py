@@ -50,6 +50,13 @@ def _pares(d):
     return [[k, v] for k, v in d.items()]
 
 
+def rotina_para_a_tela(r):
+    """A situação da rotina automática (``rotas.servico.situacao_da_rotina``)
+    como a tela escreve: a hora da última passada em Brasília."""
+    return {'a_cada_min': r['a_cada_min'], 'parada': r['parada'],
+            'ultima': _hora(r['ultima'], '%d/%m/%Y às %H:%M')}
+
+
 def _filtro(nome, *args):
     return current_app.jinja_env.filters[nome](*args)
 
@@ -187,8 +194,25 @@ def api_chamados_novo():
         'contratos': [{'id': x.id, 'nome': x.name} for x in c['contratos']],
         'areas': {str(k): v for k, v in c['areas'].items()},
         'client_id': c['client_id'],
+        'avisados': _avisados(c['avisados']) if c['avisados'] else None,
         'prioridades': _pares(c['prioridades']), 'categorias': _pares(c['categorias']),
     })
+
+
+def _avisados(c):
+    """Quem será avisado do chamado novo num local: os nomes e o perfil de
+    cada pessoa (a tela mostra antes de salvar) e, sem ninguém, se é porque
+    só quem está abrindo cuida do local."""
+    return {'client_id': c['client_id'],
+            'pessoas': [{'nome': u.name, 'perfil': u.perfil_rotulo} for u in c['pessoas']],
+            'so_voce': bool(c['autor_cuida']) and not c['pessoas']}
+
+
+@api.get('/chamados/avisados')
+@login_required
+@module_required(MODULO)
+def api_chamados_avisados():
+    return _sem_cache(_avisados(chr_.contexto_avisados(request.args)))
 
 
 def _pausa(seg):
@@ -279,6 +303,11 @@ def api_materiais_consumo(cid):
 def api_demandas_painel():
     c = dem.contexto_painel(request.args)
     tipos, situacoes = c['tipos'], c['situacoes']
+    # As mesmas regras do menu (``core/menu.py``): a rotina dos locais e a
+    # estrutura com os QR.
+    papel = current_user._effective_role()
+    ve_rotina = current_user.e_gestao() or papel in ('supervisor', 'visualizador')
+    ve_estrutura = current_user.e_gestao() or papel == 'visualizador'
     return _sem_cache({
         'itens': [{'tipo': i['tipo'], 'tipo_rotulo': tipos[i['tipo']],
                    'situacao': i['situacao'], 'situacao_rotulo': situacoes[i['situacao']],
@@ -290,7 +319,18 @@ def api_demandas_painel():
         'local': c['cid'], 'tipo': c['tipo'], 'situacao': c['situacao'],
         'tipos': _pares(tipos), 'situacoes': _pares(situacoes),
         'contagem': c['contagem'],
-        'links': {'cobrancas': url_nova('cobrancas.lista')},
+        'links': {
+            'cobrancas': url_nova('cobrancas.lista'),
+            # "Nova demanda" (teste 360, 26/12/2026): a demanda que se cria à
+            # mão é o chamado — o botão leva ao formulário dele, já no local
+            # do filtro. Só para quem abre chamado (a Diretoria só lê).
+            'novo_chamado': (url_for('telas.chamados_novo', client_id=c['cid'])
+                             if current_user.can_access(chr_.MODULO) else None),
+            # De onde vêm as outras: os atalhos que este perfil abre.
+            'rotina': url_nova('rotas.inicio') if ve_rotina else None,
+            'estrutura': url_nova('cadastros.inicio') if ve_estrutura else None,
+            'app': url_nova('campo.inicio'),
+        },
     })
 
 
@@ -301,6 +341,22 @@ def api_demandas_painel():
 def api_preventiva_local(cid):
     c = prv.contexto_local(cid)
     loc, prioridades = c['local'], c['prioridades']
+    hoje = c['dia']
+
+    def abertura(p):
+        """Quando a ordem do próximo vencimento abre (teste 360): já aberta
+        (pelo "Abrir agora"), hoje (na próxima passada da rotina) ou no dia."""
+        ciclo = prv.servico.ciclo_do_proximo_vencimento(p)
+        dia = prv.servico.abre_em(p)
+        ch = ciclo.chamado if ciclo is not None else None
+        return {
+            'abre_em': dia.strftime('%d/%m/%Y'),
+            'abre': 'aberta' if ciclo is not None else ('hoje' if dia <= hoje else 'depois'),
+            'ordem_aberta': ({'numero': ch.numero,
+                              'url': nova(url_for('chamados.ver', chamado_id=ch.id))}
+                             if ch is not None else None),
+            'pode_abrir_agora': bool(c['pode_abrir'] and p.is_active and ciclo is None),
+        }
 
     def ciclo(x):
         ch = x.chamado
@@ -323,6 +379,7 @@ def api_preventiva_local(cid):
             'responsavel_id': p.responsavel_id,
             'responsavel': p.responsavel.name if p.responsavel else None,
             'ciclos': [ciclo(x) for x in p.ciclos[:3]],
+            **abertura(p),
         }
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
@@ -335,7 +392,8 @@ def api_preventiva_local(cid):
                          for e in c['equipamentos']],
         'tecnicos': [{'id': t.id, 'nome': t.name} for t in c['tecnicos']],
         'prioridades': _pares(prioridades), 'hoje': c['hoje'],
-        'pode_montar': c['pode_montar'],
+        'pode_montar': c['pode_montar'], 'pode_abrir': c['pode_abrir'],
+        'rotina': rotina_para_a_tela(c['rotina']),
         'links': {'pontos': nova(url_for('cadastros.local', cid=loc.id)),
                   'checklists': nova(url_for('rotas.local', cid=loc.id))},
     })
@@ -351,3 +409,9 @@ def api_preventiva_criar(cid):
 @login_required
 def api_preventiva_editar(pid):
     return _feito(prv.acao_editar(pid, _dados()))
+
+
+@api.post('/preventiva/<int:pid>/abrir-agora')
+@login_required
+def api_preventiva_abrir_agora(pid):
+    return _feito(prv.acao_abrir_agora(pid))

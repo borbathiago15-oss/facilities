@@ -40,5 +40,18 @@ export type DadosDoRelatorio = {
   mudou: [string, string, string][];
   corpo: CorpoDoRelatorio;
   escolha: { todas: (Foto & { escolhida: boolean })[]; automatica: boolean; fotos_max: number } | null;
-  links: { inicio: string; pdf: string; xlsx: string };
+  links: { inicio: string; previa: string; pdf: string; xlsx: string };
+};
+
+/** A prévia "como o cliente vê" (teste 360): o corpo e o recado que o portal
+ * entrega, e de qual versão — a que o cliente tem hoje (``liberada``) ou a de
+ * agora (``atual``, como ficaria se liberasse). Só leitura. */
+export type DadosDaPrevia = {
+  local: { id: number; nome: string }; cliente: string | null; mes: string; nome_do_mes: string;
+  recado: string; corpo: CorpoDoRelatorio;
+  previa: {
+    versao: 'atual' | 'liberada'; liberado: boolean; liberado_em: string | null;
+    mes_fechado: boolean; pode_gerir: boolean;
+  };
+  links: { relatorio: string; atual: string; liberada: string; pdf: string; xlsx: string };
 };

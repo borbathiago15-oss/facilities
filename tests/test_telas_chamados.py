@@ -115,8 +115,10 @@ def _rotas_novas(app_module):
 
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 6
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 5
+    # Com o "Abrir agora" da preventiva e o "quem será avisado" do chamado
+    # (teste 360, 26/12/2026).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 7
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 6
     assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 5
     for metodo, url in rotas:
         r = client.open(url, method=metodo)
@@ -626,7 +628,13 @@ def test_a_preventiva_traz_os_dados(app_module, cena, auth_client):
         'ciclos': [{'vencimento': hoje.strftime('%d/%m/%Y'),
                     'chamado': {'url': f"/novo/chamados/{cena['preventiva']}",
                                 'numero': f"OS-{cena['preventiva']:05d}",
-                                'status_rotulo': 'Aberto'}}]}]
+                                'status_rotulo': 'Aberto'}}],
+        # Quando a ordem do próximo vencimento abre (teste 360): no dia dele
+        # (antecedência zero), ainda não aberta, e o administrador pode abrir já.
+        'abre_em': (hoje + timedelta(days=15)).strftime('%d/%m/%Y'), 'abre': 'depois',
+        'ordem_aberta': None, 'pode_abrir_agora': True}]
+    assert d['pode_abrir'] is True
+    assert set(d['rotina']) == {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
     # O que o "Novo plano" oferece: os pontos, os checklists publicados, os
     # equipamentos e quem atende o local.
     assert d['pontos'] == [{'id': cena['ponto'], 'rotulo': PONTO, 'ativo': True}]

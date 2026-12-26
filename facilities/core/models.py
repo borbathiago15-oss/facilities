@@ -315,3 +315,32 @@ class PushInscricao(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     ultimo_envio_em = db.Column(db.DateTime)
     falhas = db.Column(db.Integer, default=0, nullable=False)
+
+
+class VerComoRegistro(db.Model):
+    """O registro de auditoria do "Ver como" (teste 360, 26/12/2026): quem (o
+    administrador), como quem (a pessoa, e o perfil dela na hora), de quando a
+    quando, como terminou, se podia enviar e quantos envios foram feitos no
+    modo.
+
+    As regras moram em ``core/ver_como.py``. A linha nasce ao entrar no modo
+    e fecha ao sair; nunca é apagada pela tela."""
+    __tablename__ = 'ver_como_registros'
+    id = db.Column(db.Integer, primary_key=True)
+    admin_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
+                         nullable=False, index=True)
+    pessoa_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
+                          nullable=False, index=True)
+    # O perfil da pessoa quando o modo começou (ele pode mudar depois).
+    perfil = db.Column(db.String(20), nullable=False)
+    iniciado_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+    encerrado_em = db.Column(db.DateTime)
+    # Como terminou: ``core.ver_como.MOTIVOS``.
+    motivo_fim = db.Column(db.String(20))
+    # "Só ver" (os envios ficam bloqueados) ou "ver e testar envios".
+    pode_agir = db.Column(db.Boolean, default=False, nullable=False)
+    # Quantos envios (o que não é só leitura) foram aceitos no modo.
+    envios = db.Column(db.Integer, default=0, nullable=False)
+
+    admin = db.relationship('User', foreign_keys=[admin_id])
+    pessoa = db.relationship('User', foreign_keys=[pessoa_id])

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -145,7 +145,7 @@ describe('abrir', () => {
 
   it('envia o formulário (com as fotos) e vai ao chamado com o recado', async () => {
     respostas['/api/v1/chamados/'] = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Chamado OS-00009 aberto.' }], destino: '/novo/chamados/9' } };
-    abrir(<Novo dados={{ ...dados, client_id: 3 }} />, '/chamados/novo');
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [], so_voce: true } }} />, '/chamados/novo');
     await userEvent.type(screen.getByLabelText('O que está errado?'), 'Lâmpada');
     await userEvent.upload(screen.getByLabelText(/Fotos/), new File(['x'], 'a.png', { type: 'image/png' }));
     await userEvent.click(screen.getByRole('button', { name: 'Abrir chamado' }));
@@ -156,6 +156,49 @@ describe('abrir', () => {
     expect(corpo.get('titulo')).toBe('Lâmpada');
     // (o jsdom não põe no FormData o arquivo do ``upload``: basta o campo ir)
     expect(corpo.has('arquivo')).toBe(true);
+  });
+
+  it('antes de salvar, diz quem será avisado; sem contrato escolhido, pede o contrato', async () => {
+    respostas['/api/v1/chamados/avisados?client_id=3'] = { status: 200, corpo: {
+      client_id: 3, so_voce: false,
+      pessoas: [{ nome: 'Gustavo', perfil: 'Gerente' }, { nome: 'Sueli', perfil: 'Supervisor' }] } };
+    abrir(<Novo dados={dados} />, '/chamados/novo');
+    expect(screen.getByText(/Escolha o contrato para ver quem recebe o aviso/)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Contrato'), '3');
+    expect(await screen.findByText('Gustavo')).toBeInTheDocument();
+    const caixa = screen.getByRole('region', { name: 'Quem será avisado ao salvar' });
+    expect(caixa).toHaveTextContent('2 pessoas recebem o aviso');
+    expect(caixa).toHaveTextContent('Gustavo — Gerente');
+    expect(caixa).toHaveTextContent('Sueli — Supervisor');
+    expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/chamados/avisados?client_id=3']);
+  });
+
+  it('sem ninguém para avisar, o aviso é explícito antes de salvar', async () => {
+    respostas['/api/v1/chamados/avisados?client_id=4'] = { status: 200, corpo: { client_id: 4, pessoas: [], so_voce: false } };
+    // O contrato que já veio escolhido traz a lista com a tela: sem busca.
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [{ nome: 'Gustavo', perfil: 'Gerente' }], so_voce: false } }} />);
+    expect(screen.getByText('Gustavo')).toBeInTheDocument();
+    expect(screen.getByText(/Uma pessoa recebe o aviso/)).toBeInTheDocument();
+    expect(chamadas).toHaveLength(0);
+    await userEvent.selectOptions(screen.getByLabelText('Contrato'), '4');
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('Ninguém será avisado deste chamado.');
+    expect(alerta).toHaveTextContent('o administrador é alertado');
+    expect(screen.queryByText('Gustavo')).toBeNull();
+  });
+
+  it('quando só quem abre cuida do local, diz "ninguém além de você"', () => {
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [], so_voce: true } }} />);
+    expect(screen.getByText('Ninguém além de você.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('se a conferência falhar, o chamado ainda pode ser aberto', async () => {
+    respostas['/api/v1/chamados/avisados?client_id=4'] = { status: 500, corpo: { error: 'x' } };
+    abrir(<Novo dados={dados} />);
+    await userEvent.selectOptions(screen.getByLabelText('Contrato'), '4');
+    expect(await screen.findByText(/Não foi possível conferir agora quem será avisado/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Abrir chamado' })).not.toBeDisabled();
   });
 });
 
@@ -238,6 +281,35 @@ describe('as demandas', () => {
     expect(screen.getAllByText('Atrasada')[0].closest('a')).toHaveClass('border-primary');
   });
 
+  it('"Nova demanda" abre o chamado, e a tela diz de onde vêm as outras', () => {
+    abrir(<Demandas dados={{ ...dados, links: {
+      cobrancas: '/novo/cobrancas/', novo_chamado: '/novo/chamados/novo?client_id=3',
+      rotina: '/novo/rotas/', estrutura: '/novo/cadastros/', app: '/novo/app' } }} />);
+    // O botão leva ao formulário do chamado, já no local do filtro.
+    expect(screen.getByRole('link', { name: 'Nova demanda' })).toHaveAttribute('href', '/chamados/novo?client_id=3');
+    const origem = screen.getByText(/"Nova demanda" abre um chamado\. As outras demandas nascem sozinhas/).closest('details')!;
+    const itens = within(origem).getAllByRole('listitem').map((li) => li.textContent);
+    expect(itens.map((t) => t!.split(':')[0])).toEqual(['Chamado', 'Preventiva', 'Aviso do público',
+      'Visita de supervisão', 'Pedido de insumo', 'Cobrança do cliente']);
+    expect(itens[1]).toContain('nasce sozinha do plano preventivo do local');
+    expect(itens[2]).toContain('lê o QR de uma área');
+    // Os atalhos para a origem de cada uma.
+    const atalhos = within(origem).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
+    expect(atalhos).toEqual([
+      ['Rotina dos locais', '/rotas/'],
+      ['Estrutura e QR dos locais', '/cadastros/'], ['Rotina dos locais', '/rotas/'],
+      ['Aplicativo de campo', '/app'], ['Cobranças do cliente', '/novo/cobrancas/']]);
+  });
+
+  it('quem só acompanha (Diretoria) não tem o botão, mas vê de onde cada demanda vem', () => {
+    abrir(<Demandas dados={{ ...dados, links: { cobrancas: '/novo/cobrancas/', novo_chamado: null,
+      rotina: '/novo/rotas/', estrutura: null, app: '/novo/app' } }} />);
+    expect(screen.queryByRole('link', { name: 'Nova demanda' })).toBeNull();
+    const origem = screen.getByText('De onde vem cada demanda').closest('details')!;
+    expect(within(origem).getAllByRole('listitem')[0]).toHaveTextContent('o seu perfil só acompanha');
+    expect(within(origem).queryByRole('link', { name: 'Estrutura e QR dos locais' })).toBeNull();
+  });
+
   it('os cartões e o filtro vão aos endereços da antiga', async () => {
     expect(urlDaSituacao('hoje', null, '')).toBe('/novo/demandas/?situacao=hoje&tipo=');
     expect(urlDaSituacao('hoje', 3, 'chamado')).toBe('/novo/demandas/?situacao=hoje&local=3&tipo=chamado');
@@ -256,12 +328,62 @@ describe('a preventiva', () => {
         modelo_id: 9, modelo: 'Limpeza', intervalo_dias: 30, antecedencia_dias: 2, proxima_em: '10/11/2026',
         proxima_em_iso: '2026-11-10', prioridade: 'alta', prioridade_rotulo: 'Alta', responsavel_id: 11, responsavel: 'Caio',
         ciclos: [{ vencimento: '10/10/2026', chamado: { url: '/novo/chamados/7', numero: 'OS-00007', status_rotulo: 'Fechado' } },
-          { vencimento: '10/09/2026', chamado: null }] }],
+          { vencimento: '10/09/2026', chamado: null }],
+        abre_em: '08/11/2026', abre: 'depois', ordem_aberta: null, pode_abrir_agora: true }],
       modelos: [{ id: 9, nome: 'Limpeza', ativo: true }],
       pontos: [{ id: 1, rotulo: 'Hall · Porta', ativo: true }, { id: 2, rotulo: 'Copa · Pia', ativo: true }],
       equipamentos: [], tecnicos: [{ id: 11, nome: 'Caio' }], prioridades: PRI, hoje: '2026-11-02', pode_montar: true,
+      rotina: { a_cada_min: 5, parada: false, ultima: '02/11/2026 às 09:35' }, pode_abrir: true,
       links: { pontos: '/novo/cadastros/locais/3', checklists: '/novo/rotas/locais/3' }, ...extra };
   }
+
+  it('diz o dia e a hora em que a ordem abre, e a última passada da rotina', () => {
+    abrir(<Preventiva dados={prev()} />);
+    const quadro = screen.getByRole('region', { name: 'Quando a ordem abre' });
+    expect(quadro).toHaveTextContent('a partir da 0h (horário de Brasília)');
+    expect(quadro).toHaveTextContent('a cada 5 minutos');
+    expect(quadro).toHaveTextContent('Última passada da rotina: 02/11/2026 às 09:35.');
+    expect(screen.getByText('08/11/2026').tagName).toBe('STRONG');
+    expect(screen.getByText(/2 dia\(s\) antes do vencimento/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('abre hoje: diz que é na próxima passada; já aberta: mostra a ordem e tira o botão', () => {
+    const base = prev();
+    abrir(<Preventiva dados={prev({ planos: [
+      { ...base.planos[0], abre: 'hoje' },
+      { ...base.planos[0], id: 6, nome: 'Extintor', abre: 'aberta', pode_abrir_agora: false,
+        ordem_aberta: { numero: 'OS-00012', url: '/novo/chamados/12' } }] })} />);
+    expect(screen.getByText(/na próxima passada da rotina \(em até 5 minutos\)/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'OS-00012' })).toHaveAttribute('href', '/chamados/12');
+    expect(screen.getAllByRole('button', { name: /Abrir agora/ })).toHaveLength(1);
+  });
+
+  it('rotina parada vira alerta, com a última passada', () => {
+    abrir(<Preventiva dados={prev({ rotina: { a_cada_min: 5, parada: true, ultima: '01/11/2026 às 08:00' } })} />);
+    const alerta = screen.getByRole('alert');
+    expect(alerta).toHaveTextContent('A rotina automática está parada.');
+    expect(alerta).toHaveTextContent('A última passada foi em 01/11/2026 às 08:00.');
+  });
+
+  it('"Abrir agora" pede confirmação e envia; sem confirmar, não envia', async () => {
+    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    abrir(<Preventiva dados={prev()} />, '/preventiva/locais/3');
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
+    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('"Filtro", com vencimento em 10/11/2026'));
+    expect(confirma).toHaveBeenCalledWith(expect.stringContaining('para Caio'));
+    expect(chamadas).toHaveLength(0);
+    confirma.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a ordem de Filtro' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/preventiva/5/abrir-agora']));
+  });
+
+  it('quem só consulta não vê o "Abrir agora"', () => {
+    const base = prev();
+    abrir(<Preventiva dados={prev({ pode_montar: false, pode_abrir: false,
+      planos: [{ ...base.planos[0], pode_abrir_agora: false }] })} />);
+    expect(screen.queryByRole('button', { name: /Abrir agora/ })).toBeNull();
+  });
 
   it('mostra o plano como a antiga e os campos de editar já preenchidos', () => {
     abrir(<Preventiva dados={prev()} />);

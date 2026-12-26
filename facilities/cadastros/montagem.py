@@ -291,7 +291,8 @@ def criar_convite(autor, dados, agora=None):
         raise CadastroInvalido('Informe um e-mail válido: é com ele que a pessoa vai entrar.')
     if User.por_email(email) is not None:
         raise CadastroInvalido('Já existe uma pessoa com este e-mail no sistema. Se ela precisa '
-                               'deste local, peça ao administrador para incluir.')
+                               'deste local, use "Incluir quem já tem acesso", logo abaixo '
+                               '(ou peça ao administrador, em Pessoas).')
     telefone = _telefone(dados.get('telefone'))
 
     permitidos = {c.id for c in _locais_permitidos(autor)}
@@ -499,6 +500,95 @@ def autorizar_passagem(autor, pessoa, autorizar):
         link='/passagem-de-turno/turno'))
     return (f'{pessoa.name} agora pode configurar a passagem de turno dos locais dele.'
             if autorizar else f'{pessoa.name} não configura mais a passagem de turno.')
+
+
+# ── Os locais de quem já tem acesso (teste 360, 26/12/2026) ───────────────
+#
+# O convite já nasce com um ou vários locais; faltava a gestão conseguir
+# MUDAR esses locais depois (só o administrador mudava, na tela de pessoas) e
+# incluir no local quem já tinha acesso ao sistema (o convite recusava o
+# e-mail repetido e mandava procurar o administrador).
+#
+# A régua é a do convite: a gestão mexe em quem ela poderia convidar (o
+# gerente: coordenador, supervisor, encarregado/ASG e técnico; o coordenador:
+# supervisor, encarregado/ASG e técnico) e só nos locais da carteira dela.
+# Local que a pessoa tem fora da carteira de quem altera fica como está.
+
+PERFIS_SEM_LOCAL = ('cliente', 'visualizador')   # não veem por local marcado
+
+
+def pode_alterar_locais(autor, pessoa):
+    """``autor`` pode mudar os locais marcados de ``pessoa``?"""
+    return (pode_montar(autor) and pessoa is not None and pessoa.id != autor.id
+            and pessoa.is_active and not pessoa.is_deleted
+            and pessoa.role in perfis_que_convida(autor)
+            and pessoa.role not in PERFIS_SEM_LOCAL)
+
+
+def _avisar_locais(autor, pessoa):
+    nomes = ', '.join(sorted(c.name for c in pessoa.clients)) or 'nenhum local'
+    db.session.add(Notification(
+        user_id=pessoa.id, notification_type='permissao',
+        title='Os seus locais mudaram',
+        message=f'{autor.name} alterou os locais que você vê e de que recebe aviso: {nomes}.',
+        link='/'))
+
+
+def alterar_locais(autor, pessoa, ids):
+    """Troca os locais marcados de ``pessoa`` DENTRO da carteira de ``autor``:
+    os ``ids`` escolhidos ficam, os outros locais do autor saem, e os que a
+    pessoa tem fora da carteira dele não mudam. → a frase da tela."""
+    if not pode_alterar_locais(autor, pessoa):
+        raise CadastroInvalido('Você só altera os locais de quem você pode convidar: '
+                               + (', '.join(PERFIS[p] for p in perfis_que_convida(autor)
+                                            if p not in PERFIS_SEM_LOCAL) or 'ninguém') + '.')
+    permitidos = {c.id: c for c in _locais_permitidos(autor)}
+    escolhidos = sorted({int(x) for x in ids if str(x).isdigit()})
+    if any(cid not in permitidos for cid in escolhidos):
+        raise CadastroInvalido('Um dos locais escolhidos não está entre os seus.')
+    de_fora = [c for c in pessoa.clients if c.id not in permitidos]
+    novos = de_fora + [permitidos[cid] for cid in escolhidos]
+    # A mesma exigência do convite: quem trabalha por local marcado fica com
+    # ao menos um (o gerente vê pelos clientes dele; o "todos os locais"
+    # também não depende da marca).
+    if not novos and pessoa.role != 'gerente' and not pessoa.all_clients:
+        raise CadastroInvalido(f'{pessoa.name} precisa ficar com ao menos um local. Para tirar '
+                               'o acesso de quem saiu, peça ao administrador para desativar '
+                               'a pessoa.')
+    antes = {c.id for c in pessoa.clients}
+    if antes == {c.id for c in novos}:
+        return f'Os locais de {pessoa.name} já eram estes.'
+    pessoa.clients = novos
+    _avisar_locais(autor, pessoa)
+    nomes = ', '.join(sorted(c.name for c in novos)) or 'nenhum local'
+    return f'Locais de {pessoa.name} atualizados: {nomes}.'
+
+
+def incluir_no_local(autor, email, local):
+    """Inclui em ``local`` quem JÁ tem acesso ao sistema, pelo e-mail (sem
+    convite novo: a pessoa continua com a senha dela). → a frase da tela."""
+    email = (email or '').strip().lower()[:150]
+    if not _email_valido(email):
+        raise CadastroInvalido('Informe o e-mail com que a pessoa entra no sistema.')
+    if local.id not in {c.id for c in _locais_permitidos(autor)}:
+        raise CadastroInvalido('Este local não está entre os seus.')
+    pessoa = User.por_email(email)
+    if pessoa is None or pessoa.is_deleted:
+        raise CadastroInvalido('Não há ninguém com este e-mail no sistema. Para quem ainda não '
+                               'tem acesso, use "Convidar uma pessoa".')
+    if not pessoa.is_active:
+        raise CadastroInvalido(f'{pessoa.name} está com o acesso desativado. Peça ao '
+                               'administrador para reativar.')
+    if not pode_alterar_locais(autor, pessoa):
+        raise CadastroInvalido(f'{pessoa.name} é {PERFIS.get(pessoa.role, pessoa.role)}: os '
+                               'locais deste perfil são alterados pelo administrador, em '
+                               'Pessoas.')
+    if local in pessoa.clients:
+        return f'{pessoa.name} já tinha este local.'
+    pessoa.clients = list(pessoa.clients) + [local]
+    _avisar_locais(autor, pessoa)
+    return (f'{pessoa.name} agora também vê {local.name} e recebe os avisos deste local. '
+            'Não precisa de convite: ela continua entrando com a senha dela.')
 
 
 # ── Texto do convite (WhatsApp e e-mail) ──────────────────────────────────

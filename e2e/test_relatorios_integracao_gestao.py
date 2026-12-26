@@ -53,6 +53,30 @@ def test_o_relatorio_do_cliente(servidor, navegador, perfil, relatorios):
         pg.fill('#recado', 'Reforçamos a limpeza do 2º andar.')
         _enviar(pg, 'Salvar recado', 'Recado salvo.', 'relatorio-cliente')
         assert pg.locator('.fc-rel-recado', has_text='Reforçamos a limpeza do 2º andar.').count() == 1
+        # A prévia como o cliente vê (teste 360, 26/12/2026): abre, mostra a
+        # faixa e o recado, e NÃO libera nada.
+        pg.get_by_role('link', name='Ver como o cliente vê (prévia)').click()
+        pg.wait_for_url(f'**{relatorios}/relatorios/cliente/{lid}/{passado}/previa')
+        _pronta(pg, 'relatorio-previa')
+        faixa = pg.locator('.fc-previa-faixa')
+        assert 'PRÉVIA' in faixa.inner_text() and 'não libera nem muda nada' in faixa.inner_text()
+        assert pg.locator('text=Reforçamos a limpeza do 2º andar.').count() == 1
+        assert pg.get_by_role('button', name='Liberar para o cliente').count() == 0
+        _sem_rolagem(pg, 'a prévia do relatório')
+        assert servidor['sql']('SELECT COUNT(*) FROM relatorios_cliente WHERE client_id = ? '
+                               'AND liberado_em IS NOT NULL', lid) == [(0,)]
+        pg.get_by_role('link', name='Voltar ao relatório').click()
+        pg.wait_for_url(f'**{relatorios}/relatorios/cliente/{lid}/{passado}')
+        _pronta(pg, 'relatorio-cliente')
+        # A liberação real pede a confirmação: recusada, nada muda.
+        perguntas = []
+        pg.once('dialog', lambda d: (perguntas.append(d.message), d.dismiss()))
+        pg.get_by_role('button', name='Liberar para o cliente').click()
+        assert 'LIBERAÇÃO REAL' in perguntas[0] and 'GL Armazém 1' in perguntas[0]
+        assert servidor['sql']('SELECT COUNT(*) FROM relatorios_cliente WHERE client_id = ? '
+                               'AND liberado_em IS NOT NULL', lid) == [(0,)]
+        assert pg.locator('text=ainda não liberado ao cliente').count() == 1
+        pg.once('dialog', lambda d: d.accept())
         _enviar(pg, 'Liberar para o cliente', 'Relatório liberado', 'relatorio-cliente')
         assert pg.locator('text=liberado ao cliente em').count() == 1
         assert servidor['sql']('SELECT liberado_em IS NOT NULL FROM relatorios_cliente '

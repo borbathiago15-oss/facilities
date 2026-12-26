@@ -58,7 +58,7 @@ MIGRADOS_EXATOS = ('/painel', '/')
 # Os arquivos continuam no servidor: as etiquetas, a logo, a foto do pedido
 # de insumo (``/materiais/pedidos/<id>/foto``) e o PDF e o Excel do
 # relatório do cliente (``/relatorios/cliente/<id>/<mês>/arquivo.pdf``).
-FORA = ('/etiquetas.pdf', '/logo.png', '/foto', '/arquivo.pdf', '/arquivo.xlsx')
+FORA = ('/etiquetas.pdf', '/etiqueta.pdf', '/logo.png', '/foto', '/arquivo.pdf', '/arquivo.xlsx')
 # Da rotina dos locais, os arquivos (POP/FIT, fotos, referências) continuam
 # no servidor; dos chamados, as fotos e os PDFs; do
 # portal do cliente, as fotos e os POP/FIT (o PDF e o Excel do relatório já
@@ -276,6 +276,17 @@ def api_cadastros_estados():
                                     'ativo': bool(e.is_active)} for e in c['estados']]})
 
 
+def _do_qr(p):
+    """O que as telas de estrutura mostram do QR de um ponto (teste 360,
+    26/12/2026): o código (o que sai impresso embaixo do QR e a pessoa digita
+    quando a câmera não abre), o endereço público do QR, para copiar, e o da
+    etiqueta — um só para local antigo e novo
+    (``/cadastros/locais/<local>/etiquetas.pdf?ponto=<ponto>``)."""
+    return {'codigo': p.codigo_qr,
+            'link_publico': url_for('cadastros.qr', codigo=p.codigo_qr, _external=True),
+            'etiqueta': url_for('cadastros.etiquetas', cid=p.client_id, ponto=p.id)}
+
+
 def _setor(s):
     return {
         'id': s.id, 'nome': s.nome, 'ativo': bool(s.is_active),
@@ -283,7 +294,8 @@ def _setor(s):
             'id': a.id, 'nome': a.nome, 'descricao': a.descricao or '', 'ativo': bool(a.is_active),
             'pontos': [{'id': p.id, 'nome': p.nome, 'descricao': p.descricao or '',
                         'ativo': bool(p.is_active), 'equipamento_id': p.equipamento_id,
-                        'equipamento': p.equipamento.nome if p.equipamento else None}
+                        'equipamento': p.equipamento.nome if p.equipamento else None,
+                        **_do_qr(p)}
                        for p in a.pontos],
             'equipamentos': [{'id': e.id, 'nome': e.nome, 'patrimonio': e.patrimonio or '',
                               'fabricante': e.fabricante or '', 'modelo': e.modelo or '',
@@ -464,7 +476,8 @@ def dados_do_centro(c):
                   if loc.latitude is not None else None},
         'aba': c['aba'],
         'areas': [{'id': p.id, 'nome': p.nome, 'numero': c['numeros'].get(p.id, 0),
-                   'entrada': bool(p.entrada_do_local), 'checklist_id': p.checklist_id}
+                   'entrada': bool(p.entrada_do_local), 'checklist_id': p.checklist_id,
+                   **_do_qr(p)}
                   for p in c['areas']],
         'checklists': [{'id': m.id, 'nome': m.nome} for m in c['checklists']],
         'raio': c['raio'],
@@ -610,7 +623,7 @@ def api_montagem_estrutura(cid):
         'setores': [{'id': s.id, 'nome': s.nome, 'ambientes': [{
             'nome': a.nome,
             'pontos': [{'numero': c['numeros'].get(p.id, 0), 'nome': p.nome,
-                        'entrada': bool(p.entrada_do_local)}
+                        'entrada': bool(p.entrada_do_local), **_do_qr(p)}
                        for p in sorted(a.pontos, key=lambda p: p.id) if p.is_active],
         } for a in s.ambientes if a.is_active]} for s in c['setores']],
         'andamento': c['andamento'],
@@ -637,7 +650,14 @@ def dados_da_equipe(c):
         'convites': [{'id': x.id, 'nome': x.nome,
                       'perfil': c['perfis_nome'].get(x.role, x.role), 'situacao': x.situacao()}
                      for x in c['convites']],
-        'equipe': [{'nome': u.name, 'perfil': u.perfil_rotulo} for u in c['equipe']],
+        # Quem já trabalha aqui, com os locais de cada pessoa: a gestão vê em
+        # quais ela está e muda os da carteira dela (teste 360, 26/12/2026).
+        'equipe': [{'id': u.id, 'nome': u.name, 'perfil': u.perfil_rotulo,
+                    'locais': [x.id for x in u.clients],
+                    'locais_nomes': sorted(x.name for x in u.clients),
+                    'todos_os_locais': bool(u.all_clients),
+                    'pode_alterar': nc.montagem.pode_alterar_locais(eu, u)}
+                   for u in c['equipe']],
         'passos': _passos(c['passos']),
         'links': {'concluir': nova(url_for('rotas.local', cid=loc.id))},
     }
@@ -716,6 +736,18 @@ def api_montagem_convidar(cid):
         return jsonify({'error': str(erro)}), 400
     return _sem_cache(dados_do_convite_criado(
         nc.contexto_convite_criado(convite, token, local=loc, enviado=enviado)))
+
+
+@api.post('/cadastros/novo-contrato/<int:cid>/equipe/<int:uid>/locais')
+@login_required
+def api_montagem_alterar_locais(cid, uid):
+    return _feito(nc.acao_alterar_locais(cid, uid, _dados()))
+
+
+@api.post('/cadastros/novo-contrato/<int:cid>/equipe/incluir')
+@login_required
+def api_montagem_incluir_no_local(cid):
+    return _feito(nc.acao_incluir_no_local(cid, _dados()))
 
 
 @api.post('/cadastros/convites/<int:conv_id>/cancelar')

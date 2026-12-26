@@ -3,7 +3,7 @@
 // templates/cadastros/local.html, com os mesmos textos, campos e classes).
 // A gestão cadastra nos locais da carteira; a diretoria só consulta.
 import { useLocation, useParams } from 'react-router';
-import { Ir, Migalhas, Pagina, RecadosDoEnvio, useFormulario } from './comum';
+import { CodigoDoQr, Ir, Migalhas, Pagina, RecadosDoEnvio, useFormulario } from './comum';
 import { Trilha } from './Cadastros';
 import type { Ambiente, DadosDaTrilha, DadosDoLocal, Equipamento, Ponto, Setor } from './tipos';
 
@@ -129,9 +129,10 @@ function AmbienteDoSetor({ c, a, s }: { c: Ctx; a: Ambiente; s: Setor }) {
             <i className="bi bi-qr-code"></i> <span>{p.nome}</span><Inativo obj={p} />
             {p.equipamento && <span className="small text-muted">{p.equipamento}</span>}
             <span className="ms-auto d-flex flex-wrap gap-2">
-              {p.ativo && <a className="btn btn-outline-primary btn-sm" href={`${d.links.etiquetas}?ponto=${p.id}`} target="_blank" rel="noopener">Etiqueta</a>}
+              {p.ativo && <a className="btn btn-outline-primary btn-sm" href={p.etiqueta} target="_blank" rel="noopener">Etiqueta</a>}
               <BotaoAtivo c={c} entidade="ponto" obj={p} />
             </span>
+            <span className="w-100"><CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} /></span>
             {d.pode_alterar && (
               <details className="w-100"><summary className="small">Alterar ou mudar de ambiente</summary>
                 <form method="post" className="mt-2" onSubmit={c.submeter(url(d, `ponto/${p.id}`))}>

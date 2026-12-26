@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Painel } from '../paineis/Painel';
 import type { DadosDoPainel, LinhaDoPainel } from '../paineis/tipos';
-import { InicioDosRelatorios, RelatorioDoCliente } from './Relatorios';
-import type { CorpoDoRelatorio, DadosDoInicio, DadosDoRelatorio } from './tipos';
+import { InicioDosRelatorios, PreviaDoRelatorio, RelatorioDoCliente } from './Relatorios';
+import type { CorpoDoRelatorio, DadosDaPrevia, DadosDoInicio, DadosDoRelatorio } from './tipos';
 
 let chamadas: { url: string; init?: RequestInit }[] = [];
 let respostas: Record<string, { status: number; corpo: unknown }> = {};
@@ -76,8 +76,20 @@ function relatorio(extra: Partial<DadosDoRelatorio> = {}): DadosDoRelatorio {
     escolha: { todas: [
       { ref: 'chamado:9', legenda: 'CH-1 · Lâmpada · depois', url: '/chamados/anexos/9', escolhida: true },
       { ref: 'execucao:5', legenda: 'Banheiro · Pia', url: '/rotas/fotos/5', escolhida: false }], automatica: true, fotos_max: 12 },
-    links: { inicio: '/novo/relatorios/?mes=2026-09', pdf: '/relatorios/cliente/3/2026-09/arquivo.pdf', xlsx: '/relatorios/cliente/3/2026-09/arquivo.xlsx' },
+    links: { inicio: '/novo/relatorios/?mes=2026-09', previa: '/novo/relatorios/cliente/3/2026-09/previa',
+      pdf: '/relatorios/cliente/3/2026-09/arquivo.pdf', xlsx: '/relatorios/cliente/3/2026-09/arquivo.xlsx' },
     ...extra };
+}
+
+function previa(extra: Partial<DadosDaPrevia['previa']> = {}, recado = ''): DadosDaPrevia {
+  return {
+    local: { id: 3, nome: 'CD 1' }, cliente: 'Grupo GL', mes: '2026-09', nome_do_mes: 'Setembro de 2026',
+    recado, corpo: corpo(),
+    previa: { versao: 'atual', liberado: false, liberado_em: null, mes_fechado: true, pode_gerir: true, ...extra },
+    links: { relatorio: '/novo/relatorios/cliente/3/2026-09',
+      atual: '/novo/relatorios/cliente/3/2026-09/previa?versao=atual',
+      liberada: '/novo/relatorios/cliente/3/2026-09/previa?versao=liberada',
+      pdf: '/relatorios/cliente/3/2026-09/arquivo.pdf', xlsx: '/relatorios/cliente/3/2026-09/arquivo.xlsx' } };
 }
 
 describe('o início dos relatórios', () => {
@@ -140,8 +152,39 @@ describe('o relatório do mês', () => {
     expect(screen.getByRole('button', { name: 'Recolher do portal' })).toBeInTheDocument();
     unmount();
     abrir(<RelatorioDoCliente dados={relatorio({ mes_fechado: false })} />);
-    expect(screen.getByText('O mês ainda não acabou: a liberação abre no dia 1º do mês seguinte.')).toBeInTheDocument();
+    expect(screen.getByText(/O mês ainda não acabou: a liberação abre no dia 1º do mês seguinte\./)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Liberar/ })).toBeNull();
+    // Mesmo com o mês aberto, a prévia está à mão (ela não libera nada).
+    expect(screen.getByRole('link', { name: /Ver como o cliente vê \(prévia\)/ })).toHaveAttribute('href', '/relatorios/cliente/3/2026-09/previa');
+  });
+
+  it('a liberação real pede confirmação com o cliente, o mês e o local; sem confirmar, não libera', async () => {
+    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    abrir(<RelatorioDoCliente dados={relatorio()} />, '/relatorios/cliente/3/2026-09');
+    expect(screen.getByRole('heading', { name: /Liberação real/ })).toBeInTheDocument();
+    expect(screen.getByText(/Liberar é de verdade/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Liberar para o cliente/ }));
+    const pergunta = confirma.mock.calls[0][0] as string;
+    expect(pergunta).toContain('LIBERAÇÃO REAL — não é prévia nem teste.');
+    expect(pergunta).toContain('Grupo GL passa a ver no portal o relatório de Setembro de 2026 de CD 1');
+    expect(chamadas).toHaveLength(0);
+    confirma.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: /Liberar para o cliente/ }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/relatorios/cliente/3/2026-09/liberar']));
+  });
+
+  it('liberar de novo (a versão atual) também pede a confirmação', async () => {
+    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    abrir(<RelatorioDoCliente dados={relatorio({ liberado_em: '02/10/2026 09:15', mudou: [['Nota do mês', '85.3', '80.1']] })} />);
+    await userEvent.click(screen.getByRole('button', { name: /Liberar a versão atual/ }));
+    expect(confirma).toHaveBeenCalledTimes(1);
+    expect(chamadas).toHaveLength(0);
+  });
+
+  it('quem só lê também tem a prévia', () => {
+    abrir(<RelatorioDoCliente dados={relatorio({ pode_gerir: false, escolha: null })} />);
+    expect(screen.getByRole('link', { name: /Ver como o cliente vê \(prévia\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Liberação real/ })).toBeNull();
   });
 
   it('quem só lê não recebe a gestão nem a escolha das fotos', () => {
@@ -162,6 +205,7 @@ describe('o relatório do mês', () => {
   });
 
   it('as ações vão ao mesmo caminho da antiga, com o formulário', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     abrir(<RelatorioDoCliente dados={relatorio()} />, '/relatorios/cliente/3/2026-09');
     await userEvent.type(screen.getByLabelText('Recado ao cliente (opcional)'), 'Oi');
     await userEvent.click(screen.getByRole('button', { name: 'Salvar recado' }));
@@ -240,5 +284,44 @@ describe('as telas abrem pelo seu pedaço do build', () => {
       </QueryClientProvider>);
     expect(await screen.findByRole('heading', { name: 'Painel' })).toBeInTheDocument();
     expect(document.querySelector('[data-tela-pronta="painel"]')).not.toBeNull();
+  });
+});
+
+describe('a prévia como o cliente vê', () => {
+  it('não liberado: diz que é prévia, que nada foi liberado, e mostra o que o portal mostra', () => {
+    abrir(<PreviaDoRelatorio dados={previa({}, 'Reforço no 2º andar')} />);
+    const faixa = screen.getByRole('note');
+    expect(faixa).toHaveTextContent('PRÉVIA · como o cliente vê');
+    expect(faixa).toHaveTextContent('Ele ainda não foi liberado: o cliente não vê nada deste mês.');
+    expect(faixa).toHaveTextContent('Abrir esta prévia não libera nem muda nada');
+    // O corpo e o recado do portal, dentro da moldura.
+    const moldura = screen.getByLabelText('O que o cliente vê');
+    expect(moldura).toHaveTextContent('CD 1');
+    expect(moldura).toHaveTextContent('Setembro de 2026');
+    expect(moldura).toHaveTextContent('Recado da coordenação');
+    expect(moldura).toHaveTextContent('85,3 · Boa');
+    // Só leitura: nenhum formulário, nenhum botão de envio.
+    expect(document.querySelector('form')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('link', { name: /Voltar ao relatório/ })).toHaveAttribute('href', '/relatorios/cliente/3/2026-09');
+    // Sem liberação, não há outra versão para comparar.
+    expect(screen.queryByRole('link', { name: /Ver a versão que o cliente tem hoje/ })).toBeNull();
+  });
+
+  it('mês em andamento: avisa que os números mudam e que a liberação só abre no dia 1º', () => {
+    abrir(<PreviaDoRelatorio dados={previa({ mes_fechado: false })} />);
+    expect(screen.getByRole('note')).toHaveTextContent('O mês ainda está em andamento');
+    expect(screen.getByRole('note')).toHaveTextContent('a liberação real só abre no dia 1º do mês seguinte');
+  });
+
+  it('liberado: mostra a versão do cliente e deixa comparar com a de agora', () => {
+    const { unmount } = abrir(<PreviaDoRelatorio dados={previa({ versao: 'liberada', liberado: true, liberado_em: '02/10/2026 09:15' })} />);
+    expect(screen.getByRole('note')).toHaveTextContent('o cliente tem hoje no portal, liberada em 02/10/2026 09:15');
+    expect(screen.getByRole('link', { name: 'Ver como ficaria com os números de agora' })).toHaveAttribute('href', '/relatorios/cliente/3/2026-09/previa?versao=atual');
+    unmount();
+    abrir(<PreviaDoRelatorio dados={previa({ versao: 'atual', liberado: true, liberado_em: '02/10/2026 09:15' })} />);
+    expect(screen.getByRole('note')).toHaveTextContent('ficaria se fosse liberado de novo agora');
+    expect(screen.getByRole('note')).toHaveTextContent('O cliente continua vendo a versão liberada em 02/10/2026 09:15.');
+    expect(screen.getByRole('link', { name: 'Ver a versão que o cliente tem hoje' })).toHaveAttribute('href', '/relatorios/cliente/3/2026-09/previa?versao=liberada');
   });
 });

@@ -16,14 +16,47 @@ export function urlDaSituacao(situacao: string, local: number | null, tipo: stri
   return '/novo/demandas/?' + partes.join('&');
 }
 
+/** De onde nasce cada tipo de demanda (teste 360, 26/12/2026). Só o chamado
+ * se cria à mão — é o que o "Nova demanda" abre; as outras nascem sozinhas,
+ * cada uma na sua origem, com o atalho quando o perfil abre aquela tela. */
+function DeOndeVem({ links }: { links: DadosDasDemandas['links'] }) {
+  return (
+    <details className="fc-cartao mb-3">
+      <summary className="fw-semibold">
+        {links.novo_chamado
+          ? '"Nova demanda" abre um chamado. As outras demandas nascem sozinhas — veja de onde'
+          : 'De onde vem cada demanda'}
+      </summary>
+      <ul className="small mt-2 mb-0 ps-3">
+        <li className="mb-1"><strong>Chamado</strong>: aberto por alguém da equipe — por aqui{links.novo_chamado
+          ? ' (o botão "Nova demanda", acima)'
+          : ' (pelo botão "Nova demanda", para quem abre chamado; o seu perfil só acompanha)'}, pela tela de Chamados ou pelo aplicativo de campo.</li>
+        <li className="mb-1"><strong>Preventiva</strong>: nasce sozinha do plano preventivo do local, alguns dias antes do vencimento. Na tela Preventivas do local dá para ver o dia em que abre e adiantar com "Abrir agora".{links.rotina && <> <Ir href={links.rotina}>Rotina dos locais</Ir></>}</li>
+        <li className="mb-1"><strong>Aviso do público</strong>: nasce quando alguém no local lê o QR de uma área e avisa de um problema. Não se cria por aqui.{links.estrutura && <> <Ir href={links.estrutura}>Estrutura e QR dos locais</Ir></>}</li>
+        <li className="mb-1"><strong>Visita de supervisão</strong>: nasce sozinha da visita programada do local, no dia marcado. Na tela Visitas do local dá para adiantar com "Abrir agora".{links.rotina && <> <Ir href={links.rotina}>Rotina dos locais</Ir></>}</li>
+        <li className="mb-1"><strong>Pedido de insumo</strong>: nasce no aplicativo de campo, quando alguém do posto pede material.{links.app && <> <Ir href={links.app}>Aplicativo de campo</Ir></>}</li>
+        <li><strong>Cobrança do cliente</strong>: nasce no portal do cliente, quando o cliente cobra uma providência. <a href={links.cobrancas}>Cobranças do cliente</a></li>
+      </ul>
+    </details>
+  );
+}
+
 export function Demandas({ dados }: { dados: DadosDasDemandas }) {
   const navegar = useNavigate();
   const rotuloSituacao = Object.fromEntries(dados.situacoes);
   return (
     <div data-tela-pronta="demandas">
       <RecadosDoEnvio />
-      <h1 className="fc-titulo">Demandas</h1>
-      <p className="fc-sub">Tudo que espera alguém, numa fila só: chamados, preventivas, avisos do público pelo QR, visitas, pedidos de insumo e cobranças do cliente. O atrasado vem primeiro.</p>
+      <div className="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <h1 className="fc-titulo mb-0">Demandas</h1>
+        {dados.links.novo_chamado && (
+          <Ir className="btn btn-primary fw-bold" href={dados.links.novo_chamado}>
+            <i className="bi bi-plus-lg" aria-hidden="true"></i> Nova demanda
+          </Ir>
+        )}
+      </div>
+      <p className="fc-sub mt-2">Tudo que espera alguém, numa fila só: chamados, preventivas, avisos do público pelo QR, visitas, pedidos de insumo e cobranças do cliente. O atrasado vem primeiro.</p>
+      <DeOndeVem links={dados.links} />
       <p className="small"><a href={dados.links.cobrancas}><i className="bi bi-megaphone" aria-hidden="true"></i> Todas as cobranças do cliente, inclusive as respondidas e encerradas</a></p>
       <div className="d-flex flex-wrap gap-2 mb-3">
         {dados.situacoes.map(([k, v]) => (

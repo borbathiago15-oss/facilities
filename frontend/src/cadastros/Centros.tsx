@@ -5,7 +5,7 @@
 // mesmos locais, pontos e rotas da tela completa.
 import { useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
-import { Ir, Migalhas, Pagina, RecadosDoEnvio, tresDigitos, useFormulario } from './comum';
+import { CodigoDoQr, Ir, Migalhas, Pagina, RecadosDoEnvio, tresDigitos, useFormulario } from './comum';
 import { erroDoGps } from './regras';
 import type { DadosDaRota, DadosDoCentro, DadosDoCentrosCliente, DadosDosCentrosClientes } from './tipos';
 
@@ -171,6 +171,8 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
                 <span className="badge text-bg-light">QR {tresDigitos(p.numero)}</span>
                 <span className="fw-semibold">{p.nome}</span>
                 {p.entrada && <span className="badge text-bg-info">Entrada</span>}
+                <a className="btn btn-outline-primary btn-sm" href={p.etiqueta} target="_blank" rel="noopener" aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</a>
+                <CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} />
                 <form method="post" className="d-flex gap-1 ms-auto m-0" onSubmit={submeter(`${API}/${loc.id}/areas/${p.id}/checklist`)}>
                   <label className="visually-hidden" htmlFor={`ck${p.id}`}>Checklist de {p.nome}</label>
                   <select className="form-select form-select-sm" id={`ck${p.id}`} name="checklist_id" defaultValue={p.checklist_id ? String(p.checklist_id) : ''}>

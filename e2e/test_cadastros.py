@@ -6,7 +6,7 @@
 * o gerente gera um link novo para um convite e cancela outro;
 * nenhuma tela dos cadastros rola de lado.
 """
-from conftest import abrir, abrir_contexto, entrar, tela_pronta
+from conftest import abrir, abrir_contexto, contar_quando, entrar, tela_pronta
 
 
 def _sem_rolagem_lateral(pg, onde):
@@ -123,9 +123,11 @@ def test_administrador_cadastra_e_monta_a_estrutura(servidor, navegador, perfil,
         pg.get_by_role('button', name='Filtrar').click()
         pg.wait_for_url('**entidade=empresa')
         tela_pronta(pg, 'trilha')
+        # A tela muda o endereço na hora e redesenha quando a lista filtrada
+        # chega: espera a de antes (com os outros tipos) sair antes de contar.
+        assert contar_quando(pg.locator('.badge', has_text='Cliente'), 0) == 0
         pg.locator('li', has_text=f'Trino Limpeza {perfil}').first.wait_for()
         assert pg.locator('.badge', has_text='Empresa').count() >= 1
-        assert pg.locator('.badge', has_text='Cliente').count() == 0
         assert cid
     finally:
         b.close()

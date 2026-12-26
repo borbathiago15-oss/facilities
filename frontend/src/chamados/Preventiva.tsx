@@ -2,7 +2,7 @@
 // templates/preventiva/local.html, com os mesmos textos, campos e classes).
 // Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e chamam a
 // mesma ação (preventiva.telas.acao_*).
-import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
+import { Ir, Migalhas, QuandoAbre, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import type { DadosDaPreventiva, PlanoPreventivo } from './tipos';
 
 const API = '/api/v1/preventiva';
@@ -44,9 +44,29 @@ export function CamposDoPlano({ p, sufixo, dados }: { p: PlanoPreventivo | null;
   );
 }
 
+/** Quando a ordem do próximo vencimento abre: já aberta (pelo "Abrir
+ * agora"), hoje (na próxima passada da rotina) ou no dia marcado. */
+export function AberturaDoPlano({ p, aCadaMin }: { p: PlanoPreventivo; aCadaMin: number }) {
+  if (p.abre === 'aberta') {
+    return (
+      <span>A ordem do vencimento {p.proxima_em} <strong>já está aberta</strong>
+        {p.ordem_aberta && <>: <Ir href={p.ordem_aberta.url}>{p.ordem_aberta.numero}</Ir></>}. Na data, a rotina só agenda o ciclo seguinte.</span>
+    );
+  }
+  if (p.abre === 'hoje') {
+    return <span>A ordem <strong>abre hoje</strong>, na próxima passada da rotina (em até {aCadaMin} minutos).</span>;
+  }
+  return <span>A ordem abre sozinha em <strong>{p.abre_em}</strong>, a partir da 0h{p.antecedencia_dias > 0 && ` (${p.antecedencia_dias} dia(s) antes do vencimento)`}.</span>;
+}
+
 export function Preventiva({ dados }: { dados: DadosDaPreventiva }) {
-  const { submeter, ocupado, aviso } = useFormulario();
+  const { submeter, enviarFormulario, ocupado, aviso } = useFormulario();
   const loc = dados.local;
+  const abrirAgora = (p: PlanoPreventivo) => (ev: React.FormEvent<HTMLFormElement>) => {
+    ev.preventDefault();
+    if (!window.confirm(`Abrir agora a ordem de "${p.nome}", com vencimento em ${p.proxima_em}? O aviso sai na hora para ${p.responsavel || 'a gestão do local'}.`)) return;
+    enviarFormulario(`${API}/${p.id}/abrir-agora`, ev.currentTarget);
+  };
   const podeCadastrar = dados.pontos.some((x) => x.ativo) && dados.modelos.some((x) => x.ativo);
   return (
     <div data-tela-pronta="preventiva">
@@ -60,6 +80,9 @@ export function Preventiva({ dados }: { dados: DadosDaPreventiva }) {
           {' '}<Ir href={dados.links.pontos}>Pontos do local</Ir> · <Ir href={dados.links.checklists}>Checklists</Ir></div>
       )}
 
+      <QuandoAbre rotina={dados.rotina} oQue="a ordem" podeAbrir={dados.pode_abrir}
+        noDia="Cada plano mostra o dia em que a ordem dele abre: o vencimento menos os dias de antecedência." />
+
       <section className="fc-cartao mb-3" aria-labelledby="tit-planos">
         <h2 className="h6 fw-bold" id="tit-planos"><i className="bi bi-calendar2-week"></i> Planos deste local</h2>
         {dados.planos.length ? dados.planos.map((p) => (
@@ -71,6 +94,16 @@ export function Preventiva({ dados }: { dados: DadosDaPreventiva }) {
               {p.ativo && <span className="small ms-auto">próximo vencimento <strong>{p.proxima_em}</strong></span>}
             </div>
             <div className="small text-muted">Checklist: {p.modelo} · {p.prioridade_rotulo} · {p.responsavel || 'sem responsável'}</div>
+            {p.ativo && (
+              <div className="d-flex flex-wrap gap-2 align-items-center small mt-1" data-abertura={p.abre}>
+                <i className="bi bi-alarm" aria-hidden="true"></i> <AberturaDoPlano p={p} aCadaMin={dados.rotina.a_cada_min} />
+                {p.pode_abrir_agora && (
+                  <form method="post" className="ms-auto" onSubmit={abrirAgora(p)}>
+                    <button className="btn btn-outline-primary btn-sm fw-bold" type="submit" disabled={ocupado} aria-label={`Abrir agora a ordem de ${p.nome}`}><i className="bi bi-play-fill" aria-hidden="true"></i> Abrir agora</button>
+                  </form>
+                )}
+              </div>
+            )}
             {p.ciclos.length > 0 && (
               <ul className="list-unstyled small mb-1 mt-1">
                 {p.ciclos.map((c, i) => (

@@ -2,6 +2,8 @@
 // (facilities/telas/chamados.py): os mesmos das telas antigas, com as horas,
 // as datas e os números já escritos como elas escrevem.
 
+import type { Rotina } from '../cadastros/comum';
+
 export type Pares = [string, string][];
 
 /** O selo do prazo (templates/chamados/_selo.html). */
@@ -27,10 +29,18 @@ export type DadosDaLista = {
   prioridades: Pares; categorias: Pares; numeros: Numeros; pode_abrir: boolean;
 };
 
+/** Quem recebe o aviso de um chamado novo num local (a lista de antes de
+ * salvar). ``so_voce``: ninguém mais, porque só quem abre cuida do local. */
+export type Avisados = {
+  client_id: number; pessoas: { nome: string; perfil: string }[]; so_voce: boolean;
+};
+
 export type DadosDoNovo = {
   contratos: { id: number; nome: string }[];
   areas: Record<string, { id: number; nome: string }[]>;
   client_id: number | null; prioridades: Pares; categorias: Pares;
+  // Do contrato já escolhido (um só, ou o do endereço); dos outros, a tela pede.
+  avisados?: Avisados | null;
 };
 
 export type DadosDoChamado = {
@@ -60,7 +70,12 @@ export type DadosDasDemandas = {
   itens: ItemDaDemanda[]; locais: { id: number; nome: string }[];
   local: number | null; tipo: string; situacao: string;
   tipos: Pares; situacoes: Pares; contagem: Record<string, number>;
-  links: { cobrancas: string };
+  // ``novo_chamado``: o "Nova demanda" (só para quem abre chamado). Os outros
+  // são os atalhos para onde cada demanda nasce, quando o perfil abre a tela.
+  links: {
+    cobrancas: string; novo_chamado?: string | null; rotina?: string | null;
+    estrutura?: string | null; app?: string | null;
+  };
 };
 
 export type PlanoPreventivo = {
@@ -69,9 +84,16 @@ export type PlanoPreventivo = {
   intervalo_dias: number; antecedencia_dias: number; proxima_em: string; proxima_em_iso: string;
   prioridade: string; prioridade_rotulo: string; responsavel_id: number | null; responsavel: string | null;
   ciclos: { vencimento: string; chamado: { url: string; numero: string; status_rotulo: string } | null }[];
+  // Quando a ordem do próximo vencimento abre: o dia; se já está aberta (pelo
+  // "Abrir agora"), se abre hoje ou depois; e se esta pessoa pode abrir já.
+  abre_em: string; abre: 'aberta' | 'hoje' | 'depois';
+  ordem_aberta: { numero: string; url: string } | null;
+  pode_abrir_agora: boolean;
 };
 
 export type DadosDaPreventiva = {
+  // Quando a ordem abre e o "Abrir agora" (teste 360).
+  rotina: Rotina; pode_abrir: boolean;
   local: { id: number; nome: string };
   planos: PlanoPreventivo[];
   // Com o item desativado que um plano ainda usa (só no "Editar" dele).

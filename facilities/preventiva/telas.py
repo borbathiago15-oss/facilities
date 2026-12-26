@@ -6,7 +6,7 @@ from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.core.acesso import require_client
+from facilities.core.acesso import id_do_caminho, require_client
 from facilities.core.models import Client
 from facilities.preventiva import servico
 from facilities.preventiva.models import PlanoPreventivo
@@ -15,12 +15,22 @@ from facilities.preventiva.servico import RegraDaPreventiva
 bp = Blueprint('preventiva', __name__, url_prefix='/preventiva')
 
 
-def _local(cid, montar=False):
-    pode = current_user.e_gestao() if montar else (
-        current_user.e_gestao() or current_user._effective_role() in ('supervisor',
-                                                                        'visualizador'))
-    if not pode:
-        raise Forbidden('Os planos preventivos são cadastrados pela gestão.')
+def _pode_abrir_agora():
+    """O "Abrir agora" é de quem monta e de quem supervisiona (a Diretoria
+    só consulta)."""
+    return current_user.e_gestao() or current_user._effective_role() == 'supervisor'
+
+
+def _local(cid, montar=False, abrir=False):
+    if abrir:
+        if not _pode_abrir_agora():
+            raise Forbidden('Abrir a ordem agora é da gestão e da supervisão.')
+    else:
+        pode = current_user.e_gestao() if montar else (
+            current_user.e_gestao() or current_user._effective_role() in ('supervisor',
+                                                                            'visualizador'))
+        if not pode:
+            raise Forbidden('Os planos preventivos são cadastrados pela gestão.')
     loc = db.get_or_404(Client, cid)
     if loc.is_deleted:
         abort(404)
@@ -39,6 +49,7 @@ def contexto_local(cid):
     from facilities.chamados.models import PRIORIDADES
     from facilities.chamados.servico import tecnicos_do_contrato
     from facilities.rotas.models import ChecklistModelo
+    from facilities.rotas.servico import situacao_da_rotina
     loc = _local(cid)
     planos = (PlanoPreventivo.query.filter_by(client_id=loc.id)
               .order_by(PlanoPreventivo.is_active.desc(), PlanoPreventivo.proxima_em).all())
@@ -63,7 +74,10 @@ def contexto_local(cid):
         equipamentos=com_os_dos_planos(Equipamento, 'equipamento_id', Equipamento.query.filter_by(
             client_id=loc.id, is_active=True).order_by(Equipamento.nome).all()),
         tecnicos=tecnicos_do_contrato(loc.id), prioridades=PRIORIDADES,
-        hoje=tempo.hoje().isoformat(), pode_montar=current_user.e_gestao())
+        hoje=tempo.hoje().isoformat(), pode_montar=current_user.e_gestao(),
+        # Quando a ordem abre, e o "Abrir agora" (teste 360, 26/12/2026).
+        dia=tempo.hoje(), rotina=situacao_da_rotina(),
+        pode_abrir=_pode_abrir_agora() and bool(loc.is_active))
 
 
 def _gravar(funcao, *args, destino, sucesso):
@@ -98,3 +112,45 @@ def acao_editar(pid, dados):
     return _gravar(servico.salvar_plano, loc, plano, dados, current_user,
                    destino=url_for('preventiva.local', cid=loc.id),
                    sucesso='Plano atualizado. Vale para os próximos ciclos.')
+
+
+def _nomes(ids):
+    from facilities.core.models import User
+    return sorted(u.name for u in User.query.filter(User.id.in_(list(ids) or [-1])))
+
+
+def acao_abrir_agora(pid):
+    """O "Abrir agora" do plano: a ordem do próximo vencimento abre já, com o
+    mesmo aviso da rotina. A rotina segue igual (``servico.abrir_agora``)."""
+    from sqlalchemy.exc import IntegrityError
+    plano = db.get_or_404(PlanoPreventivo, id_do_caminho(pid))
+    loc = _local(plano.client_id, abrir=True)
+    destino = url_for('preventiva.local', cid=loc.id)
+    vencimento = plano.proxima_em.strftime('%d/%m/%Y')
+    try:
+        ch, abriu = servico.abrir_agora(plano, current_user)
+        avisados = _nomes(getattr(ch, 'avisados_na_abertura', None) or ()) if abriu else []
+        numero = ch.numero if ch is not None else None
+        db.session.commit()
+    except RegraDaPreventiva as erro:
+        db.session.rollback()
+        flash(erro.mensagem, 'danger')
+        return destino
+    except IntegrityError:
+        # Dois cliques juntos (ou a rotina na mesma hora): a regra de um ciclo
+        # por vencimento recusou o segundo — a ordem já está aberta.
+        db.session.rollback()
+        flash(f'A ordem do vencimento {vencimento} já está aberta.', 'info')
+        return destino
+    if not abriu:
+        flash(f'A ordem do vencimento {vencimento} já está aberta'
+              + (f': {numero}.' if numero else '.')
+              + ' Para abrir outra, mude a data do próximo vencimento no plano.', 'info')
+        return destino
+    quem = (f'Aviso enviado a: {", ".join(avisados)}.' if avisados else
+            'Ninguém foi avisado: o plano está sem responsável ativo e não há gestor ligado '
+            'ao local. O administrador recebeu um alerta.')
+    flash(f'Ordem {numero} aberta agora, com vencimento em {vencimento}. {quem} '
+          'A rotina automática continua igual: na data, ela encontra esta ordem já aberta '
+          'e só agenda o ciclo seguinte.', 'success')
+    return destino

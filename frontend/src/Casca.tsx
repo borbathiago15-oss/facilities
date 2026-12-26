@@ -162,9 +162,13 @@ function Usuario({ eu }: { eu: Eu }) {
         }}>
         <li><span className="dropdown-item-text small text-muted">{eu.nome}<br />{eu.perfil}</span></li>
         <li><hr className="dropdown-divider" /></li>
-        <li><Elo className="dropdown-item" url={eu.links.trocar_senha}><i className="bi bi-key"></i> Trocar senha</Elo></li>
-        <li><Elo className="dropdown-item" url={eu.links.seguranca}><i className="bi bi-shield-lock"></i> Segurança da conta</Elo></li>
-        <li><hr className="dropdown-divider" /></li>
+        {/* No "Ver como" a senha e a segunda etapa são da pessoa: não aparecem
+            nem mudam por aqui (o servidor recusa; core/ver_como.py). */}
+        {!eu.ver_como && <>
+          <li><Elo className="dropdown-item" url={eu.links.trocar_senha}><i className="bi bi-key"></i> Trocar senha</Elo></li>
+          <li><Elo className="dropdown-item" url={eu.links.seguranca}><i className="bi bi-shield-lock"></i> Segurança da conta</Elo></li>
+          <li><hr className="dropdown-divider" /></li>
+        </>}
         <li>
           <form method="post" action={eu.links.sair} className="m-0">
             <input type="hidden" name="csrf_token" value={eu.csrf} />

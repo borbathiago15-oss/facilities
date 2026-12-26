@@ -418,7 +418,11 @@ def _sessao(app):
             return None
         if str(u.session_epoch or 0) != (epoca or '0'):
             return None
-        return u
+        # "Ver como" (teste 360, 26/12/2026): o administrador que entrou no
+        # modo passa a ser, neste pedido, a pessoa que ele escolheu ver. Fora
+        # do modo (quase sempre), devolve a própria conta.
+        from facilities.core import ver_como
+        return ver_como.pessoa_da_vez(u)
 
     @login_manager.unauthorized_handler
     def _sem_login():
@@ -483,6 +487,11 @@ def _sessao(app):
             return None
         if not current_user.is_authenticated or current_user._effective_role() == 'cliente':
             return None
+        from facilities.core import ver_como
+        if ver_como.estado():
+            # No "Ver como" quem entrou foi o administrador (com a segunda
+            # etapa dele); a da pessoa não se cobra nem se mexe por aqui.
+            return None
         from facilities.core.auth import exige_segunda_etapa
         if current_user.totp_ativo or not exige_segunda_etapa(current_user):
             return None
@@ -495,13 +504,25 @@ def _sessao(app):
     def _troca_obrigatoria():
         if _eh_sonda():
             return None
+        from facilities.core import ver_como
         if (current_user.is_authenticated and current_user.must_change_password
+                and not ver_como.estado()   # a senha da pessoa não é do administrador
                 and request.endpoint not in _LIVRES_NA_TROCA):
             from facilities.telas import estreia
             destino = estreia.url_nova('auth.trocar_senha')
             if _quer_json():
                 return jsonify({'error': MSG_TROCAR_A_SENHA, 'destino': destino}), 403
             return redirect(destino)
+
+    @app.before_request
+    def _modo_ver_como():
+        """As travas do "Ver como" (``core/ver_como.py``): no "só ver" os
+        envios não passam; a senha e a segunda etapa da pessoa ficam fora; o
+        aviso no celular do aparelho do administrador não muda de dono."""
+        if _eh_sonda() or not current_user.is_authenticated:
+            return None
+        from facilities.core import ver_como
+        return ver_como.antes_do_pedido()
 
     @app.after_request
     def _cabecalhos(resp):

@@ -91,7 +91,9 @@ def _prazo_do_vencimento(dia):
     return tempo.para_utc(dia, time(23, 59))
 
 
-def _abrir_ordem(plano, vencimento, agora_utc):
+def _abrir_ordem(plano, vencimento, agora_utc, por=None):
+    """``por``: quem pediu o "Abrir agora" (fica na trilha do chamado);
+    ``None`` = a rotina automática."""
     from facilities.chamados import servico as chamados
     from facilities.chamados.models import ABERTO, ORIGEM_PREVENTIVA, Chamado
     ciclo = PreventivaOrdem(plano_id=plano.id, vencimento=vencimento, criada_em=agora_utc)
@@ -116,13 +118,56 @@ def _abrir_ordem(plano, vencimento, agora_utc):
     db.session.add(ch)
     db.session.flush()
     ciclo.chamado_id = ch.id
-    chamados._evento(ch, 'aberto', None, 'Aberto pelo plano preventivo.')
+    chamados._evento(ch, 'aberto', por, 'Aberto pelo plano preventivo.' if por is None else
+                     'Aberto pelo plano preventivo com o "Abrir agora", sem esperar a rotina '
+                     'automática.')
     quem = {resp} if resp else chamados.gestores_do_contrato(plano.client_id)
     sem_dono = (' O responsável do plano não está mais ativo: escolha quem vai atender.'
                 if plano.responsavel_id and not resp else '')
-    chamados._avisar(quem, ch, f'Preventiva: {plano.nome}',
-                     f'{onde} · vence em {vencimento.strftime("%d/%m")}.{sem_dono}')
+    avisados = chamados._avisar(quem, ch, f'Preventiva: {plano.nome}',
+                                f'{onde} · vence em {vencimento.strftime("%d/%m")}.{sem_dono}')
+    # A ordem nasceu e ninguém ficou sabendo (sem responsável ativo e sem
+    # gestor ligado ao local): o administrador recebe o alerta (teste 360,
+    # 26/12/2026) — como no chamado aberto à mão.
+    ch.avisados_na_abertura = avisados
+    if not avisados:
+        chamados.alertar_administradores(
+            ch, plano.local, porque='o plano não tem responsável ativo e não há gestor ativo '
+                                    'ligado a este local')
     return ch
+
+
+def abre_em(plano):
+    """O dia em que a rotina abre a ordem do próximo ciclo: o vencimento
+    menos a antecedência (a mesma conta de ``gerar_ordens``)."""
+    return plano.proxima_em - timedelta(days=plano.antecedencia_dias)
+
+
+def ciclo_do_proximo_vencimento(plano):
+    """O ciclo já aberto para o próximo vencimento do plano (pelo "Abrir
+    agora": a rotina, quando abre, já empurra o vencimento), ou ``None``."""
+    return PreventivaOrdem.query.filter_by(plano_id=plano.id,
+                                           vencimento=plano.proxima_em).first()
+
+
+def abrir_agora(plano, autor, agora_utc=None):
+    """O "Abrir agora" (teste 360, 26/12/2026): abre JÁ a ordem do próximo
+    vencimento, sem esperar a data — para testar o plano ou para a supervisão
+    adiantar o serviço. Devolve ``(chamado, abriu)``.
+
+    Não quebra a rotina: o vencimento do plano NÃO é empurrado aqui. Na data,
+    a rotina encontra este ciclo já aberto (a regra de um ciclo por
+    vencimento), não abre outro e só agenda o seguinte. Clicar de novo não
+    duplica: devolve a ordem que já existe (``abriu=False``)."""
+    agora_utc = agora_utc or datetime.utcnow()
+    if not plano.is_active:
+        raise RegraDaPreventiva('Este plano está desativado: reative o plano para abrir a ordem.')
+    if plano.local is None or not plano.local.is_active or plano.local.is_deleted:
+        raise RegraDaPreventiva('O local deste plano está desativado.')
+    ciclo = ciclo_do_proximo_vencimento(plano)
+    if ciclo is not None:
+        return ciclo.chamado, False
+    return _abrir_ordem(plano, plano.proxima_em, agora_utc, por=autor), True
 
 
 def gerar_ordens(hoje=None, agora_utc=None):
@@ -133,7 +178,7 @@ def gerar_ordens(hoje=None, agora_utc=None):
     for plano in PlanoPreventivo.query.filter(PlanoPreventivo.is_active.is_(True)).all():
         if plano.local is None or not plano.local.is_active or plano.local.is_deleted:
             continue
-        if plano.proxima_em - timedelta(days=plano.antecedencia_dias) > hoje:
+        if abre_em(plano) > hoje:
             continue
         vencimento = plano.proxima_em
         if PreventivaOrdem.query.filter_by(plano_id=plano.id, vencimento=vencimento).first() \

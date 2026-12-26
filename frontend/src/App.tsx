@@ -4,6 +4,7 @@ import { Route, Routes, useLocation } from 'react-router';
 import { buscarEu } from './api';
 import { Casca } from './Casca';
 import { NaoEncontrada } from './paginas/NaoEncontrada';
+import { FaixaVerComo } from './VerComo';
 
 // Cada grupo de telas é um pedaço próprio do build, carregado só quando uma
 // tela dele abre: o celular do posto não baixa a gestão. Os pedaços são
@@ -83,6 +84,7 @@ const MateriaisCusto = pedaco(materiais, 'PaginaCusto');
 const MateriaisPedidos = pedaco(materiais, 'PaginaPedidos');
 const RelatoriosInicio = pedaco(relatorios, 'PaginaInicio');
 const RelatoriosCliente = pedaco(relatorios, 'PaginaCliente');
+const RelatoriosPrevia = pedaco(relatorios, 'PaginaPrevia');
 const PainelDosLocais = pedaco(paineis, 'PaginaPainel');
 const IntegracaoChaves = pedaco(integracao, 'PaginaIntegracao');
 const PortalInicio = pedaco(portal, 'PaginaInicio');
@@ -163,6 +165,9 @@ export function App() {
     );
   }
   return (
+    <>
+    {/* "Ver como": a faixa do modo fica no alto de TODA tela (site e aplicativo de campo). */}
+    {eu.data.ver_como && <FaixaVerComo modo={eu.data.ver_como} />}
     <Routes>
       {/* O aplicativo de campo tem a moldura própria (topo curto, navegação embaixo). */}
       <Route path="/app" element={<Carregar><PaginaInicioCampo eu={eu.data} /></Carregar>} />
@@ -231,6 +236,7 @@ export function App() {
               <Route path="/materiais/locais/:id/mes" element={<MateriaisMes />} />
               <Route path="/relatorios" element={<RelatoriosInicio />} />
               <Route path="/relatorios/cliente/:id/:mes" element={<RelatoriosCliente />} />
+              <Route path="/relatorios/cliente/:id/:mes/previa" element={<RelatoriosPrevia />} />
               <Route path="/painel" element={<PainelDosLocais />} />
               <Route path="/admin/integracao" element={<IntegracaoChaves />} />
               <Route path="/cliente" element={<PortalInicio />} />
@@ -248,5 +254,6 @@ export function App() {
         </Casca>
       } />
     </Routes>
+    </>
   );
 }

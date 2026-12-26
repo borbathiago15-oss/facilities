@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Forbidden
 
 from facilities.extensions import db, limiter
-from facilities.core.acesso import clientes_visiveis, require_client
+from facilities.core.acesso import clientes_visiveis, id_do_caminho, require_client
 from facilities.core.models import PERFIS, Client
 from facilities.cadastros import montagem, servico
 from facilities.cadastros.models import Contratante, Convite, Empresa
@@ -212,6 +212,44 @@ def contexto_equipe(loc, erro_dados=None):
                               key=lambda u: u.name),
                 andamento=montagem.andamento(loc), perfis_nome=PERFIS,
                 dados=erro_dados or {}, passos=_passos(4, local=loc))
+
+
+def _pessoa_da_equipe(uid):
+    from facilities.core.models import User
+    pessoa = db.session.get(User, uid)
+    if pessoa is None or pessoa.is_deleted:
+        abort(404)
+    return pessoa
+
+
+def acao_alterar_locais(cid, uid, dados):
+    """A gestão muda os locais de quem já trabalha no local (teste 360,
+    26/12/2026): os locais marcados, dentro da carteira de quem altera."""
+    loc = _local(id_do_caminho(cid))
+    destino = url_for('montagem.equipe', cid=loc.id)
+    pessoa = _pessoa_da_equipe(uid)
+    getlist = getattr(dados, 'getlist', None)
+    ids = getlist('locais') if getlist else (dados.get('locais') or [])
+    try:
+        frase = montagem.alterar_locais(current_user, pessoa, ids)
+        db.session.commit()
+    except CadastroInvalido as erro:
+        return _erro(erro, destino)
+    flash(frase, 'success')
+    return destino
+
+
+def acao_incluir_no_local(cid, dados):
+    """Inclui no local quem já tem acesso ao sistema, pelo e-mail."""
+    loc = _local(id_do_caminho(cid))
+    destino = url_for('montagem.equipe', cid=loc.id)
+    try:
+        frase = montagem.incluir_no_local(current_user, dados.get('email'), loc)
+        db.session.commit()
+    except CadastroInvalido as erro:
+        return _erro(erro, destino)
+    flash(frase, 'success')
+    return destino
 
 
 def contexto_convite_criado(convite, token, local=None, enviado=None):

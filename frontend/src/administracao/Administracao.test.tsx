@@ -32,17 +32,23 @@ function pessoas(): DadosDasPessoas {
   return {
     pessoas: [
       { id: 1, nome: 'Administrador', email: 'admin@x.com', perfil: 'master', perfil_rotulo: 'Administrador',
-        ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [], permissoes: [],
-        segunda_etapa: true, propria: false, alcance: 'todos os locais', cadeia: [] },
+        ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [], locais_nomes: [], permissoes: [],
+        segunda_etapa: true, propria: false, alcance: 'todos os locais', cadeia: [], pode_ver_como: false },
       { id: 2, nome: 'Ana', email: 'ana@x.com', perfil: 'encarregado', perfil_rotulo: 'Encarregado / ASG',
-        ativo: false, todos_os_locais: false, superior_id: 3, cliente_id: null, locais: [7], permissoes: [],
+        ativo: false, todos_os_locais: false, superior_id: 3, cliente_id: null, locais: [7], locais_nomes: ['CD 1'], permissoes: [],
         segunda_etapa: false, propria: false, alcance: '1 local(is) direto(s)',
-        cadeia: [{ nome: 'Gustavo', perfil: 'Gerente' }, { nome: 'Sueli', perfil: 'Supervisor' }] }],
+        cadeia: [{ nome: 'Gustavo', perfil: 'Gerente' }, { nome: 'Sueli', perfil: 'Supervisor' }],
+        pode_ver_como: false },
+      // Da equipe e ativo: o administrador pode "Ver como" (teste 360).
+      { id: 5, nome: 'Bruno', email: 'bruno@x.com', perfil: 'supervisor', perfil_rotulo: 'Supervisor',
+        ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [8], locais_nomes: ['CD 2'], permissoes: [],
+        segunda_etapa: false, propria: false, alcance: '1 local direto', cadeia: [], pode_ver_como: true }],
     locais: [{ id: 7, nome: 'CD 1', ativo: true }, { id: 8, nome: 'CD 2', ativo: false }],
     perfis: [['master', 'Administrador'], ['encarregado', 'Encarregado / ASG']],
     permissoes: [['diario_config', 'Configurar o modelo de passagem de turno']],
     superiores: [{ id: 3, nome: 'Sueli', perfil: 'Supervisor' }],
     clientes: [{ id: 9, nome: 'Grupo GL' }],
+    ver_como: [],
   };
 }
 
@@ -65,6 +71,9 @@ describe('as pessoas', () => {
     expect(screen.getByText('Cadeia: Gustavo (Gerente) › Sueli (Supervisor) › Ana')).toBeInTheDocument();
     expect(screen.getByText('inativo')).toBeInTheDocument();
     expect(screen.getByText('1 local(is) direto(s)')).toBeInTheDocument();
+    // Em quais locais a pessoa está, sem abrir o formulário (teste 360).
+    expect(screen.getByText('Locais vinculados: CD 1')).toBeInTheDocument();
+    expect(screen.getByText('Locais vinculados: nenhum marcado')).toBeInTheDocument();
     expect(screen.getAllByText(/2 etapas/)).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Desligar a segunda etapa/ })).toHaveLength(1);
     expect(screen.getAllByText('(inativo)', { exact: false }).length).toBeGreaterThan(0);
@@ -146,7 +155,7 @@ describe('as pessoas', () => {
     });
     abrirPessoas();
     await screen.findByText('Ana');
-    expect(screen.getAllByRole('button', { name: /Gerar senha temporária/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Gerar senha temporária/ })).toHaveLength(2);
     expect(document.querySelector('#senhaNova1')).toBeNull();
     expect(screen.getByRole('link', { name: 'Trocar senha' })).toHaveAttribute('href', '/trocar-senha');
   });
@@ -163,6 +172,81 @@ describe('as pessoas', () => {
     expect(corpo.getAll('clients')).toEqual(['7']);
     expect(corpo.get('superior_id')).toBe('3');
     expect(corpo.get('is_active')).toBeNull();
+  });
+});
+
+describe('o "Ver como"', () => {
+  function comLocation() {
+    const ir = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign: ir } as Location);
+    return ir;
+  }
+
+  it('só quem pode ser visto tem os botões; "só ver" entra e recarrega já como a pessoa', async () => {
+    respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 200, corpo: { destino: '/novo/app', recados: [] } };
+    const ir = comLocation();
+    const confirmar = vi.spyOn(window, 'confirm');
+    abrirPessoas();
+    await screen.findByText('Bruno');
+    // O administrador, a própria conta e quem está inativo não têm o botão.
+    expect(screen.getAllByRole('button', { name: /^Ver como/ })).toHaveLength(2);
+    expect(screen.getByText(/Abre o sistema como Bruno vê, sem senha temporária/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ver como Bruno, só para ver' }));
+    await waitFor(() => expect(ir).toHaveBeenCalledWith('/novo/app'));
+    // Só ver não pergunta nada e não pede "agir".
+    expect(confirmar).not.toHaveBeenCalled();
+    const envio = chamadas.find((c) => c.url === '/api/v1/admin/usuarios/5/ver-como')!;
+    expect(envio.init!.method).toBe('POST');
+    expect(JSON.parse(String(envio.init!.body))).toEqual({});
+  });
+
+  it('"ver e testar envios" avisa antes que o envio fica em nome da pessoa', async () => {
+    respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 200, corpo: { destino: '/novo/app', recados: [] } };
+    const ir = comLocation();
+    const confirmar = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    abrirPessoas();
+    await screen.findByText('Bruno');
+    const botao = screen.getByRole('button', { name: 'Ver como Bruno e testar envios' });
+    await userEvent.click(botao);
+    expect(confirmar.mock.calls[0][0]).toContain('fica gravado em nome de Bruno');
+    expect(chamadas.some((c) => c.url.endsWith('/ver-como'))).toBe(false);
+    await userEvent.click(botao);
+    await waitFor(() => expect(ir).toHaveBeenCalledWith('/novo/app'));
+    const envio = chamadas.find((c) => c.url.endsWith('/5/ver-como'))!;
+    expect(JSON.parse(String(envio.init!.body))).toEqual({ agir: '1' });
+  });
+
+  it('a recusa do servidor aparece na tela, sem sair dela', async () => {
+    respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 400, corpo: {
+      error: 'Bruno está desativada. Ative a pessoa antes de ver como ela.' } };
+    const ir = comLocation();
+    abrirPessoas();
+    await screen.findByText('Bruno');
+    await userEvent.click(screen.getByRole('button', { name: 'Ver como Bruno, só para ver' }));
+    expect(await screen.findByText('Bruno está desativada. Ative a pessoa antes de ver como ela.')).toBeInTheDocument();
+    expect(ir).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Ver como Bruno, só para ver' })).toBeEnabled();
+  });
+
+  it('o registro diz quem viu como quem, de quando a quando e se podia enviar', async () => {
+    const base = pessoas();
+    base.ver_como = [
+      { id: 2, admin: 'Administrador', pessoa: 'Bruno', perfil: 'Supervisor', inicio: '26/12/2026 às 15:10',
+        fim: null, como_terminou: null, agir: true, envios: 1 },
+      { id: 1, admin: 'Administrador', pessoa: 'Ana', perfil: 'Encarregado / ASG', inicio: '26/12/2026 às 14:00',
+        fim: '26/12/2026 às 14:20', como_terminou: 'Voltou ao Administrador', agir: false, envios: 0 }];
+    vi.mocked(globalThis.fetch).mockImplementation(async () => new Response(JSON.stringify(base), { status: 200 }));
+    abrirPessoas();
+    const registro = (await screen.findByRole('heading', { name: 'Registro do "Ver como"' })).closest('section')!;
+    const linhas = within(registro).getAllByRole('row').slice(1).map((l) => l.textContent);
+    expect(linhas).toEqual([
+      '26/12/2026 às 15:10AdministradorBruno (Supervisor)Ver e testar envios · 1 envioEm andamento, ou a sessão acabou sem a saída',
+      '26/12/2026 às 14:00AdministradorAna (Encarregado / ASG)Só ver26/12/2026 às 14:20 · Voltou ao Administrador']);
+  });
+
+  it('sem uso, o registro diz que ninguém usou', async () => {
+    abrirPessoas();
+    expect(await screen.findByText('Ninguém usou o "Ver como" ainda.')).toBeInTheDocument();
   });
 });
 

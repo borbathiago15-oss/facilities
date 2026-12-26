@@ -56,8 +56,12 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
     local: { id: 1, nome: 'CD 1', cliente: 'Grupo GL', estado: 'Bahia', subcentro: 'GL-01' },
     setores: [{ id: 2, nome: 'Administrativo', ativo: true, ambientes: [{
       id: 3, nome: 'Copa', descricao: '', ativo: true,
-      pontos: [{ id: 4, nome: 'Pia', descricao: '', ativo: true, equipamento_id: null, equipamento: null },
-        { id: 5, nome: 'Velho', descricao: '', ativo: false, equipamento_id: null, equipamento: null }],
+      pontos: [{ id: 4, nome: 'Pia', descricao: '', ativo: true, equipamento_id: null, equipamento: null,
+        codigo: 'abc123def456', link_publico: 'https://facilities.exemplo/q/abc123def456',
+        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=4' },
+      { id: 5, nome: 'Velho', descricao: '', ativo: false, equipamento_id: null, equipamento: null,
+        codigo: 'zzz999', link_publico: 'https://facilities.exemplo/q/zzz999',
+        etiqueta: '/cadastros/locais/1/etiquetas.pdf?ponto=5' }],
       equipamentos: [],
     }] }],
     todos_setores: [{ id: 2, nome: 'Administrativo', ambientes: [{ id: 3, nome: 'Copa' }] }],
@@ -78,6 +82,30 @@ describe('a estrutura do local', () => {
     expect(screen.getByText('Velho')).toBeInTheDocument();
     expect(screen.queryByText('Cadastrar setor')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Desativar' })).toBeNull();
+  });
+
+  it('mostra o código da etiqueta e copia o link público do QR, com a confirmação à vista', async () => {
+    const usuario = userEvent.setup();
+    const copiar = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    abrir(<Local dados={local()} />);
+    // O código impresso embaixo do QR: o que a pessoa digita quando a câmera não abre.
+    expect(screen.getByText('abc123def456')).toBeInTheDocument();
+    const botao = screen.getByRole('button', { name: 'Copiar o link público do QR de Pia' });
+    expect(botao).toHaveTextContent('Copiar link');
+    await usuario.click(botao);
+    expect(copiar).toHaveBeenCalledWith('https://facilities.exemplo/q/abc123def456');
+    await waitFor(() => expect(botao).toHaveTextContent('Link copiado'));
+    expect(screen.getByRole('status')).toHaveTextContent('Link do QR de Pia copiado.');
+  });
+
+  it('se o navegador não deixa copiar, mostra o link para copiar à mão', async () => {
+    const usuario = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('negado'));
+    document.execCommand = vi.fn(() => false);
+    abrir(<Local dados={local()} />);
+    await usuario.click(screen.getByRole('button', { name: 'Copiar o link público do QR de Pia' }));
+    expect(await screen.findByDisplayValue('https://facilities.exemplo/q/abc123def456')).toBeInTheDocument();
+    expect(screen.getByText(/não deixou copiar/)).toBeInTheDocument();
   });
 
   it('com os desativados à mostra, o envio leva a volta (inativos=1)', async () => {
@@ -119,6 +147,34 @@ describe('o convite', () => {
     await userEvent.selectOptions(screen.getByLabelText('Função'), 'cliente');
     expect(screen.getByLabelText('De qual cliente').closest('[data-so-cliente]')).not.toHaveAttribute('hidden');
     expect(screen.getByLabelText('Responde a').closest('[data-so-equipe]')).toHaveAttribute('hidden');
+  });
+
+  it('quem já trabalha aqui: mostra os locais da pessoa e deixa a gestão mudar', async () => {
+    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
+    const d = equipe();
+    d.equipe = [
+      { id: 7, nome: 'Rui', perfil: 'Encarregado / ASG', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
+      { id: 8, nome: 'Gil', perfil: 'Gerente', locais: [9, 10], locais_nomes: ['CD 10', 'CD 9'], todos_os_locais: false, pode_alterar: false }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
+    expect(screen.getByText('Locais: CD 10, CD 9')).toBeInTheDocument();
+    // Só de quem a gestão pode alterar.
+    expect(screen.getByText('Alterar os locais de Rui')).toBeInTheDocument();
+    expect(screen.queryByText('Alterar os locais de Gil')).toBeNull();
+    await userEvent.click(document.getElementById('eq7loc10')!);
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar os locais' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/7/locais');
+    expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10']);
+  });
+
+  it('inclui no local quem já tem acesso, pelo e-mail', async () => {
+    abrir(<Equipe dados={equipe()} />);
+    await userEvent.type(screen.getByLabelText('E-mail com que a pessoa entra'), 'rui@x.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Incluir neste local' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/incluir');
+    expect((chamadas[0].init!.body as FormData).get('email')).toBe('rui@x.com');
   });
 
   it('recusado, o recado aparece e o formulário fica como estava; aceito, a página do link', async () => {
