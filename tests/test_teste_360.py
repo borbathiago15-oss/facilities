@@ -17,6 +17,8 @@ import pytest
 from tests import fabrica
 from tests.test_centros import montado  # noqa: F401  (fixture: o local novo)
 from tests.test_novo_contrato import base  # noqa: F401  (fixture do ``montado``)
+# O Shopping Centro com um setembro de 2026 cheio (rotinas, chamado, fotos).
+from tests.test_relatorio_cliente import cena as cena_do_relatorio  # noqa: F401
 
 CAD = '/api/v1/cadastros'
 
@@ -772,3 +774,129 @@ def test_abrir_a_visita_agora_e_da_gestao_e_da_supervisao(app_module, cena_da_ab
     sup = fabrica.entrar(app_module, 't360.ab.sup@trino.com')
     r = fabrica.enviar(sup, url, {})
     assert 'Aviso enviado a: Sueli Supervisora.' in r['recados'][0]['texto']
+
+
+# ── 5. A prévia do relatório como o cliente vê (não libera nada) ──────────
+
+def _relatorio_gravado(app_module, cid, mes):
+    """O registro do relatório do mês no banco (``None`` = nunca mexido)."""
+    from datetime import date
+    from facilities.relatorios import cliente as rel
+    ano, m = (int(x) for x in mes.split('-'))
+    with app_module.app.app_context():
+        r = rel.relatorio_do_mes(cid, date(ano, m, 1))
+        return None if r is None else (r.liberado_em, r.recado, r.congelado_json)
+
+
+def test_previa_mostra_como_o_cliente_veria_e_nao_libera_nada(app_module, cena_do_relatorio):  # noqa: F811
+    cid = cena_do_relatorio['local']
+    coord = fabrica.entrar(app_module, 'coord.rel@trino.com')
+    url = f'/relatorios/cliente/{cid}/2026-09'
+    api = '/api/v1' + url
+    gestao = fabrica.ler(coord, api)
+    # A tela do relatório leva à prévia.
+    assert gestao['links']['previa'] == f'/novo{url}/previa'
+    assert coord.get(f'/novo{url}/previa').status_code == 200
+    d = fabrica.ler(coord, api + '/previa')
+    assert d['previa'] == {'versao': 'atual', 'liberado': False, 'liberado_em': None,
+                           'mes_fechado': True, 'pode_gerir': True}
+    # O mesmo corpo que a gestão confere — e só o que o portal entrega: nada
+    # de escolher fotos, do "mudou" ou de liberar.
+    assert d['corpo'] == gestao['corpo']
+    assert set(d) == {'local', 'cliente', 'mes', 'nome_do_mes', 'recado', 'corpo', 'previa',
+                      'links'}
+    assert d['links']['relatorio'] == '/novo' + url
+    assert d['links']['pdf'] == url + '/arquivo.pdf'
+    # Abrir a prévia (a página, os dados, as duas versões) não grava nada.
+    for versao in ('', '?versao=atual', '?versao=liberada', '?versao=xpto'):
+        assert fabrica.ler(coord, api + '/previa' + versao)['previa']['versao'] == 'atual'
+    assert _relatorio_gravado(app_module, cid, '2026-09') is None
+    # E o cliente continua sem ver: o portal não lista o relatório.
+    app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
+    with app_module.app.app_context():
+        fabrica.cliente(app_module, 'cli.t360@gl.com', cena_do_relatorio['cliente'])
+    cli = fabrica.entrar_com_codigo(app_module, 'cli.t360@gl.com')
+    assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
+    assert cli.get(f'/api/v1/cliente/relatorios/{cid}/2026-09').status_code == 404
+    # A prévia é da equipe: a conta de cliente não abre.
+    assert cli.get(api + '/previa').status_code in (302, 403)
+    assert cli.get(f'/novo{url}/previa').status_code in (302, 403)
+
+
+def test_previa_do_mes_corrente_abre_e_a_liberacao_real_continua_fechada(app_module,
+                                                                        cena_do_relatorio):  # noqa: F811
+    """O que o teste 360 pediu: ver como o cliente vê SEM liberar por engano
+    o relatório real do mês corrente."""
+    from facilities import tempo
+    cid = cena_do_relatorio['local']
+    mes = tempo.hoje().strftime('%Y-%m')
+    coord = fabrica.entrar(app_module, 'coord.rel@trino.com')
+    api = f'/api/v1/relatorios/cliente/{cid}/{mes}'
+    d = fabrica.ler(coord, api + '/previa')
+    assert d['mes'] == mes
+    assert d['previa'] == {'versao': 'atual', 'liberado': False, 'liberado_em': None,
+                           'mes_fechado': False, 'pode_gerir': True}
+    # A liberação real do mês que não acabou continua recusada.
+    j = fabrica.enviar(coord, api + '/liberar', status=400)
+    assert 'O mês ainda não acabou' in j['error']
+    assert _relatorio_gravado(app_module, cid, mes) is None
+
+
+def test_previa_separa_a_versao_do_cliente_da_versao_de_agora(app_module, cena_do_relatorio):  # noqa: F811
+    cid = cena_do_relatorio['local']
+    coord = fabrica.entrar(app_module, 'coord.rel@trino.com')
+    url = f'/relatorios/cliente/{cid}/2026-09'
+    api = '/api/v1' + url
+    fabrica.enviar(coord, api + '/recado', {'recado': 'Recado da liberação.'})
+    fabrica.enviar(coord, api + '/liberar')
+    # Depois da liberação, a gestão muda o recado: o cliente continua com o antigo.
+    fabrica.enviar(coord, api + '/recado', {'recado': 'Recado novo, ainda não liberado.'})
+    antes = _relatorio_gravado(app_module, cid, '2026-09')
+    # Sem pedir versão: a que o cliente tem hoje.
+    d = fabrica.ler(coord, api + '/previa')
+    assert (d['previa']['versao'], d['previa']['liberado']) == ('liberada', True)
+    assert d['previa']['liberado_em'] and d['recado'] == 'Recado da liberação.'
+    assert d['links']['pdf'] == url + '/arquivo.pdf?versao=liberada'
+    assert (d['links']['atual'], d['links']['liberada']) == (
+        f'/novo{url}/previa?versao=atual', f'/novo{url}/previa?versao=liberada')
+    # É o mesmo que o portal entrega ao cliente (as fotos, pelos endereços da equipe).
+    app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
+    with app_module.app.app_context():
+        fabrica.cliente(app_module, 'cli2.t360@gl.com', cena_do_relatorio['cliente'])
+    cli = fabrica.entrar_com_codigo(app_module, 'cli2.t360@gl.com')
+    do_portal = fabrica.ler(cli, f'/api/v1/cliente/relatorios/{cid}/2026-09')
+    sem_fotos = lambda corpo: {k: v for k, v in corpo.items() if k != 'fotos'}  # noqa: E731
+    assert sem_fotos(d['corpo']) == sem_fotos(do_portal['corpo'])
+    assert [f['legenda'] for f in d['corpo']['fotos']] == [
+        f['legenda'] for f in do_portal['corpo']['fotos']]
+    assert do_portal['recado'] == d['recado']
+    # A versão de agora: o recado novo, sem mexer na do cliente.
+    agora = fabrica.ler(coord, api + '/previa?versao=atual')
+    assert agora['previa']['versao'] == 'atual' and agora['previa']['liberado'] is True
+    assert agora['recado'] == 'Recado novo, ainda não liberado.'
+    assert agora['links']['pdf'] == url + '/arquivo.pdf'
+    # O arquivo de cada versão abre.
+    for endereco in (d['links']['pdf'], agora['links']['pdf'], d['links']['xlsx']):
+        assert coord.get(endereco).status_code == 200, endereco
+    # Nada mudou no banco por ver as prévias.
+    assert _relatorio_gravado(app_module, cid, '2026-09') == antes
+    assert fabrica.ler(cli, f'/api/v1/cliente/relatorios/{cid}/2026-09')['recado'] == \
+        'Recado da liberação.'
+
+
+def test_previa_abre_para_quem_le_o_relatorio(app_module, cena_do_relatorio):  # noqa: F811
+    cid = cena_do_relatorio['local']
+    url = f'/relatorios/cliente/{cid}/2026-09'
+    api = '/api/v1' + url + '/previa'
+    # O supervisor lê o relatório: vê a prévia (sem gerir).
+    sup = fabrica.entrar(app_module, 'sup.rel@trino.com')
+    assert fabrica.ler(sup, api)['previa']['pode_gerir'] is False
+    # Coordenador de outro local, quem é do posto e sem entrar: a mesma porta do relatório.
+    fora = fabrica.entrar(app_module, 'fora.rel@trino.com')
+    assert fora.get(api).status_code == 403 and fora.get(f'/novo{url}/previa').status_code == 403
+    assert fabrica.entrar(app_module, 'asg.rel@trino.com').get(api).status_code == 403
+    assert app_module.app.test_client().get(api).status_code == 401
+    assert sup.get(f'/api/v1/relatorios/cliente/999999/2026-09/previa').status_code == 404
+    # O arquivo da versão liberada de um mês não liberado não existe.
+    assert sup.get(url + '/arquivo.pdf?versao=liberada').status_code == 404
+    assert sup.get(url + '/arquivo.pdf').status_code == 200

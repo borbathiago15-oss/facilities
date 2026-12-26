@@ -67,6 +67,14 @@ def relatorios_cliente(cid, mes):
     return _casca()
 
 
+@bp.get('/novo/relatorios/cliente/<int:cid>/<mes>/previa')
+@login_required
+def relatorios_previa(cid, mes):
+    rlt._so_quem_le()
+    rlt._local(cid)
+    return _casca()
+
+
 @bp.get('/novo/painel')
 @login_required
 def painel():
@@ -189,9 +197,43 @@ def api_relatorios_cliente(cid, mes):
                      'automatica': c['automatica'], 'fotos_max': c['fotos_max']}
                     if pode_gerir else None),
         'links': {'inicio': nova(url_for('relatorios.inicio', mes=mes)),
+                  # A prévia "como o cliente vê" (teste 360): só leitura.
+                  'previa': url_for('telas.relatorios_previa', cid=loc.id, mes=mes),
                   # O PDF e o Excel continuam servidos pelo servidor.
                   'pdf': url_for('relatorios.baixar', cid=loc.id, mes=mes, formato='pdf'),
                   'xlsx': url_for('relatorios.baixar', cid=loc.id, mes=mes, formato='xlsx')},
+    })
+
+
+@api.get('/relatorios/cliente/<int:cid>/<mes>/previa')
+@login_required
+def api_relatorios_previa(cid, mes):
+    """A prévia do relatório como o cliente vê: o MESMO corpo e o mesmo
+    recado que o portal entrega (``api_portal_relatorio``), sem nada da
+    gestão. Só leitura — abrir a prévia não libera nem muda nada."""
+    c = rlt.contexto_previa(cid, mes, request.args.get('versao'))
+    d, mes, registro = c['d'], c['mes'], c['registro']
+    loc = d['local']
+    congelada = c['versao'] == 'liberada'
+
+    def previa(versao):
+        return url_for('telas.relatorios_previa', cid=loc.id, mes=mes, versao=versao)
+
+    def arquivo(formato):
+        return url_for('relatorios.baixar', cid=loc.id, mes=mes, formato=formato,
+                       versao='liberada' if congelada else None)
+    return _sem_cache({
+        'local': {'id': loc.id, 'nome': loc.name}, 'cliente': d['cliente'], 'mes': mes,
+        'nome_do_mes': d['nome_do_mes'].capitalize(),
+        'recado': c['recado'] or '',
+        # As fotos pelos endereços da equipe (quem vê a prévia é da equipe).
+        'corpo': corpo_do_relatorio(d, c['fotos'], c['url_da_foto'], False),
+        'previa': {'versao': c['versao'], 'liberado': c['liberado'],
+                   'liberado_em': _hora(registro.liberado_em) if c['liberado'] else None,
+                   'mes_fechado': c['mes_fechado'], 'pode_gerir': c['pode_gerir']},
+        'links': {'relatorio': nova(url_for('relatorios.cliente', cid=loc.id, mes=mes)),
+                  'atual': previa('atual'), 'liberada': previa('liberada'),
+                  'pdf': arquivo('pdf'), 'xlsx': arquivo('xlsx')},
     })
 
 

@@ -4,8 +4,8 @@
 // "relatorios" do build (carregado só quando uma destas telas abre).
 import { useLocation, useParams } from 'react-router';
 import { Pagina } from '../cadastros/comum';
-import { InicioDosRelatorios, RelatorioDoCliente } from './Relatorios';
-import type { DadosDoInicio, DadosDoRelatorio } from './tipos';
+import { InicioDosRelatorios, PreviaDoRelatorio, RelatorioDoCliente } from './Relatorios';
+import type { DadosDaPrevia, DadosDoInicio, DadosDoRelatorio } from './tipos';
 
 export function PaginaInicio() {
   const { search } = useLocation();
@@ -15,4 +15,11 @@ export function PaginaInicio() {
 export function PaginaCliente() {
   const { id, mes } = useParams();
   return <Pagina<DadosDoRelatorio> api={`/relatorios/cliente/${id}/${encodeURIComponent(mes || '')}`}>{(d) => <RelatorioDoCliente dados={d} />}</Pagina>;
+}
+
+/** A prévia "como o cliente vê" (teste 360): só leitura. */
+export function PaginaPrevia() {
+  const { id, mes } = useParams();
+  const { search } = useLocation();
+  return <Pagina<DadosDaPrevia> api={`/relatorios/cliente/${id}/${encodeURIComponent(mes || '')}/previa${search}`}>{(d) => <PreviaDoRelatorio dados={d} />}</Pagina>;
 }

@@ -146,6 +146,30 @@ def contexto_cliente(cid, mes):
                 mudou=mudou)
 
 
+def contexto_previa(cid, mes, versao=None):
+    """A PRÉVIA do relatório como o cliente vê (teste 360, 26/12/2026). Só
+    leitura: não libera, não congela e não grava nada — vale também para o
+    mês que ainda não acabou (que não pode ser liberado).
+
+    ``versao``: ``'liberada'`` = a que o cliente tem hoje no portal (a
+    congelada na liberação); ``'atual'`` = como ficaria se liberasse agora.
+    Sem versão pedida (ou pedindo a liberada sem haver uma): a liberada, se
+    o mês está liberado; senão a atual."""
+    _so_quem_le()
+    loc = _local(cid)
+    primeiro = rel.mes_de(mes)
+    registro = rel.relatorio_do_mes(loc.id, primeiro)
+    liberado = bool(registro and registro.liberado_em)
+    if versao not in ('liberada', 'atual') or (versao == 'liberada' and not liberado):
+        versao = 'liberada' if liberado else 'atual'
+    congelada = versao == 'liberada'
+    d, registro, _todas, fotos, _auto = montar(loc, primeiro, liberado=congelada)
+    return dict(d=d, registro=registro, fotos=fotos, versao=versao, liberado=liberado,
+                recado=recado_do(registro, liberado=congelada), url_da_foto=url_da_foto,
+                mes=primeiro.strftime('%Y-%m'), pode_gerir=current_user.e_gestao(),
+                mes_fechado=rel.fim_do_mes(primeiro) < tempo.hoje())
+
+
 def acao_agir(cid, mes, acao, dados):
     _so_quem_le()
     loc = _local(cid)
@@ -180,5 +204,9 @@ def acao_agir(cid, mes, acao, dados):
 @bp.get('/cliente/<int:cid>/<mes>/arquivo.<formato>')
 @login_required
 def baixar(cid, mes, formato):
+    from flask import request
     _so_quem_le()
-    return arquivo(_local(cid), rel.mes_de(mes), formato)
+    # ``?versao=liberada`` (a prévia "como o cliente vê hoje"): o arquivo da
+    # versão congelada na liberação, o mesmo que o cliente baixa no portal.
+    return arquivo(_local(cid), rel.mes_de(mes), formato,
+                   so_liberado=request.args.get('versao') == 'liberada')

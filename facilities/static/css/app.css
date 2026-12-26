@@ -868,6 +868,11 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-rel-ind { border-left: 3px solid var(--linha); padding-left: 10px; }
 .fc-rel-recado { border-left: 4px solid var(--marca); }
 .fc-rel-gestao { background: var(--blue-50); border-color: var(--blue-200); }
+/* A prévia "como o cliente vê" (teste 360): a faixa diz que é prévia e a
+   moldura tracejada separa o que é do cliente do que é aviso para a equipe. */
+.fc-previa-faixa { background: #fff3cd; border: 2px solid #b58900; border-radius: 12px;
+  padding: 14px 16px; color: #3d2f00; position: sticky; top: 8px; z-index: 5; }
+.fc-previa-moldura { border: 2px dashed #b58900; border-radius: 12px; padding: 16px; }
 .fc-rel-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 .fc-rel-fotos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-sm);
   border: 1px solid var(--linha); }

@@ -83,6 +83,7 @@ const MateriaisCusto = pedaco(materiais, 'PaginaCusto');
 const MateriaisPedidos = pedaco(materiais, 'PaginaPedidos');
 const RelatoriosInicio = pedaco(relatorios, 'PaginaInicio');
 const RelatoriosCliente = pedaco(relatorios, 'PaginaCliente');
+const RelatoriosPrevia = pedaco(relatorios, 'PaginaPrevia');
 const PainelDosLocais = pedaco(paineis, 'PaginaPainel');
 const IntegracaoChaves = pedaco(integracao, 'PaginaIntegracao');
 const PortalInicio = pedaco(portal, 'PaginaInicio');
@@ -231,6 +232,7 @@ export function App() {
               <Route path="/materiais/locais/:id/mes" element={<MateriaisMes />} />
               <Route path="/relatorios" element={<RelatoriosInicio />} />
               <Route path="/relatorios/cliente/:id/:mes" element={<RelatoriosCliente />} />
+              <Route path="/relatorios/cliente/:id/:mes/previa" element={<RelatoriosPrevia />} />
               <Route path="/painel" element={<PainelDosLocais />} />
               <Route path="/admin/integracao" element={<IntegracaoChaves />} />
               <Route path="/cliente" element={<PortalInicio />} />
