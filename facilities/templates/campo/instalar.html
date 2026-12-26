@@ -3,13 +3,23 @@
 {% block content %}
 <h1 class="fc-titulo">Instalar o aplicativo no celular</h1>
 <p class="fc-sub">O aplicativo é instalado pelo navegador, sem loja. Depois de instalado, ele abre direto na tela do posto, com ícone próprio, e funciona também sem internet.</p>
+{# Teste 360-2: o nome e o ícone que aparecem no celular, iguais no Android e
+   no iPhone (os mesmos do manifesto: ``core/app_instalavel.py``). #}
+<div class="fc-cartao mb-3 d-flex align-items-center gap-3" data-app-instalado>
+  <img src="{{ url_for('static', filename=ICONE_DO_APP) }}" alt="Ícone do aplicativo" width="64" height="64" class="rounded-3 border">
+  <div>
+    <div class="small text-muted">É assim que ele aparece na tela do celular, no Android e no iPhone:</div>
+    <div class="fw-bold fs-5" data-nome-do-app>{{ NOME_CURTO_DO_APP }}</div>
+    <div class="small text-muted">Nome completo: {{ NOME_DO_APP }}</div>
+  </div>
+</div>
 <div class="fc-cartao mb-3">
   <h2 class="h6 fw-bold"><i class="bi bi-android2"></i> Android (Chrome)</h2>
   <ol class="small mb-0">
     <li>Abra este endereço no Chrome e entre com o seu e-mail e senha.</li>
     <li>Toque nos três pontinhos (⋮) no canto de cima.</li>
     <li>Toque em <strong>Instalar aplicativo</strong> (ou "Adicionar à tela inicial").</li>
-    <li>Confirme. O ícone "Facilities Campo" aparece na tela do celular.</li>
+    <li>Confirme. O ícone <strong>{{ NOME_CURTO_DO_APP }}</strong> (o desenho acima) aparece na tela do celular.</li>
   </ol>
 </div>
 <div class="fc-cartao mb-3">
@@ -18,7 +28,7 @@
     <li>Abra este endereço no <strong>Safari</strong> (no iPhone, só o Safari instala).</li>
     <li>Toque no botão de compartilhar (o quadrado com a seta para cima).</li>
     <li>Role e toque em <strong>Adicionar à Tela de Início</strong>.</li>
-    <li>Toque em <strong>Adicionar</strong>.</li>
+    <li>O nome já vem preenchido como <strong>{{ NOME_CURTO_DO_APP }}</strong>, com o mesmo ícone acima. Toque em <strong>Adicionar</strong>.</li>
   </ol>
 </div>
 <div class="fc-cartao">

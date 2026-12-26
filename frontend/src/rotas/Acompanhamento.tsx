@@ -133,6 +133,11 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
             {o.texto && <span className="small text-muted">"{o.texto}"</span>}
             {o.foto && <a className="small" href={o.foto} target="_blank" rel="noopener">foto</a>}
             <span className={`badge fc-sit fc-ocor-${o.status}`}>{o.situacao}</span>
+            {o.historico && o.historico.length > 1 && (
+              <span className="small text-muted w-100 order-last" data-testid="historico-da-ocorrencia">
+                <i className="bi bi-clock-history" aria-hidden="true"></i> {o.historico.join(' · ')}
+              </span>
+            )}
             {o.atrasada ? <span className="badge text-bg-danger">fora do prazo ({o.prazo})</span>
               : (o.prazo && o.status !== 'resolvida' && <span className="small text-muted">prazo {o.prazo}</span>)}
             <span className="ms-auto small">

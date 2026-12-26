@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0b0d0f">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='pwa/icone-192.png') }}">
   <link rel="manifest" href="/manifest.webmanifest">
+  {% include '_app_instalavel.html' %}
   <title>{% block aba %}Entrar{% endblock %} — {{ NOME_DO_SISTEMA }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

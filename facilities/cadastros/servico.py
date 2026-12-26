@@ -182,7 +182,14 @@ def salvar_contratante(contratante, dados, autor):
     contratante.centro_custo = _texto(dados, 'centro_custo', 50)
     contratante.gerente_id = _gerente_valido(_id(dados, 'gerente_id'))
     contratante.prazos_ocorrencia_json = _prazos_de_ocorrencia(dados)
-    contratante.prazos_chamado_json = _regua_de_chamado(dados)
+    # A régua de prazo e (teste 360-2) a regra da foto de conclusão moram no
+    # mesmo JSON do cliente: ``{"alta": 12, "foto_conclusao": {...}}``.
+    regras_do_chamado = _regua_de_chamado(dados)
+    foto_conclusao = _foto_de_conclusao(contratante, dados)
+    if foto_conclusao:
+        regras_do_chamado[CHAVE_FOTO_DE_CONCLUSAO] = foto_conclusao
+    contratante.prazos_chamado_json = (json.dumps(regras_do_chamado, sort_keys=True)
+                                       if regras_do_chamado else None)
     contratante.prazo_pedido_insumo_horas = _prazo_do_pedido(dados)
     # R5 (Fase 9B): só o administrador liga o nome de quem fez o checklist no
     # portal — e só depois do aval do jurídico (D25). Para os outros, fica.
@@ -222,7 +229,68 @@ def _regua_de_chamado(dados):
             raise CadastroInvalido(f'Prazo de chamado "{rotulo}": em horas, de 1 a 2160 '
                                    '(90 dias).')
         regua[prioridade] = int(bruto)
-    return json.dumps(regua, sort_keys=True) if regua else None
+    return regua
+
+
+# ── A foto de conclusão do chamado (teste 360-2) ──────────────────────────
+#
+# Por padrão a foto do serviço feito é opcional. O cliente pode pedir que ela
+# seja OBRIGATÓRIA em certos tipos de chamado (limpeza, hidráulica…) e/ou em
+# certas áreas dos locais dele. A regra fica no JSON de regras de chamado do
+# cliente (``Contratante.prazos_chamado_json``), numa chave reservada — a
+# régua de prazo só lê as chaves que são prioridades, então as duas convivem
+# sem coluna nova.
+CHAVE_FOTO_DE_CONCLUSAO = 'foto_conclusao'
+# O formulário que traz o bloco da foto manda este campo; os que não trazem
+# (o assistente "Novo contrato", o cadastro simplificado) não apagam a regra.
+CAMPO_FOTO_ENVIADA = 'foto_conclusao_enviada'
+
+
+def _lista(dados, campo):
+    if hasattr(dados, 'getlist'):
+        return [str(x) for x in dados.getlist(campo)]
+    bruto = dados.get(campo) or []
+    return [str(x) for x in (bruto if isinstance(bruto, (list, tuple)) else [bruto])]
+
+
+def areas_do_cliente(contratante):
+    """As áreas ativas dos locais deste cliente → ``[(área, local)]`` em
+    ordem de local e de nome. Cliente novo (sem id) não tem nenhuma."""
+    from facilities.passagem.models import DiarioArea
+    if contratante is None or contratante.id is None:
+        return []
+    return (db.session.query(DiarioArea, Client)
+            .join(Client, Client.id == DiarioArea.client_id)
+            .filter(Client.contratante_id == contratante.id, Client.is_deleted.is_(False),
+                    DiarioArea.ativo.is_(True))
+            .order_by(Client.name, DiarioArea.nome).all())
+
+
+def foto_de_conclusao_de(contratante):
+    """``{'tipos': [...], 'areas': [...]}`` — onde a foto de conclusão é
+    obrigatória neste cliente. Sem regra (o padrão), as duas listas vazias."""
+    vazio = {'tipos': [], 'areas': []}
+    if contratante is None or not contratante.prazos_chamado_json:
+        return vazio
+    try:
+        regra = json.loads(contratante.prazos_chamado_json).get(CHAVE_FOTO_DE_CONCLUSAO) or {}
+        return {'tipos': [str(t) for t in regra.get('tipos') or []],
+                'areas': [int(a) for a in regra.get('areas') or []]}
+    except (ValueError, TypeError, AttributeError):
+        return vazio
+
+
+def _foto_de_conclusao(contratante, dados):
+    """A regra que fica depois deste envio: a do formulário, quando ele traz
+    o bloco; senão a que já estava. ``None`` = sem regra (foto opcional)."""
+    from facilities.chamados.models import CATEGORIAS
+    if dados.get(CAMPO_FOTO_ENVIADA) not in ('1', 'on', 1, True):
+        atual = foto_de_conclusao_de(contratante)
+        return atual if (atual['tipos'] or atual['areas']) else None
+    tipos = sorted({t for t in _lista(dados, 'foto_tipo') if t in CATEGORIAS})
+    validas = {a.id for a, _local in areas_do_cliente(contratante)}
+    areas = sorted({int(a) for a in _lista(dados, 'foto_area') if a.isdigit()} & validas)
+    return {'tipos': tipos, 'areas': areas} if (tipos or areas) else None
 
 
 def _prazo_do_pedido(dados):
@@ -235,8 +303,11 @@ def _prazo_do_pedido(dados):
 
 
 def regua_de(contratante):
-    return json.loads(contratante.prazos_chamado_json) \
+    """Só a régua de prazo (horas por prioridade): a regra da foto de
+    conclusão, que mora no mesmo JSON, sai por ``foto_de_conclusao_de``."""
+    regras = json.loads(contratante.prazos_chamado_json) \
         if contratante and contratante.prazos_chamado_json else {}
+    return {k: v for k, v in regras.items() if k != CHAVE_FOTO_DE_CONCLUSAO}
 
 
 def prazos_de(contratante):

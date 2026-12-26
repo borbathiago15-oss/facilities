@@ -12,7 +12,7 @@ repositório do GitHub; nenhum segredo passa pelo repositório.
 |---|---|---|
 | **Postgres** | o banco (template do Railway, com volume próprio) | *Create › Database › PostgreSQL* |
 | **web** | o site, o aplicativo de campo e o portal; migra o banco ao subir | repositório + `railway/web.json` (referência) + volume em `/data` |
-| **agendador** | uma rodada a cada 5 minutos: tarefas do dia, perdidas, presença, preventivas, visitas, avisos de prazo | repositório + `railway/agendador.json` (Cron `*/5 * * * *`) |
+| **agendador** | **reforço** da rotina automática (tarefas do dia, perdidas, presença, preventivas, visitas, avisos de prazo). Desde o teste 360-2 o `web` já roda a rotina sozinho a cada 5 minutos; este serviço garante a rodada se o `web` estiver reiniciando | repositório + `railway/agendador.json` (Cron `*/5 * * * *`) |
 | **backup** | cópia diária do banco (o plano Hobby não faz backup automático) | imagem `postgres` + Cron diário + volume em `/backup` |
 
 Onde os dados ficam, e o que apaga:
@@ -91,6 +91,31 @@ Onde os dados ficam, e o que apaga:
    `flask --app facilities agendador rodar` e *Cron Schedule* `*/5 * * * *`.
    Sem volume e sem domínio. (Ele só mexe no banco; rodar duas vezes não
    duplica nada.)
+
+   **A rotina não depende mais só deste serviço** (teste 360-2): o `web` a
+   roda sozinho a cada 5 minutos, em segundo plano (`docker-entrypoint.sh`),
+   sem nenhuma variável nova. Se este serviço não existir, estiver parado ou
+   com variável faltando, as tarefas de rota, as ordens preventivas e as
+   visitas continuam abrindo. Para desligar a rotina do `web` (e deixar só o
+   Cron): `AGENDADOR_NO_WEB=0` nas variáveis do `web`.
+
+   **Como conferir se está rodando:** em *Preventivas* ou *Visitas*, o quadro
+   "Quando abre" diz a hora da última passada, quem a chamou ("pelo servidor
+   do sistema", "pelo serviço agendador" ou pelo botão) e o erro, se houve.
+   Rotina parada há mais de 30 minutos vira alerta, com o botão "Rodar a
+   rotina agora". No Railway: *web › Deployments › View Logs*, procurar por
+   `Rodada (web):`; e *agendador › Deployments*, uma rodada a cada 5 minutos.
+
+   **Se o quadro mostrar erro na rotina**, o que conferir no Railway (só quem
+   tem acesso ao painel consegue):
+   * `agendador › Variables`: `DATABASE_URL`, `DIRECT_DATABASE_URL` e
+     `SECRET_KEY` precisam existir e apontar para o mesmo Postgres do `web`
+     (`${{Postgres.DATABASE_URL}}` e `${{web.SECRET_KEY}}`);
+   * com cifra de campos ligada no `web` (`FIELD_ENCRYPTION_KEY`), a mesma
+     variável tem de estar no `agendador`;
+   * `agendador › Settings › Deploy`: *Custom Start Command*
+     `flask --app facilities agendador rodar` e *Cron Schedule* `*/5 * * * *`;
+   * o serviço não pode estar pausado/removido (plano ou limite de uso).
 7. **Primeiro administrador (sem terminal):** nas variáveis do `web`, acrescente
 
    ```
@@ -187,7 +212,8 @@ Onde os dados ficam, e o que apaga:
     * cadastrar empresa, cliente, local e um ponto; abrir um chamado com foto;
       fazer um deploy de novo (*Redeploy*) e conferir que a foto continua lá;
     * em *agendador › Deployments*, ver uma rodada a cada 5 minutos com
-      "N tarefa(s) gerada(s)".
+      "N tarefa(s) gerada(s)"; e, em *Preventivas*, o quadro "Quando abre"
+      dizendo que a rotina passou há poucos minutos, sem erro.
 
 ## Enquanto for ambiente de testes
 

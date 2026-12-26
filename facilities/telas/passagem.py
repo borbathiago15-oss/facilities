@@ -92,6 +92,10 @@ def dados_do_turno(c):
         'areas': c['areas'],
         'hoje': c['hoje'],
         'encerrados': c['encerrados'],
+        # Os rascunhos da própria pessoa: a tela devolve as respostas quando
+        # ela escolhe a mesma área, data e turno (teste 360-2).
+        'rascunhos': [dict(r, salvo_em=_hora(r['salvo_em'], '%d/%m às %H:%M') or '')
+                      for r in c.get('rascunhos') or ()],
         'anterior_inicial': c['anterior_inicial'],
         'anteriores': [{'chave': b['chave'], 'turno': None} if not b['turno'] else {
             'chave': b['chave'],

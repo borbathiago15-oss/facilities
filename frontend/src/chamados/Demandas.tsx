@@ -93,6 +93,12 @@ export function Demandas({ dados }: { dados: DadosDasDemandas }) {
             <span className="fw-semibold">{i.titulo}</span>
             <span className="small text-muted">{i.local} · {i.estado}{i.responsavel && ` · ${i.responsavel}`}</span>
             <span className="small ms-auto">{i.prazo && `prazo ${i.prazo}`}</span>
+            {/* O andamento do aviso do público: fica aberto até a equipe concluir. */}
+            {i.historico && i.historico.length > 0 && (
+              <span className="small text-muted w-100" data-testid="historico-da-demanda">
+                <i className="bi bi-clock-history" aria-hidden="true"></i> {i.historico.join(' · ')} · <strong>aberto até a equipe concluir</strong>
+              </span>
+            )}
           </Ir>
         )) : <div className="fc-vazio">Nenhuma demanda esperando. Tudo em dia.</div>}
       </div>

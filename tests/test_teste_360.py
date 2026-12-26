@@ -533,7 +533,11 @@ def test_preventiva_diz_o_dia_em_que_abre_e_a_situacao_da_rotina(app_module, cen
     d = fabrica.ler(c, f'/api/v1/preventiva/locais/{cid}')
     assert d['pode_abrir'] is True
     # A rotina nunca passou neste banco: a tela avisa que está parada.
-    assert d['rotina'] == {'a_cada_min': 5, 'parada': True, 'ultima': None}
+    # (Teste 360-2: a situação ganhou quem chamou, o erro e o "Rodar agora".)
+    assert {k: d['rotina'][k] for k in ('a_cada_min', 'parada', 'ultima')} == {
+        'a_cada_min': 5, 'parada': True, 'ultima': None}
+    assert (d['rotina']['origem'], d['rotina']['ok'], d['rotina']['erro']) == (None, None, None)
+    assert d['rotina']['pode_rodar'] is True and d['rotina']['rodar'] == '/api/v1/rotina/rodar'
     with app_module.app.app_context():
         agora = datetime.utcnow()
         db.session.add(AgendadorExecucao(iniciada_em=agora - timedelta(minutes=3),
@@ -1094,7 +1098,9 @@ def test_ver_como_e_so_do_administrador_e_so_para_a_equipe(app_module, auth_clie
     recusas = {
         eu: 'Esta é a sua própria conta.',
         outro_admin: 'não vale para outro administrador',
-        cliente: 'use a prévia do relatório',
+        # Teste 360-2: a conta de cliente pode ser vista (só para ver), mas
+        # esta não está ligada a um cliente ativo.
+        cliente: 'não está ligada a um cliente ativo',
         inativa: 'Inês Inativa está desativada',
     }
     for uid, frase in recusas.items():

@@ -440,10 +440,19 @@ def _sessao(app):
             return None
         if not current_user.is_authenticated or current_user._effective_role() != 'cliente':
             return None
+        from facilities.core import ver_como
         from facilities.core.auth import MSG_CLIENTE_SEM_ACESSO
         from facilities.portal.servico import cliente_ativo, liberado
         quer_json = _quer_json()
-        if not liberado() or not cliente_ativo(current_user):
+        # Teste 360-2: o administrador vendo o portal COMO o cliente ("Ver
+        # como", só para ver). Quem entrou foi o administrador — com a senha
+        # e a segunda etapa DELE —, então o portal desligado e a segunda etapa
+        # do cliente não se cobram aqui (e a sessão do administrador nunca é
+        # derrubada por causa da conta do cliente). O resto da porta vale
+        # igual: só o portal abre, e os envios ficam bloqueados pelo modo
+        # (``ver_como.antes_do_pedido``).
+        no_modo = ver_como.estado() is not None
+        if not no_modo and (not liberado() or not cliente_ativo(current_user)):
             logout_user()
             session.clear()
             if quer_json:
@@ -452,7 +461,9 @@ def _sessao(app):
             return redirect(url_for('auth.login'))
         ep = request.endpoint or ''
         from facilities.telas import estreia
-        if not current_user.totp_ativo:
+        if no_modo and ep in ver_como._LIVRES:
+            return None            # "Voltar ao Administrador", sair, o app instalável
+        if not no_modo and not current_user.totp_ativo:
             if ep in _LIVRES_SEM_SEGUNDA_ETAPA:
                 return None
             return _ate_a_seguranca(MSG_SEGUNDA_ETAPA_DO_CLIENTE, quer_json)
@@ -578,6 +589,14 @@ def _jinja(app):
     # erro, o QR público, instalar o aplicativo) — e a casca das telas novas.
     app.jinja_env.filters['hora_local'] = _hora_local
     app.jinja_env.globals['NOME_DO_SISTEMA'] = 'Trino Facilities'
+    # O nome e o ícone do aplicativo instalado: uma fonte só
+    # (``core/app_instalavel.py``), para o manifesto, o iPhone e a página de
+    # instalação dizerem a mesma coisa.
+    from facilities.core import app_instalavel as _instalavel
+    app.jinja_env.globals.update(NOME_DO_APP=_instalavel.NOME_DO_APP,
+                                 NOME_CURTO_DO_APP=_instalavel.NOME_CURTO_DO_APP,
+                                 ICONE_DO_APP=_instalavel.ICONE_DO_APP,
+                                 ICONE_DO_IPHONE=_instalavel.ICONE_DO_IPHONE)
     from facilities.core.menu import montar as menu_do_sistema
     app.jinja_env.globals['menu_do_sistema'] = menu_do_sistema
     # ``url_for`` que já dá a tela nova: os links dessas páginas para o
@@ -655,17 +674,30 @@ def _comandos(app):
         """O relógio das rotas: gera as tarefas do dia e fecha as perdidas."""
 
     @agendador.command('rodar')
-    def agendador_rodar():
-        """Uma rodada: tarefas de hoje e amanhã; turnos encerrados → perdidas.
+    @click.option('--origem', default='comando', show_default=True,
+                  type=click.Choice(['comando', 'web']),
+                  help='Quem chamou: o serviço agendador (comando) ou o laço do '
+                       'servidor do site (web).')
+    @click.option('--se-faz-mais-de', 'minutos', default=0, type=int, show_default=True,
+                  help='Só roda se a última rodada terminou há mais de N minutos '
+                       '(0 = roda sempre).')
+    def agendador_rodar(origem, minutos):
+        """Uma rodada: tarefas de hoje e amanhã; ordens preventivas e visitas
+        da data; turnos encerrados → perdidas.
         Pode rodar quantas vezes quiser: não duplica nada."""
-        from facilities.rotas.servico import rodar
-        reg = rodar(origem='comando')
+        from facilities.rotas.servico import passou_ha_pouco, resumo_da_rodada, rodar
+        if passou_ha_pouco(minutos):
+            click.echo(f'A rotina passou há menos de {minutos} min: nada a fazer agora.')
+            return
+        reg = rodar(origem=origem)
         db.session.commit()
         if reg is None:
             click.echo('Outra rodada já estava em andamento: nada a fazer agora.')
             return
+        # A primeira linha é a de sempre (quem lê o log do cron conta com ela).
         click.echo(f'{reg.tarefas_geradas} tarefa(s) gerada(s), '
                    f'{reg.tarefas_perdidas} marcada(s) como perdida(s).')
+        click.echo(f'Rodada ({origem}): {resumo_da_rodada(reg)}.')
         if not reg.ok:
             # O resto da rodada valeu; o código de saída avisa o cron.
             click.echo(f'Com erro:\n{reg.erro}', err=True)

@@ -129,7 +129,7 @@ function AmbienteDoSetor({ c, a, s }: { c: Ctx; a: Ambiente; s: Setor }) {
             <i className="bi bi-qr-code"></i> <span>{p.nome}</span><Inativo obj={p} />
             {p.equipamento && <span className="small text-muted">{p.equipamento}</span>}
             <span className="ms-auto d-flex flex-wrap gap-2">
-              {p.ativo && <a className="btn btn-outline-primary btn-sm" href={p.etiqueta} target="_blank" rel="noopener">Etiqueta</a>}
+              {p.ativo && <Ir className="btn btn-outline-primary btn-sm" href={p.etiqueta_previa} aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</Ir>}
               <BotaoAtivo c={c} entidade="ponto" obj={p} />
             </span>
             <span className="w-100"><CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} /></span>
@@ -204,7 +204,7 @@ export function Local({ dados: d }: { dados: DadosDoLocal }) {
       </p>
 
       <div className="d-flex flex-wrap gap-2 mb-3">
-        <a className="btn btn-outline-primary btn-sm" href={d.links.etiquetas} target="_blank" rel="noopener"><i className="bi bi-qr-code"></i> Imprimir as etiquetas de QR</a>
+        <Ir className="btn btn-outline-primary btn-sm" href={d.links.etiquetas_previa}><i className="bi bi-qr-code"></i> Imprimir as etiquetas de QR</Ir>
         <Ir className="btn btn-outline-secondary btn-sm" href={`/novo/cadastros/locais/${loc.id}/trilha`}><i className="bi bi-clock-history"></i> Histórico</Ir>
         {d.com_inativos
           ? <Ir className="btn btn-outline-secondary btn-sm" href={`/novo/cadastros/locais/${loc.id}`}>Esconder os desativados</Ir>

@@ -29,6 +29,20 @@ COR_DA_FAIXA = {'boa': colors.HexColor('#15803d'), 'atencao': colors.HexColor('#
                 'critica': colors.HexColor('#b91c1c')}
 
 
+
+def frase_dos_pedidos_de_limpeza(el):
+    """Os pedidos de limpeza do público no mês, numa frase (teste 360-2).
+    ``None`` quando o relatório é de antes disto (sem a chave) ou não houve
+    pedido nenhum."""
+    p = (el or {}).get('pedidos_limpeza')
+    if not p or not p.get('total'):
+        return None
+    tempo_medio = (f' Tempo médio até concluir: {p["tempo_medio_min"]} min.'
+                   if p.get('tempo_medio_min') is not None else '')
+    return (f'Pedidos de limpeza pelo QR dos pontos: {p["total"]} no mês — '
+            f'{p["concluidos"]} concluído(s) pela equipe e {p["abertos"]} em aberto.'
+            f'{tempo_medio}')
+
 def _esc(t):
     return (str(t if t is not None else '')
             .replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
@@ -191,6 +205,8 @@ def pdf(d, fotos, carregar_foto, recado=None):
     el = d.get('elogios')
     if el:
         h.append(Paragraph('Elogios do público', est['secao']))
+        h.extend(Paragraph(frase, est['txt']) for frase in [frase_dos_pedidos_de_limpeza(el)]
+                 if frase)
         if el['total']:
             h.append(Paragraph(f'Média {_num(el["media"], 1, "")} de 5 estrelas em '
                                f'{el["total"]} avaliação(ões) pelo QR dos pontos.', est['txt']))
@@ -297,8 +313,12 @@ def excel(d):
         ['Respondidas no prazo', cb['no_prazo']], ['Cobranças encerradas', cb['encerradas']]])
     el = d.get('elogios')
     if el:
+        pl = el.get('pedidos_limpeza')
         aba(wb.create_sheet('Elogios'), ['Quando', 'Estrelas', 'Onde', 'Comentário'],
             [['Média do mês', el['media'], f'{el["total"]} avaliação(ões)', '']] +
+            ([['Pedidos de limpeza pelo QR', pl['total'],
+               f'{pl["concluidos"]} concluído(s), {pl["abertos"]} em aberto',
+               frase_dos_pedidos_de_limpeza(el) or '']] if pl else []) +
             [[tempo.fmt(c['quando'], vazio=''), c['nota'], c['onde'], c['texto']]
              for c in el['comentarios']])
     buf = io.BytesIO()

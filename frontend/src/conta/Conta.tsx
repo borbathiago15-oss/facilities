@@ -132,6 +132,33 @@ export function Avisos({ dados }: { dados: DadosDosAvisos }) {
           </form>
         )}
       </div>
+      {/* Teste 360-2: o alerta fixo. Não é um aviso que se lê e some: fica
+          aqui (e no número do sino) até alguém passar a cuidar do local. */}
+      {(dados.fixos || []).map((f) => (
+        <section className="alert alert-warning mb-2" role="alert" key={f.local_id} data-testid="alerta-fixo">
+          <h2 className="h6 fw-bold mb-1"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {f.local}: ninguém está sendo avisado</h2>
+          <p className="small mb-2">{f.texto}</p>
+          {f.chamados.length > 0 && (
+            <ul className="small mb-2">
+              {f.chamados.map((c) => <li key={c.numero}><Ir href={c.link}>{c.numero}</Ir> · {c.titulo}</li>)}
+              {f.mais_chamados > 0 && <li>e mais {f.mais_chamados}</li>}
+            </ul>
+          )}
+          <form method="post" className="d-flex flex-wrap gap-2 align-items-end m-0" onSubmit={mandar(f.ligar)}>
+            <div>
+              <label className="form-label small fw-semibold mb-1" htmlFor={`cuida${f.local_id}`}>Quem vai cuidar deste local (e receber os avisos)</label>
+              <select className="form-select form-select-sm" id={`cuida${f.local_id}`} name="user_id" required defaultValue="">
+                <option value="" disabled>Escolha um gestor ou supervisor</option>
+                {(dados.quem_pode_cuidar || []).map((u) => <option value={u.id} key={u.id}>{u.nome} — {u.perfil}</option>)}
+              </select>
+            </div>
+            <button className="btn btn-sm btn-primary" type="submit" disabled={ocupado} data-testid="ligar-ao-local">Ligar ao local</button>
+            <Ir className="btn btn-sm btn-outline-secondary" href={f.demandas}>Ver as demandas do local</Ir>
+            {dados.pessoas && <Ir className="btn btn-sm btn-outline-secondary" href={dados.pessoas}>Abrir Pessoas</Ir>}
+          </form>
+          <p className="small text-muted mb-0 mt-2">Este alerta não some com "Marcar todos como lidos": ele sai sozinho quando o local tiver quem receba os avisos.</p>
+        </section>
+      ))}
       <div className="fc-cartao p-0">
         {dados.avisos.length ? dados.avisos.map((a) => (
           <form method="post" className="m-0" key={a.id} onSubmit={mandar(`${API}/avisos/${a.id}/abrir`)}>

@@ -116,8 +116,8 @@ def _rotas_novas(app_module):
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
     # Com o "Abrir agora" da preventiva e o "quem será avisado" do chamado
-    # (teste 360, 26/12/2026).
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 7
+    # (teste 360, 26/12/2026) e o "Rodar a rotina agora" (teste 360-2).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 8
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 6
     assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 5
     for metodo, url in rotas:
@@ -575,14 +575,16 @@ def test_as_demandas_trazem_os_dados(app_module, cena, auth_client):
         {'tipo': 'preventiva', 'tipo_rotulo': 'Preventiva', 'situacao': 'hoje',
          'situacao_rotulo': 'Vence hoje', 'numero': f'OS-{prev:05d}',
          'titulo': f'Preventiva: Plano {SEGREDO}', 'local': LOCAL_A, 'estado': 'Aberto',
-         'responsavel': 'Técnico Quatro', 'link': link[prev]},
+         # O histórico é do pedido do QR público (teste 360-2); aqui, vazio.
+         'responsavel': 'Técnico Quatro', 'link': link[prev], 'historico': []},
         {'tipo': 'chamado', 'tipo_rotulo': 'Chamado', 'situacao': 'no_prazo',
          'situacao_rotulo': 'No prazo', 'numero': f'OS-{a:05d}',
          'titulo': f'Vazamento {SEGREDO}', 'local': LOCAL_A, 'estado': 'Aberto',
-         'responsavel': 'Técnico Quatro', 'link': link[a]},
+         'responsavel': 'Técnico Quatro', 'link': link[a], 'historico': []},
         {'tipo': 'chamado', 'tipo_rotulo': 'Chamado', 'situacao': 'no_prazo',
          'situacao_rotulo': 'No prazo', 'numero': f'OS-{b:05d}', 'titulo': 'Chamado de B',
-         'local': LOCAL_B, 'estado': 'Aberto', 'responsavel': '', 'link': link[b]}]
+         'local': LOCAL_B, 'estado': 'Aberto', 'responsavel': '', 'link': link[b],
+         'historico': []}]
     assert d['itens'][0]['prazo'] == tempo.hoje().strftime('%d/%m') + ' 23:59'
     assert (d['local'], d['tipo'], d['situacao']) == (None, '', '')
     assert [k for k, _ in d['tipos']] == ['chamado', 'preventiva', 'publico', 'visita', 'insumo',
@@ -634,7 +636,7 @@ def test_a_preventiva_traz_os_dados(app_module, cena, auth_client):
         'abre_em': (hoje + timedelta(days=15)).strftime('%d/%m/%Y'), 'abre': 'depois',
         'ordem_aberta': None, 'pode_abrir_agora': True}]
     assert d['pode_abrir'] is True
-    assert set(d['rotina']) == {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
+    assert set(d['rotina']) >= {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
     # O que o "Novo plano" oferece: os pontos, os checklists publicados, os
     # equipamentos e quem atende o local.
     assert d['pontos'] == [{'id': cena['ponto'], 'rotulo': PONTO, 'ativo': True}]

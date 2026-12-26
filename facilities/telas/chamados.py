@@ -22,12 +22,12 @@ PDF) continua servido pelo servidor (``/chamados/anexos/<id>``). O "Material
 usado" do chamado chama a mesma ação do formulário antigo
 (``materiais.telas.acao_consumo``). Sem cópia no aparelho (gestão).
 """
-from flask import current_app, request, url_for
+from flask import abort, current_app, flash, request, url_for
 from flask_login import current_user, login_required
 
 from facilities import demandas as dem
 from facilities.chamados import rotas as chr_
-from facilities.core.acesso import module_required
+from facilities.core.acesso import allowed_client_ids_or_none, module_required
 from facilities.preventiva import telas as prv
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
@@ -50,11 +50,82 @@ def _pares(d):
     return [[k, v] for k, v in d.items()]
 
 
+def _pode_rodar_a_rotina():
+    """O "Rodar a rotina agora" é de quem abre ordem e visita na hora: a
+    gestão e a supervisão (a Diretoria só consulta)."""
+    return current_user.e_gestao() or current_user._effective_role() == 'supervisor'
+
+
 def rotina_para_a_tela(r):
     """A situação da rotina automática (``rotas.servico.situacao_da_rotina``)
-    como a tela escreve: a hora da última passada em Brasília."""
+    como a tela escreve: a hora da última passada em Brasília, quem a chamou,
+    o que gerou e — se alguma etapa falhou — o erro (teste 360-2)."""
+    from facilities.rotas.servico import ORIGENS_DA_ROTINA
+    erro = (r.get('erro') or '').strip()
     return {'a_cada_min': r['a_cada_min'], 'parada': r['parada'],
-            'ultima': _hora(r['ultima'], '%d/%m/%Y às %H:%M')}
+            'ultima': _hora(r['ultima'], '%d/%m/%Y às %H:%M'),
+            'origem': ORIGENS_DA_ROTINA.get(r.get('origem')),
+            'ok': r.get('ok'),
+            # O erro é da etapa ("preventivas: ValueError: …"): cabe na tela.
+            'erro': (erro[:600] + ('…' if len(erro) > 600 else '')) if erro else None,
+            'tarefas_geradas': r.get('tarefas_geradas') or 0,
+            'pode_rodar': _pode_rodar_a_rotina(),
+            # Quem cuida de alguns locais roda só neles (o botão diz).
+            'so_os_seus': allowed_client_ids_or_none() is not None,
+            'rodar': url_for('api_v1.api_rotina_rodar')}
+
+
+@api.post('/rotina/rodar')
+@login_required
+def api_rotina_rodar():
+    """O "Rodar a rotina agora" (teste 360-2): gera as tarefas de rota do dia
+    e abre as ordens preventivas e as visitas da data, na hora. Não duplica
+    nada (a geração é a de sempre).
+
+    Quem vê TODOS os locais (o administrador, o gestor regional) roda a
+    rodada inteira do agendador, que fica no registro com a origem "tela".
+    Quem cuida de ALGUNS locais roda só neles: ninguém mexe, por este botão,
+    em local que não é seu — a regra de isolamento de sempre."""
+    from facilities.extensions import db
+    from facilities.rotas import servico as rotina
+    if not _pode_rodar_a_rotina():
+        abort(403, 'Rodar a rotina agora é da gestão e da supervisão.')
+    # Só volta para uma tela do próprio sistema (nunca para fora).
+    volta = _dados().get('volta')
+    volta = volta.strip() if isinstance(volta, str) else ''
+    destino = volta if volta.startswith('/novo/') and '//' not in volta else url_nova('core.inicio')
+    permitidos = allowed_client_ids_or_none()
+    try:
+        if permitidos is None:
+            reg = rotina.rodar(origem='tela')
+            feito = reg
+            resumo = rotina.resumo_da_rodada(reg) if reg is not None else ''
+            ok = bool(reg.ok) if reg is not None else False
+            erro = (reg.erro or '').strip() if reg is not None else ''
+        else:
+            feito = rotina.rodar_nos_locais(permitidos)
+            resumo = rotina.resumo_dos_locais(feito) if feito is not None else ''
+            ok = feito is not None and not feito['erros']
+            erro = '\n'.join(feito['erros']) if feito is not None else ''
+        if feito is None:
+            db.session.rollback()
+            flash('Outra rodada da rotina já estava em andamento. Espere um minuto e '
+                  'recarregue a tela.', 'info')
+            return _feito(destino)
+        db.session.commit()
+    except Exception:                    # noqa: BLE001 — a tela precisa da frase
+        db.session.rollback()
+        current_app.logger.exception('rotina: o "Rodar agora" da tela falhou')
+        flash('A rotina não rodou: o servidor encontrou um erro ao executar. Tente de novo '
+              'em um minuto; se continuar, avise o administrador do sistema.', 'danger')
+        return _feito(destino)
+    onde = '' if permitidos is None else ' nos seus locais'
+    if ok:
+        flash(f'Rotina executada agora{onde}: {resumo}.', 'success')
+    else:
+        flash(f'A rotina rodou{onde}, mas uma etapa falhou — o resto valeu ({resumo}). '
+              f'Erro: {erro[:400]}', 'warning')
+    return _feito(destino)
 
 
 def _filtro(nome, *args):
@@ -248,6 +319,10 @@ def api_chamados_ver(chamado_id):
             'pausa': _pausa(ch.pausa_total_seg) if ch.pausa_total_seg else None,
             'descricao': ch.descricao or '', 'motivo_espera': ch.motivo_espera or '',
             'solucao': ch.solucao or '',
+            # Teste 360-2: por que este chamado só se conclui com a foto do
+            # serviço feito (a regra do cliente, por tipo ou por área) — ou
+            # ``None``: foto opcional.
+            'foto_de_conclusao': chr_.servico.foto_de_conclusao_exigida(ch),
         },
         'acoes': c['acoes'],
         'tecnicos': [{'id': t.id, 'nome': t.name, 'perfil': t.perfil_rotulo}
@@ -314,6 +389,10 @@ def api_demandas_painel():
                    'numero': i['numero'] or '', 'titulo': i['titulo'], 'local': i['local'],
                    'estado': i['estado'], 'responsavel': i['responsavel'] or '',
                    'prazo': _hora(i['prazo'], '%d/%m %H:%M') if i['prazo'] else None,
+                   # O andamento do aviso do público (o pedido de limpeza fica
+                   # aberto até a equipe concluir): cada passo com a hora.
+                   'historico': [f"{_hora(h['quando'], '%d/%m %H:%M')} — {h['texto']}"
+                                 for h in i.get('historico') or ()],
                    'link': nova(i['link'])} for i in c['itens']],
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
         'local': c['cid'], 'tipo': c['tipo'], 'situacao': c['situacao'],

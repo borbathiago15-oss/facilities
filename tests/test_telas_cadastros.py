@@ -337,15 +337,18 @@ def test_cadastros_do_grupo_trazem_os_dados_da_tela(app_module, cena, auth_clien
                   'gerente': 'Gerente Cadastros', 'ativo': True,
                   'prazo_pedido_insumo_horas': None, 'mostrar_nome_executor': False,
                   'regua': {}, 'prazos': {},
+                  # Teste 360-2: a foto de conclusão por tipo ou por área.
+                  'foto_conclusao': {'tipos': [], 'areas': []}, 'areas': [],
                   'locais': [{'id': cena['local'], 'nome': LOCAL_A, 'estado': 'BA'}]}
     # A régua dos chamados: "Alta (padrão 24 h)"…
     assert d['prioridades'] == [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'],
                                 ['baixa', 'Baixa']]
     assert d['regua_padrao'] == {'urgente': 4, 'alta': 24, 'media': 72, 'baixa': 168}
     # …e um prazo por tipo de ocorrência do QR público.
+    # (O "Pedido de limpeza" do QR público também tem o seu prazo: teste 360-2.)
     assert [k for k, _ in d['tipos_ocorrencia']] == [
-        'itens', 'falta_papel', 'falta_sabonete', 'sujo', 'lixo', 'vazamento', 'quebrado',
-        'outro']
+        'itens', 'limpeza', 'falta_papel', 'falta_sabonete', 'sujo', 'lixo', 'vazamento',
+        'quebrado', 'outro']
     assert {'id': cena['gerente_id'], 'nome': 'Gerente Cadastros'} in d['gerentes']
     assert d['empresas'] == [{'id': alfa, 'nome': 'Alfa Desativada', 'ativo': False},
                              {'id': cena['empresa'], 'nome': 'Trino Serviços', 'ativo': True},
@@ -393,7 +396,8 @@ def test_estrutura_do_local_traz_os_dados_da_tela(app_module, cena, auth_client)
                                          'ambientes': [{'id': cena['ambiente'],
                                                         'nome': 'Banheiro masculino 2º andar'}]}
         assert [x['nome'] for x in d['todos_setores']] == ['Administrativo', 'Geral']
-        assert d['links'] == {'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf'}
+        assert d['links'] == {'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf',
+                              'etiquetas_previa': f'/novo/cadastros/locais/{a}/etiquetas'}
     # As etiquetas continuam no servidor: o endereço entrega o PDF.
     pdf = c.get(d['links']['etiquetas'])
     assert pdf.status_code == 200 and pdf.mimetype == 'application/pdf' and pdf.data[:4] == b'%PDF'
@@ -479,7 +483,8 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
         # "2. Rotas (1)": "1º Turno · 06:00 às 14:00", "1 área(s)".
         assert d['rotas'] == [{'id': cena['rota'], 'nome': f'Rota {SEGREDO}', 'turno': '1º Turno',
                                'inicio': '06:00', 'fim': '14:00', 'ativa': True, 'areas': 1}]
-        assert d['links'] == {'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf'}
+        assert d['links'] == {'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf',
+                              'etiquetas_previa': f'/novo/cadastros/locais/{a}/etiquetas'}
 
     d = fabrica.ler(c, f"{API}/centros/{a}/rotas/{cena['rota']}")
     assert d['local'] == {'id': a, 'nome': LOCAL_A}
@@ -548,6 +553,7 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     # A rotina dos locais tem tela nova; as etiquetas continuam no servidor.
     assert d['links'] == {'importar': f'/novo/rotas/locais/{a}/importar-plano',
                           'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf',
+                          'etiquetas_previa': f'/novo/cadastros/locais/{a}/etiquetas',
                           'rotas': f'/novo/rotas/locais/{a}'}
     assert d['local'] == {'id': a, 'nome': LOCAL_A}
     assert d['passos'] == {'atual': 3, 'local': {'id': a, 'nome': LOCAL_A},

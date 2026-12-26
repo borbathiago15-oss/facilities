@@ -20,8 +20,14 @@ Como funciona:
 * Em qualquer dos dois, a conta da PESSOA não se mexe por aqui: trocar a
   senha e a segunda etapa ficam fora do modo, e o aviso no celular
   (Web Push) do aparelho do administrador não passa para a pessoa.
-* A cliente (portal) e outro administrador ficam fora: o relatório como o
-  cliente vê tem a prévia própria, e administrador não assume administrador.
+* Outro administrador fica fora: administrador não assume administrador.
+* O CLIENTE (portal) entra desde o teste 360-2, SOMENTE PARA VER: o
+  administrador abre o portal como a conta do cliente e confere o que ela
+  enxerga (locais, chamados, relatórios, cobranças). Nada se envia em nome
+  do cliente — não existe "ver e testar envios" para ele. Vale mesmo com o
+  portal ainda desligado para o login dos clientes
+  (``CLIENTE_EXTERNO_LIBERADO``): quem entrou foi o administrador, e a regra
+  do login do cliente não muda.
 """
 from datetime import datetime
 
@@ -32,9 +38,13 @@ from facilities.extensions import db
 
 CHAVE = 'ver_como'
 
-# Quem pode ser visto: a equipe. Fora o administrador e o cliente.
+# Quem pode ser visto: a equipe e (teste 360-2) o cliente. Fora o
+# administrador.
 PERFIS_QUE_PODEM_SER_VISTOS = ('visualizador', 'gerente', 'pleno', 'supervisor',
-                               'encarregado', 'tecnico')
+                               'encarregado', 'tecnico', 'cliente')
+# Perfis em que o modo é SÓ PARA VER: o pedido de "ver e testar envios" não
+# vale para eles (``iniciar`` grava "só ver").
+PERFIS_SO_PARA_VER = ('cliente',)
 
 # Como o modo terminou (``VerComoRegistro.motivo_fim``).
 MOTIVOS = {
@@ -47,6 +57,8 @@ MOTIVOS = {
 
 MSG_SO_VER = ('Modo "Ver como", só para ver: nada foi enviado. Para testar um envio, volte ao '
               'Administrador e entre de novo em "Ver e testar envios".')
+MSG_SO_VER_CLIENTE = ('Modo "Ver como" de cliente: é só para ver. Nada foi enviado em nome do '
+                      'cliente.')
 MSG_CONTA_DA_PESSOA = ('No modo "Ver como" a senha e a segunda etapa da pessoa não aparecem nem '
                        'mudam. Volte ao Administrador.')
 
@@ -76,11 +88,20 @@ def pode_ser_vista(admin, pessoa):
     if not pessoa.is_active:
         return f'{pessoa.name} está desativada. Ative a pessoa antes de ver como ela.'
     if pessoa._effective_role() not in PERFIS_QUE_PODEM_SER_VISTOS:
-        if pessoa._effective_role() == 'cliente':
-            return ('O "Ver como" é para a equipe. Para ver o que o cliente vê, use a prévia do '
-                    'relatório ("Ver como o cliente vê").')
         return 'O "Ver como" não vale para outro administrador.'
+    if pessoa._effective_role() == 'cliente':
+        # O portal mostra os locais do CLIENTE da conta: sem cliente ativo
+        # não há o que ver.
+        from facilities.portal.servico import cliente_ativo
+        if not cliente_ativo(pessoa):
+            return (f'A conta de {pessoa.name} não está ligada a um cliente ativo. Ative o '
+                    'cliente (em Clientes) ou ligue a conta a um cliente antes de ver como ela.')
     return None
+
+
+def so_para_ver(pessoa):
+    """O modo, para esta pessoa, é somente leitura? (o cliente)"""
+    return pessoa._effective_role() in PERFIS_SO_PARA_VER
 
 
 def _fechar(registro, motivo, agora=None):
@@ -97,7 +118,8 @@ def iniciar(admin, pessoa, agir=False):
         _fechar(aberto, 'trocou', agora)
     r = VerComoRegistro(admin_id=admin.id, pessoa_id=pessoa.id,
                         perfil=pessoa._effective_role(), iniciado_em=agora,
-                        pode_agir=bool(agir), envios=0)
+                        # O cliente é só para ver, peça o que pedir.
+                        pode_agir=bool(agir) and not so_para_ver(pessoa), envios=0)
     db.session.add(r)
     db.session.commit()
     session[CHAVE] = {'admin': admin.id, 'epoca': admin.session_epoch or 0,
@@ -191,6 +213,9 @@ def antes_do_pedido():
     if request.method in ('GET', 'HEAD', 'OPTIONS'):
         return None
     registro = e['registro']
+    if registro.perfil in PERFIS_SO_PARA_VER:
+        # Nem com o registro adulterado: como cliente nada se envia.
+        return jsonify({'error': MSG_SO_VER_CLIENTE}), 403
     if not registro.pode_agir:
         return jsonify({'error': MSG_SO_VER}), 403
     # O envio vale, em nome da pessoa: fica contado no registro (gravado já,

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  avisoDoEnvio, chaveDaArea, coletar, confirmacaoDasTarefas, escolherTurno, idadeDaPendencia, jaEncerrado,
-  modeloEmUso, modelosDaArea, perguntasDe, rotuloDoTurno, textoDosEscolhidos, turnosDaArea,
+  avisoDoEnvio, bloqueioDoEnvio, chaveDaArea, coletar, confirmacaoDasTarefas, escolherTurno, idadeDaPendencia,
+  jaEncerrado, modeloEmUso, modelosDaArea, perguntasDe, rotuloDoTurno, textoDosEscolhidos, turnosDaArea,
+  valoresDoRascunho,
 } from './regras';
 import type { Modelo } from './tipos';
 
@@ -63,6 +64,32 @@ describe('área, turno e modelo', () => {
     const e = { configs: [modelo(5, 30, [])], area: '30', dia: '2026-11-01', encerrados: {} };
     expect(escolherTurno(e, '', true, false)).toBe('');
     expect(modeloEmUso(e, '')?.id).toBe(5);
+  });
+});
+
+describe('o bloqueio do envio e o rascunho (teste 360-2)', () => {
+  it('sem modelo, sem turno ou sem data não dá para salvar nem encerrar — e a frase diz o que falta', () => {
+    expect(bloqueioDoEnvio(false, 'T1', '2026-11-01')).toMatch(/ainda não tem um modelo de passagem/);
+    expect(bloqueioDoEnvio(true, '', '2026-11-01')).toMatch(/^Falta o turno\./);
+    expect(bloqueioDoEnvio(true, '   ', '2026-11-01')).toMatch(/^Falta o turno\./);
+    expect(bloqueioDoEnvio(true, 'T1', '')).toMatch(/^Falta a data do turno\./);
+    expect(bloqueioDoEnvio(true, 'T1', '2026-11-01')).toBeNull();
+  });
+
+  it('as respostas do rascunho voltam como a tela as guarda', () => {
+    expect(valoresDoRascunho({
+      sit: 'CRÍTICO', qtd: 12, vazio: '', _envio: 'abc',
+      'atividade:doca': { concluido: true, observacao: '' },
+      'atividade:piso': { concluido: false, observacao: 'faltou pano' },
+      'atividade:nada': { concluido: false, observacao: '' },
+      'atividade:torta': 'texto',
+    })).toEqual({
+      sit: 'CRÍTICO', qtd: '12',
+      'atividade:doca': { concluido: true, observacao: '' },
+      'atividade:piso': { concluido: false, observacao: 'faltou pano' },
+    });
+    expect(valoresDoRascunho(null)).toEqual({});
+    expect(valoresDoRascunho(undefined)).toEqual({});
   });
 });
 

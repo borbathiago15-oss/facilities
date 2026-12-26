@@ -172,7 +172,26 @@ def _elogios(local_id, de, ate):
             'media': round(sum(e.nota for e in lista) / len(lista), 1) if lista else None,
             'comentarios': [{'quando': e.criado_em, 'nota': e.nota, 'texto': e.texto,
                              'onde': f'{e.ponto.ambiente.nome} · {e.ponto.nome}'}
-                            for e in lista if e.texto][:ELOGIOS_NA_LISTA]}
+                            for e in lista if e.texto][:ELOGIOS_NA_LISTA],
+            # Teste 360-2: os pedidos de limpeza que o público fez pelo mesmo
+            # QR, na mesma seção — quantos, quantos a equipe concluiu e em
+            # quanto tempo. Relatório liberado antes disto não tem a chave.
+            'pedidos_limpeza': _pedidos_de_limpeza(local_id, de, ate)}
+
+
+def _pedidos_de_limpeza(local_id, de, ate):
+    from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, TIPO_PEDIDO_DE_LIMPEZA,
+                                         OcorrenciaPublica)
+    lista = OcorrenciaPublica.query.filter(
+        OcorrenciaPublica.client_id == local_id,
+        OcorrenciaPublica.tipo == TIPO_PEDIDO_DE_LIMPEZA,
+        OcorrenciaPublica.criada_em >= _utc(de),
+        OcorrenciaPublica.criada_em < _utc(ate + timedelta(days=1))).all()
+    concluidos = [o for o in lista if o.status == OCORRENCIA_RESOLVIDA and o.resolvida_em]
+    tempos = [(o.resolvida_em - o.criada_em).total_seconds() for o in concluidos]
+    return {'total': len(lista), 'concluidos': len(concluidos),
+            'abertos': len(lista) - len(concluidos),
+            'tempo_medio_min': round(sum(tempos) / len(tempos) / 60) if tempos else None}
 
 
 def _visitas(local_id, de, ate):

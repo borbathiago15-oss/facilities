@@ -136,6 +136,8 @@ export type DadosDoDia = {
     id: number; hora: string; ambiente: string; ponto: string; titulo: string; responsavel: string | null;
     texto: string; foto: string | null; status: string; situacao: string; atrasada: boolean;
     prazo: string | null; resolvida: { quem: string; hora: string; resolucao: string } | null;
+    // O andamento, passo a passo ("10:02 — Recebido pelo QR do local").
+    historico?: string[];
   }[];
   elogios: { id: number; hora: string; ambiente: string; ponto: string; nota: number; texto: string; responsavel: string | null }[];
   chegadas: { id: number; hora: string; pessoa: string; com_camera: boolean; gps: Gps }[];

@@ -242,6 +242,11 @@ def contexto_ver(chamado_id):
                 and ch.status not in ('fechado', 'cancelado'))
 
 
+# O que conta como FOTO de conclusão (um PDF ou uma planilha não mostram o
+# serviço feito).
+EXTENSOES_DE_FOTO = ('png', 'jpg', 'jpeg', 'webp')
+
+
 def acao_executar(chamado_id, dados, arquivos):
     """A ação do chamado (``dados['acao']``): faz, deixa o recado e devolve o
     endereço de volta (o do chamado)."""
@@ -254,6 +259,16 @@ def acao_executar(chamado_id, dados, arquivos):
         subidos = _subir_anexos(lidos, f'chamados/{chamado_id}')
     ch = _chamado_autorizado(chamado_id, travar=True)
     nome = dados.get('acao') or ''
+    # Teste 360-2: a foto de conclusão é obrigatória onde o cliente pediu (por
+    # tipo de chamado ou por área). Sem ela, o "resolver" não grava nada — e a
+    # tela diz o que falta. Só quando a ação está de fato disponível: o pedido
+    # repetido (duplo clique) e a ação fora de hora seguem a regra de sempre.
+    if nome == 'resolver' and 'resolver' in servico.acoes_disponiveis(current_user, ch):
+        motivo = servico.foto_de_conclusao_exigida(ch)
+        if motivo and not any(ext in EXTENSOES_DE_FOTO for _n, ext, _t, _c in subidos or ()):
+            db.session.rollback()           # apaga também o que já subiu
+            flash(servico.msg_falta_a_foto(motivo), 'danger')
+            return url_for('chamados.ver', chamado_id=ch.id)
     try:
         feito = servico.executar(current_user, ch, nome, dados)
     except servico.RecusaChamado as ex:

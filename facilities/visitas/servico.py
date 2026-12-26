@@ -133,13 +133,19 @@ def abrir_agora(prog, agora_utc=None):
     return _abrir(prog, prog.proxima_em, agora_utc), True
 
 
-def gerar_visitas(hoje=None, agora_utc=None):
-    """Abre as visitas que chegaram na data. Devolve quantas abriu."""
+def gerar_visitas(hoje=None, agora_utc=None, client_ids=None):
+    """Abre as visitas que chegaram na data. Devolve quantas abriu.
+    ``client_ids`` = só as programações desses locais (o "Rodar a rotina
+    agora" de quem cuida de alguns locais); ``None`` = todas (a rotina)."""
     agora_utc = agora_utc or datetime.utcnow()
     hoje = hoje or tempo.local(agora_utc).date()
     abertas = 0
-    for prog in VisitaProgramada.query.filter(VisitaProgramada.is_active.is_(True),
-                                              VisitaProgramada.proxima_em <= hoje).all():
+    programadas = VisitaProgramada.query.filter(VisitaProgramada.is_active.is_(True),
+                                                VisitaProgramada.proxima_em <= hoje)
+    if client_ids is not None:
+        programadas = programadas.filter(
+            VisitaProgramada.client_id.in_(list(client_ids) or [-1]))
+    for prog in programadas.all():
         if prog.local is None or not prog.local.is_active or prog.local.is_deleted:
             continue
         venc = prog.proxima_em

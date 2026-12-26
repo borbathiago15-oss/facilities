@@ -236,6 +236,9 @@ MODELOS_QUE_RESTAM = {
     'publico/_base.html', 'publico/ocorrencia.html', 'publico/acompanhar.html',
     'publico/elogio.html', 'publico/elogio_obrigado.html',        # o QR público
     'campo/base_app.html', 'campo/instalar.html',      # instalar o aplicativo
+    # O nome e o ícone do aplicativo instalado (iPhone e Android), um só para
+    # a moldura, a casca e a porta (teste 360-2).
+    '_app_instalavel.html',
 }
 
 

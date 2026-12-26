@@ -125,6 +125,14 @@ def _situacao_do_chamado(x):
     return texto
 
 
+def _pedidos_de_limpeza(p):
+    """Os pedidos de limpeza do público como a tela escreve."""
+    if not p:
+        return None
+    return {'total': p['total'], 'concluidos': p['concluidos'], 'abertos': p['abertos'],
+            'tempo_medio': numero(p['tempo_medio_min'], 0, ' min')}
+
+
 def corpo_do_relatorio(d, fotos, url_da_foto, portal):
     """O corpo do relatório (a macro ``corpo`` de ``_relatorio.html``), com
     os números já escritos como ela escreve."""
@@ -167,7 +175,11 @@ def corpo_do_relatorio(d, fotos, url_da_foto, portal):
                      'comentarios': [{'texto': x['texto'], 'nota': x['nota'],
                                       'estrelas': 'estrelas' if x['nota'] > 1 else 'estrela',
                                       'onde': x['onde'], 'quando': _hora(x['quando'], '%d/%m')}
-                                     for x in el['comentarios']]} if el else None),
+                                     for x in el['comentarios']],
+                     # Teste 360-2: os pedidos de limpeza pelo QR (relatório
+                     # liberado antes disto não tem a chave: fica ``None``).
+                     'pedidos_limpeza': _pedidos_de_limpeza(el.get('pedidos_limpeza'))}
+                    if el else None),
         'fotos': [{'ref': f['ref'], 'legenda': f['legenda'], 'url': url_da_foto(f, portal)}
                   for f in fotos],
     }

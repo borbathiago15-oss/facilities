@@ -158,15 +158,29 @@ Passo a passo do Railway (a hospedagem escolhida): `docs/DEPLOY_RAILWAY.md`.
   aberto (e avisa no log). Ligar, trocar a chave, backup cifrado:
   `docs/SEGURANCA_DADOS.md`.
 
-- **Agendador das rotas**: gera as tarefas do dia, avisa a hora de cada uma,
-  pede e fecha as confirmações de presença e marca as perdidas. Precisa
-  rodar **a cada 5 minutos** pelo comando
-  `flask --app facilities agendador rodar` (o Cron do Railway, ou o cron do
-  servidor). Não há mais agendador por endereço da internet: o antigo
-  `POST /rotas/agendador` foi desligado (05/11/2026) e `AGENDADOR_TOKEN`
-  não liga nada.
-  Pode rodar quantas vezes quiser: não duplica nada. Sem agendador, as
-  tarefas do dia ainda aparecem (a tela gera as de hoje), mas sem avisos.
+- **Agendador das rotas (a rotina automática)**: gera as tarefas do dia,
+  abre as ordens preventivas e as visitas de supervisão, avisa a hora de cada
+  tarefa, pede e fecha as confirmações de presença e marca as perdidas. Roda
+  **a cada 5 minutos** pelo comando `flask --app facilities agendador rodar`.
+  Desde o teste 360-2 ela tem **três portas**, que convivem sem duplicar nada
+  (a trava do banco não deixa duas rodadas juntas):
+  1. **o próprio servidor do site** (`docker-entrypoint.sh`): um laço em
+     segundo plano chama a rotina a cada 5 minutos. Vem **ligado por padrão**
+     — o site se basta, mesmo sem o serviço de Cron. Variáveis (todas
+     opcionais): `AGENDADOR_NO_WEB=0` desliga; `AGENDADOR_INTERVALO` (segundos,
+     padrão 300); `AGENDADOR_PRIMEIRA_ESPERA` (segundos depois de subir,
+     padrão 45);
+  2. **o serviço `agendador`** (Cron do Railway, ou o cron do servidor): é o
+     reforço. Se ele parar, a rotina continua pelo site;
+  3. **o botão "Rodar a rotina agora"** nas telas de Preventivas e de Visitas
+     (gestão e supervisão), para não esperar a próxima passada. Quem vê todos
+     os locais (o administrador) roda a rodada inteira, que fica no registro;
+     quem cuida de alguns locais roda só neles (tarefas de rota, ordens
+     preventivas e visitas da data) — ninguém mexe em local que não é seu.
+  As telas de Preventivas e de Visitas mostram **quando a rotina passou pela
+  última vez, quem a chamou e o erro**, se houve. Não há agendador por
+  endereço da internet: o antigo `POST /rotas/agendador` foi desligado
+  (05/11/2026) e `AGENDADOR_TOKEN` não liga nada.
 - **Avisos no celular (Web Push)**: `flask --app facilities push chaves` gera
   `VAPID_PRIVATE_KEY` e `VAPID_PUBLIC_KEY`; defina também
   `VAPID_SUBJECT=mailto:...`. Sem as chaves, os avisos ficam só no sino e na

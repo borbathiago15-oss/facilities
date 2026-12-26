@@ -11,6 +11,15 @@
   {% if ponto.equipamento %}<p class="small mb-1"><strong>Equipamento:</strong> {{ ponto.equipamento.nome }}{% if ponto.equipamento.patrimonio %} · patrimônio {{ ponto.equipamento.patrimonio }}{% endif %}</p>{% endif %}
   <p class="small text-muted mb-0">QR conferido: este é o ponto certo.</p>
 </div>
+{% if ponto.is_active %}
+{# Teste 360-2: a gestão confere, daqui, a página que o visitante vê. #}
+<div class="fc-cartao mb-3">
+  <h2 class="h6 fw-bold"><i class="bi bi-qr-code" aria-hidden="true"></i> O QR público deste ponto</h2>
+  <p class="small mb-2">Quem lê o QR sem estar logado (visitante, cliente, quem usou o banheiro ou a área) abre uma página sem senha para avisar um problema, pedir limpeza ou fazer um elogio.</p>
+  <a class="btn btn-outline-primary btn-sm fw-bold" href="{{ url_for('cadastros.qr', codigo=ponto.codigo_qr, publico=1) }}" target="_blank" rel="noopener" data-ver-pagina-publica><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Ver a página pública</a>
+  <p class="small text-muted mt-2 mb-0">Link público: <code class="user-select-all text-break">{{ url_for('cadastros.qr', codigo=ponto.codigo_qr, _external=True) }}</code></p>
+</div>
+{% endif %}
 <div class="fc-cartao">
   <h2 class="h6 fw-bold">Hoje neste ponto</h2>
   {% for t in tarefas or [] %}

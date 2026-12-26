@@ -26,6 +26,7 @@ fotos e as referências) continuam no servidor. Sem cópia no aparelho.
 from flask import request, url_for
 from flask_login import login_required
 
+from facilities.rotas import ocorrencias as ocorrencias_do_publico
 from facilities.rotas import publico
 from facilities.rotas import telas as rt
 from facilities.rotas.gps import texto as texto_gps
@@ -421,6 +422,9 @@ def api_rotas_dia(cid):
             'prazo': _hora(o.prazo, '%H:%M') if o.prazo else None,
             'resolvida': ({'quem': o.quem_resolveu.name, 'hora': _hora(o.resolvida_em, '%H:%M'),
                            'resolucao': o.resolucao or ''} if o.status == 'resolvida' else None),
+            # Teste 360-2: o andamento (recebido → em atendimento → concluído).
+            'historico': [f"{_hora(h['quando'], '%H:%M')} — {h['texto']}"
+                          for h in ocorrencias_do_publico.historico(o)],
         }
     return _sem_cache({
         'local': {'id': c['local'].id, 'nome': c['local'].name},

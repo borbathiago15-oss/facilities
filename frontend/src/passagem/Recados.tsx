@@ -4,7 +4,9 @@
 // recados do servidor (o flash, aqui vindo pela API).
 import { useEffect, useState } from 'react';
 
-type Recado = { tipo: string; texto: string };
+// ``link``: o que o recado convida a abrir (a ordem que acabou de nascer, a
+// visita aberta) — vira um botão ao lado da frase (teste 360-2).
+type Recado = { tipo: string; texto: string; link?: { url: string; rotulo: string } };
 
 const TIPOS = ['success', 'danger', 'warning', 'info'];
 
@@ -32,6 +34,8 @@ function Caixa({ r, fechar, flash }: { r: Recado; fechar: () => void; flash?: bo
     <div className={`alert alert-${tipo} alert-dismissible fade show`}
       role={flash || tipo === 'danger' ? 'alert' : 'status'}>
       {r.texto}
+      {r.link && <>{' '}<a className={`btn btn-sm btn-${tipo === 'danger' ? 'outline-danger' : 'primary'} fw-bold ms-1`}
+        href={r.link.url} data-testid="recado-link">{r.link.rotulo} <i className="bi bi-arrow-right" aria-hidden="true"></i></a></>}
       <button type="button" className="btn-close" aria-label="Fechar" onClick={fechar}></button>
     </div>
   );

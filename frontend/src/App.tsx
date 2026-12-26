@@ -48,6 +48,7 @@ const PaginaClientes = pedaco(cadastros, 'PaginaClientes');
 const PaginaEstados = pedaco(cadastros, 'PaginaEstados');
 const PaginaTrilha = pedaco(cadastros, 'PaginaTrilha');
 const PaginaLocal = pedaco(cadastros, 'PaginaLocal');
+const PaginaEtiquetas = pedaco(cadastros, 'PaginaEtiquetas');
 const PaginaTrilhaDoLocal = pedaco(cadastros, 'PaginaTrilhaDoLocal');
 const PaginaCentrosClientes = pedaco(cadastros, 'PaginaCentrosClientes');
 const PaginaCentrosCliente = pedaco(cadastros, 'PaginaCentrosCliente');
@@ -200,6 +201,7 @@ export function App() {
               <Route path="/cadastros/trilha" element={<PaginaTrilha />} />
               <Route path="/cadastros/locais/:id" element={<PaginaLocal />} />
               <Route path="/cadastros/locais/:id/trilha" element={<PaginaTrilhaDoLocal />} />
+              <Route path="/cadastros/locais/:id/etiquetas" element={<PaginaEtiquetas />} />
               <Route path="/clientes" element={<PaginaCentrosClientes />} />
               <Route path="/clientes/:id" element={<PaginaCentrosCliente />} />
               <Route path="/centros/:id" element={<PaginaCentro />} />

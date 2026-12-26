@@ -43,6 +43,22 @@ if [ "${ARQUIVO_FOTOS_NO_WEB:-0}" = "1" ]; then
       flask --app facilities anexos arquivar || echo "anexos arquivar: falhou (o site segue)"
     done ) &
 fi
+# A rotina automática (tarefas de rota do dia, ordens preventivas, visitas,
+# avisos e prazos) roda AQUI também, a cada 5 minutos (teste 360-2: ela
+# dependia só do serviço "agendador" do Railway — sem ele criado, com
+# variável faltando ou parado, nada abria sozinho e ninguém era avisado).
+# Agora o site se basta: o serviço agendador vira reforço, não requisito.
+# Os dois convivem: quem chega menos de 4 min depois do outro não repete a
+# rodada (--se-faz-mais-de), e a trava do banco não deixa duas juntas.
+# Desligar: AGENDADOR_NO_WEB=0.
+if [ "${AGENDADOR_NO_WEB:-1}" != "0" ]; then
+  ( sleep "${AGENDADOR_PRIMEIRA_ESPERA:-45}"
+    while true; do
+      flask --app facilities agendador rodar --origem web --se-faz-mais-de 4 \
+        || echo "agendador (web): rodada com erro (o site segue; tenta de novo na próxima)"
+      sleep "${AGENDADOR_INTERVALO:-300}"
+    done ) &
+fi
 # Processos × threads (auditoria, Fase 3: 4 × 8 em 2 vCPU atendeu ~300
 # pessoas; 2 × 4 parava em ~50). O pool do banco de cada processo tem o
 # tamanho das threads (facilities/core/banco.py lê o mesmo GUNICORN_THREADS).

@@ -286,7 +286,10 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
     }, do_chamado, da_rotina
 
 
-SEM_ELOGIOS = {'total': 0, 'media': '—', 'comentarios': []}
+# Os pedidos de limpeza do QR público (teste 360-2): nenhum nesta cena.
+SEM_PEDIDOS_DE_LIMPEZA = {'total': 0, 'concluidos': 0, 'abertos': 0, 'tempo_medio': '—'}
+SEM_ELOGIOS = {'total': 0, 'media': '—', 'comentarios': [],
+               'pedidos_limpeza': SEM_PEDIDOS_DE_LIMPEZA}
 
 
 def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noqa: F811
@@ -307,7 +310,8 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
         'total': 2, 'media': '3,0',
         'comentarios': [{'nota': 5, 'estrelas': 'estrelas', 'texto': 'Banheiro impecável',
                          'onde': 'Banheiro masculino 2º andar · Porta do banheiro',
-                         'quando': '20/09'}]})
+                         'quando': '20/09'}],
+        'pedidos_limpeza': SEM_PEDIDOS_DE_LIMPEZA})
     assert d.pop('corpo') == corpo
     # A escolha das fotos: as candidatas do mês, as marcadas e o "até 12".
     assert d.pop('escolha') == {

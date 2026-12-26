@@ -171,7 +171,7 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
                 <span className="badge text-bg-light">QR {tresDigitos(p.numero)}</span>
                 <span className="fw-semibold">{p.nome}</span>
                 {p.entrada && <span className="badge text-bg-info">Entrada</span>}
-                <a className="btn btn-outline-primary btn-sm" href={p.etiqueta} target="_blank" rel="noopener" aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</a>
+                <Ir className="btn btn-outline-primary btn-sm" href={p.etiqueta_previa} aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</Ir>
                 <CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} />
                 <form method="post" className="d-flex gap-1 ms-auto m-0" onSubmit={submeter(`${API}/${loc.id}/areas/${p.id}/checklist`)}>
                   <label className="visually-hidden" htmlFor={`ck${p.id}`}>Checklist de {p.nome}</label>
@@ -193,7 +193,7 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
             </form>
           </section>
           <div className="d-flex flex-wrap gap-2">
-            {dados.areas.length > 0 && <a className="btn btn-outline-secondary" href={dados.links.etiquetas}><i className="bi bi-printer" aria-hidden="true"></i> Imprimir as etiquetas QR</a>}
+            {dados.areas.length > 0 && <Ir className="btn btn-outline-secondary" href={dados.links.etiquetas_previa}><i className="bi bi-printer" aria-hidden="true"></i> Imprimir as etiquetas QR</Ir>}
             {dados.areas.length > 0 && <Ir className="btn btn-primary" href={`/novo/centros/${loc.id}?aba=rotas`}>Seguir para as rotas <i className="bi bi-arrow-right" aria-hidden="true"></i></Ir>}
             <Ir className="btn btn-link" href={`/novo/cadastros/locais/${loc.id}`}>Modo avançado (setores, vários QRs por área)</Ir>
           </div>

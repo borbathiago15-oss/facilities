@@ -170,12 +170,17 @@ def abrir_agora(plano, autor, agora_utc=None):
     return _abrir_ordem(plano, plano.proxima_em, agora_utc, por=autor), True
 
 
-def gerar_ordens(hoje=None, agora_utc=None):
-    """Abre as ordens que chegaram na data. Devolve quantas abriu."""
+def gerar_ordens(hoje=None, agora_utc=None, client_ids=None):
+    """Abre as ordens que chegaram na data. Devolve quantas abriu.
+    ``client_ids`` = só os planos desses locais (o "Rodar a rotina agora" de
+    quem cuida de alguns locais); ``None`` = todos (a rotina)."""
     agora_utc = agora_utc or datetime.utcnow()
     hoje = hoje or tempo.local(agora_utc).date()
     abertas = 0
-    for plano in PlanoPreventivo.query.filter(PlanoPreventivo.is_active.is_(True)).all():
+    planos = PlanoPreventivo.query.filter(PlanoPreventivo.is_active.is_(True))
+    if client_ids is not None:
+        planos = planos.filter(PlanoPreventivo.client_id.in_(list(client_ids) or [-1]))
+    for plano in planos.all():
         if plano.local is None or not plano.local.is_active or plano.local.is_deleted:
             continue
         if abre_em(plano) > hoje:

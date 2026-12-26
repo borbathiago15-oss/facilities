@@ -113,6 +113,15 @@ export function CorpoDoRelatorioDoMes({ c, recado }: { c: CorpoDoRelatorio; reca
               ))}</ul>}
             </>
           ) : <p className="small text-muted mb-0">Nenhuma avaliação pelo QR no mês.</p>}
+          {/* Teste 360-2: os pedidos de limpeza que o público fez pelo mesmo QR. */}
+          {c.elogios.pedidos_limpeza && (
+            <p className="small mb-0 mt-2" data-testid="pedidos-limpeza">
+              <i className="bi bi-droplet" aria-hidden="true"></i> <strong>Pedidos de limpeza pelo QR:</strong>{' '}
+              {c.elogios.pedidos_limpeza.total
+                ? <>{c.elogios.pedidos_limpeza.total} no mês — {c.elogios.pedidos_limpeza.concluidos} concluído(s) pela equipe e {c.elogios.pedidos_limpeza.abertos} em aberto{c.elogios.pedidos_limpeza.tempo_medio !== '—' && ` · tempo médio até concluir: ${c.elogios.pedidos_limpeza.tempo_medio}`}.</>
+                : 'nenhum no mês.'}
+            </p>
+          )}
         </section>
       )}
 

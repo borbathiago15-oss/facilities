@@ -22,6 +22,10 @@ export type Cliente = {
   gerente: string | null; ativo: boolean; prazo_pedido_insumo_horas: number | null;
   mostrar_nome_executor: boolean; regua: Record<string, number>; prazos: Record<string, number>;
   locais: { id: number; nome: string; estado: string | null }[];
+  /** Onde a foto de conclusão do chamado é obrigatória (teste 360-2). */
+  foto_conclusao?: { tipos: string[]; areas: number[] };
+  /** As áreas dos locais deste cliente ("Local · Área"). */
+  areas?: Id[];
 };
 export type DadosDosClientes = {
   clientes: Cliente[];
@@ -29,6 +33,7 @@ export type DadosDosClientes = {
   gerentes: Id[];
   tipos_ocorrencia: [string, string][];
   prioridades: [string, string][];
+  categorias_de_chamado?: [string, string][];
   regua_padrao: Record<string, number>;
   pode_mostrar_nome: boolean;
 };
@@ -39,7 +44,7 @@ export type Ponto = {
   id: number; nome: string; descricao: string; ativo: boolean; equipamento_id: number | null;
   equipamento: string | null;
   // O código impresso embaixo do QR, o endereço público dele e o da etiqueta.
-  codigo: string; link_publico: string; etiqueta: string;
+  codigo: string; link_publico: string; etiqueta: string; etiqueta_previa: string;
 };
 export type Equipamento = {
   id: number; nome: string; patrimonio: string; fabricante: string; modelo: string; ativo: boolean;
@@ -54,7 +59,7 @@ export type DadosDoLocal = {
   todos_setores: { id: number; nome: string; ambientes: Id[] }[];
   com_inativos: boolean;
   pode_alterar: boolean;
-  links: { etiquetas: string };
+  links: { etiquetas: string; etiquetas_previa: string };
 };
 
 export type DadosDaTrilha = {
@@ -88,12 +93,12 @@ export type DadosDoCentro = {
   aba: string;
   areas: {
     id: number; nome: string; numero: number; entrada: boolean; checklist_id: number | null;
-    codigo: string; link_publico: string; etiqueta: string;
+    codigo: string; link_publico: string; etiqueta: string; etiqueta_previa: string;
   }[];
   checklists: Id[];
   raio: number;
   rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; ativa: boolean; areas: number }[];
-  links: { etiquetas: string };
+  links: { etiquetas: string; etiquetas_previa: string };
 };
 
 export type DadosDaRota = {
@@ -132,10 +137,10 @@ export type DadosDoNovoLocal = {
 
 export type DadosDaEstrutura = {
   local: Id;
-  setores: { id: number; nome: string; ambientes: { nome: string; pontos: { numero: number; nome: string; entrada: boolean; codigo: string; link_publico: string; etiqueta: string }[] }[] }[];
+  setores: { id: number; nome: string; ambientes: { nome: string; pontos: { numero: number; nome: string; entrada: boolean; codigo: string; link_publico: string; etiqueta: string; etiqueta_previa: string }[] }[] }[];
   andamento: Andamento;
   passos: Passos;
-  links: { importar: string; etiquetas: string; rotas: string };
+  links: { importar: string; etiquetas: string; etiquetas_previa: string; rotas: string };
 };
 
 export type DadosDaEquipe = {
@@ -173,4 +178,19 @@ export type DadosDosConvites = {
   }[];
   /** Quem pode configurar a passagem (R10): os encarregados da carteira. */
   encarregados: { id: number; nome: string; locais: string; autorizado: boolean }[];
+};
+
+// A tela das etiquetas de QR do local (teste 360-2): a prévia e o arquivo.
+export type EtiquetaDoQr = {
+  id: number; nome: string; ambiente: string; setor: string; codigo: string; numero: number | null;
+  entrada: boolean; link_publico: string;
+  // As casas do QR, linha a linha ('1' = escura): as mesmas do PDF.
+  qr: string[];
+};
+export type DadosDasEtiquetas = {
+  local: Id;
+  cliente: string | null;
+  so_alguns: boolean;
+  etiquetas: EtiquetaDoQr[];
+  links: { abrir: string; baixar: string; todas: string; local: string };
 };

@@ -12,6 +12,7 @@
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='pwa/icone-192.png') }}">
   {# O manifesto do site — ou o do aplicativo de campo, nas telas dele. #}
   <link rel="manifest" href="{{ manifesto_do_app }}">
+  {% include '_app_instalavel.html' %}
   <title>{{ NOME_DO_SISTEMA }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

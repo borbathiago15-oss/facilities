@@ -60,8 +60,11 @@ def _pessoa(u):
         # caminho é "Trocar senha".
         'propria': u.id == current_user.id,
         # "Ver como" (teste 360, 26/12/2026): a equipe ativa, fora o próprio
-        # administrador, outro administrador e o cliente.
+        # administrador e outro administrador. O cliente entra desde o teste
+        # 360-2, somente para ver (``ver_como_so_ver``: a tela não oferece o
+        # "ver e testar envios").
         'pode_ver_como': ver_como.pode_ser_vista(current_user, u) is None,
+        'ver_como_so_ver': ver_como.so_para_ver(u),
         'alcance': alcance(u),
         'cadeia': [{'nome': p.name, 'perfil': p.perfil_rotulo}
                    for p in reversed(cadeia_acima(u))],
