@@ -769,7 +769,27 @@ def _pedir_limpeza(app_module, qr):
     assert r.status_code == 302 and '/acompanhar/' in r.headers['Location'], r.status_code
 
 
-def test_pedido_de_limpeza_pelo_qr_avisa_a_gestao_quando_nao_ha_supervisao(app_module):
+@pytest.fixture()
+def sem_sobras_de_outros_testes(app_module):
+    """O banco é um só para a suíte inteira: o gestor ou o supervisor que
+    outro teste deixou ativo (com o local à vista) receberia o aviso no lugar
+    de quem este teste cria. Saem de cena durante o teste e voltam no fim."""
+    from app import User, db
+    with app_module.app.app_context():
+        sobras = [u.id for u in User.query.filter(
+            User.role.in_(('supervisor', 'pleno', 'gerente')), User.is_active.is_(True))]
+        User.query.filter(User.id.in_(sobras or [-1])).update(
+            {'is_active': False}, synchronize_session=False)
+        db.session.commit()
+    yield
+    with app_module.app.app_context():
+        User.query.filter(User.id.in_(sobras or [-1])).update(
+            {'is_active': True}, synchronize_session=False)
+        db.session.commit()
+
+
+def test_pedido_de_limpeza_pelo_qr_avisa_a_gestao_quando_nao_ha_supervisao(
+        app_module, sem_sobras_de_outros_testes):
     """O local só tem o gerente (a equipe ainda não entrou): o pedido de
     limpeza não tocava o sino de ninguém — nem o alerta fixo do administrador
     aparecia, porque para ele o local "tem quem avisar"."""
