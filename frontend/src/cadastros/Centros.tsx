@@ -187,7 +187,7 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
           <section className="fc-cartao mb-3" aria-labelledby="tit-novas">
             <h2 className="h6 fw-bold" id="tit-novas">Novas áreas</h2>
             <form method="post" onSubmit={submeter(`${API}/${loc.id}/areas`)}>
-              <label className="form-label small" htmlFor="areas">Uma área por linha. Cada uma ganha um QR e o checklist que combina com o nome (banheiro, copa, vestiário, recepção…), que você troca na lista acima.</label>
+              <label className="form-label small" htmlFor="areas">Uma área por linha — ou separadas por vírgula ou ponto e vírgula. Cada uma ganha um QR e o checklist que combina com o nome (banheiro, copa, vestiário, recepção…), que você troca na lista acima.</label>
               <textarea className="form-control mb-2" id="areas" name="areas" rows={6} placeholder={'Banheiro 01\nBanheiro 02\nRecepção\nCopa'}></textarea>
               <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}>Cadastrar as áreas</button>
             </form>

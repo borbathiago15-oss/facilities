@@ -9,6 +9,8 @@
 3. "Tarefa para um turno" num contrato sem modelo de passagem: o servidor
    recusa dizendo o que falta e quem resolve (a tela desliga o botão — a
    prova dela está em ``frontend/src/passagem/Painel.test.tsx``).
+4. Áreas em lote: a lista digitada numa linha só (vírgula, ponto e vírgula,
+   tabulação) vira uma área por nome, e não uma área com os nomes colados.
 """
 from datetime import date, datetime, time, timedelta
 
@@ -17,6 +19,7 @@ import pytest
 from facilities import tempo
 from tests import fabrica
 from tests.fabrica import enviar, frases, ler
+from tests.test_centros import _areas, montado  # noqa: F401  (montado é fixture)
 from tests.test_novo_contrato import (  # noqa: F401  (fixture e auxiliares)
     _cliente_e_local, _convidar, _token, base)
 
@@ -423,3 +426,40 @@ def test_tarefa_para_um_turno_sem_modelo_diz_o_que_falta(app_module, auth_client
     assert 'cadastrar o modelo de passagem' in erro
     with app_module.app.app_context():
         assert DiarioTarefaTurno.query.filter_by(client_id=cid).count() == 0
+
+
+# ── 4. Áreas em lote: cada nome vira uma área ─────────────────────────────
+
+@pytest.mark.parametrize('texto, nomes', [
+    ('Banheiro 01\nBanheiro 02\r\n  Recepção  ', ['Banheiro 01', 'Banheiro 02', 'Recepção']),
+    ('Banheiro 01, Banheiro 02,Copa', ['Banheiro 01', 'Banheiro 02', 'Copa']),
+    ('Banheiro 01; Banheiro 02 ;Copa;', ['Banheiro 01', 'Banheiro 02', 'Copa']),
+    ('Banheiro 01\tBanheiro 02\tCopa', ['Banheiro 01', 'Banheiro 02', 'Copa']),
+    ('- Copa\n• Recepção\n* Vestiário', ['Copa', 'Recepção', 'Vestiário']),
+    ('Copa, copa\nCOPA; Sala   de  reunião', ['Copa', 'Sala de reunião']),
+    ('Banheiro 01 — 2º andar', ['Banheiro 01 — 2º andar']),      # o travessão é do nome
+    (' ,; \n', []),
+    (None, []),
+])
+def test_a_lista_de_nomes_separa_por_linha_virgula_ponto_e_virgula_e_tabulacao(texto, nomes):
+    from facilities.cadastros.centros import separar_nomes
+    assert separar_nomes(texto) == nomes
+
+
+def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado):  # noqa: F811
+    """Antes: "Banheiro 01, Banheiro 02, Copa" criava UMA área chamada assim."""
+    c, cid = montado['c'], montado['cid']
+    j = enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {
+        'areas': 'Banheiro 01, Banheiro 02; Copa\tRecepção\nVestiário'})
+    assert frases(j) == ['5 área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.']
+    areas = _areas(app_module, cid)
+    assert set(areas) == {'Banheiro 01', 'Banheiro 02', 'Copa', 'Recepção', 'Vestiário'}
+    # Cada uma com o SEU checklist — o que só acontece com o nome separado.
+    assert areas['Banheiro 02'][1] == 'Limpeza de banheiro — padrão Trino'
+    assert areas['Copa'][1] == 'Limpeza de copa e cozinha — padrão Trino'
+    assert areas['Vestiário'][1] == 'Limpeza de vestiário — padrão Trino'
+    # O nome repetido continua recusando o lote inteiro, também separado por vírgula.
+    j = enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {'areas': 'Doca 1, copa'},
+               status=400)
+    assert j['error'].startswith('Já existe neste centro de custo: copa.')
+    assert 'Doca 1' not in _areas(app_module, cid)

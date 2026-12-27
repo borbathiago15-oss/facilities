@@ -14,6 +14,7 @@
 
 O commit é de quem chama.
 """
+import re
 from datetime import datetime
 
 from facilities.extensions import db
@@ -114,14 +115,33 @@ def checklist_sugerido(local, nome_area, autor):
     return copia if copia.is_active and copia.versao_atual is not None else None
 
 
-def criar_areas(local, texto, autor):
-    """Uma área por linha: cada uma vira um ponto com QR, com o checklist
-    sugerido pelo nome. Tudo ou nada: um nome repetido recusa o lote."""
-    nomes = []
-    for linha in (texto or '').splitlines():
-        nome = ' '.join(linha.split())[:120]
-        if nome and nome.lower() not in {n.lower() for n in nomes}:
+# O que separa um nome do outro numa lista digitada: a quebra de linha — e
+# também a vírgula, o ponto e vírgula, a barra e a tabulação (a lista colada
+# de uma planilha ou escrita numa linha só). Só a quebra de linha separava, e
+# "Banheiro 01, Banheiro 02, Copa" virava UMA área com os nomes colados
+# (teste 360-3).
+_SEPARA_NOMES = re.compile(r'[\r\n;,|\t]+')
+_MARCADOR_DE_LISTA = re.compile(r'^[-–—*•]+\s+')
+
+
+def separar_nomes(texto, tamanho=120):
+    """Os nomes de uma lista digitada, na ordem, sem repetição (sem contar
+    maiúsculas). Aceita um por linha ou separados por vírgula, ponto e
+    vírgula, barra ou tabulação; o marcador de lista ("- Copa") sai."""
+    nomes, vistos = [], set()
+    for parte in _SEPARA_NOMES.split(texto or ''):
+        nome = _MARCADOR_DE_LISTA.sub('', ' '.join(parte.split()))[:tamanho].strip()
+        if nome and nome.lower() not in vistos:
+            vistos.add(nome.lower())
             nomes.append(nome)
+    return nomes
+
+
+def criar_areas(local, texto, autor):
+    """Uma área por linha (ou separadas por vírgula ou ponto e vírgula): cada
+    uma vira um ponto com QR, com o checklist sugerido pelo nome. Tudo ou
+    nada: um nome repetido recusa o lote."""
+    nomes = separar_nomes(texto)
     if not nomes:
         raise CadastroInvalido('Escreva as áreas, uma por linha (ex.: Banheiro 01).')
     if len(nomes) > AREAS_POR_VEZ:

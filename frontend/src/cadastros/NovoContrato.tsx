@@ -224,7 +224,7 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
               <input className="form-control" id="setor_nome" name="setor_nome" maxLength={120} placeholder="Ex.: Administrativo" /></div>
             <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="ambiente_nome">Ambiente</label>
               <input className="form-control" id="ambiente_nome" name="ambiente_nome" required maxLength={120} placeholder="Ex.: Banheiro masculino" /></div>
-            <div className="col-12"><label className="form-label small fw-semibold" htmlFor="pontos">Pontos com QR (um por linha, opcional)</label>
+            <div className="col-12"><label className="form-label small fw-semibold" htmlFor="pontos">Pontos com QR (um por linha ou separados por vírgula, opcional)</label>
               <textarea className="form-control" id="pontos" name="pontos" rows={3} placeholder={'Pias\nVasos'}></textarea></div>
             {!a.entrada && (
               <div className="col-12"><div className="form-check">
