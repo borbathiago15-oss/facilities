@@ -102,6 +102,7 @@ def api_relatorios_inicio():
                 'url': nova(url_for('relatorios.cliente', cid=loc.id, mes=mes))}
     return _sem_cache({
         'mes': mes, 'nome_do_mes': c['nome_do_mes'].capitalize(),
+        'em_andamento': c['em_andamento'], 'nome_do_anterior': c['nome_do_anterior'],
         'locais': [local(loc) for loc in c['locais']],
         'links': {'anterior': nova(url_for('relatorios.inicio', mes=c['anterior'])),
                   'seguinte': nova(url_for('relatorios.inicio', mes=c['seguinte']))},

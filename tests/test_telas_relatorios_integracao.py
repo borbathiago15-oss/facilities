@@ -71,9 +71,10 @@ def _envio_antigo_saiu(c, url, **kw):
     assert r.status_code in (404, 405), (url, r.status_code)
 
 
-def _mes_passado():
-    """O mês que a tela abre quando ninguém escolhe um (ou escolhe errado)."""
-    return (tempo.hoje().replace(day=1) - timedelta(days=1)).replace(day=1)
+def _mes_que_abre():
+    """O mês que a tela abre quando ninguém escolhe um (ou escolhe errado):
+    o mês ATUAL (era o mês passado até o teste 360-3)."""
+    return tempo.hoje().replace(day=1)
 
 
 def _ym(dia):
@@ -216,13 +217,18 @@ def test_o_inicio_traz_os_locais_do_mes(app_module, cena, auth_client):  # noqa:
     with app_module.app.app_context():
         liberado_em = tempo.fmt(rel.relatorio_do_mes(a, SETEMBRO).liberado_em, '%d/%m %H:%M')
         ids = {nome: fabrica.local(nome).id for nome in CONTRATOS_SEMEADOS}
-    passado = _mes_passado()
-    # (a busca, o mês que abre): sem mês, ou com um mês errado, o mês passado.
-    for busca, mes in (('', passado), (f'?mes={MES}', SETEMBRO), ('?mes=xpto', passado),
+    atual = _mes_que_abre()
+    # (a busca, o mês que abre): sem mês, ou com um mês errado, o mês ATUAL.
+    for busca, mes in (('', atual), (f'?mes={MES}', SETEMBRO), ('?mes=xpto', atual),
                        ('?mes=2026-08', date(2026, 8, 1))):
         d = fabrica.ler(c, '/api/v1/relatorios/' + busca)
         assert d['mes'] == _ym(mes)
         assert d['nome_do_mes'] == f'{MESES[mes.month - 1]} de {mes.year}'
+        # O mês em andamento não pode ser liberado: a tela diz isso e aponta
+        # o mês que fechou.
+        anterior = mes - timedelta(days=1)
+        assert d['em_andamento'] is (mes == atual)
+        assert d['nome_do_anterior'] == f'{MESES[anterior.month - 1].lower()} de {anterior.year}'
         assert d['links'] == {
             'anterior': '/novo/relatorios/?mes=' + _ym(mes - timedelta(days=1)),
             'seguinte': '/novo/relatorios/?mes=' + _ym(mes + timedelta(days=32))}
@@ -328,12 +334,12 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
                   'previa': f'/novo{url}/previa'}}
     assert c.get(d['links']['pdf']).mimetype == 'application/pdf'
     _leva_a_nova(c, url)
-    # O mês inválido vira o mês passado.
+    # O mês inválido vira o mês atual.
     d = fabrica.ler(c, f'/api/v1/relatorios/cliente/{a}/xpto')
-    passado = _mes_passado()
-    assert d['mes'] == _ym(passado)
-    assert d['nome_do_mes'] == f'{MESES[passado.month - 1]} de {passado.year}'
-    assert d['links']['pdf'] == f'/relatorios/cliente/{a}/{_ym(passado)}/arquivo.pdf'
+    atual = _mes_que_abre()
+    assert d['mes'] == _ym(atual)
+    assert d['nome_do_mes'] == f'{MESES[atual.month - 1]} de {atual.year}'
+    assert d['links']['pdf'] == f'/relatorios/cliente/{a}/{_ym(atual)}/arquivo.pdf'
 
 
 def test_quem_so_le_nao_recebe_a_gestao_e_o_servidor_recusa(app_module, cena):  # noqa: F811

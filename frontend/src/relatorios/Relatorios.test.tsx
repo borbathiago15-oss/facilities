@@ -104,6 +104,20 @@ describe('o início dos relatórios', () => {
     expect(screen.getByTestId('onde')).toHaveTextContent('/relatorios/?mes=2026-08');
   });
 
+  it('o mês em andamento diz que ainda não libera e leva ao mês que fechou (teste 360-3)', async () => {
+    abrir(<InicioDosRelatorios dados={inicio()} />);
+    // O mês fechado (o de sempre) não mostra o recado.
+    expect(screen.queryByTestId('mes-em-andamento')).toBeNull();
+    abrir(<InicioDosRelatorios dados={inicio({ mes: '2026-10', nome_do_mes: 'Outubro de 2026', em_andamento: true,
+      nome_do_anterior: 'setembro de 2026',
+      links: { anterior: '/novo/relatorios/?mes=2026-09', seguinte: '/novo/relatorios/?mes=2026-11' } })} />);
+    const recado = screen.getByTestId('mes-em-andamento');
+    expect(recado.textContent).toContain('Este mês ainda não fechou');
+    expect(recado.textContent).toContain('a liberação para o cliente abre no dia 1º do mês seguinte');
+    const atalho = screen.getByRole('link', { name: 'Ver setembro de 2026, que já fechou' });
+    expect(atalho).toHaveAttribute('href', '/relatorios/?mes=2026-09');
+  });
+
   it('sem local na carteira', () => {
     abrir(<InicioDosRelatorios dados={inicio({ locais: [] })} />);
     expect(screen.getByText('Nenhum local na sua carteira.')).toBeInTheDocument();

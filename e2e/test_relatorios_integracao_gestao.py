@@ -1,7 +1,8 @@
 """Os relatórios do cliente, o painel e as chaves da integração na gestão,
 num navegador de verdade (celular e PC), nas telas de React (Fase 4c:
 ``/novo/...``): o administrador
-abre o mês passado, deixa um recado, libera e recolhe o relatório; filtra o
+abre os relatórios no mês atual, volta ao mês passado (o que já fechou),
+deixa um recado, libera e recolhe o relatório; filtra o
 painel por período; cria uma chave da integração (que aparece uma vez só e
 não volta depois de sair da tela) e a revoga. Os recados são os da regra do
 servidor, e nenhuma tela rola de lado."""
@@ -41,6 +42,17 @@ def test_o_relatorio_do_cliente(servidor, navegador, perfil, relatorios):
         abrir(pg, base + relatorios + '/relatorios/', 'relatorios')
         _sem_rolagem(pg, 'os relatórios')
         assert pg.get_by_role('heading', name='Relatório do cliente').is_visible()
+        # A tela abre no mês ATUAL (teste 360-3), que ainda não libera: o
+        # recado diz isso e leva ao mês que fechou.
+        atual = date.today().strftime('%Y-%m')
+        assert pg.locator('.fc-fila-item', has_text='GL Armazém 1').get_attribute('href') \
+            .endswith(f'/relatorios/cliente/{lid}/{atual}')
+        recado = pg.locator('[data-testid="mes-em-andamento"]')
+        assert 'Este mês ainda não fechou' in recado.inner_text()
+        recado.get_by_role('link').click()
+        pg.wait_for_url(f'**{relatorios}/relatorios/?mes={passado}')
+        _pronta(pg, 'relatorios')
+        pg.wait_for_selector('[data-testid="mes-em-andamento"]', state='detached')
         pg.locator('.fc-fila-item', has_text='GL Armazém 1').click()
         pg.wait_for_url(f'**{relatorios}/relatorios/cliente/{lid}/{passado}')
         _pronta(pg, 'relatorio-cliente')

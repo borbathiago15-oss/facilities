@@ -38,13 +38,18 @@ class RegraDoRelatorio(ValueError):
 # ── O mês ─────────────────────────────────────────────────────────────────
 
 def mes_de(bruto, hoje=None):
-    """'AAAA-MM' → o primeiro dia; vazio ou inválido → o mês passado."""
+    """'AAAA-MM' → o primeiro dia; vazio ou inválido → o mês ATUAL.
+
+    Era o mês passado (o último que pode ser liberado), e quem abria
+    "Relatórios" para acompanhar o mês via os números de um mês que já
+    tinha acabado (teste 360-3). O mês em andamento abre com a prévia; para
+    liberar, a tela aponta o mês que fechou."""
     hoje = hoje or tempo.hoje()
     try:
         ano, m = (int(x) for x in str(bruto or '').split('-'))
         return date(ano, m, 1)
     except ValueError:
-        return (hoje.replace(day=1) - timedelta(days=1)).replace(day=1)
+        return hoje.replace(day=1)
 
 
 def fim_do_mes(primeiro):
