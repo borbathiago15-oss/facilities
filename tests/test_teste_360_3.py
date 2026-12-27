@@ -11,6 +11,9 @@
    prova dela está em ``frontend/src/passagem/Painel.test.tsx``).
 4. Áreas em lote: a lista digitada numa linha só (vírgula, ponto e vírgula,
    tabulação) vira uma área por nome, e não uma área com os nomes colados.
+5. "Abrir chamado": a caixa "Área" oferece também as áreas do local que têm
+   QR (o local sem Passagem ficava com a caixa desligada); o chamado guarda
+   o nome da área em "Onde?".
 """
 from datetime import date, datetime, time, timedelta
 
@@ -463,3 +466,76 @@ def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado
                status=400)
     assert j['error'].startswith('Já existe neste centro de custo: copa.')
     assert 'Doca 1' not in _areas(app_module, cid)
+
+
+# ── 5. A área no novo chamado ─────────────────────────────────────────────
+
+def test_abrir_chamado_oferece_as_areas_com_qr_do_local(app_module, montado):  # noqa: F811
+    """O local montado pelo cadastro de áreas e rotas não tem Passagem de
+    Turno: a lista de áreas vinha vazia e a caixa ficava desligada."""
+    from app import db
+    from facilities.chamados.models import Chamado
+    from facilities.passagem.models import DiarioArea
+    c, cid = montado['c'], montado['cid']
+    enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {'areas': 'Banheiro 01\nRecepção'})
+    pontos = {nome: v[0] for nome, v in _areas(app_module, cid).items()}
+
+    d = ler(c, f'/api/v1/chamados/novo?client_id={cid}')
+    assert d['areas'][str(cid)] == [
+        {'id': f"ponto:{pontos['Banheiro 01']}", 'nome': 'Banheiro 01'},
+        {'id': f"ponto:{pontos['Recepção']}", 'nome': 'Recepção'}]
+
+    # Com uma área da Passagem de mesmo nome, o nome não aparece duas vezes.
+    with app_module.app.app_context():
+        area = DiarioArea(client_id=cid, nome='recepção', ativo=True)
+        db.session.add(area)
+        db.session.commit()
+        area_id = area.id
+    d = ler(c, f'/api/v1/chamados/novo?client_id={cid}')
+    assert d['areas'][str(cid)] == [
+        {'id': area_id, 'nome': 'recepção'},
+        {'id': f"ponto:{pontos['Banheiro 01']}", 'nome': 'Banheiro 01'}]
+
+    # O chamado aberto com a área do QR: o nome dela vai para "Onde?", na
+    # frente do que a pessoa escreveu; a coluna da área da Passagem fica vazia.
+    def abrir(titulo, **campos):
+        j = enviar(c, '/api/v1/chamados/', {'client_id': str(cid), 'titulo': titulo,
+                                            'prioridade': 'media', **campos},
+                   content_type='multipart/form-data')
+        assert frases(j)[0].startswith('Chamado OS-'), j
+        with app_module.app.app_context():
+            ch = Chamado.query.filter_by(client_id=cid, titulo=titulo).one()
+            return ch.area_id, ch.local
+
+    assert abrir('Torneira vazando', area_id=f"ponto:{pontos['Banheiro 01']}",
+                 local='pia da esquerda') == (None, 'Banheiro 01 — pia da esquerda')
+    assert abrir('Lâmpada queimada', area_id=f"ponto:{pontos['Banheiro 01']}") == (
+        None, 'Banheiro 01')
+    # Quem já escreveu o nome da área em "Onde?" não o vê repetido.
+    assert abrir('Porta emperrada', area_id=f"ponto:{pontos['Banheiro 01']}",
+                 local='Banheiro 01, fundo') == (None, 'Banheiro 01, fundo')
+    # A área da Passagem continua indo para a coluna dela.
+    assert abrir('Balcão riscado', area_id=str(area_id), local='entrada') == (area_id, 'entrada')
+
+
+def test_area_com_qr_de_outro_local_nao_entra_no_chamado(app_module, montado):  # noqa: F811
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.chamados.models import Chamado
+    import re
+    import uuid
+    c, cid = montado['c'], montado['cid']
+    # Outro centro de custo do mesmo cliente, com uma área (e o QR) dele.
+    j = enviar(c, f"/api/v1/cadastros/centros/clientes/{montado['ctid']}/centros", {
+        'name': f'CD Vizinho {uuid.uuid4().hex[:6]}', 'cost_center': 'CC-02',
+        'estado_id': str(montado['ba'])})
+    vizinho = int(re.fullmatch(r'/novo/centros/(\d+)', j['destino']).group(1))
+    enviar(c, f'/api/v1/cadastros/centros/{vizinho}/areas', {'areas': 'Copa'})
+    with app_module.app.app_context():
+        fora = PontoInspecao.query.filter_by(client_id=vizinho, nome='Copa').one().id
+    for area in (f'ponto:{fora}', 'ponto:abc', 'ponto:'):
+        j = enviar(c, '/api/v1/chamados/', {'client_id': str(cid), 'titulo': 'Área de fora',
+                                            'prioridade': 'media', 'area_id': area},
+                   status=400, content_type='multipart/form-data')
+        assert j['error'] == 'A área escolhida não é deste contrato.', (area, j)
+    with app_module.app.app_context():
+        assert Chamado.query.filter_by(client_id=cid, titulo='Área de fora').count() == 0

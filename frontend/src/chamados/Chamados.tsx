@@ -208,10 +208,20 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
             </div>
             <div className="col-md-6">
               <label className="form-label small fw-semibold" htmlFor="area_id">Área / serviço <span className="text-muted fw-normal">(opcional)</span></label>
-              <select className="form-select" id="area_id" name="area_id" key={contrato} defaultValue="" disabled={!areas.length}>
-                <option value="">—</option>
+              {/* A caixa nunca fica desligada sem dizer por quê (teste 360-3):
+                  sem contrato, ela pede o contrato; sem área no local, diz
+                  que não há e para onde vai o "onde". */}
+              <select className="form-select" id="area_id" name="area_id" key={contrato} defaultValue=""
+                aria-describedby="area-ajuda">
+                <option value="">{!contrato ? 'Escolha o contrato primeiro'
+                  : (areas.length ? 'Escolha a área (opcional)' : 'Este local ainda não tem área cadastrada')}</option>
                 {areas.map((a) => <option value={a.id} key={a.id}>{a.nome}</option>)}
               </select>
+              <div className="form-text" id="area-ajuda">
+                {!contrato ? 'As áreas aparecem depois de escolher o contrato.'
+                  : (areas.length ? 'São as áreas cadastradas neste local.'
+                    : 'Sem problema: diga onde é no campo “Onde?”, logo abaixo.')}
+              </div>
             </div>
             <div className="col-12">
               <label className="form-label small fw-semibold" htmlFor="titulo">O que está errado?</label>

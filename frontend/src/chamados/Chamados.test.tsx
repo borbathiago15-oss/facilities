@@ -123,16 +123,28 @@ describe('abrir', () => {
   const dados = { contratos: [{ id: 3, nome: 'CD 1' }, { id: 4, nome: 'CD 2' }], client_id: null,
     areas: { 3: [{ id: 8, nome: 'Limpeza' }] }, prioridades: PRI, categorias: CAT };
 
-  it('as áreas seguem o contrato escolhido; sem área, a caixa fica desligada', async () => {
-    abrir(<Novo dados={dados} />, '/chamados/novo');
-    const area = screen.getByLabelText(/Área \/ serviço/) as HTMLSelectElement;
+  it('as áreas seguem o contrato escolhido; a caixa nunca fica desligada e diz o que falta (teste 360-3)', async () => {
+    abrir(<Novo dados={{ ...dados, areas: { 3: [{ id: 8, nome: 'Limpeza' }, { id: 'ponto:21', nome: 'Banheiro 01' }] } }} />,
+      '/chamados/novo');
+    const area = () => screen.getByLabelText(/Área \/ serviço/) as HTMLSelectElement;
     expect(screen.getByLabelText('Contrato')).toHaveValue('');
-    expect(area).toBeDisabled();
+    // Sem contrato: a caixa pede o contrato, em vez de ficar cinza e muda.
+    expect(area()).not.toBeDisabled();
+    expect(area().options[0].textContent).toBe('Escolha o contrato primeiro');
+    expect(document.getElementById('area-ajuda')!.textContent).toBe('As áreas aparecem depois de escolher o contrato.');
     await userEvent.selectOptions(screen.getByLabelText('Contrato'), '3');
-    expect(screen.getByLabelText(/Área \/ serviço/)).not.toBeDisabled();
+    expect(area()).not.toBeDisabled();
     expect(screen.getByRole('option', { name: 'Limpeza' })).toBeInTheDocument();
+    // A área do local que tem QR entra na lista, e vai como ``ponto:<id>``.
+    await userEvent.selectOptions(area(), 'Banheiro 01');
+    expect(area()).toHaveValue('ponto:21');
+    // O local sem área nenhuma: a caixa diz isso e para onde vai o "onde".
     await userEvent.selectOptions(screen.getByLabelText('Contrato'), '4');
-    expect(screen.getByLabelText(/Área \/ serviço/)).toBeDisabled();
+    expect(area()).not.toBeDisabled();
+    expect(area()).toHaveValue('');
+    expect(area().options).toHaveLength(1);
+    expect(area().options[0].textContent).toBe('Este local ainda não tem área cadastrada');
+    expect(document.getElementById('area-ajuda')!.textContent).toContain('diga onde é no campo “Onde?”');
     expect(screen.getByLabelText('Categoria')).toHaveValue('outro');
     expect(screen.getByLabelText('Prioridade')).toHaveValue('media');
   });

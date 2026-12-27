@@ -37,7 +37,9 @@ export type Avisados = {
 
 export type DadosDoNovo = {
   contratos: { id: number; nome: string }[];
-  areas: Record<string, { id: number; nome: string }[]>;
+  /** As áreas de cada contrato: as da Passagem (id numérico) e as do local
+   *  que têm QR (``ponto:<id>``). */
+  areas: Record<string, { id: number | string; nome: string }[]>;
   client_id: number | null; prioridades: Pares; categorias: Pares;
   // Do contrato já escolhido (um só, ou o do endereço); dos outros, a tela pede.
   avisados?: Avisados | null;
