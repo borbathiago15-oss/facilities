@@ -128,6 +128,10 @@ def contexto_inicio(args):
         rel.RelatorioCliente.mes == primeiro)}
     return dict(locais=locais, primeiro=primeiro, registros=registros,
                 nome_do_mes=rel.nome_do_mes(primeiro),
+                # O mês que ainda não acabou não pode ser liberado: a tela diz
+                # isso e aponta o mês que fechou.
+                em_andamento=rel.fim_do_mes(primeiro) >= tempo.hoje(),
+                nome_do_anterior=rel.nome_do_mes(rel.mes_anterior(primeiro)),
                 anterior=rel.mes_anterior(primeiro).strftime('%Y-%m'),
                 seguinte=(rel.fim_do_mes(primeiro) + timedelta(days=1)).strftime('%Y-%m'))
 

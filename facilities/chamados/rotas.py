@@ -132,6 +132,16 @@ def contexto_index(args):
 
 
 def _areas_por_contrato(contratos):
+    """As áreas que "Abrir chamado" oferece, por contrato.
+
+    São as áreas da Passagem de Turno (``DiarioArea``) E as áreas do local,
+    as que têm QR (``PontoInspecao``: "Banheiro 01", "Recepção"). Só as da
+    Passagem apareciam, e o local montado pelo cadastro de áreas e rotas —
+    que não tem Passagem — ficava com a caixa "Área" desligada (teste 360-3).
+    A área com QR vai como ``ponto:<id>``; o nome que já está na lista da
+    Passagem não se repete.
+    """
+    from facilities.cadastros.models import PontoInspecao
     from facilities.passagem.models import DiarioArea
     ids = [c.id for c in contratos]
     saida = {}
@@ -139,6 +149,12 @@ def _areas_por_contrato(contratos):
                                       DiarioArea.ativo.is_(True))
               .order_by(DiarioArea.nome).all()):
         saida.setdefault(a.client_id, []).append({'id': a.id, 'nome': a.nome})
+    for p in (PontoInspecao.query.filter(PontoInspecao.client_id.in_(ids or [-1]),
+                                         PontoInspecao.is_active.is_(True))
+              .order_by(PontoInspecao.nome, PontoInspecao.id).all()):
+        lista = saida.setdefault(p.client_id, [])
+        if p.nome.strip().lower() not in {x['nome'].strip().lower() for x in lista}:
+            lista.append({'id': f'ponto:{p.id}', 'nome': p.nome})
     return saida
 
 

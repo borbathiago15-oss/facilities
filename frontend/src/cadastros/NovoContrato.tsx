@@ -224,7 +224,7 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
               <input className="form-control" id="setor_nome" name="setor_nome" maxLength={120} placeholder="Ex.: Administrativo" /></div>
             <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="ambiente_nome">Ambiente</label>
               <input className="form-control" id="ambiente_nome" name="ambiente_nome" required maxLength={120} placeholder="Ex.: Banheiro masculino" /></div>
-            <div className="col-12"><label className="form-label small fw-semibold" htmlFor="pontos">Pontos com QR (um por linha, opcional)</label>
+            <div className="col-12"><label className="form-label small fw-semibold" htmlFor="pontos">Pontos com QR (um por linha ou separados por vírgula, opcional)</label>
               <textarea className="form-control" id="pontos" name="pontos" rows={3} placeholder={'Pias\nVasos'}></textarea></div>
             {!a.entrada && (
               <div className="col-12"><div className="form-check">
@@ -343,7 +343,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       <RecadosDoEnvio />{locais.aviso}
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       <h1 className="fc-titulo">Equipe</h1>
-      <p className="fc-sub">Convide quem vai trabalhar neste local. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só.</p>
+      <p className="fc-sub">Convide quem vai trabalhar neste local. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
       <Passos p={dados.passos} />
 
       <div className="fc-cartao mb-3">
@@ -363,7 +363,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="col-md-4" data-so-equipe hidden={!campos.equipe}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
               <select className="form-select" id="superior_id" name="superior_id" defaultValue="">
                 <option value="">{dados.eu.e_admin ? 'Ninguém (fora da cadeia)' : `Você (${dados.eu.nome})`}</option>
-                {dados.superiores.map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}</option>)}
+                {dados.superiores.map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
               </select></div>
             {valores.includes('cliente') && dados.clientes.length > 0 && (
               <div className="col-md-4" data-so-cliente hidden={!campos.cliente}><label className="form-label small fw-semibold" htmlFor="cliente_id">De qual cliente</label>
@@ -396,7 +396,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos dos locais marcados para ela. Uma pessoa pode ter vários locais, e dá para mudar depois.</p>
             {dados.equipe.length ? dados.equipe.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>
-                <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span></div>
+                <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span>{u.pendente && <span className="badge text-bg-warning">convite pendente</span>}</div>
                 <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>
                 {u.pode_alterar && (
                   <details className="mt-1"><summary className="small">Alterar os locais de {u.nome}</summary>

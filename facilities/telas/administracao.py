@@ -50,6 +50,9 @@ def _pessoa(u):
     return {
         'id': u.id, 'nome': u.name, 'email': u.email, 'perfil': u.role,
         'perfil_rotulo': u.perfil_rotulo, 'ativo': bool(u.is_active),
+        # Convidada que ainda não criou a senha (teste 360-3): já pode ser
+        # responsável, superior e vista pelo "Ver como".
+        'convite_pendente': bool(u.convite_pendente),
         'todos_os_locais': bool(u.all_clients), 'superior_id': u.superior_id,
         'cliente_id': u.cliente_id, 'locais': [c.id for c in u.clients],
         # Os nomes, para a lista dizer em quais locais a pessoa está sem
@@ -215,7 +218,11 @@ def api_admin_contratos():
     c = adm.contexto_contratos()
     return _sem_cache({
         'locais': [_local(x) for x in c['contratos']],
-        'gestores': [{'id': g.id, 'nome': g.name} for g in c['gestores']],
+        # ``pendente``: convidado que ainda não aceitou — já pode ser o
+        # gestor responsável do local (teste 360-3).
+        'gestores': [{'id': g.id, 'nome': g.name,
+                      **({'pendente': True} if g.convite_pendente else {})}
+                     for g in c['gestores']],
         'clientes': [{'id': k.id, 'nome': k.nome, 'ativo': bool(k.is_active)}
                      for k in c['clientes']],
         'estados': [{'id': e.id, 'nome': e.nome, 'ativo': bool(e.is_active)}

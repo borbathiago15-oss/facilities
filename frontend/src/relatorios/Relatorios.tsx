@@ -24,6 +24,14 @@ export function InicioDosRelatorios({ dados }: { dados: DadosDoInicio }) {
         <span className="fw-bold">{dados.nome_do_mes}</span>
         <Ir className="btn btn-outline-secondary" href={dados.links.seguinte} aria-label="Mês seguinte"><i className="bi bi-chevron-right"></i></Ir>
       </div>
+      {/* A tela abre no mês ATUAL (teste 360-3). Ele ainda não pode ser
+          liberado: a tela diz isso e leva ao mês que fechou. */}
+      {dados.em_andamento && (
+        <p className="small text-muted mb-3" data-testid="mes-em-andamento">
+          Este mês ainda não fechou: os números mudam até o fim dele e a liberação para o cliente abre no dia 1º do mês seguinte. Até lá, cada local mostra a prévia.{' '}
+          <Ir href={dados.links.anterior}>Ver {dados.nome_do_anterior ? dados.nome_do_anterior : 'o mês anterior'}, que já fechou</Ir>
+        </p>
+      )}
       <div className="fc-cartao p-0">
         {dados.locais.length ? dados.locais.map((l) => (
           <Ir className="fc-fila-item" href={l.url} key={l.id}>

@@ -181,7 +181,10 @@ def acao_criar_estrutura(cid, f):
                                                       current_user)
         ambiente = servico.salvar_ambiente(loc, None, {'nome': f.get('ambiente_nome'),
                                                        'setor_id': setor.id}, current_user)
-        nomes = [n.strip() for n in (f.get('pontos') or '').splitlines() if n.strip()]
+        # O mesmo separador das áreas em lote: um por linha, ou vírgula e
+        # ponto e vírgula — antes "Pias, Vasos" virava um ponto só (360-3).
+        from facilities.cadastros.centros import separar_nomes
+        nomes = separar_nomes(f.get('pontos'))
         if not nomes:
             nomes = [ambiente.nome]
         if len(nomes) > 30:

@@ -171,14 +171,30 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
     onde = f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}'
     link_campo = f'/app/turno?ponto={ponto.codigo_qr}'
     link_gestao = f'/rotas/locais/{ponto.client_id}/dia'
+    avisados = set()
     if na_rota:
         quem = avisar_no_sino(na_rota, titulo, onde, link_campo, tipo='ocorrencia',
                               client_id=ponto.client_id)
         push.avisar_ao_gravar(quem, titulo, onde, link_campo, marca=f'ocorrencia-{oc.id}')
+        avisados |= quem
     so_gestao = acompanham - na_rota
     quem = avisar_no_sino(so_gestao, titulo, onde, link_gestao, tipo='ocorrencia',
                           client_id=ponto.client_id)
     push.avisar_ao_gravar(quem, titulo, onde, link_gestao, marca=f'ocorrencia-{oc.id}')
+    avisados |= quem
+    if not avisados:
+        # Ninguém da rota nem da supervisão recebeu (o local só tem o gerente,
+        # ou a equipe ainda não aceitou o convite): o pedido de limpeza pelo
+        # QR ficava sem aviso no sino de NINGUÉM (teste 360-3) — e o alerta
+        # fixo do administrador também não aparecia, porque para ele o local
+        # "tem quem avisar" (o gerente). Agora o aviso sobe para a gestão do
+        # local, a mesma lista do "Novo chamado". Sem ninguém nela, vale o
+        # alerta fixo do administrador (``chamados/sem_aviso.py``).
+        from facilities.chamados.servico import avisados_de_chamado_novo
+        gestao = set(avisados_de_chamado_novo(ponto.client_id)) - na_rota - so_gestao
+        quem = avisar_no_sino(gestao, titulo, onde, link_gestao, tipo='ocorrencia',
+                              client_id=ponto.client_id)
+        push.avisar_ao_gravar(quem, titulo, onde, link_gestao, marca=f'ocorrencia-{oc.id}')
     return oc
 
 
@@ -317,7 +333,7 @@ def elogiar(ponto, nota, texto, agora_utc=None, autor=None):
     except (TypeError, ValueError):
         nota = 0
     if nota not in (1, 2, 3, 4, 5):
-        raise RegraDaRota('Escolha de 1 a 5 estrelas.')
+        raise RegraDaRota('Toque em uma estrela para dar a nota, de 1 a 5 estrelas, e envie de novo.')
     autor_id = getattr(autor, 'id', None) if getattr(autor, 'is_authenticated', False) else None
     el = ElogioPublico(ponto_id=ponto.id, client_id=ponto.client_id, nota=nota,
                        texto=(texto or '').strip()[:TEXTO_MAX] or None, criado_em=agora_utc,

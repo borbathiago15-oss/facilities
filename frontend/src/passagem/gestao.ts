@@ -80,6 +80,24 @@ export function turnosDoModelo(modelos: DadosDoPainel['modelos'], id: string): s
     .filter(Boolean);
 }
 
+/** O bloqueio da "Tarefa para um turno": sem modelo (ou sem turno no modelo)
+ * não há a quem atribuir. É a mesma conversa do bloqueio da passagem
+ * (``bloqueioDoEnvio``): diz o que falta e quem resolve — e o botão fica
+ * desligado, em vez de aceitar o toque e não fazer nada (teste 360-3). */
+export function bloqueioDaTarefa(temModelo: boolean, temTurno: boolean, podeConfigurar = false): string | null {
+  if (!temModelo) {
+    return 'Este contrato ainda não tem um modelo de passagem. Sem o modelo não dá para atribuir tarefa a um turno: ' +
+      (podeConfigurar ? 'cadastre o modelo de passagem em Configurar e volte aqui.'
+        : 'peça ao gestor do local ou ao administrador para cadastrar o modelo de passagem.');
+  }
+  if (!temTurno) {
+    return 'Este modelo de passagem ainda não tem turno cadastrado. Sem o turno não dá para atribuir a tarefa: ' +
+      (podeConfigurar ? 'cadastre os turnos do modelo em Configurar e volte aqui.'
+        : 'peça ao gestor do local ou ao administrador para cadastrar os turnos no modelo de passagem.');
+  }
+  return null;
+}
+
 /** O que falta para atribuir a tarefa, ou ``null`` (``ttCriarTarefa``). */
 export function faltaNaTarefa(area: string, turno: string, titulo: string): string | null {
   // A mensagem tem de dizer o que RESOLVE. "Escolha a área" num contrato

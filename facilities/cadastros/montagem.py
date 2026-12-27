@@ -289,7 +289,10 @@ def criar_convite(autor, dados, agora=None):
         raise CadastroInvalido('Informe o nome da pessoa.')
     if not _email_valido(email):
         raise CadastroInvalido('Informe um e-mail válido: é com ele que a pessoa vai entrar.')
-    if User.por_email(email) is not None:
+    # A conta de um convite ainda não aceito (teste 360-3) não é "quem já tem
+    # acesso": o convite novo fica com ela.
+    conta = User.por_email(email)
+    if conta is not None and (conta.is_deleted or not conta.convite_pendente):
         raise CadastroInvalido('Já existe uma pessoa com este e-mail no sistema. Se ela precisa '
                                'deste local, use "Incluir quem já tem acesso", logo abaixo '
                                '(ou peça ao administrador, em Pessoas).')
@@ -343,7 +346,43 @@ def criar_convite(autor, dados, agora=None):
                       criado_em=agora, expira_em=agora + timedelta(days=DIAS_DO_CONVITE))
     db.session.add(convite)
     db.session.flush()
+    convite.usuario_id = _conta_do_convite(convite, conta).id
     return convite, token
+
+
+def _conta_do_convite(c, conta=None):
+    """A conta da pessoa nasce COM o convite (teste 360-3), no perfil, com o
+    superior e os locais dele — e sem senha (``User.SENHA_DE_CONVITE``):
+    ninguém entra por ela até o convite ser aceito.
+
+    É o que deixa a equipe convidada trabalhar antes de aceitar: a pessoa já
+    pode ser o "Responde a" de outro convite, a responsável de um local, de
+    um chamado ou de uma rota, recebe os avisos no sino e o administrador vê
+    o sistema como ela pelo "Ver como". Antes o convite pendente não era
+    ninguém: quem montava o contrato tinha de esperar cada um aceitar.
+
+    ``conta``: a conta pendente que o e-mail já tem (convite refeito) — passa
+    a valer o convite novo."""
+    locais = [loc for loc in locais_do_convite(c) if loc.is_active and not loc.is_deleted]
+    sup = c.superior if c.superior and c.superior.is_active else None
+    if conta is None:
+        conta = User(email=c.email, password_hash=User.SENHA_DE_CONVITE,
+                     must_change_password=False, permissions_json='[]')
+        db.session.add(conta)
+    conta.name, conta.role, conta.is_active = c.nome, c.role, True
+    conta.superior_id = sup.id if sup else None
+    conta.cliente_id = c.cliente_id
+    conta.all_clients = c.role == 'visualizador'
+    conta.clients = locais
+    db.session.flush()
+    return conta
+
+
+def _conta_pendente(convite):
+    """A conta do convite, enquanto ainda é só do convite (sem senha)."""
+    conta = convite.usuario if convite.usuario_id else None
+    return conta if conta is not None and conta.convite_pendente and not conta.is_deleted \
+        else None
 
 
 def locais_do_convite(convite):
@@ -375,6 +414,13 @@ def cancelar(convite, autor, agora=None):
     if convite.situacao(agora) != 'pendente':
         raise CadastroInvalido('Este convite já não está aberto.')
     convite.cancelado_em = agora or datetime.utcnow()
+    # A conta que nasceu com o convite sai de uso junto (fica desativada, com
+    # o que já foi ligado a ela), a não ser que outro convite aberto seja dela.
+    conta = _conta_pendente(convite)
+    if conta is not None and not Convite.query.filter(
+            Convite.usuario_id == conta.id, Convite.id != convite.id,
+            Convite.aceito_em.is_(None), Convite.cancelado_em.is_(None)).count():
+        conta.is_active = False
 
 
 def renovar(convite, autor, agora=None):
@@ -388,6 +434,13 @@ def renovar(convite, autor, agora=None):
     convite.token_hash = _hash(token)
     convite.cancelado_em = None
     convite.expira_em = agora + timedelta(days=DIAS_DO_CONVITE)
+    # O convite volta a valer: a conta dele também (e o convite de antes do
+    # teste 360-3, que não tinha conta, ganha a dele).
+    conta = _conta_pendente(convite)
+    if conta is not None:
+        conta.is_active = True
+    elif convite.usuario_id is None and User.por_email(convite.email) is None:
+        convite.usuario_id = _conta_do_convite(convite).id
     return token
 
 
@@ -418,17 +471,20 @@ def aceitar(token, senha, confirma, agora=None):
         raise CadastroInvalido('Use uma senha diferente do seu e-mail.')
     if senhas.problema(senha, c.email):
         raise CadastroInvalido(senhas.problema(senha, c.email))
-    if User.por_email(c.email) is not None:
+    # A conta já existe desde o convite (teste 360-3), sem senha: aceitar é
+    # criar a senha dela. O que a gestão ligou a ela nesse meio tempo (locais,
+    # superior, responsável por algo) fica como está. Conta com senha, ou de
+    # outra origem, é "já existe": não se toma uma conta pelo link do convite.
+    u = User.por_email(c.email)
+    if u is not None and (u.is_deleted or not u.convite_pendente):
         raise CadastroInvalido('Já existe uma conta com este e-mail. Entre pela tela de login.')
-    locais = [loc for loc in locais_do_convite(c) if loc.is_active and not loc.is_deleted]
-    sup = c.superior if c.superior and c.superior.is_active else None
-    u = User(name=c.nome, email=c.email, role=c.role, is_active=True,
-             must_change_password=False, superior_id=sup.id if sup else None,
-             cliente_id=c.cliente_id, all_clients=c.role == 'visualizador',
-             permissions_json='[]')
+    if u is not None and c.usuario_id == u.id and not u.is_active:
+        raise CadastroInvalido('Este convite não vale mais. Peça um link novo a quem convidou.')
+    if u is None or c.usuario_id != u.id:
+        # Convite de antes do teste 360-3 (sem conta), ou o de outro gestor
+        # para o mesmo e-mail: vale o que ESTE convite diz.
+        u = _conta_do_convite(c, u)
     u.set_password(senha)
-    u.clients = locais
-    db.session.add(u)
     db.session.flush()
     c.aceito_em = agora
     c.usuario_id = u.id

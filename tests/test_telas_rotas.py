@@ -38,12 +38,14 @@ def _enviar_json(c, url, corpo, status=200):
 
 
 def _recado(corpo, frase):
-    """O recado da ação é o primeiro, de sucesso. Depois dele só pode vir o da
-    agenda refeita, que depende do dia e da hora em que o teste roda."""
+    """O recado da ação é o primeiro, de sucesso. Depois dele só podem vir o
+    da agenda refeita e o do dia sem tarefa (teste 360-3), que dependem do dia
+    e da hora em que o teste roda."""
     textos = frases(corpo)
     assert textos and textos[0] == frase, textos
     assert corpo['recados'][0]['tipo'] == 'success', corpo
-    assert all(t.startswith('Agenda de hoje e amanhã refeita: ') for t in textos[1:]), textos
+    assert all(t.startswith(('Agenda de hoje e amanhã refeita: ',
+                             'Hoje não há tarefa desta rota: ')) for t in textos[1:]), textos
 
 
 def _recusa(corpo, frase):

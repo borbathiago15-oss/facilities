@@ -411,7 +411,21 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     if categoria not in CATEGORIAS:
         categoria = 'outro'
     area = None
-    if area_id not in (None, ''):
+    local = (local or '').strip()
+    if str(area_id or '').startswith('ponto:'):
+        # A área do local que tem QR ("Banheiro 01"): o chamado guarda o nome
+        # dela em "Onde?", na frente do que a pessoa escreveu ali. A coluna
+        # ``area_id`` continua sendo só a área da Passagem (teste 360-3).
+        from facilities.cadastros.models import PontoInspecao
+        try:
+            ponto = db.session.get(PontoInspecao, int(str(area_id)[len('ponto:'):]))
+        except (TypeError, ValueError):
+            ponto = None
+        if ponto is None or ponto.client_id != client_id or not ponto.is_active:
+            raise RecusaChamado('A área escolhida não é deste contrato.')
+        if ponto.nome.strip().lower() not in local.lower():
+            local = f'{ponto.nome} — {local}' if local else ponto.nome
+    elif area_id not in (None, ''):
         try:
             area = db.session.get(DiarioArea, int(area_id))
         except (TypeError, ValueError):
@@ -421,7 +435,7 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     agora = datetime.utcnow()
     ch = Chamado(client_id=client_id, area_id=area.id if area else None,
                  titulo=titulo[:TITULO_MAX], descricao=(descricao or '').strip() or None,
-                 local=(local or '').strip()[:200] or None, categoria=categoria,
+                 local=local[:200] or None, categoria=categoria,
                  prioridade=prioridade, status=ABERTO, solicitante_id=user.id,
                  prazo=prazo_para(prioridade, agora, client_id), origem=origem,
                  origem_id=origem_id, aberto_em=agora)

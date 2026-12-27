@@ -255,7 +255,7 @@ def _rotas_de_a(app_module, a, ids):
     db.session.commit()
     # Relatório do cliente: o mês passado de A, liberado, com recado.
     from facilities.relatorios import cliente as relat
-    mes_rel = relat.mes_de('')
+    mes_rel = relat.mes_anterior(tempo.hoje().replace(day=1))
     relat.salvar_recado(a, mes_rel, f'Recado {MARCA}', gestor)
     relat.liberar(a, mes_rel, gestor)
     db.session.commit()

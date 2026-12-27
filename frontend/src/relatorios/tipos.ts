@@ -8,6 +8,9 @@ export type LocalDoMes = {
 
 export type DadosDoInicio = {
   mes: string; nome_do_mes: string; locais: LocalDoMes[];
+  /** O mês aberto ainda não acabou (não pode ser liberado) e o nome do mês
+   *  anterior a ele, para a tela apontar o que já fechou. */
+  em_andamento?: boolean; nome_do_anterior?: string;
   links: { anterior: string; seguinte: string };
 };
 

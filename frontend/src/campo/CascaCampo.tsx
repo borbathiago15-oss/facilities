@@ -17,6 +17,17 @@ export function Destino({ href, ...resto }: { href: string } & Omit<ComponentPro
   return <a href={href} {...resto} />;
 }
 
+/** O endereço da Passagem a partir do aplicativo: leva o LOCAL que está
+ * aberto no app (``/app/turno?local=5``) como o contrato da passagem. Sem
+ * isto a passagem abria no primeiro local da lista, e não no que a pessoa
+ * estava usando (teste 360-3). Sem local no endereço, o servidor escolhe o
+ * local da chegada de hoje. */
+export function passagemDoLocal(href: string, busca: string): string {
+  const local = new URLSearchParams(busca).get('local') || '';
+  if (!/^\d+$/.test(local) || /[?&]client_id=/.test(href)) return href;
+  return href + (href.includes('?') ? '&' : '?') + 'client_id=' + local;
+}
+
 export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | null; children: ReactNode }) {
   const comSinal = useComSinal();
   const copia = useCopiaEmUso();
@@ -92,7 +103,7 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
             <i className="bi bi-qr-code-scan" aria-hidden="true"></i><span>Ler QR</span>
           </Destino>
         )}
-        {links?.passagem && <a href={links.passagem}><i className="bi bi-journal-check" aria-hidden="true"></i><span>Passagem</span></a>}
+        {links?.passagem && <a href={passagemDoLocal(links.passagem, local.search)}><i className="bi bi-journal-check" aria-hidden="true"></i><span>Passagem</span></a>}
         {links?.chamados && <a href={links.chamados}><i className="bi bi-tools" aria-hidden="true"></i><span>Chamados</span></a>}
       </nav>
     </>

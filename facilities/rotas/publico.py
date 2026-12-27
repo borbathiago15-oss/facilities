@@ -104,8 +104,11 @@ def elogio(codigo):
         db.session.commit()
     except RegraDaRota as erro:
         db.session.rollback()
+        # O que a pessoa já escolheu e escreveu volta com o recado.
+        nota = request.form.get('nota', type=int)
         return render_template('publico/elogio.html', ponto=ponto, local=local,
-                               erro=erro.mensagem), erro.codigo
+                               erro=erro.mensagem, texto=request.form.get('texto'),
+                               nota=nota if nota in (1, 2, 3, 4, 5) else None), erro.codigo
     return render_template('publico/elogio_obrigado.html', ponto=ponto)
 
 

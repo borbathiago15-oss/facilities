@@ -58,8 +58,23 @@ def test_visitante_elogia_com_estrelas(servidor, navegador, perfil):
         pg.get_by_role('button', name='Sim').click()
         pg.get_by_role('link', name='Fazer um elogio').click()
         pg.wait_for_url('**/elogio')
+        # Teste 360-3: as estrelas por escolher SE VEEM — contorno escuro, e
+        # não cinza-claro sobre o branco.
+        cor = 'getComputedStyle(document.querySelector(\'label[for="nota%d"]\')).color'
+        assert pg.evaluate(cor % 5) == 'rgb(71, 85, 105)'
+        assert pg.locator('label[for="nota5"] .fc-estrela-vazia').is_visible()
+        assert not pg.locator('label[for="nota5"] .fc-estrela-cheia').is_visible()
+        assert pg.locator('.fc-estrela-dito:visible').count() == 0
         pg.locator('label[for="nota4"]').click()
         assert pg.locator('#nota4').is_checked()
+        # A escolhida (e as de antes) ficam cheias, na cor forte; a quinta
+        # continua contorno; e a nota aparece por escrito.
+        for n in (1, 2, 3, 4):
+            assert pg.locator(f'label[for="nota{n}"] .fc-estrela-cheia').is_visible(), n
+            assert pg.evaluate(cor % n) == 'rgb(180, 83, 9)', n
+        assert pg.locator('label[for="nota5"] .fc-estrela-vazia').is_visible()
+        assert pg.evaluate(cor % 5) == 'rgb(71, 85, 105)'
+        assert pg.locator('.fc-estrela-dito:visible').all_inner_texts() == ['4 de 5 — bom']
         pg.fill('#texto', 'Banheiro muito limpo')
         largura = pg.evaluate('document.documentElement.scrollWidth')
         assert largura <= pg.viewport_size['width']

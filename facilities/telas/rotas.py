@@ -371,6 +371,9 @@ def api_rotas_rota(rid):
         'pode_montar': c['pode_montar'],
         'dias': _dias(dias),
         'hoje': c['hoje'],
+        # Teste 360-3: as tarefas de hoje que já estão na agenda ou, sem
+        # nenhuma, por quê e quando é a primeira.
+        'agenda': {'texto': c['agenda']['texto'], 'tem_hoje': bool(c['agenda']['horas'])},
         'links': {'estrutura': nova(url_for('cadastros.local', cid=r.client_id))},
     })
 

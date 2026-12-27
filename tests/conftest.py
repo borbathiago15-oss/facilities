@@ -123,6 +123,12 @@ def clean_transactional_data(app_module):
     with app_module.app.app_context():
         from tests.fabrica import desligar_criadas
         desligar_criadas()
+        # A conta que nasce com o convite (teste 360-3) também sai de cena:
+        # ativa e ligada a um local, receberia os avisos dos outros testes.
+        for u in app_module.User.query.filter(app_module.User.password_hash.like('!convite%'),
+                                              app_module.User.is_active.is_(True)):
+            u.is_active = False
+            u.clients = []
         from facilities.core.models import Notification
         from facilities.passagem.models import (
             DiarioAnexo, DiarioArea, DiarioConfiguracao, DiarioOcorrencia,

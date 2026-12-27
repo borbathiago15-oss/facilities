@@ -461,7 +461,12 @@ def test_abrir_traz_os_dados(app_module, cena, auth_client):
     assert d['contratos'] == _locais_ativos(app_module)
     assert {LOCAL_A, LOCAL_B} <= {x['nome'] for x in d['contratos']}
     assert d['client_id'] == cena['local']
-    assert d['areas'] == {str(cena['local']): [{'id': area_id, 'nome': 'Limpeza'}]}
+    # As áreas da Passagem (só as ativas) e, depois delas, as áreas do local
+    # que têm QR, como ``ponto:<id>`` (teste 360-3).
+    areas = d['areas'][str(cena['local'])]
+    assert [a for a in areas if isinstance(a['id'], int)] == [{'id': area_id, 'nome': 'Limpeza'}]
+    assert areas[0] == {'id': area_id, 'nome': 'Limpeza'}
+    assert all(str(a['id']).startswith('ponto:') for a in areas[1:])
     assert d['prioridades'] == [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'],
                                 ['baixa', 'Baixa']]
     assert [k for k, _ in d['categorias']] == [

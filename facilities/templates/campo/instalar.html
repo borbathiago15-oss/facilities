@@ -13,26 +13,40 @@
     <div class="small text-muted">Nome completo: {{ NOME_DO_APP }}</div>
   </div>
 </div>
-<div class="fc-cartao mb-3">
+{# Teste 360-3: UM botão de instalar, com o mesmo nome e no mesmo lugar no
+   Android e no iPhone. No Android ele abre a instalação do navegador; no
+   iPhone (o Safari não deixa a página abrir a instalação) ele mostra os
+   passos do iPhone, destacados. Sem JavaScript, é um link para os passos.
+   O que o botão faz está em ``static/js/instalar-app.js``. #}
+<div class="fc-cartao mb-3" data-instalar>
+  <a class="btn btn-primary btn-lg w-100 fw-bold fc-app-acao" href="#como-instalar" role="button" data-instalar-app><i class="bi bi-download me-2" aria-hidden="true"></i>Instalar o aplicativo</a>
+  <p class="small text-muted mt-2 mb-0" role="status" aria-live="polite" data-instalar-recado>O botão é o mesmo no Android e no iPhone: no Android ele abre a instalação do navegador; no iPhone ele mostra os três toques do Safari.</p>
+</div>
+{# Os dois roteiros têm os mesmos quatro passos, na mesma ordem: abrir no
+   navegador certo, o toque que instala, confirmar e o ícone na tela. #}
+<div id="como-instalar">
+<div class="fc-cartao mb-3" data-passos="android">
   <h2 class="h6 fw-bold"><i class="bi bi-android2"></i> Android (Chrome)</h2>
   <ol class="small mb-0">
-    <li>Abra este endereço no Chrome e entre com o seu e-mail e senha.</li>
-    <li>Toque nos três pontinhos (⋮) no canto de cima.</li>
-    <li>Toque em <strong>Instalar aplicativo</strong> (ou "Adicionar à tela inicial").</li>
-    <li>Confirme. O ícone <strong>{{ NOME_CURTO_DO_APP }}</strong> (o desenho acima) aparece na tela do celular.</li>
+    <li>Abra este endereço no <strong>Chrome</strong> e entre com o seu e-mail e senha.</li>
+    <li>Toque em <strong>Instalar o aplicativo</strong>, o botão no alto desta página. Se nada abrir, toque nos três pontinhos (⋮) do Chrome e em <strong>Instalar aplicativo</strong> (ou "Adicionar à tela inicial").</li>
+    <li>Confirme em <strong>Instalar</strong>.</li>
+    <li>O ícone <strong>{{ NOME_CURTO_DO_APP }}</strong> (o desenho acima) aparece na tela do celular.</li>
   </ol>
 </div>
-<div class="fc-cartao mb-3">
+<div class="fc-cartao mb-3" data-passos="iphone">
   <h2 class="h6 fw-bold"><i class="bi bi-apple"></i> iPhone (Safari)</h2>
   <ol class="small mb-0">
-    <li>Abra este endereço no <strong>Safari</strong> (no iPhone, só o Safari instala).</li>
-    <li>Toque no botão de compartilhar (o quadrado com a seta para cima).</li>
-    <li>Role e toque em <strong>Adicionar à Tela de Início</strong>.</li>
-    <li>O nome já vem preenchido como <strong>{{ NOME_CURTO_DO_APP }}</strong>, com o mesmo ícone acima. Toque em <strong>Adicionar</strong>.</li>
+    <li>Abra este endereço no <strong>Safari</strong> (no iPhone, só o Safari instala) e entre com o seu e-mail e senha.</li>
+    <li>Toque no botão de compartilhar (o quadrado com a seta para cima) e em <strong>Adicionar à Tela de Início</strong>.</li>
+    <li>Confirme em <strong>Adicionar</strong>: o nome já vem preenchido como <strong>{{ NOME_CURTO_DO_APP }}</strong>.</li>
+    <li>O ícone <strong>{{ NOME_CURTO_DO_APP }}</strong> (o desenho acima) aparece na tela do celular.</li>
   </ol>
+</div>
 </div>
 <div class="fc-cartao">
   <h2 class="h6 fw-bold"><i class="bi bi-people"></i> Celular do posto (usado por mais de uma pessoa)</h2>
   <p class="small mb-0">Ao terminar o turno, toque no seu nome e em <strong>Sair / trocar de pessoa</strong>. O que você lançou sem sinal continua guardado no aparelho e só sobe quando VOCÊ entrar de novo; quem entrar depois não vê nem envia o que é seu.</p>
 </div>
 {% endblock %}
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/instalar-app.js') }}"></script>{% endblock %}

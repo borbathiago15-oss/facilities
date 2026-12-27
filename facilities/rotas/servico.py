@@ -689,22 +689,39 @@ def _rotas_do_dia(dia, client_ids=None, rota_ids=None):
 
 
 def _previstas(rota, dia):
-    """[(item, versão, previsto em UTC)] que a rota pede no turno de ``dia``.
+    """[(item, versão, previsto em UTC, tolerância em minutos)] que a rota
+    pede no turno de ``dia``.
 
     Horário que já tinha acabado (com a tolerância) quando a gestão mudou a
-    rota não entra: a tarefa nasceria atrasada sem ninguém ter falhado."""
+    rota não entra: a tarefa nasceria atrasada sem ninguém ter falhado.
+
+    Teste 360-3: a rota (ou a atividade) que começa a valer no MEIO do turno,
+    com todos os horários daquele turno já vencidos, não deixa o dia vazio —
+    a atividade entra uma vez, no último horário que passou, e pode ser feita
+    até o fim do turno (a tolerância dela vai até lá: não nasce atrasada).
+    Com o turno já encerrado, não entra nada: começa no próximo dia da rota
+    (``agenda_de_hoje`` diz isso na tela)."""
     saida = []
+    _ini, fim = _janela(rota, dia)
+    fim_utc = tempo.para_utc(fim.date(), fim.time())
     for item in rota.itens:
         versao = item.modelo.versao_atual if item.modelo else None
         if (not item.is_active or versao is None or not item.modelo.is_active
                 or item.ponto is None or not item.ponto.is_active):
             continue
+        vencidos, entrou = [], False
         for m in horarios_do_item(rota, item, dia):
             previsto = tempo.para_utc(m.date(), m.time())
             if rota.vale_a_partir and \
                     previsto + timedelta(minutes=rota.tolerancia_min) < rota.vale_a_partir:
+                vencidos.append(previsto)
                 continue
-            saida.append((item, versao, previsto))
+            saida.append((item, versao, previsto, rota.tolerancia_min))
+            entrou = True
+        if not entrou and vencidos and rota.vale_a_partir < fim_utc:
+            previsto = max(vencidos)
+            ate_o_fim = int((fim_utc - previsto).total_seconds() // 60)
+            saida.append((item, versao, previsto, max(rota.tolerancia_min, ate_o_fim)))
     return saida
 
 
@@ -755,13 +772,20 @@ def _gerar_rota(rota, dia, agora_utc, existentes, pedidos, cobertos):
     presenca.gerar(rota, dia, pessoa, agora_utc,
                    existentes=pedidos.get((rota.id, pessoa), set()))
     criadas = 0
-    for item, versao, previsto in _previstas(rota, dia):
+    # A "de hoje" de quem começou no meio do turno (teste 360-3) só nasce com
+    # o turno ainda aberto, e só para a atividade que não tem tarefa nenhuma
+    # neste turno (feita, perdida ou em aberto).
+    com_tarefa = {iid for iid, _previsto in existentes}
+    turno_acabou = (agora_utc or datetime.utcnow()) >= fim_utc
+    for item, versao, previsto, tolerancia in _previstas(rota, dia):
         if (item.id, previsto) in existentes:
+            continue
+        if tolerancia > rota.tolerancia_min and (turno_acabou or item.id in com_tarefa):
             continue
         t = TarefaDia(rota_id=rota.id, rota_item_id=item.id, client_id=rota.client_id,
                       ponto_id=item.ponto_id, versao_id=versao.id, user_id=pessoa,
                       data=dia, previsto_para=previsto, fim_do_turno=fim_utc,
-                      tolerancia_min=rota.tolerancia_min, status=PREVISTA)
+                      tolerancia_min=tolerancia, status=PREVISTA)
         try:
             with db.session.begin_nested():
                 db.session.add(t)
@@ -801,7 +825,7 @@ def replanejar(rota, agora_utc=None):
             pessoa = _pessoa_do_dia(r, dia, substitutos_do_dia([r.id], dia))
             _ini, fim = _janela(r, dia)
             fim_utc = tempo.para_utc(fim.date(), fim.time())
-            pedidas = {(it.id, prev): (it, v) for it, v, prev in _previstas(r, dia)}
+            pedidas = {(it.id, prev): (it, v, tol) for it, v, prev, tol in _previstas(r, dia)}
         abertas = (TarefaDia.query.filter(TarefaDia.rota_id == rota.id, TarefaDia.data == dia,
                                           TarefaDia.status == PREVISTA)
                    .filter(~TarefaDia.execucoes.any()).all())
@@ -813,9 +837,9 @@ def replanejar(rota, agora_utc=None):
                 db.session.delete(t)
                 removidas += 1
                 continue
-            item, versao = alvo
+            item, versao, tolerancia = alvo
             novo = {'user_id': pessoa, 'versao_id': versao.id, 'ponto_id': item.ponto_id,
-                    'tolerancia_min': r.tolerancia_min, 'fim_do_turno': fim_utc}
+                    'tolerancia_min': tolerancia, 'fim_do_turno': fim_utc}
             if any(getattr(t, k) != v for k, v in novo.items()):
                 if t.user_id != pessoa:
                     t.avisada_em = None
@@ -826,6 +850,63 @@ def replanejar(rota, agora_utc=None):
     criadas = gerar(hoje, [rota.client_id], agora_utc) + \
         gerar(hoje + timedelta(days=1), [rota.client_id], agora_utc)
     return removidas, atualizadas, criadas
+
+
+def agenda_de_hoje(rota, agora_utc=None):
+    """Para a tela da rota dizer QUANDO as tarefas aparecem (teste 360-3):
+    as de hoje que já estão na agenda e, sem nenhuma, POR QUÊ e quando é a
+    primeira. Só lê.
+
+    → ``{'horas': ['08:00', …], 'pessoa': nome ou None, 'motivo': frase ou
+    None, 'primeira': 'amanhã, 27/12, às 08:00' ou None, 'texto': a frase
+    inteira}``."""
+    from facilities.rotas import feriados
+    agora_utc = agora_utc or datetime.utcnow()
+    hoje = tempo.local(agora_utc).date()
+    de_hoje = (TarefaDia.query.filter(TarefaDia.rota_id == rota.id, TarefaDia.data == hoje)
+               .order_by(TarefaDia.previsto_para).all())
+    horas = [tempo.fmt(t.previsto_para, '%H:%M') for t in de_hoje]
+    pessoas = sorted({t.pessoa.name for t in de_hoje if t.pessoa is not None})
+    saida = {'horas': horas, 'pessoa': ', '.join(pessoas) or None, 'motivo': None,
+             'primeira': None}
+    if horas:
+        n = len(horas)
+        para = f' para {saida["pessoa"]}' if pessoas else \
+            ' para todo o pessoal do local (ninguém escalado hoje)'
+        saida['texto'] = (f'Hoje: {n} tarefa{"s" if n > 1 else ""} na agenda{para} — '
+                          f'{", ".join(horas[:12])}{"…" if n > 12 else ""}.')
+        return saida
+    tem_atividade = any(i.is_active for i in rota.itens)
+    if not rota.is_active:
+        saida['motivo'] = 'a rota está desativada'
+    elif not tem_atividade:
+        saida['motivo'] = 'a rota ainda não tem atividade'
+    else:
+        _ini, fim = _janela(rota, hoje)
+        if str(hoje.isoweekday()) not in (rota.dias_semana or ''):
+            saida['motivo'] = (f'hoje ({DIAS_DA_SEMANA[str(hoje.isoweekday())]}) não é dia '
+                               'desta rota')
+        elif not rota.funciona_em_feriado and \
+                rota.client_id in feriados.locais_em_feriado({rota.client_id}, hoje):
+            saida['motivo'] = 'hoje é feriado neste local e a rota não funciona em feriado'
+        elif tempo.para_utc(fim.date(), fim.time()) <= agora_utc:
+            saida['motivo'] = (f'o turno de hoje ({rota.hora_inicio.strftime("%H:%M")} às '
+                               f'{rota.hora_fim.strftime("%H:%M")}) já terminou')
+        else:
+            saida['motivo'] = 'nenhuma atividade tem horário hoje'
+        for n in range(1, 9):
+            dia = hoje + timedelta(days=n)
+            if not _rotas_do_dia(dia, rota_ids=[rota.id]):
+                continue
+            previstos = sorted(p for _i, _v, p, _t in _previstas(rota, dia))
+            if previstos:
+                quando = 'amanhã, ' if n == 1 else f'{DIAS_DA_SEMANA[str(dia.isoweekday())]}, '
+                saida['primeira'] = (f'{quando}{dia.strftime("%d/%m")}, às '
+                                     f'{tempo.fmt(previstos[0], "%H:%M")}')
+                break
+    saida['texto'] = f'Hoje não há tarefa desta rota: {saida["motivo"]}.' + (
+        f' A primeira é {saida["primeira"]}.' if saida['primeira'] else '')
+    return saida
 
 
 def fechar_perdidas(agora_utc):

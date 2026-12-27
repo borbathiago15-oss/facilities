@@ -208,7 +208,11 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
 
 
-def test_mes_invalido_vira_mes_passado():
+def test_mes_invalido_vira_o_mes_atual():
+    """Sem mês (ou com um mês errado) os relatórios abrem no mês ATUAL — era
+    o mês passado (teste 360-3)."""
     from facilities.relatorios.cliente import mes_de
-    assert mes_de('abc', hoje=date(2026, 10, 18)) == SETEMBRO
+    assert mes_de('abc', hoje=date(2026, 10, 18)) == date(2026, 10, 1)
+    assert mes_de('', hoje=date(2026, 10, 18)) == date(2026, 10, 1)
+    assert mes_de(None, hoje=date(2027, 1, 1)) == date(2027, 1, 1)
     assert mes_de('2026-07', hoje=date(2026, 10, 18)) == date(2026, 7, 1)

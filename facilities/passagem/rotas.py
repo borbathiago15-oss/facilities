@@ -16,7 +16,7 @@ import json
 import re
 from datetime import date, datetime
 
-from flask import Blueprint, abort, jsonify, make_response, request
+from flask import Blueprint, abort, jsonify, make_response, request, session
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 
@@ -59,6 +59,65 @@ def _clientes_visiveis():
 def _client_allowed(client_id):
     from facilities.core.acesso import require_client
     require_client(client_id)
+
+
+# ── O contrato em uso ────────────────────────────────────────────────────
+#
+# As telas da Passagem recebem o contrato pelo endereço (``?client_id=``).
+# Sem ele — o menu do lado, o atalho do início, a barra do aplicativo de
+# campo, o link de um aviso — abria SEMPRE o primeiro contrato da ordem
+# alfabética: quem estava trabalhando no CD Norte caía no Armazém 1 (teste
+# 360-3, itens 6 e 10). Agora, sem contrato no endereço, vale o contrato em
+# que a pessoa está: o último que ela escolheu na Passagem ou o local onde
+# registrou a chegada hoje, o que for mais recente. Só quando não há nenhum
+# dos dois continua sendo o primeiro da lista.
+CONTRATO_EM_USO = 'passagem_contrato'
+
+
+def lembrar_contrato(client_id):
+    """Guarda, na sessão da pessoa, o contrato que ela escolheu."""
+    session[CONTRATO_EM_USO] = {'u': current_user.id, 'c': int(client_id),
+                                'em': datetime.utcnow().isoformat(timespec='seconds')}
+
+
+def _contrato_lembrado(visiveis):
+    marca = session.get(CONTRATO_EM_USO)
+    if not isinstance(marca, dict) or marca.get('u') != current_user.id:
+        return None, None
+    if marca.get('c') not in visiveis:
+        return None, None
+    try:
+        return marca['c'], datetime.fromisoformat(str(marca.get('em')))
+    except ValueError:
+        return marca['c'], None
+
+
+def contrato_em_uso(clients):
+    """O contrato quando o endereço não diz qual (ver o bloco acima)."""
+    visiveis = [c.id for c in clients]
+    if not visiveis:
+        return None
+    lembrado, quando = _contrato_lembrado(visiveis)
+    if len(visiveis) > 1:
+        from facilities.rotas.models import Chegada
+        chegada = (Chegada.query
+                   .filter(Chegada.user_id == current_user.id,
+                           Chegada.data == tempo.hoje(),
+                           Chegada.client_id.in_(visiveis))
+                   .order_by(Chegada.chegou_em.desc(), Chegada.id.desc()).first())
+        if chegada is not None and (lembrado is None or quando is None
+                                    or chegada.chegou_em > quando):
+            return chegada.client_id
+    return lembrado or visiveis[0]
+
+
+def _contrato_da_tela(clients, pedido):
+    """O contrato de uma tela da Passagem: o do endereço, se a pessoa o vê
+    (e ele passa a ser o contrato em uso); senão, o contrato em uso."""
+    if pedido and pedido in [c.id for c in clients]:
+        lembrar_contrato(pedido)
+        return pedido
+    return contrato_em_uso(clients)
 
 
 # O que a recusa diz quando falta o modelo ou o turno (teste 360-2). A tela
@@ -258,11 +317,7 @@ def contexto_painel():
     query string (``client_id``, ``periodo``, ``de``, ``ate``, ``area_id``,
     ``turno``)."""
     clients = _clientes_visiveis()
-    client_id = request.args.get('client_id', type=int)
-    if client_id and client_id not in [c.id for c in clients]:
-        client_id = None
-    if not client_id and clients:
-        client_id = clients[0].id
+    client_id = _contrato_da_tela(clients, request.args.get('client_id', type=int))
 
     periodo = (request.args.get('periodo') or '7d').strip()
     if periodo not in analitico.PERIODOS:
@@ -361,11 +416,7 @@ def contexto_configuracao(client_id_pedido):
     ``/api/v1/passagem/configuracao``) sai daqui. Quem chama
     já passou pelo ``permissao_requerida('diario_config')``."""
     clients = _clientes_visiveis()
-    client_id = client_id_pedido
-    if client_id and client_id not in [c.id for c in clients]:
-        client_id = None
-    if not client_id and clients:
-        client_id = clients[0].id
+    client_id = _contrato_da_tela(clients, client_id_pedido)
 
     configs = []
     if client_id:
@@ -789,9 +840,14 @@ def contexto_turno(client_id_pedido):
     """O que a tela da nova passagem mostra (React,
     ``/api/v1/passagem/turno``). Quem chama já conferiu o ``can_access``."""
     clients = _clientes_visiveis()
-    client_id = client_id_pedido or (clients[0].id if clients else None)
-    if client_id and client_id not in [c.id for c in clients]:
-        client_id = None
+    if client_id_pedido:
+        # O contrato pedido que a pessoa não vê não vira outro por baixo: a
+        # tela abre sem contrato (e sem nada dele).
+        client_id = client_id_pedido if client_id_pedido in [c.id for c in clients] else None
+        if client_id:
+            lembrar_contrato(client_id)
+    else:
+        client_id = contrato_em_uso(clients)
     configs = (DiarioConfiguracao.query
                .filter_by(client_id=client_id, ativo=True)
                .order_by(DiarioConfiguracao.nome).all()) if client_id else []
@@ -1722,6 +1778,15 @@ def criar_tarefa_turno():
         return jsonify({'error': 'Contrato inválido.'}), 400
     _client_allowed(client_id)
 
+    # Contrato sem modelo de passagem: a tela manda o campo vazio. A resposta
+    # diz o que falta e quem resolve — a mesma conversa do bloqueio da
+    # passagem —, e não "falta o configuracao_id" (teste 360-3).
+    if not str(data.get('configuracao_id') or '').strip():
+        return jsonify({'error': 'Este contrato ainda não tem um modelo de '
+                                 'passagem. Sem o modelo não dá para atribuir '
+                                 'tarefa a um turno: peça ao gestor do local '
+                                 'ou ao administrador para cadastrar o modelo '
+                                 'de passagem.'}), 400
     cfg = DiarioConfiguracao.query.get_or_404(_id_do_corpo(data, 'configuracao_id'))
     if cfg.client_id != client_id or not cfg.ativo:
         return jsonify({'error': 'Área inválida para este contrato.'}), 400
