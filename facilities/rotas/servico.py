@@ -664,14 +664,11 @@ def horarios_do_item(rota, item, dia):
     return sorted(momentos)
 
 
-def _rotas_do_dia(dia, client_ids=None, rota_ids=None):
-    """As rotas ativas que trabalham em ``dia``, com tudo o que a geração lê,
-    carregado de uma vez; as de local em feriado ficam de fora quando a rota
-    não funciona em feriado."""
+def _rotas_ativas(client_ids=None, rota_ids=None):
+    """As rotas ativas (de local ativo), com tudo o que a geração lê carregado
+    de uma vez."""
     from sqlalchemy.orm import selectinload
     from facilities.core.models import Client
-    from facilities.rotas import feriados
-    dia_semana = str(dia.isoweekday())
     q = (Rota.query.join(Client, Client.id == Rota.client_id)
          .filter(Rota.is_active.is_(True), Client.is_active.is_(True),
                  Client.is_deleted.is_(False))
@@ -683,9 +680,41 @@ def _rotas_do_dia(dia, client_ids=None, rota_ids=None):
         q = q.filter(Rota.client_id.in_(list(client_ids) or [-1]))
     if rota_ids is not None:
         q = q.filter(Rota.id.in_(list(rota_ids) or [-1]))
-    rotas = [r for r in q.all() if dia_semana in r.dias_semana]
+    return q.all()
+
+
+def _rotas_do_dia(dia, client_ids=None, rota_ids=None):
+    """As rotas ativas que trabalham em ``dia``, com tudo o que a geração lê,
+    carregado de uma vez; as de local em feriado ficam de fora quando a rota
+    não funciona em feriado."""
+    from facilities.rotas import feriados
+    dia_semana = str(dia.isoweekday())
+    rotas = [r for r in _rotas_ativas(client_ids, rota_ids) if dia_semana in r.dias_semana]
     em_feriado = feriados.locais_em_feriado({r.client_id for r in rotas}, dia)
     return [r for r in rotas if r.funciona_em_feriado or r.client_id not in em_feriado]
+
+
+def programadas_no_periodo(client_id, de, ate):
+    """Quantas tarefas as rotas ativas do local pedem de ``de`` a ``ate``, pela
+    programação de HOJE (dias da semana, feriados, horários de cada
+    atividade) — a mesma conta do agendador, sem gravar nada. É a projeção do
+    relatório do mês em andamento (teste de estresse): estimativa, porque a
+    gestão pode mudar a rota até lá."""
+    from facilities.rotas import feriados
+    if de > ate:
+        return 0
+    rotas = _rotas_ativas([client_id])
+    if not rotas:
+        return 0
+    em_feriado = feriados.dias_de_feriado(client_id, de, ate)
+    total, dia = 0, de
+    while dia <= ate:
+        dia_semana = str(dia.isoweekday())
+        for r in rotas:
+            if dia_semana in r.dias_semana and (r.funciona_em_feriado or dia not in em_feriado):
+                total += len(_previstas(r, dia))
+        dia += timedelta(days=1)
+    return total
 
 
 def _previstas(rota, dia):

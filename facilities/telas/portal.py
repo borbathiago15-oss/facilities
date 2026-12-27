@@ -39,6 +39,7 @@ from facilities.portal import telas as ptl
 from facilities.portal.models import ABERTA, FECHADA, RESPONDIDA
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
+from facilities.paineis.servico import base_do_indicador
 from facilities.telas.relatorios import _um, corpo_do_relatorio, numero
 
 
@@ -100,6 +101,13 @@ def cobrancas_ver(cobid):
 
 
 # ── O que as telas escrevem igual às antigas ──────────────────────────────
+
+def _sem_nota(x):
+    """Por que o local está sem nota no período (teste de estresse): em
+    andamento (há movimento, nada venceu ainda) ou sem movimento."""
+    from facilities.paineis.servico import sem_nota
+    return sem_nota(x, 'no período')
+
 
 def _nota(x, faixas):
     """A macro ``nota`` de ``portal/_nota.html``."""
@@ -183,6 +191,7 @@ def api_portal_inicio():
         'cobrancas': [_cobranca_na_lista(x, agora) for x in c['cobrancas']],
         'linhas': [{'id': x['local'].id, 'nome': x['local'].name,
                     'nota': _nota(x, c['faixas']),
+                    'sem_nota': _sem_nota(x),
                     'abertos': c['abertos'].get(x['local'].id, 0),
                     'url': nova(url_for('portal.local', cid=x['local'].id, de=de.isoformat(),
                                         ate=ate.isoformat()))} for x in c['linhas']],
@@ -200,7 +209,7 @@ def api_portal_local(cid):
         i = nota['indicadores'][k]
         return {'chave': k, 'rotulo': rotulo,
                 'pct': numero(i['pct'], 1, '%'),
-                'base': f"{i['bom']} de {i['base']}" if i['base'] else 'sem movimento'}
+                'base': base_do_indicador(k, i, nota.get('movimento'))}
 
     def chamado(ch):
         if ch.resolvido_em:
@@ -233,6 +242,7 @@ def api_portal_local(cid):
         'local': {'id': loc.id, 'nome': loc.name},
         'de': c['de'].isoformat(), 'ate': c['ate'].isoformat(),
         'nota': _nota(nota, c['faixas']),
+        'sem_nota': _sem_nota(nota),
         'indicadores': [indicador(k, v) for k, v in c['indicadores'].items()],
         'chamados': [chamado(ch) for ch in c['chamados']],
         'execucoes': [execucao(ex) for ex in c['execucoes']],

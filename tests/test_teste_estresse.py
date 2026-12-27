@@ -1,5 +1,14 @@
 """As correções do teste de estresse (27/12/2026) — um bloco por item.
 
+1. Equipe de hoje: sai também de quem as ROTAS escalam no dia (não só das
+   escalas de posto), e a tela do supervisor é uma só, por cliente.
+2. Relatório do mês: a tarefa em aberto ou já venceu ou ainda vai vencer
+   (colunas separadas; a futura não entra na nota); o mês em andamento traz a
+   projeção do fechamento; local com movimento não aparece "sem movimento".
+4. Passagem de turno: o local novo nasce com o modelo padrão, e o local antigo
+   sem modelo ganha o botão de criar.
+5. Equipe do contrato: as listas mostram as pessoas e os locais do CLIENTE do
+   local (a régua de "quem faz" da rota).
 6. Centro de custo repetido: o código de um local (e o de um cliente) não
    entra em outro; a recusa diz de quem ele já é. Vale no "Novo contrato", em
    "Áreas e rotas dos clientes", em Cadastros › Clientes e em Administração ›
@@ -7,9 +16,11 @@
 """
 import re
 import uuid
+from datetime import date, time, timedelta
 
 import pytest
 
+from facilities import tempo
 from tests import fabrica
 from tests.fabrica import enviar, frases, ler
 from tests.test_novo_contrato import (  # noqa: F401  (fixture e auxiliares)
@@ -550,3 +561,273 @@ def test_grade_do_mes_mostra_quem_esta_escalado_so_na_rota(app_module, supervisa
     grade = ler(c, f"/api/v1/equipes/locais/{d['a1']}/mes")
     assert grade['totais']['lancados'] == 1
     assert grade['linhas'][0]['celulas'][hoje.day - 1]['tipo'] == 'veio'
+
+
+# ── 2. Relatório do mês: vencidas × futuras, a projeção e o "sem movimento" ─
+
+MARCO = date(2027, 3, 1)
+
+
+def _as(dia, hhmm):
+    h, m = map(int, hhmm.split(':'))
+    return tempo.para_utc(dia, time(h, m))
+
+
+@pytest.fixture()
+def rotina_do_mes(app_module, dois_clientes):
+    """Um local com uma rota de três horários por dia (08:00, 12:00 e 16:00,
+    30 min de tolerância), todos os dias. Nenhuma tarefa gerada ainda."""
+    from app import Client, db
+    from facilities.cadastros import servico as cad
+    from facilities.rotas import servico as rotas
+    d = dois_clientes
+    with app_module.app.app_context():
+        asg = fabrica.pessoa(app_module, 'asg.mes@trino.com', 'encarregado', locais=[d['a1']],
+                             nome='Ana do Mês')
+        loc = db.session.get(Client, d['a1'])
+        setor = cad.salvar_setor(loc, None, {'nome': 'Geral'}, None)
+        amb = cad.salvar_ambiente(loc, None, {'nome': 'Banheiro', 'setor_id': setor.id}, None)
+        ponto = cad.salvar_ponto(loc, None, {'nome': 'Porta', 'ambiente_id': amb.id}, None)
+        m = rotas.criar_modelo(loc.id, {'nome': 'Banheiro'}, None)
+        rotas.publicar(m, rotas.normalizar_itens([{'texto': 'Limpo?', 'tipo': 'sim_nao'}]), {}, None)
+        rota = rotas.salvar_rota(loc, None, {
+            'nome': 'Limpeza', 'turno': '1º Turno', 'hora_inicio': '07:00', 'hora_fim': '18:00',
+            'tolerancia_min': '30', 'dias_semana': '1234567',
+            'feriado_no_form': '1'})        # a rota NÃO funciona em feriado
+        rotas.salvar_item(rota, None, {'ponto_id': ponto.id, 'modelo_id': m.id,
+                                       'horarios': '08:00, 12:00, 16:00'})
+        rotas.salvar_escala(rota, {'user_id': asg, 'dias_semana': '1234567',
+                                   'data_inicio': '2026-01-01'})
+        db.session.commit()
+        return {**d, 'asg': asg, 'rota': rota.id}
+
+
+def _gerar(local_id, dia):
+    from app import db
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import TarefaDia
+    rotas.gerar(dia, client_ids=[local_id], agora_utc=_as(dia, '00:00'))
+    db.session.commit()
+    return (TarefaDia.query.filter_by(client_id=local_id, data=dia)
+            .order_by(TarefaDia.previsto_para).all())
+
+
+def _feita_no_prazo(t):
+    from facilities.rotas.models import CONCLUIDA_NO_PRAZO
+    t.status, t.encerrada_em = CONCLUIDA_NO_PRAZO, t.previsto_para + timedelta(minutes=5)
+
+
+def _mes_pela_metade(local_id):
+    """8, 9 e 10 de março; são 13:00 do dia 10. Dia 8: as três no prazo. Dia
+    9: duas no prazo e uma perdida. Dia 10: a das 08:00 feita, a das 12:00
+    VENCIDA (passou das 12:30 e ninguém fez) e a das 16:00 FUTURA."""
+    from app import db
+    from facilities.rotas import servico as rotas
+    for t in _gerar(local_id, date(2027, 3, 8)):
+        _feita_no_prazo(t)
+    for t in _gerar(local_id, date(2027, 3, 9))[:2]:
+        _feita_no_prazo(t)
+    db.session.commit()
+    rotas.fechar_perdidas(_as(date(2027, 3, 10), '00:00'))
+    _feita_no_prazo(_gerar(local_id, date(2027, 3, 10))[0])
+    db.session.commit()
+    return _as(date(2027, 3, 10), '13:00')
+
+
+def test_relatorio_separa_a_tarefa_vencida_da_futura(app_module, rotina_do_mes):
+    """O defeito: "Previstas 9" ao lado de "No prazo 6" e "Não feitas 1" — as
+    duas que faltavam (uma vencida, uma que ainda ia vencer) sumiam na conta,
+    e a aderência parecia cair por causa de tarefa futura. Agora cada uma tem
+    a sua coluna, e a futura não entra na nota."""
+    from app import Client, db
+    from facilities.relatorios import cliente as rel
+    from facilities.telas.relatorios import corpo_do_relatorio
+    with app_module.app.app_context():
+        agora = _mes_pela_metade(rotina_do_mes['a1'])
+        d = rel.dados(db.session.get(Client, rotina_do_mes['a1']), MARCO, agora=agora)
+        [r] = d['rotinas']
+        assert (r['previstas'], r['no_prazo'], r['com_atraso'], r['nao_feitas']) == (9, 6, 0, 1)
+        assert (r['vencidas'], r['a_vencer']) == (1, 1)
+        # A conta fecha: tudo o que estava previsto está em alguma coluna.
+        assert r['previstas'] == (r['no_prazo'] + r['com_atraso'] + r['nao_feitas']
+                                  + r['vencidas'] + r['a_vencer'])
+        # A aderência só conta o que já venceu ou foi encerrado: 6 de 8. A
+        # tarefa das 16:00 (futura) não entra — nem na coluna, nem na nota.
+        assert (r['apuradas'], r['pct']) == (8, 75.0)
+        ader = d['nota']['indicadores']['aderencia']
+        assert (ader['bom'], ader['base'], ader['pct']) == (6, 8, 75.0)
+        assert d['nota']['nota'] == 75.0 and d['nota']['situacao'] == 'com_nota'
+        assert d['nota']['movimento']['tarefas_a_vencer'] == 1
+        assert d['nota']['movimento']['tarefas_vencidas'] == 1
+        # Na tela: as duas colunas aparecem, com a frase que diz o que são.
+        corpo = corpo_do_relatorio(d, [], None, False)
+        assert corpo['rotinas_em_aberto'] is True
+        assert (corpo['rotinas'][0]['vencidas'], corpo['rotinas'][0]['a_vencer']) == (1, 1)
+        assert 'já contam contra a aderência' in corpo['rotinas_nota']
+        assert 'não entram na conta' in corpo['rotinas_nota']
+
+
+def test_relatorio_do_mes_em_andamento_projeta_o_fechamento(app_module, rotina_do_mes):
+    """O mês pela metade não é o mês: a tela diz até onde os números vão, o
+    que falta vencer e a projeção do fechamento (no ritmo de hoje e no melhor
+    caso). Março de 2027 tem a Sexta-feira Santa no dia 26: a rota não
+    funciona em feriado, e o dia fica fora da projeção."""
+    from app import Client, db
+    from facilities.relatorios import cliente as rel
+    from facilities.rotas import servico as rotas
+    from facilities.telas.relatorios import corpo_do_relatorio
+    with app_module.app.app_context():
+        agora = _mes_pela_metade(rotina_do_mes['a1'])
+        loc = db.session.get(Client, rotina_do_mes['a1'])
+        # De 11 a 31/03 são 21 dias; menos o feriado, 20 dias × 3 horários.
+        assert rotas.programadas_no_periodo(loc.id, date(2027, 3, 11), date(2027, 3, 31)) == 60
+        assert rotas.programadas_no_periodo(loc.id, date(2027, 3, 26), date(2027, 3, 26)) == 0
+        a = rel.dados(loc, MARCO, agora=agora)['andamento']
+        assert a['apurado_ate'] == date(2027, 3, 10) and a['dias_restantes'] == 21
+        assert a['tarefas'] == {'apuradas': 8, 'no_prazo': 6, 'vencidas': 1, 'a_vencer': 1,
+                                'programadas': 60, 'faltam': 61}
+        # No ritmo de hoje: 75%. No melhor caso (as 61 que faltam, no prazo):
+        # 67 de 69 = 97,1%. A nota acompanha (só a aderência tem dado).
+        assert a['aderencia'] == {'no_ritmo': 75.0, 'melhor': 97.1}
+        assert a['nota'] == {'no_ritmo': 75.0, 'melhor': 97.1}
+        corpo = corpo_do_relatorio(rel.dados(loc, MARCO, agora=agora), [], None, False)
+        frases = corpo['andamento']['frases']
+        assert frases[0] == ('Mês em andamento: os números vão até 10/03 e faltam 21 dias para '
+                             'o mês fechar. Eles ainda mudam.')
+        assert '8 já venceram ou foram encerradas (6 no prazo; 1 vencida(s) e ainda em aberto)' \
+            in frases[1]
+        assert '1 de hoje e 60 programada(s) até o fim do mês' in frases[1]
+        assert 'aderência à rota de 75,0% se o ritmo de hoje se mantiver' in frases[2]
+        assert 'até 97,1% se todas as tarefas que faltam forem feitas no prazo' in frases[2]
+        # O mês fechado não tem projeção: é o número final.
+        fechado = rel.dados(loc, MARCO, agora=_as(date(2027, 4, 5), '09:00'))
+        assert fechado['andamento'] is None
+        assert corpo_do_relatorio(fechado, [], None, False)['andamento'] is None
+
+
+def test_local_com_movimento_nao_aparece_como_sem_movimento(app_module, rotina_do_mes):
+    """O defeito: o local que começou hoje (três tarefas a vencer e um chamado
+    em aberto) aparecia como "sem movimento no mês", igual ao que não tem
+    nada. Agora: "sem nota ainda", com o que há no mês — e "sem movimento" só
+    para quem não tem nada mesmo."""
+    from app import Client, User, db
+    from facilities.chamados import servico as chs
+    from facilities.paineis import servico as notas
+    from facilities.relatorios import cliente as rel
+    from facilities.telas.relatorios import corpo_do_relatorio
+    r = rotina_do_mes
+    with app_module.app.app_context():
+        dia = date(2027, 3, 10)
+        _gerar(r['a1'], dia)
+        ch = chs.abrir(db.session.get(User, r['gerente']), r['a1'], 'Torneira pingando')
+        db.session.flush()
+        ch.aberto_em = _as(dia, '07:10')
+        db.session.commit()
+        agora = _as(dia, '07:30')
+        com, sem = db.session.get(Client, r['a1']), db.session.get(Client, r['a2'])
+        linhas = {x['local'].id: x for x in notas.notas([com, sem], MARCO, date(2027, 3, 31),
+                                                        agora)}
+        assert linhas[com.id]['nota'] is None and linhas[sem.id]['nota'] is None
+        assert linhas[com.id]['situacao'] == 'em_andamento'
+        assert linhas[sem.id]['situacao'] == 'sem_movimento'
+        mov = linhas[com.id]['movimento']
+        assert (mov['tarefas'], mov['tarefas_a_vencer'], mov['chamados_em_aberto']) == (3, 3, 1)
+        resumo = notas.resumo(list(linhas.values()))
+        assert (resumo['sem_dado'], resumo['em_andamento']) == (2, 1)
+        # No relatório do local com movimento.
+        corpo = corpo_do_relatorio(rel.dados(com, MARCO, agora=agora), [], None, False)
+        assert corpo['nota'] is None
+        assert corpo['sem_nota'] == {
+            'situacao': 'em_andamento', 'texto': 'sem nota ainda',
+            'detalhe': 'Há movimento no mês: 3 tarefas da rota a vencer e 1 chamado em aberto. '
+                       'A nota só conta o que já venceu ou foi encerrado.'}
+        bases = {i['chave']: i['base'] for i in corpo['indicadores']}
+        assert bases['aderencia'] == '3 tarefas a vencer'
+        assert bases['chamados'] == '1 em aberto, nenhum resolvido'
+        assert bases['visitas'] == 'sem movimento'
+        # No do local sem nada: aí sim, sem movimento.
+        vazio = corpo_do_relatorio(rel.dados(sem, MARCO, agora=agora), [], None, False)
+        assert vazio['sem_nota'] == {'situacao': 'sem_movimento', 'texto': 'sem movimento no mês',
+                                     'detalhe': ''}
+        assert {i['base'] for i in vazio['indicadores']} == {'sem movimento'}
+
+
+def test_pdf_e_excel_do_relatorio_trazem_as_colunas_e_a_projecao(app_module, rotina_do_mes):
+    """O PDF e o Excel dizem o mesmo que a tela (as mesmas frases) — e o
+    relatório liberado ANTES disto (sem as chaves novas) continua abrindo."""
+    import io
+    import json
+    from openpyxl import load_workbook
+    from app import Client, db
+    from facilities.relatorios import arquivos, cliente as rel
+    from facilities.telas.relatorios import corpo_do_relatorio
+    with app_module.app.app_context():
+        agora = _mes_pela_metade(rotina_do_mes['a1'])
+        d = rel.dados(db.session.get(Client, rotina_do_mes['a1']), MARCO, agora=agora)
+        assert arquivos.pdf(d, [], None).startswith(b'%PDF')
+        wb = load_workbook(io.BytesIO(arquivos.excel(d)))
+        cabecalho = [c.value for c in wb['Rotinas por ambiente'][1]]
+        assert cabecalho == ['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
+                             'Vencidas em aberto', 'A vencer', 'Aderência (%)']
+        assert [c.value for c in wb['Rotinas por ambiente'][2]][1:] == [9, 6, 0, 1, 1, 1, 75]
+        resumo = [[c.value for c in linha] for linha in wb['Resumo'].iter_rows()]
+        [andamento] = [x for x in resumo if x[0] == 'Mês em andamento']
+        assert andamento[1] == rel.frases_do_andamento(d['andamento'])[0]
+        # Como era gravado antes: sem ``andamento``, sem as colunas e sem o
+        # movimento da nota. Volta do JSON e abre igual.
+        antigo = rel._de_json(json.loads(json.dumps(rel._para_json(d))))
+        del antigo['andamento']
+        for linha in antigo['rotinas']:
+            for chave in ('vencidas', 'a_vencer', 'apuradas'):
+                del linha[chave]
+        for chave in ('movimento', 'situacao'):
+            del antigo['nota'][chave]
+        antigo['nota']['nota'] = antigo['nota']['faixa'] = None
+        corpo = corpo_do_relatorio(antigo, [], None, True)
+        assert corpo['andamento'] is None and corpo['rotinas_em_aberto'] is False
+        assert corpo['sem_nota']['texto'] == 'sem movimento no mês'
+        assert arquivos.pdf(antigo, [], None).startswith(b'%PDF')
+        assert arquivos.excel(antigo)[:2] == b'PK'
+
+
+def test_telas_do_mes_em_andamento_no_relatorio_e_no_painel(app_module, rotina_do_mes):
+    """Pelas telas, no mês de verdade: o local com duas tarefas a vencer (e
+    nada vencido) abre o relatório como "sem nota ainda", com o mês em
+    andamento; e o painel separa "em andamento" de "sem movimento"."""
+    from datetime import datetime
+    from app import db
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import TarefaDia
+    r = rotina_do_mes
+    with app_module.app.app_context():
+        hoje = tempo.hoje()
+        rotas.gerar(hoje, client_ids=[r['a1']])
+        db.session.commit()
+        tarefas = TarefaDia.query.filter_by(client_id=r['a1'], data=hoje).all()
+        assert tarefas
+        for t in tarefas:      # todas ainda por vencer, seja a hora que for
+            t.previsto_para = datetime.utcnow() + timedelta(hours=2)
+            t.fim_do_turno = datetime.utcnow() + timedelta(hours=4)
+        db.session.commit()
+        n = len(tarefas)
+    mes = tempo.hoje().strftime('%Y-%m')
+    tela = ler(r['c'], f"/api/v1/relatorios/cliente/{r['a1']}/{mes}")
+    corpo = tela['corpo']
+    assert corpo['nota'] is None and corpo['sem_nota']['situacao'] == 'em_andamento'
+    assert f'{n} tarefa' in corpo['sem_nota']['detalhe']
+    assert corpo['andamento']['tarefas']['a_vencer'] == n
+    assert corpo['andamento']['frases'][0].startswith('Mês em andamento: os números vão até ')
+    assert corpo['rotinas_em_aberto'] is True
+    assert (corpo['rotinas'][0]['vencidas'], corpo['rotinas'][0]['a_vencer']) == (0, n)
+    # O PDF e o Excel do mês em andamento saem (a prévia da gestão).
+    for formato, comeco in (('pdf', b'%PDF'), ('xlsx', b'PK')):
+        arq = r['c'].get(f"/relatorios/cliente/{r['a1']}/{mes}/arquivo.{formato}")
+        assert arq.status_code == 200 and arq.data.startswith(comeco), formato
+    # O painel: os dois locais do Alfa, um em andamento e um sem movimento.
+    painel = ler(r['c'], '/api/v1/painel')
+    linhas = {x['local_id']: x for x in painel['linhas']}
+    assert linhas[r['a1']]['nota'] is None
+    assert linhas[r['a1']]['sem_nota']['situacao'] == 'em_andamento'
+    assert linhas[r['a2']]['sem_nota']['situacao'] == 'sem_movimento'
+    assert painel['resumo']['em_andamento'] >= 1
+    assert painel['resumo']['sem_dado'] >= painel['resumo']['em_andamento'] + 1

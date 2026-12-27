@@ -17,6 +17,9 @@ from reportlab.platypus import (Image, KeepTogether, Paragraph, SimpleDocTemplat
                                 TableStyle)
 
 from facilities import tempo
+from facilities.paineis import servico as notas
+from facilities.relatorios.cliente import (NOTA_DAS_TAREFAS_EM_ABERTO, frases_do_andamento,
+                                           tem_tarefa_em_aberto)
 
 NAVY = colors.HexColor('#0f172a')
 MARCA = colors.HexColor('#9d202c')
@@ -138,7 +141,9 @@ def pdf(d, fotos, carregar_foto, recado=None):
     faixa = nota['faixa']
     # A palavra vai sempre junto da cor (impressão em preto e branco). Sem
     # símbolo: a Helvetica do PDF não tem os círculos e imprime um quadrado.
-    rotulo = d['faixas'].get(faixa, '') if faixa else 'sem movimento no mês'
+    # Sem nota: "sem movimento" só quando não há nada mesmo (teste de estresse).
+    sem_nota = notas.sem_nota(nota, 'no mês')
+    rotulo = d['faixas'].get(faixa, '') if faixa else sem_nota['texto']
     var = d['variacao']
     var_txt = ('igual ao mês anterior' if var == 0 else
                f'{"+" if var and var > 0 else ""}{_num(var)} ponto(s) sobre o mês anterior'
@@ -155,12 +160,27 @@ def pdf(d, fotos, carregar_foto, recado=None):
                            ('TEXTCOLOR', (0, 0), (0, 0), COR_DA_FAIXA.get(faixa, NAVY)),
                            ('TOPPADDING', (0, 0), (-1, -1), 6),
                            ('BOTTOMPADDING', (0, 0), (-1, -1), 6)]))
-    h += [t, Spacer(1, 2 * mm), Paragraph(_esc(var_txt), est['pe']), Spacer(1, 4 * mm)]
+    h += [t, Spacer(1, 2 * mm), Paragraph(_esc(var_txt), est['pe'])]
+    if sem_nota and sem_nota['detalhe']:
+        h.append(Paragraph(_esc(sem_nota['detalhe']), est['pe']))
+    h.append(Spacer(1, 4 * mm))
+    for linha in frases_do_andamento(d.get('andamento')):
+        h.append(Paragraph(_esc(linha), est['txt']))
     if recado:
         h += [Paragraph('Recado da coordenação', est['secao']), Paragraph(_esc(recado), est['txt'])]
 
     h.append(Paragraph('Rotinas por ambiente', est['secao']))
-    if d['rotinas']:
+    if d['rotinas'] and tem_tarefa_em_aberto(d):
+        # As tarefas em aberto separadas: as que já venceram (contam contra a
+        # aderência) e as que ainda vão vencer (não contam).
+        h.append(_tabela(['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
+                          'Vencidas em aberto', 'A vencer', 'Aderência'],
+                         [[r['ambiente'], r['previstas'], r['no_prazo'], r['com_atraso'],
+                           r['nao_feitas'], r.get('vencidas') or 0, r.get('a_vencer') or 0,
+                           _num(r['pct'], 1, '%')] for r in d['rotinas']],
+                         [largura * x for x in (.26, .1, .1, .1, .1, .12, .1, .12)], est))
+        h.append(Paragraph(NOTA_DAS_TAREFAS_EM_ABERTO, est['pe']))
+    elif d['rotinas']:
         h.append(_tabela(['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
                           'Aderência'],
                          [[r['ambiente'], r['previstas'], r['no_prazo'], r['com_atraso'],
@@ -286,15 +306,19 @@ def excel(d):
     aba(ws, ['Indicador', 'Valor', 'Base'], [
         ['Local', d['local'].name, ''], ['Cliente', d['cliente'] or '', ''],
         ['Mês', d['nome_do_mes'], ''],
-        ['Nota do local', nota['nota'], d['faixas'].get(nota['faixa'], 'sem movimento')],
+        ['Nota do local', nota['nota'],
+         d['faixas'].get(nota['faixa']) or (notas.sem_nota(nota, 'no mês') or {}).get('texto', '')],
         ['Variação sobre o mês anterior', d['variacao'], ''],
     ] + [[rot, nota['indicadores'][k]['pct'],
-          f'{nota["indicadores"][k]["bom"]} de {nota["indicadores"][k]["base"]}']
-         for k, rot in d['indicadores'].items()])
+          notas.base_do_indicador(k, nota['indicadores'][k], nota.get('movimento'))]
+         for k, rot in d['indicadores'].items()]
+      + [['Mês em andamento' if n == 0 else '', frase, '']
+         for n, frase in enumerate(frases_do_andamento(d.get('andamento')))])
     aba(wb.create_sheet('Rotinas por ambiente'),
-        ['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas', 'Aderência (%)'],
+        ['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
+         'Vencidas em aberto', 'A vencer', 'Aderência (%)'],
         [[r['ambiente'], r['previstas'], r['no_prazo'], r['com_atraso'], r['nao_feitas'],
-          r['pct']] for r in d['rotinas']])
+          r.get('vencidas') or 0, r.get('a_vencer') or 0, r['pct']] for r in d['rotinas']])
     aba(wb.create_sheet('Chamados'),
         ['Nº', 'Assunto', 'Tipo', 'Aberto em', 'Prazo', 'Resolvido em', 'Situação', 'No prazo'],
         [[x['numero'], x['titulo'], x['categoria'], tempo.fmt(x['aberto_em'], vazio=''),

@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from facilities import tempo
+from facilities.relatorios.cliente import NOTA_DAS_TAREFAS_EM_ABERTO
 from tests import fabrica
 from tests.test_relatorio_cliente import SETEMBRO, cena  # noqa: F401 (a fixture)
 
@@ -266,6 +267,10 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
     return {
         # (50 da rotina + 100 dos chamados) / 2
         'nota': {'faixa': 'atencao', 'texto': '75,0 · Atenção'},
+        # Tem nota: não há "sem nota" a explicar. Mês fechado: sem tarefa em
+        # aberto, sem as colunas delas e sem projeção (teste de estresse).
+        'sem_nota': None, 'rotinas_em_aberto': False, 'andamento': None,
+        'rotinas_nota': NOTA_DAS_TAREFAS_EM_ABERTO,
         'variacao': 'sem comparação com o mês anterior',
         'indicadores': [
             {'chave': 'aderencia', 'rotulo': 'Aderência à rota', 'pct': '50,0%', 'base': '1 de 2'},
@@ -276,7 +281,8 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
             {'chave': 'chamados', 'rotulo': 'Chamados no prazo', 'pct': '100,0%',
              'base': '1 de 1'}],
         'rotinas': [{'ambiente': 'Banheiro masculino 2º andar', 'previstas': 2, 'no_prazo': 1,
-                     'com_atraso': 0, 'nao_feitas': 1, 'pct': '50,0%'}],
+                     'com_atraso': 0, 'nao_feitas': 1, 'vencidas': 0, 'a_vencer': 0,
+                     'pct': '50,0%'}],
         'chamados': {
             'abertos': 1, 'resolvidos': 1, 'pendentes_no_fim': 0, 'pct_no_prazo': '100,0%',
             'tempo_medio': '24,0 h', 'lista_cortada': False,
@@ -483,11 +489,13 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
     def linha(nome, **com):
         """A linha de um local sem movimento no período (e o que ``com`` trocar)."""
         return dict({'local': nome, 'local_id': ids.get(nome), 'nota': None, 'faixa': None,
+                     'sem_nota': {'situacao': 'sem_movimento',
+                                  'texto': 'sem movimento no período', 'detalhe': ''},
                      'indicadores': [None] * 4, 'elogios': None, 'atrasadas': 0,
                      'atrasadas_url': f'/novo/demandas/?local={ids.get(nome)}&situacao=atrasada'},
                     **com)
     # Setembro do Shopping Centro: rotina 1 de 2, chamados 1 de 1, uma avaliação (4).
-    shop = linha('Shopping Centro', nota='75,0 · Atenção', faixa='atencao',
+    shop = linha('Shopping Centro', nota='75,0 · Atenção', faixa='atencao', sem_nota=None,
                  indicadores=[{'pct': '50,0%', 'base': '1 de 2'}, None, None,
                               {'pct': '100,0%', 'base': '1 de 1'}],
                  elogios={'media': '4,0', 'total': 1})
@@ -500,10 +508,16 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
                    {'cliente': 'Sem cliente', 'media': '—', 'linhas': [sul, norte]}]
         if gestao else None,
         'resumo': {'media': '75,0', 'faixas': [['Crítica', 0], ['Atenção', 1], ['Boa', 0]],
-                   'sem_dado': 2 if gestao else 0}}
+                   'sem_dado': 2 if gestao else 0, 'em_andamento': 0}}
     hoje = tempo.hoje()
-    sem = linha('Shopping Centro')
-    # Sem período (ou com um período errado): os últimos 30 dias, sem movimento.
+    # Nos últimos 30 dias o Shopping Centro não tem nada vencido nem encerrado,
+    # mas tem um chamado em aberto (o da não conformidade do checklist): está
+    # "em andamento", não "sem movimento" (teste de estresse).
+    sem = linha('Shopping Centro', sem_nota={
+        'situacao': 'em_andamento', 'texto': 'sem nota ainda',
+        'detalhe': 'Há movimento no período: 1 chamado em aberto. '
+                   'A nota só conta o que já venceu ou foi encerrado.'})
+    # Sem período (ou com um período errado): os últimos 30 dias, sem nota.
     ultimos = {
         'de': (hoje - timedelta(days=29)).isoformat(), 'ate': hoje.isoformat(),
         'de_br': (hoje - timedelta(days=29)).strftime('%d/%m/%Y'),
@@ -513,7 +527,7 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
                    {'cliente': 'Sem cliente', 'media': '—', 'linhas': [sul, norte]}]
         if gestao else None,
         'resumo': {'media': '—', 'faixas': [['Crítica', 0], ['Atenção', 0], ['Boa', 0]],
-                   'sem_dado': 3 if gestao else 1}}
+                   'sem_dado': 3 if gestao else 1, 'em_andamento': 1}}
     # Mais de 366 dias: o período é cortado para um ano até o fim pedido.
     cortado = dict(setembro, de='2025-09-30', de_br='30/09/2025')
     for busca, esperado in (('?de=2026-09-01&ate=2026-09-30', setembro),

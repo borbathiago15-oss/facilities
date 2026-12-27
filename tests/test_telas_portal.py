@@ -333,6 +333,10 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
             'cobrancas': [_vidros(mais)],
             # Só os locais do cliente; sem movimento no período, sem nota.
             'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': nota, 'abertos': 0,
+                        # Sem nota em janeiro: não houve nada (não é "em andamento").
+                        'sem_nota': None if nota else {
+                            'situacao': 'sem_movimento', 'texto': 'sem movimento no período',
+                            'detalhe': ''},
                         'url': f'/novo/cliente/locais/{a}?de={de}&ate={ate}'}],
             'links': {'cobrancas': '/novo/cliente/cobrancas'},
         }, busca
@@ -366,7 +370,9 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     assert d['nota'] == {'faixa': 'boa', 'texto': '100,0 · Boa'}
     assert [(i['chave'], i['rotulo'], i['pct'], i['base']) for i in d['indicadores']] == [
         ('aderencia', 'Aderência à rota', '—', 'sem movimento'),
-        ('ocorrencias', 'Ocorrências no prazo', '—', 'sem movimento'),
+        # Há um aviso do público no período, sem prazo para medir: a tela diz
+        # isso — "sem movimento" seria mentira (teste de estresse).
+        ('ocorrencias', 'Ocorrências no prazo', '—', '1 aviso, sem prazo definido'),
         ('visitas', 'Visitas conformes', '—', 'sem movimento'),
         ('chamados', 'Chamados no prazo', '100,0%', '1 de 1')]
     assert d['chamados'] == [{
@@ -437,8 +443,13 @@ def test_o_relatorio_liberado_e_so_o_corpo_do_cliente(app_module, mais):
     assert d['links'] == {'inicio': '/novo/cliente/relatorios', 'pdf': pdf,
                           'xlsx': f'/cliente/relatorios/{a}/{mes}/arquivo.xlsx'}
     corpo = d['corpo']
-    assert set(corpo) == {'nota', 'variacao', 'indicadores', 'rotinas', 'chamados', 'ncs',
+    assert set(corpo) == {'nota', 'sem_nota', 'variacao', 'indicadores', 'rotinas',
+                          'rotinas_em_aberto', 'rotinas_nota', 'andamento', 'chamados', 'ncs',
                           'ocorrencias', 'visitas', 'cobrancas', 'elogios', 'fotos'}
+    # Mês fechado e sem nada: "sem movimento no mês", sem projeção.
+    assert corpo['sem_nota'] == {'situacao': 'sem_movimento', 'texto': 'sem movimento no mês',
+                                 'detalhe': ''}
+    assert corpo['andamento'] is None and corpo['rotinas_em_aberto'] is False
     # O mês passado não teve movimento (a cena é toda de hoje); o relatório
     # com números está em ``tests/test_relatorio_cliente.py``.
     assert corpo['nota'] is None and corpo['variacao'] == 'sem comparação com o mês anterior'

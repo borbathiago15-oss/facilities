@@ -218,6 +218,48 @@ describe('o relatório do mês', () => {
     expect(screen.queryByText(/Escolher as fotos/)).toBeNull();
   });
 
+  it('mês em andamento: as tarefas vencidas e as que vão vencer em colunas separadas, e a projeção (teste de estresse)', () => {
+    const frases = [
+      'Mês em andamento: os números vão até 10/03 e faltam 21 dias para o mês fechar. Eles ainda mudam.',
+      'Tarefas da rota até agora: 8 já venceram ou foram encerradas (6 no prazo; 1 vencida(s) e ainda em aberto). Ainda vão vencer: 1 de hoje e 60 programada(s) até o fim do mês, pela programação atual das rotas.',
+      'Projeção do fechamento: aderência à rota de 75,0% se o ritmo de hoje se mantiver, e de até 97,1% se todas as tarefas que faltam forem feitas no prazo.'];
+    abrir(<RelatorioDoCliente dados={relatorio({ mes_fechado: false, corpo: corpo({
+      rotinas: [{ ambiente: 'Banheiro', previstas: 9, no_prazo: 6, com_atraso: 0, nao_feitas: 1, vencidas: 1, a_vencer: 1, pct: '75,0%' }],
+      rotinas_em_aberto: true, rotinas_nota: 'Vencidas em aberto: já contam contra a aderência. A vencer: não entram na conta.',
+      andamento: {
+        apurado_ate: '10/03', dias_restantes: 21,
+        tarefas: { apuradas: 8, no_prazo: 6, vencidas: 1, a_vencer: 1, programadas: 60, faltam: 61 },
+        aderencia: { no_ritmo: '75,0%', melhor: '97,1%' }, nota: { no_ritmo: '75,0', melhor: '97,1' }, frases } }) })} />);
+    // As duas colunas novas, com o número de cada uma na linha do ambiente.
+    expect(screen.getByRole('columnheader', { name: 'Vencidas em aberto' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'A vencer' })).toBeInTheDocument();
+    const linha = screen.getByRole('rowheader', { name: 'Banheiro' }).closest('tr')!;
+    expect(Array.from(linha.querySelectorAll('td')).map((td) => td.textContent)).toEqual(['9', '6', '0', '1', '1', '1', '75,0%']);
+    expect(screen.getByTestId('rotinas-nota')).toHaveTextContent('já contam contra a aderência');
+    // O mês em andamento: parcial, com as mesmas frases do PDF.
+    const andamento = screen.getByTestId('mes-em-andamento');
+    expect(andamento).toHaveTextContent('parcial até 10/03');
+    frases.forEach((frase) => expect(andamento).toHaveTextContent(frase));
+  });
+
+  it('mês fechado: sem as colunas das tarefas em aberto e sem a projeção', () => {
+    abrir(<RelatorioDoCliente dados={relatorio({ corpo: corpo({ rotinas_em_aberto: false, andamento: null }) })} />);
+    expect(screen.queryByRole('columnheader', { name: 'Vencidas em aberto' })).toBeNull();
+    expect(screen.queryByTestId('mes-em-andamento')).toBeNull();
+    expect(screen.queryByTestId('rotinas-nota')).toBeNull();
+  });
+
+  it('sem nota, mas com movimento: "sem nota ainda" e o que há no mês — não "sem movimento" (teste de estresse)', () => {
+    const detalhe = 'Há movimento no mês: 3 tarefas da rota a vencer e 1 chamado em aberto. A nota só conta o que já venceu ou foi encerrado.';
+    abrir(<RelatorioDoCliente dados={relatorio({ mes_fechado: false, corpo: corpo({
+      nota: null, sem_nota: { situacao: 'em_andamento', texto: 'sem nota ainda', detalhe },
+      indicadores: [{ chave: 'aderencia', rotulo: 'Aderência à rota', pct: '—', base: '3 tarefas a vencer' }] }) })} />);
+    expect(screen.getByTestId('sem-nota')).toHaveTextContent('sem nota ainda');
+    expect(screen.getByTestId('sem-nota-detalhe')).toHaveTextContent(detalhe);
+    expect(screen.getByText('3 tarefas a vencer')).toBeInTheDocument();
+    expect(screen.queryByText('sem movimento no mês')).toBeNull();
+  });
+
   it('as ações vão ao mesmo caminho da antiga, com o formulário', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     abrir(<RelatorioDoCliente dados={relatorio()} />, '/relatorios/cliente/3/2026-09');
@@ -259,7 +301,7 @@ describe('o painel', () => {
     expect(screen.getByText(/Abaixo de 70: crítica; de 70 a 84: atenção; 85 ou mais: boa\./)).toBeInTheDocument();
     expect(screen.getByText('85,3 · Boa')).toHaveClass('fc-nota-boa');
     expect(screen.getByText('sem dado')).toBeInTheDocument();
-    expect(screen.getByText('Sem dado')).toBeInTheDocument();
+    expect(screen.getByText('Sem movimento')).toBeInTheDocument();
     expect(screen.getByText('2 avaliação(ões)')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '2' })).toHaveAttribute('href', '/demandas/?local=3&situacao=atrasada');
     expect(screen.getByText('O período vai de 04/10/2026 a 02/11/2026.', { exact: false })).toBeInTheDocument();
@@ -276,7 +318,26 @@ describe('o painel', () => {
     unmount();
     abrir(<Painel dados={painel({ linhas: [], resumo: { media: '—', faixas: [['Crítica', 0]], sem_dado: 0 } })} />);
     expect(screen.getByText('Nenhum local na sua carteira.')).toBeInTheDocument();
-    expect(screen.queryByText('Sem dado')).toBeNull();
+    expect(screen.queryByText('Sem movimento')).toBeNull();
+  });
+
+  it('sem nota: separa o local em andamento do local sem movimento (teste de estresse)', () => {
+    const detalhe = 'Há movimento no período: 3 tarefas da rota a vencer. A nota só conta o que já venceu ou foi encerrado.';
+    abrir(<Painel dados={painel({
+      resumo: { media: '—', faixas: [['Crítica', 0], ['Atenção', 0], ['Boa', 0]], sem_dado: 2, em_andamento: 1 },
+      linhas: [
+        linha({ local_id: 5, local: 'CD novo', nota: null, faixa: null, elogios: null, atrasadas: 0, indicadores: [null, null],
+          sem_nota: { situacao: 'em_andamento', texto: 'sem nota ainda', detalhe } }),
+        linha({ local_id: 6, local: 'CD parado', nota: null, faixa: null, elogios: null, atrasadas: 0, indicadores: [null, null],
+          sem_nota: { situacao: 'sem_movimento', texto: 'sem movimento no período', detalhe: '' } })] })} />);
+    const novo = screen.getByRole('rowheader', { name: 'CD novo' }).closest('tr')!;
+    expect(novo).toHaveTextContent('em andamento');
+    expect(novo.querySelector('[title]')).toHaveAttribute('title', detalhe);
+    expect(screen.getByRole('rowheader', { name: 'CD parado' }).closest('tr')).toHaveTextContent('sem movimento');
+    // Os cartões do resumo: um em andamento, um sem movimento — e não "2 sem dado".
+    expect(screen.getByText('Em andamento, sem nota ainda').nextElementSibling).toHaveTextContent('1');
+    expect(screen.getByText('Sem movimento').nextElementSibling).toHaveTextContent('1');
+    expect(screen.getByText(/só entra o que venceu ou foi encerrado/)).toBeInTheDocument();
   });
 });
 
