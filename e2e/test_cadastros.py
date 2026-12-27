@@ -115,7 +115,10 @@ def test_administrador_cadastra_e_monta_a_estrutura(servidor, navegador, perfil,
         tela_pronta(pg, 'trilha')
         pg.get_by_role('heading', name='Histórico de alterações — GL Armazém 1').wait_for()
         assert pg.get_by_text('Desativado').first.is_visible()
-        assert pg.locator('code', has_text='is_active').first.is_visible()
+        # Em palavras (teste de estresse): "Ativo: sim → não", não o nome da
+        # coluna (``is_active``) nem o valor cru (``True``).
+        assert pg.locator('li', has_text='Ativo: sim → não').first.is_visible()
+        assert pg.get_by_text('is_active').count() == 0
         _sem_rolagem_lateral(pg, 'histórico do local')
         # O do grupo, com o filtro por tipo.
         abrir(pg, base + cadastros + '/cadastros/trilha', 'trilha')
