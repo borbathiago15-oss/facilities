@@ -116,10 +116,13 @@ function resumo(it: ItemDaRota, dias: DadosDaRota['dias']): string {
 }
 
 export function Rota({ dados }: { dados: DadosDaRota }) {
-  const { submeter, ocupado, aviso } = useFormulario();
+  const { submeter, mandar, ocupado, aviso } = useFormulario();
   const r = dados.rota;
   const base = `${API}/${r.id}`;
   const pode = dados.pode_montar;
+  // Teste de estresse 4: as linhas com checklist LEGADO, diferente do que o
+  // ponto pede. A conta vem do servidor; sem ela (resposta antiga), das linhas.
+  const divergentes = dados.divergentes ?? dados.itens.filter((it) => it.ativo && it.divergencia).length;
   return (
     <div data-tela-pronta="rotas-rota">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], [r.local.nome, `/novo/rotas/locais/${r.local.id}`], [r.nome, null]]} />
@@ -140,13 +143,34 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-ativ">
         <h2 className="h6 fw-bold" id="tit-ativ"><i className="bi bi-list-check"></i> Atividades (onde, o quê e quando)</h2>
+        {divergentes > 0 && (
+          <div className="alert alert-warning small py-2 d-flex flex-wrap align-items-center gap-2" role="alert" data-testid="checklists-divergentes">
+            <span><i className="bi bi-exclamation-triangle" aria-hidden="true"></i> <b>{divergentes === 1 ? '1 linha está' : `${divergentes} linhas estão`} com checklist antigo, diferente do que o ambiente do ponto pede.</b> São escolhas de antes de o sistema ler o ambiente, ou feitas à mão; nada foi trocado sozinho. Cada linha abaixo diz o que tem e o que o ponto pede.</span>
+            {pode && (
+              <button className="btn btn-warning btn-sm fw-bold" type="button" disabled={ocupado} data-testid="acertar-todos"
+                onClick={() => mandar(`${base}/checklists/acertar`)}>
+                {divergentes === 1 ? 'Acertar esta linha' : `Acertar as ${divergentes} linhas`}
+              </button>)}
+          </div>
+        )}
         {dados.itens.length ? dados.itens.map((it) => (
           <div className={`border-top py-2${it.ativo ? '' : ' text-muted'}`} key={it.id} data-atividade={it.id}>
             <div className="d-flex flex-wrap gap-2 align-items-center">
               <span className="fw-semibold">{it.ponto}</span>
               <span className="small">{it.modelo}</span>
               {!it.ativo && <span className="badge text-bg-secondary">fora da rota</span>}
+              {it.ativo && it.divergencia && <span className="badge text-bg-warning" data-testid={`divergente-${it.id}`}>Checklist antigo, divergente</span>}
             </div>
+            {it.ativo && it.divergencia && (
+              <div className="small d-flex flex-wrap align-items-center gap-2 mt-1" data-testid={`divergencia-${it.id}`}>
+                <span>{it.divergencia.texto}</span>
+                {pode && (
+                  <button className="btn btn-outline-primary btn-sm" type="button" disabled={ocupado}
+                    onClick={() => mandar(`${base}/itens/${it.id}/checklist/acertar`)}>
+                    Usar o de “{it.divergencia.pede}”
+                  </button>)}
+              </div>
+            )}
             <div className="small text-muted">{resumo(it, dados.dias)}</div>
             {pode && (
               <details className="mt-1"><summary className="small">Alterar</summary>

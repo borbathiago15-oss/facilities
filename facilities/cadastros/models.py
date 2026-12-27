@@ -50,6 +50,8 @@ ACOES = {
     'desativado': 'Desativado',
     'reativado': 'Reativado',
     'movido': 'Movido',
+    # A linha que saiu por migração de limpeza, com quarentena (teste de estresse 4).
+    'apagado': 'Apagado',
 }
 
 # As 27 unidades da federação. Lista fixa, carregada pela migração: o gestor

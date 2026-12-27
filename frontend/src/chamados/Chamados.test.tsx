@@ -558,7 +558,7 @@ describe('o cartão dos avisos do QR em Chamados (teste de estresse 2)', () => {
     abrir(<Lista dados={lista({ numeros: { ...numeros, avisos_qr: 2, avisos_qr_atrasados: 1 }, avisos_do_qr: [aviso] })} />, '/chamados/');
     expect(screen.getByText('chamado em aberto')).toBeInTheDocument();          // 1 chamado: singular
     const cartao = screen.getByTestId('cartao-avisos-qr');
-    expect(cartao).toHaveTextContent('2avisos do QR em aberto (1 fora do prazo)');
+    expect(cartao).toHaveTextContent('2 avisos pelo QR em aberto (1 deles fora do prazo)');
     expect(cartao).toHaveClass('ch-num', 'alerta');
     expect(cartao).toHaveAttribute('href', '#tit-avisos-qr');
     expect(document.getElementById('tit-avisos-qr')).not.toBeNull();
@@ -567,13 +567,13 @@ describe('o cartão dos avisos do QR em Chamados (teste de estresse 2)', () => {
   it('com a lista escondida pela visão, o cartão leva à visão que a mostra; sem aviso, é só o número', () => {
     const { unmount } = abrir(<Lista dados={lista({ numeros: { ...numeros, avisos_qr: 1, avisos_qr_atrasados: 0 }, avisos_do_qr: [] })} />, '/chamados/');
     const cartao = screen.getByTestId('cartao-avisos-qr');
-    expect(cartao).toHaveTextContent('1aviso do QR em aberto');
+    expect(cartao).toHaveTextContent('1 aviso pelo QR em aberto');
     expect(cartao).not.toHaveClass('alerta');
     expect(cartao).toHaveAttribute('href', '/chamados/?client_id=3&visao=abertos');
     unmount();
     abrir(<Lista dados={lista({ numeros: { ...numeros, avisos_qr: 0, avisos_qr_atrasados: 0 }, avisos_do_qr: [] })} />, '/chamados/');
     expect(screen.getByTestId('cartao-avisos-qr').tagName).toBe('DIV');
-    expect(screen.getByTestId('cartao-avisos-qr')).toHaveTextContent('0avisos do QR em aberto');
+    expect(screen.getByTestId('cartao-avisos-qr')).toHaveTextContent('0 avisos pelo QR em aberto');
   });
 
   it('resposta antiga, sem a conta dos avisos: o cartão não aparece', () => {

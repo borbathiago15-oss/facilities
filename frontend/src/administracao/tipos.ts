@@ -27,6 +27,9 @@ export type DadosDasPessoas = {
   permissoes: [string, string][];
   /** ``papel``: o perfil interno — o encarregado só é oferecido como superior de um ASG. */
   superiores: { id: number; nome: string; perfil: string; papel?: string; pendente?: boolean }[];
+  /** A quem cada perfil pode responder — a tabela que o servidor confere
+   *  (teste de estresse 4). */
+  superiores_por_perfil?: Record<string, string[]>;
   clientes: { id: number; nome: string }[];
   ver_como: RegistroDoVerComo[];
 };

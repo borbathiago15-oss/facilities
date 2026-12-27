@@ -11,6 +11,7 @@
 // navegação, como o "Salvar") a esquece.
 import { useState } from 'react';
 import { Ir, RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
+import { aQuemResponde, podeSerSuperior } from '../cadastros/regras';
 import { Recados } from '../passagem/Recados';
 import { trocarDePessoa } from '../VerComo';
 import type { DadosDasPessoas, DadosDosLocais, Local, Pessoa, RegistroDoVerComo, SenhaNova } from './tipos';
@@ -37,11 +38,15 @@ export function achaPessoa(u: Pessoa, busca: string): boolean {
 
 function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null }) {
   const sfx = u ? String(u.id) : 'novo';
-  // O encarregado só pode ser superior de um ASG: a lista segue o perfil escolhido
-  // (e mantém o superior que a pessoa já tem, para o formulário não o trocar calado).
+  // A lista segue o perfil escolhido, pela tabela que o servidor confere
+  // (teste de estresse 4: o supervisor não vê outro supervisor na lista, o ASG
+  // vê o encarregado e não o técnico) — e mantém o superior que a pessoa já
+  // tem, para o formulário não o trocar calado.
   const [papel, setPapel] = useState(u ? u.perfil : 'encarregado');
+  const tabela = dados.superiores_por_perfil;
   const superiores = dados.superiores.filter((s) => (!u || s.id !== u.id)
-    && (s.papel !== 'encarregado' || papel === 'asg' || (!!u && u.superior_id === s.id)));
+    && (podeSerSuperior(tabela, papel, s.papel) || (!!u && u.superior_id === s.id)));
+  const responde = aQuemResponde(tabela, papel);
   return (
     <div className="row g-2">
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`nome${sfx}`}>Nome</label>
@@ -66,7 +71,7 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
             <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>
           ))}
         </select>
-        <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado e Técnico › ASG. Quem está acima vê os locais de quem está abaixo.</div></div>
+        <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado e Técnico › ASG. Quem está acima vê os locais de quem está abaixo.{responde && <> <span data-testid={`responde-a-${sfx}`}>{responde}</span></>}</div></div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`cli${sfx}`}>Cliente (só para o perfil Cliente)</label>
         <select className="form-select" id={`cli${sfx}`} name="cliente_id" defaultValue={u && u.cliente_id !== null ? String(u.cliente_id) : ''}>
           <option value="">—</option>

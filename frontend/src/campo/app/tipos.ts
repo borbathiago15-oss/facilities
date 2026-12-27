@@ -22,6 +22,11 @@ export type LinhaDaEquipe = {
   /** Quem está escalado na rota, sem escala de posto (teste de estresse):
    * a presença vai pela rota e pelo login da pessoa. */
   da_rota?: { rota_id: number; user_id: number };
+  /** Teste de estresse 4: quem é a pessoa da linha (``u<login>`` ou
+   *  ``f<cadastro>``) e se esta linha é OUTRO TURNO da pessoa da linha de
+   *  cima — a tela escreve o nome uma vez só. */
+  pessoa?: string | null;
+  continua?: boolean;
 };
 
 /** O andamento de uma rota no dia. */
@@ -37,6 +42,8 @@ export type LocalDaEquipe = {
   id: number;
   nome: string;
   linhas: LinhaDaEquipe[];
+  /** Quantas PESSOAS estão escaladas no dia (não quantas linhas). */
+  pessoas?: number;
   /** Quem pode cobrir: o id do funcionário ou ``"u<id do login>"`` (pessoa
    * do campo ainda sem cadastro de funcionário). */
   cobridores: { id: number | string; nome: string }[];
@@ -44,7 +51,10 @@ export type LocalDaEquipe = {
   /** Quem é do local e não está na escala do dia (teste de estresse 2): o
    *  encarregado sem rota e o contato do cliente (o gestor do portal). */
   tambem?: { nome: string; papel: string; detalhe: string; tipo: 'encarregado' | 'contato' }[];
-  avisos?: { abertos: number; atrasados: number } | null;
+  /** Os avisos pelo QR em aberto. ``atrasados`` são os fora do prazo — os
+   *  mesmos que "Atrasado agora" conta; ``texto`` é a frase pronta que diz
+   *  isso (teste de estresse 4). */
+  avisos?: { abertos: number; atrasados: number; no_prazo?: number; texto?: string } | null;
   /** O que está atrasado agora no local, pela conta única (as paradas da
    *  rota e as demandas com o prazo vencido). */
   atraso?: AtrasoDoLocal | null;

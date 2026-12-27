@@ -163,3 +163,47 @@ def em_palavras(conta, partes=PARTES):
     if len(pedacos) > 1:
         return ', '.join(pedacos[:-1]) + ' e ' + pedacos[-1]
     return pedacos[0] if pedacos else ''
+
+
+def avisos_em_palavras(abertos, atrasados, no_atrasado_agora=True):
+    """A linha dos avisos pelo QR em aberto num local, sem parecer conta em
+    dobro (teste de estresse 4).
+
+    O defeito era de apresentação, não de conta: a "Equipe de hoje" escrevia
+    "Atrasado agora: 1 aviso pelo QR" e, logo abaixo, "1 aviso do público em
+    aberto · 1 fora do prazo" — o MESMO aviso, com três nomes, parecia dois
+    ou três. Os números continuam os mesmos (``abertos`` = todos os avisos em
+    aberto; ``atrasados`` = os que passaram do prazo, que são os de "Atrasado
+    agora"); a frase passa a dizer que um está dentro do outro:
+
+    * o nome é um só, o da conta única: "aviso pelo QR";
+    * os em aberto se dividem em "fora do prazo" e "no prazo ou sem prazo"
+      (as duas partes somam o total);
+    * os fora do prazo são os mesmos de "Atrasado agora", e a frase diz.
+
+    ``no_atrasado_agora``: a tela mostra esses avisos em "Atrasado agora"?
+    (Sem isso, a frase não cita a linha de cima.) Nenhum em aberto → ''."""
+    abertos, atrasados = int(abertos or 0), int(atrasados or 0)
+    if abertos <= 0:
+        return ''
+    atrasados = max(0, min(atrasados, abertos))
+    um, varios = ROTULOS['avisos']
+    total = f'{abertos} {um if abertos == 1 else varios} em aberto'
+    if not atrasados:
+        return total + (', que não está fora do prazo.' if abertos == 1
+                        else ', nenhum fora do prazo.')
+    if atrasados == abertos:
+        frase = total + (', fora do prazo.' if abertos == 1 else ', todos fora do prazo.')
+        if no_atrasado_agora:
+            frase += (' É o mesmo aviso de "Atrasado agora", acima: não é outro.'
+                      if abertos == 1 else
+                      ' São os mesmos avisos de "Atrasado agora", acima: não são outros.')
+        return frase
+    frase = (f'{total}: {atrasados} fora do prazo e {abertos - atrasados} '
+             'no prazo ou sem prazo.')
+    if no_atrasado_agora:
+        frase += (' O que está fora do prazo é o mesmo aviso de "Atrasado agora", acima: não é outro.'
+                  if atrasados == 1 else
+                  f' Os {atrasados} fora do prazo são os mesmos avisos de "Atrasado agora", '
+                  'acima: não são outros.')
+    return frase

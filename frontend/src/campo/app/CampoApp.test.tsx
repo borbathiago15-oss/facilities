@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Equipe } from './Equipe';
+import { Equipe, fraseDosAvisos } from './Equipe';
 import { Materiais } from './Materiais';
 import type { DadosDaEquipe, DadosDaVisita, DadosDasVisitas, DadosDosMateriais, ItemDaVisita } from './tipos';
 import { ListaDeVisitas, Visita, aceitavel } from './Visitas';
@@ -136,9 +136,12 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     expect(rotas).toHaveTextContent('5 de 8 tarefas feitas');
     expect(rotas).toHaveTextContent('1 atrasada');
     expect(screen.getByRole('link', { name: 'Ver as tarefas do dia no site' })).toHaveAttribute('href', '/novo/rotas/locais/1/dia?data=2026-11-04');
+    // Teste de estresse 4: uma frase só, com o nome da conta única — os fora
+    // do prazo ficam DENTRO dos em aberto (resposta antiga, sem a frase pronta).
     const avisos = screen.getByTestId('avisos-1');
-    expect(avisos).toHaveTextContent('2 avisos do público em aberto');
-    expect(avisos).toHaveTextContent('1 fora do prazo');
+    expect(avisos).toHaveTextContent('Avisos pelo QR 2 avisos pelo QR em aberto: 1 fora do prazo e 1 no prazo ou sem prazo.');
+    expect(avisos).not.toHaveTextContent('aviso do público');
+    expect(avisos.querySelectorAll('.badge')).toHaveLength(1);
     expect(screen.queryByTestId('rotas-2')).toBeNull();
     expect(screen.queryByTestId('avisos-2')).toBeNull();
   });
@@ -157,6 +160,53 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('Vigília · das 22:00 às 06:00 (começou ontem) · quem faz: Bia da Noite');
     expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('2 atrasadas');
     expect(screen.getByTestId('rota-do-dia-9')).not.toHaveTextContent('começou ontem');
+  });
+
+  it('teste de estresse 4: a mesma pessoa em dois turnos do dia aparece uma vez, com a presença de cada turno', () => {
+    const d = porCliente();
+    const a1 = d.clientes![0].locais[0];
+    a1.pessoas = 2;
+    a1.linhas = [
+      { escala_id: null, funcionario_id: null, funcionario: 'Ana da Rota', detalhe: 'Rota Manhã · das 06:00 às 14:00 · ASG', presenca: null,
+        da_rota: { rota_id: 4, user_id: 41 }, pessoa: 'u41', continua: false },
+      { escala_id: null, funcionario_id: null, funcionario: 'Ana da Rota', detalhe: 'Rota Tarde · das 14:00 às 18:00 · ASG', presenca: null,
+        da_rota: { rota_id: 5, user_id: 41 }, pessoa: 'u41', continua: true },
+      { escala_id: 30, funcionario_id: 7, funcionario: 'Bia do Posto', detalhe: 'Portaria · das 06:00 às 14:00 · também na rota Manhã', presenca: null,
+        pessoa: 'f7', continua: false }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByTestId('pessoas-1')).toHaveTextContent('Equipe do dia: 2 pessoas');
+    // O nome em destaque, uma vez; o segundo turno vem marcado como turno, não como outra pessoa.
+    const local = document.querySelector('[data-local="1"]')!;
+    expect(local.querySelectorAll('.fc-app-item:not(.fc-app-continua)')).toHaveLength(2);
+    expect(screen.getAllByTestId('outro-turno')).toHaveLength(1);
+    expect(screen.getByTestId('outro-turno')).toHaveTextContent('Ana da Rota: outro turno no mesmo dia');
+    expect(document.getElementById('rota-5-41')).toHaveClass('fc-app-continua');
+    // Cada turno continua com a presença dele.
+    expect(within(document.getElementById('rota-4-41')!).getByRole('button', { name: 'Veio' })).toBeInTheDocument();
+    expect(within(document.getElementById('rota-5-41')!).getByRole('button', { name: 'Veio' })).toBeInTheDocument();
+    expect(document.getElementById('escala-30')).toHaveTextContent('também na rota Manhã');
+  });
+
+  it('teste de estresse 4: o aviso pelo QR atrasado não parece contado duas vezes (a frase vem pronta e diz que é o mesmo)', () => {
+    const d = porCliente();
+    const a1 = d.clientes![0].locais[0];
+    a1.atraso = { paradas: 0, demandas: 1, total: 1, texto: '1 aviso pelo QR' };
+    a1.avisos = { abertos: 3, atrasados: 1, no_prazo: 2,
+      texto: '3 avisos pelo QR em aberto: 1 fora do prazo e 2 no prazo ou sem prazo. O que está fora do prazo é o mesmo aviso de "Atrasado agora", acima: não é outro.' };
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByTestId('atrasado-agora-1')).toHaveTextContent('Atrasado agora 1 aviso pelo QR');
+    const avisos = screen.getByTestId('avisos-1');
+    expect(avisos).toHaveTextContent('Avisos pelo QR 3 avisos pelo QR em aberto: 1 fora do prazo e 2 no prazo ou sem prazo. O que está fora do prazo é o mesmo aviso de "Atrasado agora", acima: não é outro.');
+    // Um selo só (o que leva aos avisos), nenhum selo vermelho repetindo o atraso.
+    expect(avisos.querySelectorAll('.badge')).toHaveLength(1);
+    expect(avisos.querySelector('.text-bg-danger')).toBeNull();
+    expect(within(avisos).getByRole('link', { name: /Avisos pelo QR/ })).toHaveAttribute('href', '/app/');
+    // A frase de reserva (API de antes): o total e as duas partes que o somam.
+    expect(fraseDosAvisos(1, 0)).toBe('1 aviso pelo QR em aberto, que não está fora do prazo.');
+    expect(fraseDosAvisos(2, 0)).toBe('2 avisos pelo QR em aberto, nenhum fora do prazo.');
+    expect(fraseDosAvisos(1, 1)).toBe('1 aviso pelo QR em aberto, fora do prazo.');
+    expect(fraseDosAvisos(3, 3)).toBe('3 avisos pelo QR em aberto, todos fora do prazo.');
+    expect(fraseDosAvisos(5, 2)).toBe('5 avisos pelo QR em aberto: 2 fora do prazo e 3 no prazo ou sem prazo.');
   });
 
   it('a presença de quem saiu da rota vai pela rota e pelo login; a cobertura aceita quem ainda não tem cadastro', async () => {

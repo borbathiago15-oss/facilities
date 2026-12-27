@@ -85,14 +85,14 @@ describe('Rotas ao vivo: o que a tela responde', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Rotas ao vivo' })).toBeInTheDocument();
     expect(screen.getByTestId('atualizado')).toHaveTextContent('Atualizado às 10:00 · atualiza sozinha a cada 1 min');
     // O resumo, cada número com o nome do que conta.
-    expect(screen.getByTestId('n-em-rota')).toHaveTextContent('1auxiliar em rota agora');
-    expect(screen.getByTestId('n-feitas')).toHaveTextContent('2 de 4paradas feitas (50%)');
-    expect(screen.getByTestId('n-pendentes')).toHaveTextContent('2pendentes, ainda no horário');
-    expect(screen.getByTestId('n-atrasadas')).toHaveTextContent('0atrasadas');
+    expect(screen.getByTestId('n-em-rota')).toHaveTextContent('1 auxiliar em rota agora');
+    expect(screen.getByTestId('n-feitas')).toHaveTextContent('2 de 4 paradas feitas (50%)');
+    expect(screen.getByTestId('n-pendentes')).toHaveTextContent('2 pendentes, ainda no horário');
+    expect(screen.getByTestId('n-atrasadas')).toHaveTextContent('0 atrasadas');
     expect(screen.getByTestId('n-atrasadas')).not.toHaveClass('alerta');
-    expect(screen.getByTestId('n-desvios')).toHaveTextContent('1desvio em aberto');
+    expect(screen.getByTestId('n-desvios')).toHaveTextContent('1 desvio em aberto');
     expect(screen.getByTestId('n-desvios')).toHaveClass('alerta');
-    expect(screen.getByTestId('n-terminadas')).toHaveTextContent('0 de 1rotas terminadas');
+    expect(screen.getByTestId('n-terminadas')).toHaveTextContent('0 de 1 rotas terminadas');
     // Cliente › local › turno › rota.
     const cliente = screen.getByTestId('cliente-1');
     expect(within(cliente).getByRole('heading', { level: 2 })).toHaveTextContent('Cliente Grupo GL');
@@ -110,7 +110,7 @@ describe('Rotas ao vivo: o que a tela responde', () => {
     expect(screen.getByTestId('estado-rota-7')).toHaveTextContent('Em rota');
     expect(screen.getByTestId('estado-rota-7')).toHaveClass('text-bg-info');
     expect(r).toHaveTextContent('Rota Manhã · das 06:00 às 14:00');
-    expect(screen.getByTestId('conta-rota-7')).toHaveTextContent('2 de 4 feitas2 pendentes0 atrasadas0 não feitas1 desvio em aberto');
+    expect(screen.getByTestId('conta-rota-7')).toHaveTextContent('2 de 4 feitas; 2 pendentes; 0 atrasadas; 0 não feitas; 1 desvio em aberto');
     expect(screen.getByTestId('onde-rota-7')).toHaveTextContent(
       'Última parada feita: Banheiro · Porta, às 09:10. Próxima parada: Copa · Pia, às 11:00.');
     // O desvio em aberto, com o chamado dele.
@@ -147,8 +147,8 @@ describe('Rotas ao vivo: o que a tela responde', () => {
           turno({ nome: 'Noturno', horario: 'das 22:00 às 06:00', de_ontem: true, estado: 'encerrado', estado_rotulo: 'Encerrado',
             tempo_pct: 100, total: 4, feitas: 1, pendentes: 0, nao_feitas: 3, pct: 25, em_rota: 0, rotas_concluidas: 1, rotas: [encerrada] })] })] }] })} />);
     expect(screen.getByTestId('n-atrasadas')).toHaveClass('alerta');
-    expect(screen.getByTestId('n-atrasadas')).toHaveTextContent('1atrasada');
-    expect(screen.getByTestId('n-terminadas')).toHaveTextContent('2 de 4rotas terminadas');
+    expect(screen.getByTestId('n-atrasadas')).toHaveTextContent('1 atrasada');
+    expect(screen.getByTestId('n-terminadas')).toHaveTextContent('2 de 4 rotas terminadas');
     // Sem ninguém escalado e devendo parada.
     expect(screen.getByTestId('rota-8')).toHaveTextContent('Ninguém escalado');
     // Vermelho só com parada atrasada; devendo só a que acabou de dar a hora, amarelo.
@@ -176,8 +176,63 @@ describe('Rotas ao vivo: o que a tela responde', () => {
     expect(screen.getByTestId('onde-rota-10')).toHaveTextContent('Encerrada às 06:00: 1 de 4 paradas feita, 3 não feitas.');
     expect(screen.getByTestId('desvios-rota-10')).toHaveTextContent('Doca · Portão, às 03:10: Parada não realizada: Falta de material — sem chamado aberto.');
     // Dois turnos no local: a conta do local aparece; e os locais sem rota ficam citados.
-    expect(screen.getByTestId('conta-local-3')).toHaveTextContent('5 de 12 feitas3 pendentes1 atrasada3 não feitas1 desvio em aberto');
+    expect(screen.getByTestId('conta-local-3')).toHaveTextContent('5 de 12 feitas; 3 pendentes; 1 atrasada; 3 não feitas; 1 desvio em aberto');
     expect(screen.getByTestId('sem-rota-1')).toHaveTextContent('Sem rota hoje: GL Escritório, GL Pátio.');
+  });
+
+  it('teste de estresse 4: a parada da madrugada e o turno que vira a noite saem com a data completa', () => {
+    // 02:47 de 28/12: o turno das 22:00 de ontem ainda corre. Cada hora dele
+    // vem com o dia — a de antes e a de depois da meia-noite.
+    const noturna = rota({ id: 21, nome: 'Vigília', horario: 'das 22:00 às 06:00',
+      periodo: 'das 22:00 de 27/12/2026 às 06:00 de 28/12/2026',
+      total: 6, feitas: 2, pendentes: 1, atrasadas: 3, desvios: 1, pct: 33,
+      ultima: { onde: 'Doca 3 · Porta lateral', hora: '23:40', data: '27/12/2026' },
+      proxima: { onde: 'Banheiro · Porta', hora: '00:30', data: '28/12/2026', atrasada: true },
+      atrasadas_lista: [{ onde: 'Banheiro · Porta', hora: '00:30', data: '28/12/2026' },
+        { onde: 'Copa · Pia', hora: '02:15', data: '28/12/2026' }], atrasadas_mais: 1,
+      desvios_lista: [{ tipo: 'nao_realizada', onde: 'Vestiário · Entrada', hora: '23:10', data: '27/12/2026',
+        texto: 'Parada não realizada: Falta de material', chamado: null }] });
+    const terminada = rota({ id: 22, nome: 'Ronda', estado: 'concluida', estado_rotulo: 'Terminou', proxima: null,
+      total: 2, feitas: 2, pendentes: 0, desvios: 0, pct: 100, terminou: '03:10', terminou_data: '28/12/2026', desvios_lista: [] });
+    // A rota do dia, na mesma tela: só a hora (nada de data).
+    const doDia = rota({ id: 23, nome: 'Manhã' });
+    abrir(<AoVivo dados={dados({ agora: '02:47', data_br: '28/12/2026',
+      grupos: [{ cliente: { id: 1, nome: 'Grupo GL' }, sem_rota: [], locais: [local({ turnos: [
+        turno({ nome: 'Noturno', horario: 'das 22:00 às 06:00', periodo: 'das 22:00 de 27/12/2026 às 06:00 de 28/12/2026',
+          de_ontem: true, rotas: [noturna, terminada] }),
+        turno({ rotas: [doDia] })] })] }] })} />);
+    const noturno = screen.getByTestId('turno-3-Noturno');
+    expect(within(noturno).getByRole('heading', { level: 4 })).toHaveTextContent(
+      'Noturno das 22:00 de 27/12/2026 às 06:00 de 28/12/2026 (começou ontem) Em andamento');
+    expect(screen.getByTestId('rota-21')).toHaveTextContent('Rota Vigília · das 22:00 de 27/12/2026 às 06:00 de 28/12/2026');
+    expect(screen.getByTestId('onde-rota-21')).toHaveTextContent(
+      'Última parada feita: Doca 3 · Porta lateral, em 27/12/2026 às 23:40. Está devendo: Banheiro · Porta, que era em 28/12/2026 às 00:30.');
+    expect(screen.getByTestId('atrasadas-rota-21')).toHaveTextContent(
+      'Atrasadas: Banheiro · Porta (28/12/2026 00:30); Copa · Pia (28/12/2026 02:15) e mais 1.');
+    expect(screen.getByTestId('desvios-rota-21')).toHaveTextContent(
+      'Vestiário · Entrada, em 27/12/2026 às 23:10: Parada não realizada: Falta de material — sem chamado aberto.');
+    expect(screen.getByTestId('onde-rota-22')).toHaveTextContent('Terminou em 28/12/2026 às 03:10: as 2 paradas foram feitas.');
+    // De dia, como sempre: a hora sozinha.
+    expect(screen.getByTestId('onde-rota-23')).toHaveTextContent(
+      'Última parada feita: Banheiro · Porta, às 09:10. Próxima parada: Copa · Pia, às 11:00.');
+    expect(screen.getByTestId('onde-rota-23')).not.toHaveTextContent('/2026');
+    expect(screen.getByText(/aparecem com a data completa \(dia\/mês\/ano\) junto da hora/)).toBeInTheDocument();
+  });
+
+  it('teste de estresse 4: o texto da tela não sai colado (número e rótulo, uma conta e a outra, um fato e o outro)', () => {
+    abrir(<AoVivo dados={dados()} />);
+    // Os sete números do alto: "2 de 4 paradas feitas", não "2 de 4paradas feitas".
+    expect(screen.getByTestId('resumo').textContent).toBe(
+      '1 auxiliar em rota agora2 de 4 paradas feitas (50%)2 pendentes, ainda no horário0 atrasadas0 não feitas1 desvio em aberto0 de 1 rotas terminadas');
+    for (const caixa of screen.getByTestId('resumo').children) expect(caixa.textContent).toMatch(/^\d+( de \d+)? \D/);
+    // A conta da rota: um separador entre um número e o seguinte.
+    expect(screen.getByTestId('conta-rota-7').textContent).toBe('2 de 4 feitas; 2 pendentes; 0 atrasadas; 0 não feitas; 1 desvio em aberto');
+    // Cada fato da rota no seu parágrafo (a última parada e a próxima não dividem a linha).
+    const fatos = screen.getByTestId('onde-rota-7').querySelectorAll('p');
+    expect([...fatos].map((x) => x.textContent?.trim())).toEqual([
+      'Última parada feita: Banheiro · Porta, às 09:10.', 'Próxima parada: Copa · Pia, às 11:00.']);
+    // O estado e o percentual da rota não grudam no nome de quem faz.
+    expect(screen.getByTestId('rota-7').textContent).toContain('Ana Auxiliar Em rota 50% das paradas');
   });
 
   it('sem rota hoje, a tela diz — com e sem turno escolhido', () => {
@@ -185,7 +240,7 @@ describe('Rotas ao vivo: o que a tela responde', () => {
       grupos: [{ cliente: { id: 1, nome: 'Grupo GL' }, locais: [], sem_rota: [{ id: 3, nome: 'GL Armazém 1' }] }] };
     const { unmount } = abrir(<AoVivo dados={dados(vazio)} />);
     expect(screen.getByTestId('sem-rota-hoje')).toHaveTextContent('Nenhuma rota com parada hoje nestes locais.');
-    expect(screen.getByTestId('n-feitas')).toHaveTextContent('0 de 0paradas feitas (—)');
+    expect(screen.getByTestId('n-feitas')).toHaveTextContent('0 de 0 paradas feitas (—)');
     expect(screen.getByTestId('sem-rota-1')).toHaveTextContent('Sem rota hoje: GL Armazém 1.');
     unmount();
     abrir(<AoVivo dados={dados({ ...vazio, turno: '2º Turno' })} />);
@@ -286,7 +341,7 @@ describe('Rotas ao vivo: a tela se atualiza sozinha', () => {
     // Um minuto depois: a segunda busca só lê, e a tela mostra o número novo.
     await act(async () => { await vi.advanceTimersByTimeAsync(INTERVALO_AO_VIVO + 50); });
     await waitFor(() => expect(screen.getByTestId('atualizado')).toHaveTextContent('Atualizado às 10:01'));
-    expect(screen.getByTestId('n-feitas')).toHaveTextContent('3 de 4paradas feitas (75%)');
+    expect(screen.getByTestId('n-feitas')).toHaveTextContent('3 de 4 paradas feitas (75%)');
     expect(chamadas.filter((u) => u.startsWith('/api/v1/rotas/ao-vivo'))).toEqual([API, `${API}&atualizando=1`]);
     // O botão busca na hora, sem esperar o minuto.
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: /Atualizar agora/ }));
@@ -303,7 +358,7 @@ describe('Rotas ao vivo: a tela se atualiza sozinha', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(INTERVALO_AO_VIVO + 50); });
     expect(await screen.findByText(/Não deu para atualizar agora/)).toBeInTheDocument();
     // Os números de antes continuam na tela.
-    expect(screen.getByTestId('n-feitas')).toHaveTextContent('2 de 4paradas feitas (50%)');
+    expect(screen.getByTestId('n-feitas')).toHaveTextContent('2 de 4 paradas feitas (50%)');
     expect(screen.getByTestId('rota-7')).toHaveTextContent('Ana Auxiliar');
   });
 

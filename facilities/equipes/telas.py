@@ -66,6 +66,9 @@ def contexto_local(cid):
         local=loc, hoje=hoje.isoformat(), dias=DIAS,
         funcionarios=Funcionario.query.filter_by(client_id=loc.id)
         .order_by(Funcionario.is_active.desc(), Funcionario.nome).all(),
+        # Teste de estresse 4: a equipe é o cadastro MAIS quem está nas rotas
+        # do local, uma pessoa por registro e um login por registro.
+        equipe=servico.equipe_do_local(loc, hoje),
         postos=Posto.query.filter_by(client_id=loc.id)
         .order_by(Posto.is_active.desc(), Posto.hora_inicio, Posto.nome).all(),
         escalas=[e for e in escalas if e.data_fim is None or e.data_fim >= hoje],

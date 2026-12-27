@@ -58,9 +58,13 @@ function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca 
     mandar(`${API}/presencas/${p.id}/cobertura`, fd);
   };
   return (
-    <div className="fc-app-item" id={ancora(l)}>
+    <div className={l.continua ? 'fc-app-item fc-app-continua' : 'fc-app-item'} id={ancora(l)} data-pessoa={l.pessoa || undefined}>
       <div className="d-flex flex-wrap align-items-center gap-2">
-        <span className="fw-semibold">{l.funcionario}</span>
+        {/* Teste de estresse 4: a mesma pessoa em outro turno do dia não vira
+            "outra pessoa" — o nome fica uma vez; aqui, só o turno a mais. */}
+        {l.continua
+          ? <span className="small fw-semibold text-muted" data-testid="outro-turno"><i className="bi bi-arrow-return-right" aria-hidden="true"></i> {l.funcionario}: outro turno no mesmo dia</span>
+          : <span className="fw-semibold">{l.funcionario}</span>}
         {l.da_rota && <span className="badge text-bg-light" title="Escalado(a) na rota, sem escala de posto">Pela rota</span>}
         {p && <span className={`badge fc-pres-badge fc-pres-${p.situacao}`}>{p.rotulo}</span>}
       </div>
@@ -98,6 +102,15 @@ function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca 
   );
 }
 
+/** A frase dos avisos pelo QR quando a API não a mandou pronta (a de antes
+ * do teste de estresse 4): o total e, dentro dele, os fora do prazo. */
+export function fraseDosAvisos(abertos: number, atrasados: number): string {
+  const total = plural(abertos, 'aviso pelo QR em aberto', 'avisos pelo QR em aberto');
+  if (!atrasados) return `${total}, ${abertos === 1 ? 'que não está fora do prazo' : 'nenhum fora do prazo'}.`;
+  if (atrasados >= abertos) return `${total}, ${abertos === 1 ? 'fora do prazo' : 'todos fora do prazo'}.`;
+  return `${total}: ${atrasados} fora do prazo e ${abertos - atrasados} no prazo ou sem prazo.`;
+}
+
 /** Um local no dia: os avisos em aberto, as rotas e a equipe. */
 function LocalDoDia({ loc, dados, mandar, ocupado }: {
   loc: LocalDaEquipe; dados: DadosDaEquipe; mandar: (url: string, corpo: FormData) => void; ocupado: boolean;
@@ -111,12 +124,16 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
       <h3 className="h6 fw-bold" id={`tit-l${loc.id}`}><i className="bi bi-geo-alt" aria-hidden="true"></i> {loc.nome}</h3>
       {/* A mesma conta do Painel e do Rotas ao vivo (teste de estresse 3). */}
       <AtrasadoAgora atraso={loc.atraso} id={loc.id} />
+      {/* Teste de estresse 4: uma frase só, com o nome da conta única ("aviso
+          pelo QR"). Antes eram dois selos ("N avisos do público em aberto" e
+          "N fora do prazo") logo abaixo de "Atrasado agora: N avisos pelo QR":
+          o mesmo aviso parecia contado duas vezes. Os números não mudaram. */}
       {avisos && avisos.abertos > 0 && (
         <p className="small mb-2" data-testid={`avisos-${loc.id}`}>
           <Destino className="badge text-bg-warning text-decoration-none" href={dados.url_avisos || '/novo/app/'}>
-            <i className="bi bi-megaphone" aria-hidden="true"></i> {plural(avisos.abertos, 'aviso do público em aberto', 'avisos do público em aberto')}
-          </Destino>
-          {avisos.atrasados > 0 && <> <span className="badge text-bg-danger">{plural(avisos.atrasados, 'fora do prazo', 'fora do prazo')}</span></>}
+            <i className="bi bi-megaphone" aria-hidden="true"></i> Avisos pelo QR
+          </Destino>{' '}
+          {avisos.texto || fraseDosAvisos(avisos.abertos, avisos.atrasados)}
         </p>
       )}
       {rotas.length > 0 && (
@@ -132,6 +149,9 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
           ))}
           {loc.url_rotas && <a className="small" href={loc.url_rotas}>Ver as tarefas do dia no site</a>}
         </div>
+      )}
+      {loc.pessoas !== undefined && loc.linhas.length > 0 && (
+        <div className="small fw-semibold" data-testid={`pessoas-${loc.id}`}><i className="bi bi-people" aria-hidden="true"></i> Equipe do dia: {plural(loc.pessoas, 'pessoa', 'pessoas')}</div>
       )}
       {loc.linhas.length > 0 ? loc.linhas.map((l) => (
         <Linha l={l} dia={dados.data} cliente={dados.cliente ?? null} situacoes={dados.situacoes}
@@ -171,7 +191,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
     <div data-tela-pronta="campo-equipe">
       {aviso}
       <h1 className="fc-titulo">Equipe · {dados.dia}</h1>
-      <p className="fc-sub">O dia de cada cliente num lugar só: quem está escalado (pela escala de posto ou pela rota), como andam as rotas e os avisos do público em aberto. {dados.pode_lancar === false
+      <p className="fc-sub">O dia de cada cliente num lugar só: quem está escalado (pela escala de posto ou pela rota), como andam as rotas e os avisos pelo QR em aberto. {dados.pode_lancar === false
         ? 'Você vê a equipe dos seus locais; a presença (veio, faltou, atrasou) é lançada pelo supervisor ou pela gestão.'
         : 'Marque quem veio, quem faltou e quem atrasou. Se alguém cobriu a falta, registre quem foi e o motivo.'}</p>
       <div className="d-flex gap-2 mb-3">

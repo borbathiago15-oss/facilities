@@ -88,10 +88,70 @@ describe('a equipe do local', () => {
     expect(screen.queryByRole('button', { name: 'Encerrar' })).toBeNull();
     unmount();
     abrir(<Equipe dados={equipe({ funcionarios: [], postos: [], escalas: [] })} />);
-    expect(screen.getByText('Nenhum funcionário ainda.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhum funcionário ainda — e ninguém escalado nas rotas deste local.')).toBeInTheDocument();
     expect(screen.getByText('Ninguém escalado ainda.')).toBeInTheDocument();
     expect(screen.getByText('Cadastrar funcionário').closest('details')).toHaveAttribute('open');
     expect(screen.queryByText('Lançar escala')).toBeNull();
+  });
+
+  it('teste de estresse 4: a equipe reflete quem está nas rotas, uma pessoa por registro e um login por registro', async () => {
+    const ana = { id: 5, nome: 'Ana Souza', funcao: 'ASG', matricula: '123', user_id: 9, usa_app: true, ativo: true };
+    const bia = { id: 6, nome: 'Bia Lima', funcao: 'ASG', matricula: '', user_id: null, usa_app: false, ativo: true };
+    const biaRepetida = { id: 8, nome: 'bia  lima', funcao: '', matricula: '', user_id: null, usa_app: false, ativo: true };
+    abrir(<Equipe dados={equipe({ funcionarios: [ana, bia, biaRepetida], equipe: [
+      // O cadastro com o login, que também está em duas rotas: um registro só.
+      { chave: 'f5', nome: 'Ana Souza', funcao: 'ASG', matricula: '123', ativo: true, origem: 'cadastro', outro_local: null,
+        rotas: ['Manhã', 'Tarde'], funcionario: ana, login: { id: 9, nome: 'Ana Souza', email: 'ana@x.com' }, ligar: null, repetidos: [] },
+      // O cadastro sem login + o login de mesmo nome escalado na rota: UMA pessoa, com o toque para ligar;
+      // e o outro cadastro dela (legado) dentro do registro, não ao lado.
+      { chave: 'f6', nome: 'Bia Lima', funcao: 'ASG', matricula: '', ativo: true, origem: 'cadastro', outro_local: null,
+        rotas: ['Manhã'], funcionario: bia, login: null, ligar: { id: 12, nome: 'Bia Lima', email: 'bia@x.com' }, repetidos: [biaRepetida] },
+      // Quem só está na rota, ainda sem cadastro.
+      { chave: 'u14', nome: 'Caio Reis', funcao: 'Encarregado', matricula: '', ativo: true, origem: 'rota', outro_local: null,
+        rotas: ['Tarde'], funcionario: null, login: { id: 14, nome: 'Caio Reis', email: 'caio@x.com' }, ligar: null, repetidos: [] },
+      // O login escalado aqui que tem o cadastro em outro local: não se cadastra de novo.
+      { chave: 'f40', nome: 'Davi Paz', funcao: 'ASG', matricula: '77', ativo: true, origem: 'outro_local', outro_local: 'CD 2',
+        rotas: ['Manhã'], funcionario: null, login: { id: 15, nome: 'Davi Paz', email: 'davi@x.com' }, ligar: null, repetidos: [] },
+    ] })} />);
+    // Quatro pessoas — não cinco cadastros nem sete linhas.
+    expect(screen.getByTestId('total-da-equipe')).toHaveTextContent('(4 pessoas)');
+    expect(document.querySelectorAll('[data-testid^="pessoa-"]')).toHaveLength(4);
+    // A Bia tem um registro só: o cadastro, o login a ligar e o repetido ficam DENTRO dele.
+    expect(document.querySelectorAll('[data-testid="pessoa-f6"] .fw-semibold')[0]).toHaveTextContent('Bia Lima');
+    expect(screen.queryByTestId('pessoa-u12')).toBeNull();
+    expect(screen.queryByTestId('pessoa-f8')).toBeNull();
+    expect(screen.getByTestId('rotas-de-f5')).toHaveTextContent('ana@x.com · Nas rotas: Manhã, Tarde');
+    const bia_ = screen.getByTestId('pessoa-f6');
+    expect(bia_).toHaveTextContent('sem login');
+    expect(screen.getByTestId('ligar-f6')).toHaveTextContent('O login Bia Lima (bia@x.com) está escalado em rota deste local e tem o mesmo nome deste cadastro: é a mesma pessoa, por isso aparece uma vez só.');
+    expect(screen.getByTestId('repetidos-f6')).toHaveTextContent('Há outro cadastro desta mesma pessoa neste local');
+    expect(screen.getByTestId('repetidos-f6')).toHaveTextContent('Nada foi apagado');
+    const caio = screen.getByTestId('pessoa-u14');
+    expect(caio).toHaveTextContent('pela rota, ainda sem cadastro');
+    expect(caio).toHaveTextContent('usa o aplicativo');
+    expect(screen.getByTestId('pessoa-f40')).toHaveTextContent('cadastro em CD 2');
+    expect(screen.getByTestId('pessoa-f40').querySelector('details')).toBeNull();     // edita-se no local dele
+    // Um toque liga o login ao cadastro que já existe (o mesmo caminho de "Editar").
+    await userEvent.click(screen.getByRole('button', { name: 'Ligar o login de Bia Lima' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/equipes/funcionarios/6')).toBe(true));
+    const ligar = chamadas.find((c) => c.url === '/api/v1/equipes/funcionarios/6')!.init!.body as FormData;
+    expect([ligar.get('nome'), ligar.get('funcao'), ligar.get('user_id')]).toEqual(['Bia Lima', 'ASG', '12']);
+  });
+
+  it('teste de estresse 4: quem só está na rota entra na equipe num toque; o repetido é desligado, não apagado', async () => {
+    const bia = { id: 6, nome: 'Bia Lima', funcao: 'ASG', matricula: '', user_id: 12, usa_app: true, ativo: true };
+    const repetida = { id: 8, nome: 'Bia Lima', funcao: '', matricula: '', user_id: null, usa_app: false, ativo: true };
+    abrir(<Equipe dados={equipe({ funcionarios: [bia, repetida], equipe: [
+      { chave: 'f6', nome: 'Bia Lima', funcao: 'ASG', matricula: '', ativo: true, origem: 'cadastro', outro_local: null,
+        rotas: [], funcionario: bia, login: { id: 12, nome: 'Bia Lima', email: 'bia@x.com' }, ligar: null, repetidos: [repetida] },
+      { chave: 'u14', nome: 'Caio Reis', funcao: 'Encarregado', matricula: '', ativo: true, origem: 'rota', outro_local: null,
+        rotas: ['Tarde'], funcionario: null, login: { id: 14, nome: 'Caio Reis', email: 'caio@x.com' }, ligar: null, repetidos: [] },
+    ] })} />);
+    expect(screen.getByTestId('rotas-de-f6')).toHaveTextContent('Fora das rotas deste local');
+    await userEvent.click(screen.getByRole('button', { name: 'Cadastrar Caio Reis na equipe' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/equipes/locais/3/funcionarios')).toBe(true));
+    const novo = chamadas.find((c) => c.url === '/api/v1/equipes/locais/3/funcionarios')!.init!.body as FormData;
+    expect([novo.get('nome'), novo.get('funcao'), novo.get('user_id')]).toEqual(['Caio Reis', 'Encarregado', '14']);
   });
 
   it('envia o formulário ao mesmo caminho da antiga e segue o destino com o recado', async () => {

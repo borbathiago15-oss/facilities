@@ -67,6 +67,27 @@ def _hm(instante):
     return tempo.fmt(instante, '%H:%M')
 
 
+def _quando(instante, agora, vira=False):
+    """A hora de uma parada como o painel a entrega: ``{'hora': 'HH:MM'}`` e,
+    na madrugada, na virada do dia ou no turno que atravessa a meia-noite,
+    também ``'data': 'dd/mm/aaaa'`` (teste de estresse 4: "00:30" sozinho não
+    dizia de que dia era). A parada do dia não ganha a chave ``data``."""
+    saida = {'hora': _hm(instante)}
+    data = tempo.data_se_ambigua(instante, agora, vira)
+    if data:
+        saida['data'] = data
+    return saida
+
+
+def _periodo(inicio, fim):
+    """``"das 22:00 de 27/12/2026 às 06:00 de 28/12/2026"`` para o horário que
+    atravessa a meia-noite; ``None`` quando começa e acaba no mesmo dia."""
+    if tempo.local(inicio).date() == tempo.local(fim).date():
+        return None
+    return (f'das {_hm(inicio)} de {tempo.fmt(inicio, "%d/%m/%Y")} '
+            f'às {_hm(fim)} de {tempo.fmt(fim, "%d/%m/%Y")}')
+
+
 def _onde(ponto):
     return f'{ponto.ambiente.nome} · {ponto.nome}'
 
@@ -129,7 +150,7 @@ def _chamado_do_desvio(chamado):
                   'situacao': STATUS.get(chamado.status, chamado.status)}
 
 
-def _desvios_da_parada(t, execucoes, ncs, chamados):
+def _desvios_da_parada(t, execucoes, ncs, chamados, agora=None, vira=False):
     """Os desvios em aberto de uma parada (ver o cabeçalho do módulo)."""
     achados = []
     if t.status == NAO_REALIZADA:
@@ -138,7 +159,7 @@ def _desvios_da_parada(t, execucoes, ncs, chamados):
             motivo = MOTIVOS_NAO_REALIZADA.get(t.motivo, t.motivo or 'sem motivo informado')
             achados.append({
                 'tipo': 'nao_realizada', 'onde': _onde(t.ponto),
-                'hora': _hm(t.encerrada_em or t.previsto_para),
+                **_quando(t.encerrada_em or t.previsto_para, agora, vira),
                 'texto': 'Parada não realizada: ' + motivo
                          + (f' — {t.motivo_texto}' if t.motivo_texto else ''),
                 'chamado': ch})
@@ -157,7 +178,7 @@ def _desvios_da_parada(t, execucoes, ncs, chamados):
             itens += f' e mais {len(abertas) - ITENS_DO_DESVIO}'
         achados.append({
             'tipo': 'nao_conforme', 'onde': _onde(t.ponto),
-            'hora': _hm(ex.concluida_em),
+            **_quando(ex.concluida_em, agora, vira),
             'texto': (f'{len(abertas)} item(ns) do checklist com problema: ' if len(abertas) > 1
                       else 'Item do checklist com problema: ') + itens,
             'chamado': ch_do_desvio})
@@ -180,6 +201,11 @@ def _rota(rota, dia, tarefas, execucoes, ncs, chamados, agora):
     feitas_por = []                 # quem executou alguma parada (na ordem)
     ultima, proxima, terminou, comecou, devida = None, None, None, False, False
     atrasadas, desvios, escalados = [], [], []
+    # Teste de estresse 4: o turno desta rota atravessa a meia-noite? Então
+    # toda hora dela sai com a data (``_quando``).
+    inicio_do_turno = tempo.para_utc(dia, rota.hora_inicio)
+    fim_do_turno = max(t.fim_do_turno for t in tarefas)
+    vira = tempo.local(fim_do_turno).date() != dia
     for t in tarefas:
         conta['total'] += 1
         if t.pessoa is not None and t.pessoa.name not in escalados:
@@ -208,7 +234,7 @@ def _rota(rota, dia, tarefas, execucoes, ncs, chamados, agora):
             fim = t.encerrada_em or (execs[-1].concluida_em if execs else None)
             if fim is not None and (terminou is None or fim > terminou):
                 terminou = fim
-        desvios.extend(_desvios_da_parada(t, execs, ncs, chamados))
+        desvios.extend(_desvios_da_parada(t, execs, ncs, chamados, agora, vira))
     conta['desvios'] = len(desvios)
     em_aberto = conta['pendentes'] + conta['atrasadas']
     if not em_aberto:
@@ -224,22 +250,28 @@ def _rota(rota, dia, tarefas, execucoes, ncs, chamados, agora):
     return dict(
         conta, id=rota.id, nome=rota.nome,
         horario=f'das {rota.hora_inicio.strftime("%H:%M")} às {rota.hora_fim.strftime("%H:%M")}',
+        # O horário com as duas datas, quando a rota vira a noite.
+        periodo=_periodo(inicio_do_turno, fim_do_turno) if vira else None,
         auxiliar=auxiliar,
         # Quem fez parada desta rota sem ser o escalado (cobriu, ajudou).
         tambem=[nome for nome in feitas_por if nome not in escalados],
         estado=estado, estado_rotulo=ESTADOS_DA_ROTA[estado],
         pct=_pct(conta['feitas'], conta['total']),
-        ultima=({'onde': _onde(ultima[1].ponto), 'hora': _hm(ultima[0])} if ultima else None),
-        proxima=({'onde': _onde(proxima.ponto), 'hora': _hm(proxima.previsto_para),
+        ultima=({'onde': _onde(ultima[1].ponto), **_quando(ultima[0], agora, vira)}
+                if ultima else None),
+        proxima=({'onde': _onde(proxima.ponto), **_quando(proxima.previsto_para, agora, vira),
                   'atrasada': servico.situacao(proxima, agora) == 'atrasada'}
                  if proxima is not None else None),
         terminou=_hm(terminou) if (not em_aberto and terminou is not None) else None,
-        atrasadas_lista=[{'onde': _onde(t.ponto), 'hora': _hm(t.previsto_para)}
+        # A data de quando terminou, na madrugada ou na virada (estresse 4).
+        terminou_data=(tempo.data_se_ambigua(terminou, agora, vira)
+                       if (not em_aberto and terminou is not None) else None),
+        atrasadas_lista=[{'onde': _onde(t.ponto), **_quando(t.previsto_para, agora, vira)}
                          for t in atrasadas[:ATRASADAS_NA_LISTA]],
         atrasadas_mais=max(0, len(atrasadas) - ATRASADAS_NA_LISTA),
         desvios_lista=desvios,
-        _inicio=tempo.para_utc(dia, rota.hora_inicio),
-        _fim=max(t.fim_do_turno for t in tarefas))
+        _inicio=inicio_do_turno,
+        _fim=fim_do_turno)
 
 
 def _turno(nome, dia, rotas, agora, hoje):
@@ -259,6 +291,9 @@ def _turno(nome, dia, rotas, agora, hoje):
     passou = min(max((agora - inicio).total_seconds(), 0), duracao) if duracao > 0 else 0
     return dict(
         conta, nome=nome, horario=f'das {_hm(inicio)} às {_hm(fim)}',
+        # Teste de estresse 4: o turno que atravessa a meia-noite diz as duas
+        # datas ("das 22:00 de 27/12/2026 às 06:00 de 28/12/2026").
+        periodo=_periodo(inicio, fim),
         de_ontem=dia < hoje,
         estado=estado, estado_rotulo=ESTADOS_DO_TURNO[estado],
         pct=_pct(conta['feitas'], conta['total']),

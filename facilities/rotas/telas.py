@@ -214,7 +214,12 @@ def contexto_local(cid):
                   .order_by(ChecklistModelo.nome).all())
     rotas = Rota.query.filter_by(client_id=loc.id).order_by(Rota.is_active.desc(),
                                                             Rota.hora_inicio).all()
+    # Teste de estresse 4: quantas linhas de cada rota ATIVA estão com
+    # checklist divergente do ponto (a lista de rotas já avisa).
+    from facilities.cadastros import centros
     return dict(local=loc, modelos=modelos,
+                divergentes={r.id: len(centros.divergentes_da_rota(r))
+                             for r in rotas if r.is_active},
                 biblioteca=[b for b in biblioteca if b.versao_atual],
                 rotas=rotas, pode_montar=_pode_montar(),
                 ve_estrutura=_pode_montar() or _perfil() == 'visualizador',
@@ -637,6 +642,10 @@ def contexto_rota(rid):
     from facilities.cadastros import centros
     return dict(rota=r, pontos=pontos, modelos=[m for m in modelos if m.versao_atual],
                 do_ponto={p.id: centros.para_a_rota(p) for p in pontos},
+                # Teste de estresse 4: a linha (ativa) com checklist LEGADO,
+                # diferente do que o ponto pede — a tela marca e deixa acertar.
+                divergencias={it.id: centros.divergencia_da_linha(it)
+                              for it in r.itens if it.is_active},
                 origem_do_modelo=centros.modelo_de_origem, curto=centros._curto,
                 automatico=servico.CHECKLIST_AUTOMATICO,
                 pessoas=servico.pessoas_escalaveis(r.client_id),
@@ -700,6 +709,54 @@ def acao_editar_item(rid, iid, dados):
                    alerta=lambda item: centros.alerta_da_inclusao([item]),
                    sucesso='Atividade atualizada.', destino=url_for('rotas.rota', rid=r.id),
                    replanejar=r)
+
+
+def _recado_do_acerto(acertadas, outras, recusas):
+    """Os recados do acerto de checklist (teste de estresse 4): o que mudou e
+    o que ficou como estava, com o porquê."""
+    if acertadas:
+        flash((f'{acertadas} linha(s) passaram' if acertadas > 1 else '1 linha passou')
+              + ' para o checklist que o ponto pede. As tarefas que ainda não começaram já '
+              'saem com ele; o que já foi feito ficou como estava.'
+              + (f' {outras} linha(s) de outras rotas do local, da mesma área, mudaram junto.'
+                 if outras else ''), 'success')
+    for frase in recusas[:5]:
+        flash(frase, 'warning')
+    if len(recusas) > 5:
+        flash(f'E mais {len(recusas) - 5} linha(s) que não puderam ser acertadas.', 'warning')
+
+
+def acao_acertar_checklist(rid, iid=None):
+    """Teste de estresse 4: a gestão passa a linha de rota com checklist
+    divergente (``iid``) — ou todas as da rota — para o checklist que o ponto
+    pede. Só a gestão, só no local dela (a mesma porta de mexer na rota)."""
+    from facilities.cadastros import centros
+    from facilities.cadastros.servico import CadastroInvalido
+    from facilities.core.acesso import id_do_caminho
+    # Id que não cabe na coluna é registro que não existe: 404, nunca 500.
+    r = _rota(id_do_caminho(rid), montar=True)
+    destino = url_for('rotas.rota', rid=r.id)
+    try:
+        if iid is not None:
+            it = db.get_or_404(RotaItem, id_do_caminho(iid))
+            if it.rota_id != r.id:
+                abort(404)
+            _m, outras = centros.acertar_linha(it, current_user)
+            acertadas, recusas = 1, []
+        else:
+            acertadas, outras, recusas = centros.acertar_rota(r, current_user)
+            if not acertadas and not recusas:
+                flash('Nenhuma linha desta rota está com checklist divergente.', 'info')
+                return destino
+        db.session.commit()
+    except (CadastroInvalido, RegraDaRota) as erro:
+        db.session.rollback()
+        flash(getattr(erro, 'mensagem', None) or str(erro), 'danger')
+        return destino
+    _recado_do_acerto(acertadas, outras, recusas)
+    if acertadas:
+        _replanejar(r)
+    return destino
 
 
 def acao_criar_escala(rid, dados):

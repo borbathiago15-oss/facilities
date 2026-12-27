@@ -3,15 +3,26 @@
 // classes). Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e
 // chamam a mesma ação (equipes.telas.acao_*).
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
-import type { Celula, DadosDaEquipe, DadosDoMes } from './tipos';
+import type { Celula, DadosDaEquipe, DadosDoMes, PessoaDaEquipe } from './tipos';
 
 const API = '/api/v1/equipes';
+
+/** A equipe do local, uma pessoa por registro (teste de estresse 4). A
+ * resposta de antes, só com o cadastro, vira a mesma lista. */
+export function pessoasDaEquipe(dados: DadosDaEquipe): PessoaDaEquipe[] {
+  return dados.equipe ?? dados.funcionarios.map((f) => ({
+    chave: `f${f.id}`, nome: f.nome, funcao: f.funcao, matricula: f.matricula, ativo: f.ativo,
+    origem: 'cadastro' as const, outro_local: null, rotas: [], funcionario: f,
+    login: null, ligar: null, repetidos: [] }));
+}
 
 export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const { submeter, ocupado, aviso } = useFormulario();
   const loc = dados.local;
   const opcoesDeLogin = dados.logins.map((u) => <option value={u.id} key={u.id}>{u.nome} ({u.email})</option>);
   const opcoesDeRota = dados.rotas.map((r) => <option value={r.id} key={r.id}>{r.nome}</option>);
+  const equipe = pessoasDaEquipe(dados);
+  const ativos = equipe.filter((p) => p.ativo).length;
   return (
     <div data-tela-pronta="equipe-local">
       <Migalhas itens={[[loc.nome, dados.links.local], ['Equipe', null]]} />
@@ -24,38 +35,101 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       </div>
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-func">
-        <h2 className="h6 fw-bold" id="tit-func"><i className="bi bi-people"></i> Funcionários</h2>
-        {dados.funcionarios.length ? dados.funcionarios.map((f) => (
-          <div className="border-top py-2" key={f.id}>
-            <div className="d-flex flex-wrap gap-2 align-items-center">
-              <span className="fw-semibold">{f.nome}</span>
-              {f.funcao && <span className="small text-muted">{f.funcao}</span>}
-              {f.matricula && <span className="small text-muted">matrícula {f.matricula}</span>}
-              {f.usa_app ? <span className="badge text-bg-light">usa o aplicativo</span> : <span className="badge text-bg-light">sem login</span>}
-              {!f.ativo && <span className="badge text-bg-secondary">desligado</span>}
+        <h2 className="h6 fw-bold" id="tit-func"><i className="bi bi-people"></i> Funcionários{equipe.length > 0 && <> <span className="small text-muted fw-normal" data-testid="total-da-equipe">({ativos === 1 ? '1 pessoa' : `${ativos} pessoas`})</span></>}</h2>
+        {/* Teste de estresse 4: a equipe é o cadastro MAIS quem está nas rotas
+            do local — antes a tela dizia "Nenhum funcionário ainda" com a
+            equipe inteira escalada nas rotas, e cadastrar à mão duplicava a
+            pessoa (o funcionário sem login + o login da rota). */}
+        <p className="small text-muted mb-2">A equipe deste local: quem tem cadastro aqui e quem está escalado nas rotas daqui. Cada pessoa aparece uma vez só, com o login dela (se usa o aplicativo) e as rotas em que está.</p>
+        {equipe.length ? equipe.map((p) => {
+          const f = p.funcionario;
+          return (
+            <div className="border-top py-2" key={p.chave} data-testid={`pessoa-${p.chave}`}>
+              <div className="d-flex flex-wrap gap-2 align-items-center">
+                <span className="fw-semibold">{p.nome}</span>{' '}
+                {p.funcao && <span className="small text-muted">{p.funcao}</span>}{' '}
+                {p.matricula && <span className="small text-muted">matrícula {p.matricula}</span>}{' '}
+                {(f ? f.usa_app : !!p.login) ? <span className="badge text-bg-light">usa o aplicativo</span> : <span className="badge text-bg-light">sem login</span>}{' '}
+                {p.origem === 'rota' && <span className="badge text-bg-info">pela rota, ainda sem cadastro</span>}
+                {p.origem === 'outro_local' && <span className="badge text-bg-info">cadastro em {p.outro_local}</span>}
+                {!p.ativo && <span className="badge text-bg-secondary">desligado</span>}
+              </div>
+              {dados.equipe && (
+                <div className="small text-muted" data-testid={`rotas-de-${p.chave}`}>
+                  {p.login && <>{p.login.email} · </>}
+                  {p.rotas.length ? <>Nas rotas: {p.rotas.join(', ')}</> : 'Fora das rotas deste local'}
+                </div>
+              )}
+              {/* O login de mesmo nome escalado na rota: é a mesma pessoa. */}
+              {p.ligar && f && (
+                <div className="alert alert-warning py-2 small mt-1 mb-0" data-testid={`ligar-${p.chave}`}>
+                  O login <b>{p.ligar.nome}</b> ({p.ligar.email}) está escalado em rota deste local e tem o mesmo nome deste cadastro: é a mesma pessoa, por isso aparece uma vez só. Ligue o login ao cadastro para a presença e a rota contarem juntas.
+                  {dados.pode_montar && (
+                    <form method="post" className="mt-1" onSubmit={submeter(`${API}/funcionarios/${f.id}`)}>
+                      <input type="hidden" name="nome" value={f.nome} />
+                      <input type="hidden" name="funcao" value={f.funcao} />
+                      <input type="hidden" name="matricula" value={f.matricula} />
+                      <input type="hidden" name="user_id" value={p.ligar.id} />
+                      <button className="btn btn-primary btn-sm fw-bold" type="submit" disabled={ocupado}>Ligar o login de {p.ligar.nome}</button>
+                    </form>
+                  )}
+                </div>
+              )}
+              {/* Quem só está na rota: o cadastro nasce no primeiro lançamento
+                  de presença — ou agora, num toque. */}
+              {p.origem === 'rota' && p.login && dados.pode_montar && (
+                <form method="post" className="mt-1" onSubmit={submeter(`${API}/locais/${loc.id}/funcionarios`)}>
+                  <input type="hidden" name="nome" value={p.nome} />
+                  <input type="hidden" name="funcao" value={p.funcao} />
+                  <input type="hidden" name="user_id" value={p.login.id} />
+                  <button className="btn btn-outline-primary btn-sm" type="submit" disabled={ocupado}>Cadastrar {p.nome} na equipe</button>
+                  <span className="form-text ms-2">Sem isso, o cadastro nasce sozinho no primeiro lançamento de presença.</span>
+                </form>
+              )}
+              {/* Os cadastros repetidos da mesma pessoa (legado): dentro do
+                  registro dela, não ao lado. Nada é apagado. */}
+              {p.repetidos.length > 0 && (
+                <div className="alert alert-warning py-2 small mt-1 mb-0" data-testid={`repetidos-${p.chave}`}>
+                  {p.repetidos.length === 1 ? 'Há outro cadastro' : `Há outros ${p.repetidos.length} cadastros`} desta mesma pessoa neste local, de antes de o sistema impedir a repetição. Nada foi apagado: desligue o que sobra (o histórico de presença dele fica).
+                  <ul className="mb-0 mt-1">
+                    {p.repetidos.map((x) => (
+                      <li key={x.id}>
+                        {x.nome}{x.matricula && ` · matrícula ${x.matricula}`} · {x.usa_app ? 'com login' : 'sem login'}{!x.ativo && ' · desligado'}
+                        {dados.pode_montar && x.ativo && (
+                          <form method="post" className="d-inline ms-2" onSubmit={submeter(`${API}/funcionarios/${x.id}`)}>
+                            <input type="hidden" name="ativo" value="0" />
+                            <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>Desligar o repetido</button>
+                          </form>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {dados.pode_montar && f && (
+                <details className="mt-1">
+                  <summary className="small fw-semibold">Editar</summary>
+                  <form method="post" className="row g-2 mt-1" onSubmit={submeter(`${API}/funcionarios/${f.id}`)}>
+                    <div className="col-md-4"><label className="form-label small" htmlFor={`fn${f.id}`}>Nome</label><input className="form-control" id={`fn${f.id}`} name="nome" required maxLength={120} defaultValue={f.nome} /></div>
+                    <div className="col-md-3"><label className="form-label small" htmlFor={`ff${f.id}`}>Função</label><input className="form-control" id={`ff${f.id}`} name="funcao" maxLength={80} defaultValue={f.funcao} /></div>
+                    <div className="col-md-2"><label className="form-label small" htmlFor={`fm${f.id}`}>Matrícula</label><input className="form-control" id={`fm${f.id}`} name="matricula" maxLength={30} defaultValue={f.matricula} /></div>
+                    <div className="col-md-3"><label className="form-label small" htmlFor={`fu${f.id}`}>Login no aplicativo</label>
+                      <select className="form-select" id={`fu${f.id}`} name="user_id" defaultValue={f.user_id ?? ''}><option value="">Sem login</option>{opcoesDeLogin}</select></div>
+                    <div className="col-12"><button className="btn btn-primary btn-sm fw-bold" type="submit" disabled={ocupado}>Salvar</button></div>
+                  </form>
+                  <form method="post" className="mt-2" onSubmit={submeter(`${API}/funcionarios/${f.id}`)}>
+                    <input type="hidden" name="ativo" value={f.ativo ? '0' : '1'} />
+                    <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{f.ativo ? 'Desligar' : 'Reativar'}</button>
+                  </form>
+                </details>
+              )}
             </div>
-            {dados.pode_montar && (
-              <details className="mt-1">
-                <summary className="small fw-semibold">Editar</summary>
-                <form method="post" className="row g-2 mt-1" onSubmit={submeter(`${API}/funcionarios/${f.id}`)}>
-                  <div className="col-md-4"><label className="form-label small" htmlFor={`fn${f.id}`}>Nome</label><input className="form-control" id={`fn${f.id}`} name="nome" required maxLength={120} defaultValue={f.nome} /></div>
-                  <div className="col-md-3"><label className="form-label small" htmlFor={`ff${f.id}`}>Função</label><input className="form-control" id={`ff${f.id}`} name="funcao" maxLength={80} defaultValue={f.funcao} /></div>
-                  <div className="col-md-2"><label className="form-label small" htmlFor={`fm${f.id}`}>Matrícula</label><input className="form-control" id={`fm${f.id}`} name="matricula" maxLength={30} defaultValue={f.matricula} /></div>
-                  <div className="col-md-3"><label className="form-label small" htmlFor={`fu${f.id}`}>Login no aplicativo</label>
-                    <select className="form-select" id={`fu${f.id}`} name="user_id" defaultValue={f.user_id ?? ''}><option value="">Sem login</option>{opcoesDeLogin}</select></div>
-                  <div className="col-12"><button className="btn btn-primary btn-sm fw-bold" type="submit" disabled={ocupado}>Salvar</button></div>
-                </form>
-                <form method="post" className="mt-2" onSubmit={submeter(`${API}/funcionarios/${f.id}`)}>
-                  <input type="hidden" name="ativo" value={f.ativo ? '0' : '1'} />
-                  <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{f.ativo ? 'Desligar' : 'Reativar'}</button>
-                </form>
-              </details>
-            )}
-          </div>
-        )) : <p className="small text-muted">Nenhum funcionário ainda.</p>}
+          );
+        }) : <p className="small text-muted">Nenhum funcionário ainda — e ninguém escalado nas rotas deste local.</p>}
         {dados.pode_montar && (
-          <details className="mt-2" open={!dados.funcionarios.length}>
+          <details className="mt-2" open={!equipe.length}>
             <summary className="fw-semibold">Cadastrar funcionário</summary>
+            <p className="form-text mb-1">Quem já aparece acima não precisa de novo cadastro: a mesma pessoa não entra duas vezes (homônimos se distinguem pela matrícula) e um login fica em um cadastro só.</p>
             <form method="post" className="row g-2 mt-1" onSubmit={submeter(`${API}/locais/${loc.id}/funcionarios`)}>
               <div className="col-md-4"><label className="form-label small" htmlFor="nfn">Nome</label><input className="form-control" id="nfn" name="nome" required maxLength={120} /></div>
               <div className="col-md-3"><label className="form-label small" htmlFor="nff">Função</label><input className="form-control" id="nff" name="funcao" maxLength={80} placeholder="Ex.: ASG" /></div>

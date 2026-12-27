@@ -579,7 +579,9 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     # "Responde a": "Você (Gerente Cadastros)" e a equipe dele — só a
     # encarregada convidada, que a tela oferece apenas para o convite de ASG
     # (teste de estresse: o ASG pode responder a um encarregado).
-    assert d['eu'] == {'nome': 'Gerente Cadastros', 'e_admin': False}
+    # Teste de estresse 4: a tela recebe o perfil de quem convida, para só
+    # oferecer "Você" como superior a quem pode responder a esse perfil.
+    assert d['eu'] == {'nome': 'Gerente Cadastros', 'e_admin': False, 'papel': 'gerente'}
     assert [(s['nome'], s['papel'], s['perfil'], s['pendente']) for s in d['superiores']] == [
         (f'Convidada {SEGREDO}', 'encarregado', 'Encarregado', True)]
     assert d['convites'] == [{'id': cena['convite'], 'nome': f'Convidada {SEGREDO}',

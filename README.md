@@ -129,6 +129,40 @@ Do teste de estresse de 27/12/2026:
 * **Textos**: o histórico de cadastros fala o nome do campo e o valor em
   palavras (não o nome da coluna); as recusas não citam nome de campo.
 
+Do teste de estresse 4 (27/12/2026):
+
+* **Checklist antigo, divergente**: a linha de rota que ficou com um checklist
+  diferente do que o ponto pede (montada antes de o sistema ler o ambiente,
+  ou escolhida à mão) aparece marcada na rota e na lista de rotas, com o que
+  ela tem e o que o ponto pede. A gestão acerta em um toque — a linha ou
+  todas as da rota. Não há troca automática: a linha não guarda quando nasceu
+  nem quem escolheu, e trocar sozinho reescreveria escolha de gente. O que já
+  foi feito continua com o checklist com que foi feito.
+* **Equipe do local**: a lista de funcionários mostra também quem está nas
+  rotas, uma pessoa por linha — o cadastro de funcionário e o login de mesmo
+  nome são a mesma pessoa (um toque liga os dois), e o cadastro repetido de
+  antes aparece dentro do registro dela. O servidor recusa a mesma pessoa e o
+  mesmo login duas vezes; homônimos se distinguem pela matrícula.
+* **Madrugada**: a hora de uma parada vem com a data completa (dd/mm/aaaa) na
+  madrugada (00:00 a 05:59), quando o dia não é o de hoje e em todo turno que
+  atravessa a meia-noite ("das 22:00 de 27/12/2026 às 06:00 de 28/12/2026").
+  A regra é uma só: `tempo.data_se_ambigua`.
+* **Rotas ao vivo**: cada fato da rota (última parada, o que está devendo, a
+  próxima) na linha dele, e cada número com o rótulo dele.
+* **Aviso pelo QR**: uma frase só, com um nome só — "3 avisos pelo QR em
+  aberto: 1 fora do prazo e 2 no prazo ou sem prazo" — e dizendo que o fora
+  do prazo é o mesmo de "Atrasado agora". As contas não mudaram.
+* **Superior por perfil** (`hierarquia.SUPERIORES_POR_PERFIL`): o gerente não
+  responde a ninguém; o coordenador, a gerente; o supervisor, a gerente ou
+  coordenador; encarregado e técnico, a gerente, coordenador ou supervisor; o
+  ASG, a esses ou ao encarregado (nunca ao técnico). O servidor confere em
+  Pessoas e acessos, no convite e na conta que nasce do convite; as telas
+  recebem a mesma tabela e só oferecem quem o servidor aceita.
+* **Clientes do teste**: a migração `b7e4d2a9c1f3` apaga os três clientes
+  criados no teste, pelo nome exato e só os que estão vazios (sem local,
+  conta do portal ou convite), com quarentena, registro na trilha dos
+  cadastros ("Apagado") e o resultado no sino dos administradores.
+
 ## Rodar localmente
 
 ```bash

@@ -18,8 +18,18 @@
   existe, vale no lugar da linha da rota (não aparece a mesma pessoa duas
   vezes). A presença de uma linha da rota cria, na hora de lançar, o
   funcionário (do login) e o posto (da rota) — nenhuma escala paralela.
+* Uma pessoa = um registro; um login = um registro (teste de estresse 4,
+  ``equipe_do_local``). A tela "Equipe" do local lia só o cadastro de
+  funcionários: com a equipe inteira escalada nas rotas ela dizia "Nenhum
+  funcionário ainda", e quem cadastrava a pessoa à mão criava um segundo
+  registro dela (o funcionário sem login + o login da rota). Agora a equipe
+  do local é o cadastro MAIS quem está nas rotas dele, juntando por login e,
+  para quem ainda não tem o login ligado, pelo nome; o servidor não aceita o
+  mesmo login em dois cadastros nem a mesma pessoa cadastrada duas vezes no
+  local (homônimos de verdade se distinguem pela matrícula).
 """
 import calendar
+import unicodedata
 from datetime import date, datetime, timedelta
 
 from facilities import tempo
@@ -74,6 +84,24 @@ def logins_possiveis(local_id):
     return pessoas_escalaveis(local_id)
 
 
+def mesmo_nome(nome):
+    """A chave de "é a mesma pessoa?": o nome sem acento, sem caixa e sem
+    espaço sobrando ("  José  da Silva " = "jose da silva")."""
+    cru = unicodedata.normalize('NFKD', nome or '')
+    return ' '.join(''.join(c for c in cru if not unicodedata.combining(c)).lower().split())
+
+
+def _mesma_pessoa(a, b):
+    """Dois cadastros do mesmo local são a mesma pessoa? O mesmo nome, e nada
+    que os distinga: duas matrículas diferentes ou dois logins diferentes são
+    duas pessoas (homônimos)."""
+    if mesmo_nome(a.nome) != mesmo_nome(b.nome):
+        return False
+    if a.matricula and b.matricula and a.matricula != b.matricula:
+        return False
+    return not (a.user_id and b.user_id and a.user_id != b.user_id)
+
+
 def salvar_funcionario(local, func, dados, autor):
     nome = _texto(dados, 'nome', 120)
     if not nome:
@@ -84,6 +112,20 @@ def salvar_funcionario(local, func, dados, autor):
                                             is_active=True).first()
         if outro is not None and (func is None or outro.id != func.id):
             raise RegraDaEquipe(f'A matrícula {matricula} já é de {outro.nome} neste local.')
+    # Teste de estresse 4: a mesma pessoa não entra duas vezes na equipe do
+    # local. Vale para o cadastro novo e para quem troca o nome; o cadastro
+    # que já existia repetido continua editável (é por ele que se conserta).
+    chave = mesmo_nome(nome)
+    if func is None or mesmo_nome(func.nome) != chave:
+        for outro in Funcionario.query.filter_by(client_id=local.id, is_active=True):
+            if (func is not None and outro.id == func.id) or mesmo_nome(outro.nome) != chave:
+                continue
+            if matricula and outro.matricula and matricula != outro.matricula:
+                continue                    # homônimos, cada um com a sua matrícula
+            raise RegraDaEquipe(
+                f'{outro.nome} já está na equipe deste local. Se é a mesma pessoa, edite o '
+                'cadastro que já existe (é nele que se liga o login). Se é outra pessoa com '
+                'o mesmo nome, informe a matrícula das duas para distinguir.')
     uid = _id(dados, 'user_id') or None
     if uid:
         if uid not in {u.id for u in logins_possiveis(local.id)}:
@@ -313,7 +355,179 @@ def escalados_do_dia(client_ids, dia):
                         if func is not None and posto is not None else None)
             linhas.append(_linha_da_rota(rota, pessoa, func, posto, presenca))
     linhas.sort(key=lambda x: (x['local'].name, x['inicio'], x['posto_nome'], x['nome']))
-    return linhas
+    return _uma_pessoa_por_registro(linhas)
+
+
+def chave_da_pessoa(linha):
+    """Quem é a pessoa da linha, para juntar as linhas dela: o login
+    (``u<id>``) quando há — o da rota ou o ligado ao funcionário — e, sem
+    login, o cadastro de funcionário (``f<id>``)."""
+    uid = _login_da_linha(linha)
+    return f'u{uid}' if uid else f"f{linha['funcionario'].id}"
+
+
+def _login_da_linha(linha):
+    """O login de quem está na linha: o escalado na rota, o ligado ao
+    funcionário ou o de mesmo nome que a rota trouxe (``login_da_rota``)."""
+    pessoa, func = linha.get('pessoa') or linha.get('login_da_rota'), linha.get('funcionario')
+    if pessoa is not None:
+        return pessoa.id
+    return func.user_id if func is not None else None
+
+
+def _uma_pessoa_por_registro(linhas):
+    """A equipe do dia sem a mesma pessoa duas vezes (teste de estresse 4).
+
+    * O funcionário SEM login na escala de posto e o login de mesmo nome
+      escalado numa rota do mesmo local são a mesma pessoa: fica a linha do
+      posto, que passa a dizer a rota (``tambem_na_rota``). A linha da rota
+      sai — como já saía quando o login estava ligado ao funcionário.
+    * A mesma pessoa em dois turnos do local (duas rotas, ou dois postos)
+      continua com a presença de cada turno, mas as linhas dela ficam JUNTAS
+      e a segunda vem marcada (``continua``): a tela escreve o nome uma vez.
+
+    Devolve as linhas na ordem da tela, cada uma com ``pessoa_chave`` e
+    ``continua``."""
+    sem_login = {}      # (local, nome) → as linhas de posto de quem não tem login
+    for linha in linhas:
+        func = linha['funcionario']
+        if linha['escala'] is not None and func is not None and not func.user_id:
+            sem_login.setdefault((linha['client_id'], mesmo_nome(func.nome)), []).append(linha)
+    ficam = []
+    for linha in linhas:
+        if linha['escala'] is None and linha['funcionario'] is None:
+            mesmas = sem_login.get((linha['client_id'], mesmo_nome(linha['pessoa'].name)), [])
+            if len({x['funcionario'].id for x in mesmas}) == 1:
+                for x in mesmas:
+                    x.setdefault('tambem_na_rota', []).append(linha['rota'])
+                    x['login_da_rota'] = linha['pessoa']
+                continue
+        ficam.append(linha)
+    saida, vistos = [], {}
+    for linha in ficam:
+        chave = (linha['client_id'], chave_da_pessoa(linha))
+        linha['pessoa_chave'] = chave[1]
+        if chave in vistos:
+            # Logo depois da última linha da mesma pessoa.
+            linha['continua'] = True
+            saida.insert(vistos[chave] + 1, linha)
+            for outra, posicao in vistos.items():
+                if posicao > vistos[chave]:
+                    vistos[outra] = posicao + 1
+            vistos[chave] += 1
+        else:
+            linha['continua'] = False
+            vistos[chave] = len(saida)
+            saida.append(linha)
+    return saida
+
+
+def pessoas_do_dia(linhas):
+    """Quantas PESSOAS há nas linhas de um local (não quantas linhas)."""
+    return len({x.get('pessoa_chave') or chave_da_pessoa(x) for x in linhas})
+
+
+def equipe_do_local(local, hoje=None):
+    """A equipe do local, UMA PESSOA = UM REGISTRO (teste de estresse 4): o
+    cadastro de funcionários do local mais quem está escalado nas rotas dele.
+
+    Cada registro: ``{'chave', 'funcionario', 'pessoa', 'nome', 'funcao',
+    'rotas', 'origem', 'outro_local', 'ligar', 'repetidos'}``.
+
+    * ``origem='cadastro'`` — funcionário do local (com ou sem login);
+    * ``origem='outro_local'`` — o login escalado numa rota daqui tem o
+      cadastro de funcionário em OUTRO local (um login é um cadastro só);
+    * ``origem='rota'`` — o login está escalado numa rota daqui e ainda não
+      tem cadastro (ele nasce no primeiro lançamento de presença);
+    * ``rotas`` — as rotas ativas do local em que a pessoa está: pela escala
+      da rota ("Quem faz") ou pelo posto dela que tem rota;
+    * ``ligar`` — o login escalado na rota que tem o MESMO NOME do
+      funcionário sem login: é a mesma pessoa, falta ligar (um toque);
+    * ``repetidos`` — os outros cadastros da mesma pessoa no local (o legado
+      de antes desta regra): aparecem dentro do registro dela, não ao lado.
+
+    Só leitura."""
+    from facilities.rotas.models import Rota, RotaEscala
+    hoje = hoje or tempo.hoje()
+    funcs = (Funcionario.query.filter_by(client_id=local.id)
+             .order_by(Funcionario.is_active.desc(), Funcionario.nome, Funcionario.id).all())
+    # Quem está nas rotas ativas do local, pela escala da rota vigente.
+    rotas_do_login, pessoas = {}, {}
+    for escala, rota in (db.session.query(RotaEscala, Rota)
+                         .join(Rota, Rota.id == RotaEscala.rota_id)
+                         .filter(Rota.client_id == local.id, Rota.is_active.is_(True),
+                                 RotaEscala.is_active.is_(True),
+                                 db.or_(RotaEscala.data_fim.is_(None),
+                                        RotaEscala.data_fim >= hoje))
+                         .order_by(Rota.nome)):
+        pessoa = escala.pessoa
+        if pessoa is None or not pessoa.is_active or pessoa.is_deleted:
+            continue
+        pessoas[pessoa.id] = pessoa
+        if rota.nome not in rotas_do_login.setdefault(pessoa.id, []):
+            rotas_do_login[pessoa.id].append(rota.nome)
+    # … e pelo posto que tem rota (quem não tem login faz a rota pelo posto).
+    rotas_do_func = {}
+    for e in (EscalaTrabalho.query.filter_by(client_id=local.id, is_active=True)
+              .filter(db.or_(EscalaTrabalho.data_fim.is_(None),
+                             EscalaTrabalho.data_fim >= hoje))):
+        rota = e.posto.rota if e.posto is not None else None
+        if rota is not None and rota.is_active and rota.nome not in rotas_do_func.setdefault(
+                e.funcionario_id, []):
+            rotas_do_func[e.funcionario_id].append(rota.nome)
+
+    def registro(func=None, pessoa=None, origem='cadastro'):
+        login = pessoa or (func.usuario if func is not None else None)
+        nomes = list(rotas_do_func.get(func.id, [])) if func is not None else []
+        for nome in rotas_do_login.get(login.id, []) if login is not None else []:
+            if nome not in nomes:
+                nomes.append(nome)
+        return {'chave': f'f{func.id}' if func is not None else f'u{pessoa.id}',
+                'funcionario': func, 'pessoa': login,
+                'nome': func.nome if func is not None else pessoa.name,
+                'funcao': (func.funcao if func is not None else None)
+                or (login.perfil_rotulo if login is not None else ''),
+                'rotas': sorted(nomes), 'origem': origem, 'outro_local': None,
+                'ligar': None, 'repetidos': []}
+
+    # 1. O cadastro do local, juntando os registros repetidos da mesma pessoa.
+    #    O principal é o ativo com login; depois o ativo; depois o desligado.
+    registros = []
+    for f in sorted(funcs, key=lambda x: (not x.is_active, not x.user_id, x.nome.lower(), x.id)):
+        dono = next((r for r in registros if _mesma_pessoa(r['funcionario'], f)
+                     and all(_mesma_pessoa(x, f) for x in r['repetidos'])), None)
+        if dono is None:
+            registros.append(registro(func=f))
+        else:
+            dono['repetidos'].append(f)
+            for nome in rotas_do_func.get(f.id, []):
+                if nome not in dono['rotas']:
+                    dono['rotas'] = sorted(dono['rotas'] + [nome])
+    # 2. Quem está nas rotas e não tem o cadastro aqui.
+    com_login = {r['pessoa'].id for r in registros if r['pessoa'] is not None}
+    com_login |= {x.user_id for r in registros for x in r['repetidos'] if x.user_id}
+    de_fora = {f.user_id: f for f in Funcionario.query.filter(
+        Funcionario.user_id.in_([uid for uid in pessoas if uid not in com_login] or [-1]))}
+    for uid, pessoa in sorted(pessoas.items(), key=lambda x: (x[1].name or '').lower()):
+        if uid in com_login:
+            continue
+        if uid in de_fora:
+            r = registro(func=de_fora[uid], pessoa=pessoa, origem='outro_local')
+            r['outro_local'] = de_fora[uid].local.name
+            registros.append(r)
+            continue
+        iguais = [r for r in registros if r['origem'] == 'cadastro' and r['pessoa'] is None
+                  and r['funcionario'].is_active and r['ligar'] is None
+                  and mesmo_nome(r['nome']) == mesmo_nome(pessoa.name)]
+        if len(iguais) == 1:
+            # O mesmo nome, e o cadastro ainda sem login: é a mesma pessoa.
+            iguais[0]['ligar'] = pessoa
+            iguais[0]['rotas'] = sorted(set(iguais[0]['rotas']) | set(rotas_do_login[uid]))
+        else:
+            registros.append(registro(pessoa=pessoa, origem='rota'))
+    registros.sort(key=lambda r: (not (r['funcionario'] is None or r['funcionario'].is_active),
+                                  mesmo_nome(r['nome']), r['chave']))
+    return registros
 
 
 def tambem_do_local(locais, linhas):
@@ -334,8 +548,7 @@ def tambem_do_local(locais, linhas):
         return {}
     na_escala = {}
     for linha in linhas:
-        pessoa, func = linha.get('pessoa'), linha.get('funcionario')
-        uid = pessoa.id if pessoa is not None else (func.user_id if func is not None else None)
+        uid = _login_da_linha(linha)
         if uid:
             na_escala.setdefault(linha['client_id'], set()).add(uid)
     saida = {}
@@ -414,9 +627,22 @@ def _gravar_presenca(user, client_id, funcionario_id, posto_id, dia, situacao, o
 
 def funcionario_da_pessoa(pessoa, local_id, autor):
     """O funcionário do login — criado na hora se a pessoa só existia como
-    usuário escalado na rota (um usuário é, no máximo, um funcionário)."""
+    usuário escalado na rota (um usuário é, no máximo, um funcionário).
+
+    Teste de estresse 4: se o local já tem UM cadastro ativo, sem login, com
+    o mesmo nome da pessoa, é ela — o login é ligado a esse cadastro em vez
+    de nascer um segundo registro da mesma pessoa. Com dois ou mais cadastros
+    de mesmo nome não dá para saber qual: nasce o do login, como antes."""
     f = Funcionario.query.filter_by(user_id=pessoa.id).first()
     if f is None:
+        chave = mesmo_nome(pessoa.name)
+        iguais = [x for x in Funcionario.query.filter_by(client_id=local_id, is_active=True,
+                                                         user_id=None)
+                  if chave and mesmo_nome(x.nome) == chave]
+        if len(iguais) == 1:
+            iguais[0].user_id = pessoa.id
+            db.session.flush()
+            return iguais[0]
         f = Funcionario(client_id=local_id, nome=(pessoa.name or pessoa.email)[:120],
                         funcao=pessoa.perfil_rotulo[:80], user_id=pessoa.id,
                         criado_por=autor.id if autor else None)

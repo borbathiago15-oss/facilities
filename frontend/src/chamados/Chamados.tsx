@@ -74,7 +74,9 @@ export function Lista({ dados }: { dados: DadosDaLista }) {
             do público pelo QR em aberto têm o cartão deles, que desce à lista. */}
         {n.avisos_qr !== undefined && (() => {
           const classe = n.avisos_qr_atrasados ? 'ch-num alerta' : 'ch-num';
-          const miolo = <><b>{n.avisos_qr}</b><span>{n.avisos_qr === 1 ? 'aviso do QR em aberto' : 'avisos do QR em aberto'}{!!n.avisos_qr_atrasados && ` (${n.avisos_qr_atrasados} fora do prazo)`}</span></>;
+          // Teste de estresse 4: "deles" — os fora do prazo estão DENTRO dos
+          // em aberto (não se somam a eles), e o nome é o da conta única.
+          const miolo = <><b>{n.avisos_qr}</b>{' '}<span>{n.avisos_qr === 1 ? 'aviso pelo QR em aberto' : 'avisos pelo QR em aberto'}{!!n.avisos_qr_atrasados && (n.avisos_qr === 1 ? ', fora do prazo' : ` (${n.avisos_qr_atrasados} deles fora do prazo)`)}</span></>;
           // Com a lista dos avisos na página, o cartão desce a ela; se a
           // visão ou o filtro a esconderam, leva à visão que a mostra; sem
           // aviso nenhum, é só o número.

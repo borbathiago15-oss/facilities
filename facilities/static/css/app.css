@@ -628,8 +628,26 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .rv-rota { border: 1px solid var(--linha); border-radius: var(--radius-sm); padding: 8px 10px; }
 .rv-rota-topo { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .rv-rota-pct { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--gray-600); }
-.rv-desvios { list-style: none; padding: 0; margin: 4px 0 0; font-size: 13px; color: var(--perigo); }
+.rv-desvios { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; color: var(--perigo);
+  display: grid; gap: 6px; border-top: 1px dashed var(--linha); padding-top: 8px; }
 .rv-desvios a { color: inherit; text-decoration: underline; }
+/* Teste de estresse 4: o cartão da rota com respiro. O que já fez, o que vem
+   agora, o que atrasou e o que saiu do combinado saíam num bloco só, uma
+   frase colada na outra — cada fato agora tem a sua linha. */
+.rv-local-topo { margin-bottom: 8px; }
+.rv-rota { padding: 10px 12px; }
+.rv-rota-nome { margin: 2px 0 6px; }
+.rv-rota .rv-conta { margin: 6px 0 8px; }
+.rv-fatos { display: grid; gap: 4px; font-size: 14px; }
+.rv-fatos p { margin: 0; }
+.rv-rotulo { font-weight: 700; }
+.rv-atrasadas { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--linha); font-size: 13px; }
+.rv-atrasadas ul { list-style: none; padding: 0; margin: 2px 0 0; display: grid; gap: 2px; }
+/* No computador a lista de atrasadas cabe numa linha; no celular, uma por linha. */
+@media (min-width: 768px) {
+  .rv-atrasadas ul { display: inline; margin: 0; }
+  .rv-atrasadas li { display: inline; }
+}
 
 .ch-filtros { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .ch-filtros .form-select { width: auto; max-width: 100%; }
@@ -958,3 +976,7 @@ body.fc-em-ver-como .fc-lateral { top: var(--ver-como-h, 44px); }
   .fc-ver-como-desde { display: none; }
   .fc-ver-como .btn { padding: 2px 8px; font-size: 13px; }
 }
+
+/* Teste de estresse 4: a mesma pessoa em outro turno do dia fica colada à
+   linha dela (sem a divisória de "outra pessoa"). */
+.fc-app-continua { border-top: 0; padding-top: 0; margin-left: 12px; }
