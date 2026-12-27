@@ -29,8 +29,9 @@ from facilities.core import senhas
 from facilities.extensions import db
 from facilities.core.models import NIVEL_NA_CADEIA, PERFIS, Client, Notification, User
 from facilities.cadastros.models import Contratante, Convite, Empresa, Estado
-from facilities.cadastros.servico import (CadastroInvalido, registrar, registrar_local,
-                                          salvar_contratante, foto)
+from facilities.cadastros.servico import (CadastroInvalido,
+                                          conferir_centro_de_custo_do_local, registrar,
+                                          registrar_local, salvar_contratante, foto)
 
 PERFIS_QUE_MONTAM = ('master', 'gerente', 'pleno')
 
@@ -187,9 +188,11 @@ def criar_local(contratante, dados, autor):
     estado = db.session.get(Estado, int(eid)) if eid.isdigit() else None
     if estado is None or not estado.is_active:
         raise CadastroInvalido('Escolha o estado do local.')
+    centro_custo = (dados.get('cost_center') or '').strip()[:50] or None
+    # Teste de estresse: o centro de custo repetido entrava sem aviso.
+    conferir_centro_de_custo_do_local(centro_custo)
     local = Client(name=nome, is_active=True, contratante_id=contratante.id,
-                   estado_id=estado.id,
-                   cost_center=(dados.get('cost_center') or '').strip()[:50] or None,
+                   estado_id=estado.id, cost_center=centro_custo,
                    endereco=(dados.get('endereco') or '').strip()[:255] or None)
     if _papel(autor) in ('gerente', 'pleno'):
         local.responsible_user_id = autor.id

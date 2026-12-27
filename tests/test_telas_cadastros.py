@@ -646,7 +646,8 @@ def test_empresas_clientes_e_estados_gravam_e_recusam(app_module, cena, auth_cli
     assert (na_tela['regua'], na_tela['prazos'], na_tela['prazo_pedido_insumo_horas'],
             na_tela['mostrar_nome_executor'], na_tela['gerente']) == (
         {'alta': 5}, {'sujo': 30}, 12, True, 'Gerente Cadastros')
-    ruim = {**form, 'nome': 'Cliente Ruim', 'regua_alta': '99999'}
+    # Outro código: o centro de custo é de um cliente só (teste de estresse).
+    ruim = {**form, 'nome': 'Cliente Ruim', 'centro_custo': 'CC-R', 'regua_alta': '99999'}
     j = fabrica.enviar(c, f'{API}/clientes', ruim, status=400)
     assert 'de 1 a 2160' in j['error'] and j == _recusa(j['error'], '/novo/cadastros/clientes')
     with app_module.app.app_context():
