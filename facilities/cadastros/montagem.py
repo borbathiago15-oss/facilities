@@ -37,10 +37,10 @@ PERFIS_QUE_MONTAM = ('master', 'gerente', 'pleno')
 
 # Quem convida quem (D: hierarquia, 22/10/2026).
 CONVIDA = {
-    'master': ('visualizador', 'gerente', 'pleno', 'supervisor', 'encarregado', 'tecnico',
-               'cliente'),
-    'gerente': ('pleno', 'supervisor', 'encarregado', 'tecnico', 'cliente'),
-    'pleno': ('supervisor', 'encarregado', 'tecnico'),
+    'master': ('visualizador', 'gerente', 'pleno', 'supervisor', 'encarregado', 'asg',
+               'tecnico', 'cliente'),
+    'gerente': ('pleno', 'supervisor', 'encarregado', 'asg', 'tecnico', 'cliente'),
+    'pleno': ('supervisor', 'encarregado', 'asg', 'tecnico'),
 }
 
 DIAS_DO_CONVITE = 7
@@ -269,8 +269,10 @@ def _hash(token):
 def superiores_para(autor):
     """Quem pode ser superior num convite deste autor: ele e a equipe dele."""
     from facilities.core.hierarquia import subordinados
+    # O encarregado entra na lista: o ASG pode responder a ele (teste de
+    # estresse). Para os outros perfis a conferência do nível o recusa.
     q = User.query.filter(User.is_deleted.is_(False), User.is_active.is_(True),
-                          User.role.in_(('gerente', 'pleno', 'supervisor')))
+                          User.role.in_(('gerente', 'pleno', 'supervisor', 'encarregado')))
     if _papel(autor) != 'master':
         ids = {autor.id} | subordinados(autor.id)
         q = q.filter(User.id.in_(ids))
@@ -402,7 +404,7 @@ def criar_convite(autor, dados, agora=None):
             if NIVEL_NA_CADEIA.get(sup.role, 99) >= NIVEL_NA_CADEIA[role]:
                 raise CadastroInvalido('O superior precisa estar num nível acima '
                                        '(gerente › coordenador › supervisor › encarregado e '
-                                       'técnico).')
+                                       'técnico › ASG).')
 
     # Um convite aberto por e-mail e por quem convida: o novo substitui o
     # anterior (o convite de outra pessoa da gestão continua valendo).
@@ -588,11 +590,17 @@ def _dentro_da_carteira(autor, pessoa):
     return do_autor is None or da_pessoa <= do_autor
 
 
+# O ASG era o mesmo perfil do encarregado ("Encarregado / ASG"): continua
+# podendo ser autorizado (a separação dos perfis não tira nada de ninguém).
+PERFIS_AUTORIZAVEIS_NA_PASSAGEM = ('encarregado', 'asg')
+
+
 def pode_autorizar_passagem(autor, pessoa):
     """A gestão autoriza o encarregado ativo cujos locais estão TODOS na
     carteira dela (quem também atende o local de outro coordenador fica com
     a gestão de cima ou com o administrador)."""
-    return (pode_montar(autor) and pessoa is not None and pessoa.role == 'encarregado'
+    return (pode_montar(autor) and pessoa is not None
+            and pessoa.role in PERFIS_AUTORIZAVEIS_NA_PASSAGEM
             and pessoa.is_active and not pessoa.is_deleted
             and _dentro_da_carteira(autor, pessoa))
 
@@ -601,7 +609,8 @@ def encarregados_autorizaveis(autor):
     """Os encarregados que este gestor pode autorizar, em ordem de nome."""
     if not pode_montar(autor):
         return []
-    pessoas = (User.query.filter(User.role == 'encarregado', User.is_active.is_(True),
+    pessoas = (User.query.filter(User.role.in_(PERFIS_AUTORIZAVEIS_NA_PASSAGEM),
+                                 User.is_active.is_(True),
                                  User.is_deleted.is_(False)).order_by(User.name).all())
     return [p for p in pessoas if pode_autorizar_passagem(autor, p)]
 

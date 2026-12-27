@@ -94,7 +94,7 @@ def test_gerente_monta_o_contrato_e_a_pessoa_aceita_o_convite(servidor, navegado
     # Cada função mostra só os seus campos.
     pg.select_option('#role', label='Cliente (portal do cliente)')
     assert pg.is_visible('#cliente_id') and not pg.is_visible('#superior_id')
-    pg.select_option('#role', label='Encarregado / ASG')
+    pg.select_option('#role', label='Encarregado')
     assert not pg.is_visible('#cliente_id') and pg.is_visible('#superior_id')
     _sem_rolagem_lateral(pg)
     _capturar(pg, perfil, '4-equipe')

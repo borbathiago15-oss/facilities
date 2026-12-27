@@ -3,7 +3,8 @@
     Gerente ── responsável por clientes (``contratantes.gerente_id``)
     └─ Coordenador
        └─ Supervisor
-          └─ Encarregado / ASG · Técnico
+          └─ Encarregado · Técnico
+             └─ ASG
 
 Regras (decisões D44, D46, P9 a P12, P15):
 
@@ -213,14 +214,16 @@ def validar_superior(user, superior_id):
     nivel_sup = NIVEL_NA_CADEIA.get(sup.role)
     if nivel_sup is None or nivel_sup >= nivel:
         raise CadeiaInvalida('O superior precisa estar num nível acima '
-                             '(gerente › coordenador › supervisor › encarregado e técnico).')
+                             '(gerente › coordenador › supervisor › encarregado e técnico '
+                             '› ASG).')
     return sup.id
 
 
 def superiores_possiveis(role=None):
-    """Quem pode ser superior (gerente, coordenador e supervisor ativos)."""
+    """Quem pode ser superior (gerente, coordenador, supervisor e — para o
+    ASG — encarregado, ativos)."""
     q = User.query.filter(User.is_deleted.is_(False), User.is_active.is_(True),
-                          User.role.in_(('gerente', 'pleno', 'supervisor')))
+                          User.role.in_(('gerente', 'pleno', 'supervisor', 'encarregado')))
     pessoas = q.order_by(User.name).all()
     nivel = NIVEL_NA_CADEIA.get(role) if role else None
     if nivel is None:

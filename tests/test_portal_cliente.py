@@ -278,7 +278,7 @@ def test_o_local_mostra_indicadores_chamados_e_checklists(app_module, cena, libe
     assert [f['url'] for f in ex['fotos']] == [
         f"/cliente/fotos/checklist/{cena['foto_checklist']}"]
     # R5: a função, não o nome.
-    assert ex['detalhe'].endswith(' · Encarregado / ASG') and 'Eva Encarregada' not in pag
+    assert ex['detalhe'].endswith(' · Encarregado') and 'Eva Encarregada' not in pag
     for proibido in (MATERIAL, 'R$', COMENTARIO, 'Carla Coordenadora'):
         assert proibido not in pag, proibido
 

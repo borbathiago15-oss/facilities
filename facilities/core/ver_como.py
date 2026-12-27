@@ -41,7 +41,7 @@ CHAVE = 'ver_como'
 # Quem pode ser visto: a equipe e (teste 360-2) o cliente. Fora o
 # administrador.
 PERFIS_QUE_PODEM_SER_VISTOS = ('visualizador', 'gerente', 'pleno', 'supervisor',
-                               'encarregado', 'tecnico', 'cliente')
+                               'encarregado', 'asg', 'tecnico', 'cliente')
 # Perfis em que o modo é SÓ PARA VER: o pedido de "ver e testar envios" não
 # vale para eles (``iniciar`` grava "só ver").
 PERFIS_SO_PARA_VER = ('cliente',)

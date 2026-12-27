@@ -57,7 +57,7 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
     indicadores: [{ chave: 'aderencia', rotulo: 'Aderência à rota', pct: '50,0%', base: '1 de 2' },
       { chave: 'visitas', rotulo: 'Visitas conformes', pct: '—', base: 'sem movimento' }],
     chamados: [{ id: 7, numero: 'CH-00007', titulo: 'Lâmpada', situacao: 'Atrasado', atrasado: true, fotos: 2, quando: 'prazo 01/11 10:00', url: '/novo/cliente/chamados/7' }],
-    execucoes: [{ id: 5, onde: 'Banheiro · Pia', detalhe: 'Checklist · 01/11/2026 08:00 · Encarregado / ASG', nao_conformes: 1,
+    execucoes: [{ id: 5, onde: 'Banheiro · Pia', detalhe: 'Checklist · 01/11/2026 08:00 · Encarregado', nao_conformes: 1,
       fotos: [{ id: 11, url: '/cliente/fotos/checklist/11', alt: 'Foto depois do checklist' }] }],
     visitas: [], documentos: [{ id: 2, modelo: 'Checklist', nome: 'POP.pdf', url: '/cliente/documentos/2' }],
     links: { inicio: '/novo/cliente/', cobrar: '/novo/cliente/cobrancas?local=3' }, ...extra };

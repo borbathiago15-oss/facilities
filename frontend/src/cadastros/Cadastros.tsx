@@ -232,7 +232,7 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
         <input className="form-check-input" type="checkbox" id={`mne${sfx}`} name="mostrar_nome_executor" value="1"
           defaultChecked={!!(c && c.mostrar_nome_executor)} disabled={!dados.pode_mostrar_nome} />
         <label className="form-check-label small fw-semibold" htmlFor={`mne${sfx}`}>No portal do cliente, mostrar o nome de quem fez o checklist</label>
-        <div className="form-text">Desligado, o cliente vê só a função (ex.: Encarregado / ASG). Só o administrador muda, e só depois do aval do jurídico.</div>
+        <div className="form-text">Desligado, o cliente vê só a função (ex.: Encarregado, ASG). Só o administrador muda, e só depois do aval do jurídico.</div>
       </div></div>
       {/* O SLA dos avisos do QR, por categoria (teste de estresse): vazio não
           é mais "sem prazo" — vale o padrão da categoria, escrito no campo. */}
@@ -346,7 +346,7 @@ export function Trilha({ dados }: { dados: DadosDaTrilha }) {
             {ev.mudancas.length > 0 && (
               <ul className="small mb-0 mt-1">
                 {ev.mudancas.map(([campo, antes, depois], n) => (
-                  <li key={n}><code>{campo}</code>: {mudanca(ev.com_antes, antes, depois)}</li>
+                  <li key={n}><strong>{campo}</strong>: {mudanca(ev.com_antes, antes, depois)}</li>
                 ))}
               </ul>
             )}

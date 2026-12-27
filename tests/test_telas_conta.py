@@ -693,7 +693,7 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
     por_id = {p['id']: p for p in d['pessoas']}
     assert por_id[enc] == {
         'id': enc, 'nome': 'Eva Encarregada', 'email': 'lista.enc@trino.com',
-        'perfil': 'encarregado', 'perfil_rotulo': 'Encarregado / ASG', 'ativo': True,
+        'perfil': 'encarregado', 'perfil_rotulo': 'Encarregado', 'ativo': True,
         # Teste 360-3: a conta de convite ainda não aceito vem marcada.
         'convite_pendente': False,
         'todos_os_locais': False, 'superior_id': sup, 'cliente_id': None, 'locais': [local],
@@ -710,15 +710,19 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
     assert (eu['perfil'], eu['alcance'], eu['propria']) == ('master', 'todos os locais', True)
     # A própria conta não entra no "Ver como"; sem uso, o registro vem vazio.
     assert eu['pode_ver_como'] is False and d['ver_como'] == []
-    # Quem pode ser superior: gerente, coordenador e supervisor ativos.
-    assert [s['nome'] for s in d['superiores']] == superiores
-    assert {'id': sup, 'nome': 'Sueli Supervisora', 'perfil': 'Supervisor'} in d['superiores']
-    assert enc not in [s['id'] for s in d['superiores']]
+    # Quem pode ser superior: gerente, coordenador e supervisor ativos — e o
+    # encarregado, que só vale para o ASG (a tela o mostra só nesse caso).
+    assert [s['nome'] for s in d['superiores'] if s['papel'] != 'encarregado'] == superiores
+    assert {'id': sup, 'nome': 'Sueli Supervisora', 'perfil': 'Supervisor',
+            'papel': 'supervisor'} in d['superiores']
+    assert all(s['perfil'] == 'Encarregado' for s in d['superiores']
+               if s['papel'] == 'encarregado')
+    assert [s['papel'] for s in d['superiores'] if s['id'] == enc] == ['encarregado']
     assert d['perfis'] == [
         ['master', 'Administrador'], ['visualizador', 'Diretoria (só leitura)'],
         ['gerente', 'Gerente'], ['pleno', 'Coordenador'], ['supervisor', 'Supervisor'],
-        ['encarregado', 'Encarregado / ASG'], ['tecnico', 'Técnico de manutenção'],
-        ['cliente', 'Cliente (portal do cliente)']]
+        ['encarregado', 'Encarregado'], ['asg', 'ASG'],
+        ['tecnico', 'Técnico de manutenção'], ['cliente', 'Cliente (portal do cliente)']]
     assert [k for k, _ in d['permissoes']] == ['diario_config']
     assert {'id': local, 'nome': 'Shopping Centro', 'ativo': True} in d['locais']
     assert d['clientes'] == []

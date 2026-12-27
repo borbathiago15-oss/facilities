@@ -27,16 +27,20 @@ regra é 400 com a mesma frase. O CSRF vai no cabeçalho, como em toda a
 ``/api/v1``. As etiquetas de QR (o PDF), o ``/q/<código>``, a logo e o link
 público do convite continuam no servidor. Sem cópia no aparelho (gestão).
 """
+import json
+from datetime import datetime
+
 from flask import current_app, get_flashed_messages, jsonify, request, url_for
 from flask_login import current_user, login_required
 from werkzeug.datastructures import MultiDict
 
+from facilities import tempo
 from facilities.cadastros import centros_telas as centros
 from facilities.cadastros import novo_contrato as nc
 from facilities.cadastros import rotas as cad
 from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required, id_do_caminho
-from facilities.extensions import limiter
+from facilities.extensions import db, limiter
 from facilities.rotas.sla import PRAZO_PADRAO_MIN
 from facilities.telas import _casca, api, bp
 from facilities.telas.estreia import url_nova
@@ -398,8 +402,112 @@ def _texto_jinja(v):
     return '—' if v is None else str(v)
 
 
+# ── O histórico em palavras (teste de estresse, 27/12/2026) ───────────────
+# O histórico mostrava o nome da COLUNA do banco (``cost_center``,
+# ``is_active``, ``estado_id``) e o valor cru (``True``, o número do estado,
+# o JSON dos prazos). Quem lê é o gestor, não quem programa: o campo vai pelo
+# nome que a tela de cadastro usa, e o valor em palavras.
+ROTULOS_DA_TRILHA = {
+    'nome': 'Nome', 'name': 'Nome', 'sigla': 'Sigla', 'cnpj': 'CNPJ',
+    'is_active': 'Ativo', 'is_deleted': 'Excluído',
+    'centro_custo': 'Centro de custo', 'cost_center': 'Centro de custo',
+    'endereco': 'Endereço', 'descricao': 'Descrição',
+    'empresa_id': 'Empresa do grupo', 'contratante_id': 'Cliente', 'estado_id': 'Estado',
+    'gerente_id': 'Gerente responsável', 'responsible_user_id': 'Responsável',
+    'client_id': 'Local', 'setor_id': 'Setor', 'ambiente_id': 'Ambiente',
+    'equipamento_id': 'Equipamento', 'checklist_id': 'Checklist',
+    'latitude': 'Latitude', 'longitude': 'Longitude',
+    'raio_gps_m': 'Raio da posição (metros)',
+    'posicao_marcada_em': 'Posição marcada em', 'posicao_marcada_por': 'Posição marcada por',
+    'patrimonio': 'Patrimônio', 'fabricante': 'Fabricante', 'modelo': 'Modelo',
+    'codigo_qr': 'Código do QR', 'entrada_do_local': 'É a entrada do local',
+    'prazos_ocorrencia_json': 'Prazo dos avisos do QR (SLA)',
+    'prazos_chamado_json': 'Regras dos chamados',
+    'prazo_pedido_insumo_horas': 'Prazo do pedido de material (horas)',
+    'mostrar_nome_executor': 'Cliente vê o nome de quem executou', 'logo_key': 'Logo',
+}
+
+
+def _campo_da_trilha(campo):
+    """O nome do campo como a tela de cadastro o chama; o que não está na
+    lista vai sem o sublinhado e sem o ``_id`` — nunca o nome cru da coluna."""
+    if campo in ROTULOS_DA_TRILHA:
+        return ROTULOS_DA_TRILHA[campo]
+    limpo = campo[:-3] if campo.endswith('_id') else campo
+    limpo = limpo[:-5] if limpo.endswith('_json') else limpo
+    return limpo.replace('_', ' ').strip().capitalize() or campo
+
+
+def _nomeador_da_trilha():
+    """→ ``nome(campo, id)``: o nome do registro que o campo aponta (o estado,
+    o cliente, a pessoa…), com memória para não repetir a consulta."""
+    from facilities.cadastros.models import (Ambiente, Contratante, Empresa, Equipamento,
+                                             Estado, Setor)
+    from facilities.core.models import Client, User
+    from facilities.rotas.models import ChecklistModelo
+    modelos = {
+        'estado_id': (Estado, 'nome'), 'contratante_id': (Contratante, 'nome'),
+        'empresa_id': (Empresa, 'nome'), 'client_id': (Client, 'name'),
+        'setor_id': (Setor, 'nome'), 'ambiente_id': (Ambiente, 'nome'),
+        'equipamento_id': (Equipamento, 'nome'), 'checklist_id': (ChecklistModelo, 'nome'),
+        'gerente_id': (User, 'name'), 'responsible_user_id': (User, 'name'),
+        'posicao_marcada_por': (User, 'name'),
+    }
+    memoria = {}
+
+    def nome(campo, valor):
+        if campo not in modelos or isinstance(valor, bool) or not isinstance(valor, int):
+            return None
+        chave = (campo, valor)
+        if chave not in memoria:
+            modelo, atributo = modelos[campo]
+            obj = db.session.get(modelo, valor)
+            memoria[chave] = getattr(obj, atributo, None) if obj is not None else None
+        return memoria[chave]
+    return nome
+
+
+def _prazos_em_palavras(bruto):
+    """O JSON dos prazos do aviso do QR → "Local sujo: 45 min; …"."""
+    from facilities.rotas import sla
+    from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
+    try:
+        prazos = json.loads(bruto)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(prazos, dict) or not prazos:
+        return None
+    return '; '.join(f'{TIPOS_OCORRENCIA_PUBLICA.get(k, k)}: {sla.em_palavras(v)}'
+                     for k, v in prazos.items() if isinstance(v, int))
+
+
+def _valor_da_trilha(campo, valor, nome):
+    if valor is None or valor == '':
+        return '—'
+    if valor is True:
+        return 'sim'
+    if valor is False:
+        return 'não'
+    do_registro = nome(campo, valor)
+    if do_registro:
+        return do_registro
+    if campo == 'prazos_ocorrencia_json':
+        return _prazos_em_palavras(valor) or '—'
+    if campo == 'prazos_chamado_json':
+        return 'definidas'                 # o detalhe está em Cadastros › Clientes
+    if campo == 'logo_key':
+        return 'enviada'
+    if campo.endswith('_em') and isinstance(valor, str):
+        try:
+            return tempo.fmt(datetime.fromisoformat(valor))
+        except ValueError:
+            return valor
+    return str(valor)
+
+
 def dados_da_trilha(c):
     loc = c['local']
+    nome = _nomeador_da_trilha()
     return {
         'local': {'id': loc.id, 'nome': loc.name} if loc else None,
         'entidade': c['entidade'],
@@ -410,7 +518,8 @@ def dados_da_trilha(c):
             'acao': c['acoes'].get(ev.acao, ev.acao), 'entidade_id': ev.entidade_id,
             'quando': _hora(ev.criado_em), 'autor': ev.autor.name if ev.autor else 'sistema',
             'com_antes': bool(ev.antes_json),
-            'mudancas': [[campo, _texto_jinja(antes), _texto_jinja(depois)]
+            'mudancas': [[_campo_da_trilha(campo), _valor_da_trilha(campo, antes, nome),
+                          _valor_da_trilha(campo, depois, nome)]
                          for campo, antes, depois in c['diferencas'](ev)],
         } for ev in c['eventos']],
     }
@@ -713,7 +822,7 @@ def dados_da_equipe(c):
         # ``pendente``: convidada que ainda não aceitou — já pode ser o
         # "Responde a" de outro convite (teste 360-3).
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
-                        'pendente': bool(s.convite_pendente)}
+                        'papel': s.role, 'pendente': bool(s.convite_pendente)}
                        for s in c['superiores'] if s.id != eu.id],
         # Os locais do cliente deste local; os dos outros clientes vão à
         # parte, por cliente (teste de estresse: a lista vinha misturada).

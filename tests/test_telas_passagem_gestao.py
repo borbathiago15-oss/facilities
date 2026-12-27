@@ -178,7 +178,7 @@ def test_relatorio_recusa_sem_contrato_ou_fora_da_regua(app_module, gestor):
     ``contexto_relatorio_mensal``."""
     c = gestor['gestor']
     local = f"?client_id={gestor['local']}"
-    for q, frase in (('', 'Informe o contrato (client_id).'), (local + '&mes=0', 'Competência inválida.'),
+    for q, frase in (('', 'Escolha o local.'), (local + '&mes=0', 'Competência inválida.'),
                      (local + '&ano=1999', 'Competência inválida.'),
                      (local + '&mes=abc', 'Competência inválida.')):
         r = c.get('/api/v1/passagem/relatorio-mensal' + q)

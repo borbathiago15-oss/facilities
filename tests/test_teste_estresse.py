@@ -438,7 +438,7 @@ def test_equipe_de_hoje_sai_das_rotas_e_a_tela_e_por_cliente(app_module, supervi
     a1 = _local_da_tela(tela, d['a1'])
     assert a1['linhas'] == [{
         'escala_id': None, 'funcionario_id': None, 'funcionario': 'Ana da Rota',
-        'detalhe': 'Rota Manhã · 00:00 às 23:59 · Encarregado / ASG', 'presenca': None,
+        'detalhe': 'Rota Manhã · 00:00 às 23:59 · Encarregado', 'presenca': None,
         'da_rota': {'rota_id': d['rota_a1'], 'user_id': d['ana']}}]
     assert [x['funcionario'] for x in _local_da_tela(tela, d['b1'])['linhas']] == [
         'Bruno da Rota']
@@ -482,7 +482,7 @@ def test_presenca_e_cobertura_de_quem_esta_escalado_na_rota(app_module, supervis
         # escala de posto, nenhuma — a escala do dia continua saindo da rota.
         ana = Funcionario.query.filter_by(user_id=d['ana']).one()
         assert (ana.client_id, ana.nome, ana.funcao) == (d['a1'], 'Ana da Rota',
-                                                         'Encarregado / ASG')
+                                                         'Encarregado')
         posto = Posto.query.filter_by(rota_id=d['rota_a1']).one()
         assert (posto.nome, posto.hora_inicio.strftime('%H:%M'),
                 posto.hora_fim.strftime('%H:%M')) == ('Manhã', '00:00', '23:59')
@@ -1096,6 +1096,17 @@ def test_relatorio_de_cumprimento_do_sla_por_cliente_e_categoria(app_module, qr_
     assert asg.get(f'/api/v1/relatorios/sla{busca}').status_code == 403
 
 
+def test_botao_do_modelo_padrao_recusa_envio_torto_sem_quebrar(app_module, dois_clientes):
+    """A varredura de entradas hostis achou: uma lista no lugar do objeto e um
+    id que não cabe na coluna derrubavam a rota nova (erro 500)."""
+    c = dois_clientes['c']
+    url = '/passagem-de-turno/api/modelo-padrao'
+    assert c.post(url, json=[1, 2]).status_code == 400
+    assert c.post(url, json={'client_id': 'abc'}).status_code == 400
+    assert c.post(url, json={'client_id': 10 ** 30}).status_code == 404
+    assert c.post(url, json={'client_id': -1}).status_code == 404
+
+
 # ── 7. A segunda leva ─────────────────────────────────────────────────────
 
 def test_gestor_do_portal_aparece_na_equipe_do_local(app_module, dois_clientes):
@@ -1266,3 +1277,106 @@ def test_aviso_do_qr_aparece_tambem_em_chamados(app_module, qr_do_sla):
     asg = fabrica.entrar(app_module, 'asg.chamados@trino.com')
     [do_asg] = [x for x in ler(asg, '/api/v1/chamados/')['avisos_do_qr'] if x['id'] == vencido]
     assert do_asg['url'].startswith('/novo/app/turno?ponto=')
+
+
+def test_asg_e_um_perfil_separado_do_encarregado_com_o_mesmo_acesso(app_module, dois_clientes):
+    """O erro: encarregado e ASG eram um perfil só ("Encarregado / ASG") — na
+    equipe, na escala e no portal não dava para saber quem era quem. Agora
+    são dois perfis; o ASG tem o MESMO acesso (nada foi restringido) e pode
+    responder a um encarregado."""
+    from app import User, db
+    from facilities.campo.rotas import PERFIS_DO_CAMPO
+    from facilities.core.models import (MODULOS_DO_PERFIL, NIVEL_NA_CADEIA, PERFIS)
+    from facilities.equipes.servico import PERFIS_QUE_COBREM
+    from facilities.rotas.servico import PERFIS_ESCALAVEIS, PERFIS_QUE_EXECUTAM
+    assert (PERFIS['encarregado'], PERFIS['asg']) == ('Encarregado', 'ASG')
+    assert MODULOS_DO_PERFIL['asg'] == MODULOS_DO_PERFIL['encarregado']
+    assert NIVEL_NA_CADEIA['asg'] > NIVEL_NA_CADEIA['encarregado']
+    for lista in (PERFIS_DO_CAMPO, PERFIS_QUE_COBREM, PERFIS_ESCALAVEIS, PERFIS_QUE_EXECUTAM):
+        assert 'asg' in lista and 'encarregado' in lista
+    d = dois_clientes
+    c = d['c']                                       # o gerente
+    with app_module.app.app_context():
+        enc = fabrica.pessoa(app_module, 'enc.lider@trino.com', 'encarregado', locais=[d['a1']],
+                             nome='Elias Encarregado')
+        db.session.get(User, enc).superior_id = d['sup_a']
+        db.session.commit()
+    # O convite oferece os dois perfis; o encarregado está na lista do
+    # "Responde a" (a tela só o mostra quando a função escolhida é ASG).
+    tela = ler(c, f'{CADASTROS}/novo-contrato/{d["a1"]}/equipe')
+    assert ['encarregado', 'Encarregado'] in tela['perfis'] and ['asg', 'ASG'] in tela['perfis']
+    assert {'id': enc, 'papel': 'encarregado'}.items() <= next(
+        s for s in tela['superiores'] if s['id'] == enc).items()
+    # Convidar um ASG que responde ao encarregado: aceito.
+    email = f'asg.{d["sufixo"]}@trino.com'
+    j = enviar(c, f'{CADASTROS}/novo-contrato/{d["a1"]}/equipe', {
+        'nome': 'Zeca ASG', 'email': email, 'role': 'asg', 'superior_id': str(enc),
+        'locais': [str(d['a1'])]}, content_type='multipart/form-data')
+    assert 'error' not in j
+    with app_module.app.app_context():
+        zeca = User.query.filter_by(email=email).one()
+        assert (zeca.role, zeca.superior_id, zeca.perfil_rotulo) == ('asg', enc, 'ASG')
+        assert zeca.can_view('chamados') and zeca.can_view('diario_operacional')
+    # Um supervisor NÃO pode responder a um encarregado: a cadeia recusa.
+    j = enviar(c, f'{CADASTROS}/novo-contrato/{d["a1"]}/equipe', {
+        'nome': 'Sup Errado', 'email': f'sup.errado.{d["sufixo"]}@trino.com', 'role': 'supervisor',
+        'superior_id': str(enc), 'locais': [str(d['a1'])]},
+        content_type='multipart/form-data', status=400)
+    assert j['error'].startswith('O superior precisa estar num nível acima')
+    # Na equipe do local cada um aparece com o seu perfil.
+    equipe = {u['id']: u['perfil'] for u in
+              ler(c, f'{CADASTROS}/novo-contrato/{d["a1"]}/equipe')['equipe']}
+    assert equipe[enc] == 'Encarregado' and equipe[zeca.id] == 'ASG'
+
+
+# ── 8. Textos crus ────────────────────────────────────────────────────────
+
+def test_historico_do_cadastro_fala_em_palavras_e_nao_em_coluna_do_banco(app_module,
+                                                                          dois_clientes):
+    """O erro: o histórico mostrava ``cost_center``, ``is_active``,
+    ``estado_id: 5`` e ``True`` — o nome da coluna e o valor cru."""
+    from app import Client, db
+    from facilities.cadastros import servico
+    from facilities.cadastros.models import Estado
+    from facilities.telas.cadastros import _campo_da_trilha
+    d = dois_clientes
+    with app_module.app.app_context():
+        loc = db.session.get(Client, d['a2'])
+        antes = servico.foto(loc)
+        pe = Estado.query.filter_by(sigla='PE').one()
+        loc.estado_id, loc.is_active, loc.endereco = pe.id, False, 'Rua do Teste, 10'
+        loc.cost_center = f'CC-HIST-{d["sufixo"]}'
+        from app import User
+        servico.registrar('local', loc, 'alterado', antes, db.session.get(User, d['gerente']),
+                          client_id=loc.id)
+        db.session.commit()
+    tela = ler(d['c'], f'{CADASTROS}/locais/{d["a2"]}/trilha')
+    ev = tela['eventos'][0]
+    mudancas = {campo: (a, b) for campo, a, b in ev['mudancas']}
+    assert mudancas['Estado'][1] == 'Pernambuco'              # não o número do estado
+    assert mudancas['Ativo'] == ('sim', 'não')                # não True / False
+    assert mudancas['Endereço'][1] == 'Rua do Teste, 10'
+    assert mudancas['Centro de custo'][1] == f'CC-HIST-{d["sufixo"]}'
+    # Nenhum nome de coluna na tela, em evento nenhum do local.
+    for evento in tela['eventos']:
+        for campo, antes_, depois in evento['mudancas']:
+            assert '_' not in campo and campo[0].isupper(), campo
+            assert antes_ not in ('True', 'False', 'None') and depois not in ('True', 'False',
+                                                                              'None')
+    # A coluna que ainda não tem nome na lista sai sem sublinhado, nunca crua.
+    assert _campo_da_trilha('turno_padrao_id') == 'Turno padrao'
+    assert _campo_da_trilha('raio_gps_m') == 'Raio da posição (metros)'
+
+
+def test_recusas_falam_a_lingua_de_quem_esta_no_posto(app_module, dois_clientes):
+    """O erro: "falta o client_id", "Informe o contrato (client_id)" e "Diga o
+    local (?local=<id>)" — nome de campo e de parâmetro na frase da tela."""
+    c = dois_clientes['c']
+    r = c.post('/passagem-de-turno/api/turnos', json={})
+    assert r.status_code == 400
+    assert r.get_json()['error'] == ('Envio incompleto: falta o local. '
+                                     'Recarregue a tela e tente de novo.')
+    r = c.get('/app/api/turno')
+    assert r.status_code == 400 and r.get_json()['error'] == 'Escolha o local.'
+    for frase in (r.get_json()['error'],):
+        assert 'client_id' not in frase and '<id>' not in frase

@@ -383,7 +383,7 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     assert d['execucoes'] == [{
         'id': ex, 'onde': 'Banheiro masculino 2º andar · Porta do banheiro',
         # R5: a função, não o nome.
-        'detalhe': f'Checklist do banheiro · {concluida} · Encarregado / ASG',
+        'detalhe': f'Checklist do banheiro · {concluida} · Encarregado',
         'nao_conformes': 0,
         'fotos': [{'id': foto, 'url': f'/cliente/fotos/checklist/{foto}',
                    'alt': 'Foto depois do checklist'}]}]

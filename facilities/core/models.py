@@ -21,7 +21,13 @@ os de baixo veem):
                      pede tarefas, acompanha painel e chamados.
 * ``supervisor``   — Supervisor: acompanha a equipe dos locais dele e também
                      faz a passagem/checklist.
-* ``encarregado``  — Encarregado ou ASG: faz a passagem/checklist e abre chamados.
+* ``encarregado``  — Encarregado: lidera a turma no posto; faz a passagem/checklist
+                     e abre chamados.
+* ``asg``          — ASG (auxiliar de serviços gerais): o mesmo acesso do
+                     encarregado — o que muda é o nome do perfil e o lugar na
+                     cadeia (pode responder a um encarregado). Separado do
+                     encarregado no teste de estresse (27/12/2026): antes os
+                     dois eram um perfil só, "Encarregado / ASG".
 * ``tecnico``      — Técnico de manutenção (nível do encarregado): atende os
                      chamados e faz a passagem da equipe dele.
 * ``cliente``      — Usuário do cliente: só entra no portal (``/cliente``),
@@ -44,7 +50,8 @@ PERFIS = {
     'gerente': 'Gerente',
     'pleno': 'Coordenador',
     'supervisor': 'Supervisor',
-    'encarregado': 'Encarregado / ASG',
+    'encarregado': 'Encarregado',
+    'asg': 'ASG',
     'tecnico': 'Técnico de manutenção',
     'cliente': 'Cliente (portal do cliente)',
 }
@@ -54,9 +61,9 @@ PERFIS_DE_GESTAO = ('master', 'gerente', 'pleno')
 
 # A cadeia: o superior direto precisa estar num nível ACIMA (número menor).
 # Pular nível vale (encarregado direto sob o coordenador, num local sem
-# supervisor). Administrador, diretoria e cliente ficam fora da cadeia.
+# supervisor; ASG direto sob o supervisor, num posto sem encarregado). Administrador, diretoria e cliente ficam fora da cadeia.
 NIVEL_NA_CADEIA = {'gerente': 1, 'pleno': 2, 'supervisor': 3,
-                   'encarregado': 4, 'tecnico': 4}
+                   'encarregado': 4, 'tecnico': 4, 'asg': 5}
 
 # Segunda etapa obrigatória (auditoria SEC-001, decisão do dono 19/10/2026):
 # quem enxerga vários locais não entra só com a senha. O cliente já era
@@ -82,6 +89,7 @@ MODULOS_DO_PERFIL = {
     'pleno': (MODULO_PASSAGEM, MODULO_CHAMADOS),
     'supervisor': (MODULO_PASSAGEM, MODULO_CHAMADOS),
     'encarregado': (MODULO_PASSAGEM, MODULO_CHAMADOS),
+    'asg': (MODULO_PASSAGEM, MODULO_CHAMADOS),
     'tecnico': (MODULO_PASSAGEM, MODULO_CHAMADOS),
     'visualizador': (),
     'cliente': (),

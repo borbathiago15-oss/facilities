@@ -20,7 +20,7 @@ from facilities.core.acesso import clientes_visiveis
 bp = Blueprint('campo', __name__, url_prefix='/app')
 
 # Quem cai no aplicativo depois do login.
-PERFIS_DO_CAMPO = ('encarregado', 'tecnico', 'supervisor')
+PERFIS_DO_CAMPO = ('encarregado', 'asg', 'tecnico', 'supervisor')
 
 
 def destino_depois_do_login(user):

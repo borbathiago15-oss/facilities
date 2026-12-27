@@ -440,7 +440,7 @@ def _e_do_local(funcionario, local_id):
 
 # Quem cobre uma falta pelo login, sem cadastro de funcionário: o pessoal do
 # posto. O supervisor lança a presença — não entra na lista de quem cobre.
-PERFIS_QUE_COBREM = ('encarregado', 'tecnico')
+PERFIS_QUE_COBREM = ('encarregado', 'asg', 'tecnico')
 
 
 def _logins_que_cobrem(local_id):

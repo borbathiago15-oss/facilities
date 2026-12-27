@@ -36,7 +36,7 @@ def test_toda_mudanca_gera_evento_com_antes_e_depois(app_module, auth_client):
     # E é o que o histórico do local mostra: o renomeio com o antes e o depois.
     d = fabrica.ler(auth_client, f"{API}/locais/{ids['local']}/trilha")
     [ev] = [e for e in d['eventos'] if (e['entidade'], e['acao']) == ('Setor', 'Alterado')]
-    assert ev['com_antes'] and ['nome', 'Administrativo', 'Administração'] in ev['mudancas']
+    assert ev['com_antes'] and ['Nome', 'Administrativo', 'Administração'] in ev['mudancas']
     assert ev['autor'] == 'Administrador' and ev['entidade_id'] == ids['setor']
     assert {e['entidade'] for e in d['eventos'] if e['acao'] == 'Desativado'} == {
         'Setor', 'Ambiente', 'Equipamento', 'Ponto'}
@@ -58,7 +58,7 @@ def test_edicao_do_local_entra_na_trilha(app_module, auth_client):
     assert d['local'] == {'id': cid, 'nome': nome}
     [na_tela] = d['eventos']
     assert (na_tela['entidade'], na_tela['acao'], na_tela['entidade_id']) == ('Local', 'Alterado', cid)
-    assert ['cost_center', antes or '—', 'CS-9'] in na_tela['mudancas']
+    assert ['Centro de custo', antes or '—', 'CS-9'] in na_tela['mudancas']
 
 
 def test_trilha_aparece_e_nao_tem_rota_de_apagar(app_module, auth_client):
@@ -67,7 +67,7 @@ def test_trilha_aparece_e_nao_tem_rota_de_apagar(app_module, auth_client):
     d = fabrica.ler(auth_client, f'{API}/trilha')
     [ponto] = [e for e in d['eventos'] if e['entidade'] == 'Ponto']
     assert ponto['acao'] == 'Cadastrado' and not ponto['com_antes']
-    assert ['nome', '—', 'Porta do banheiro'] in ponto['mudancas']
+    assert ['Nome', '—', 'Porta do banheiro'] in ponto['mudancas']
     assert {e['entidade'] for e in d['eventos']} >= {'Empresa', 'Cliente', 'Setor', 'Ambiente',
                                                     'Equipamento', 'Ponto'}
     regras = [r for r in app_module.app.url_map.iter_rules() if 'trilha' in r.rule]

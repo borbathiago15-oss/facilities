@@ -395,7 +395,8 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="col-md-4" data-so-equipe hidden={!campos.equipe}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
               <select className="form-select" id="superior_id" name="superior_id" defaultValue="">
                 <option value="">{dados.eu.e_admin ? 'Ninguém (fora da cadeia)' : `Você (${dados.eu.nome})`}</option>
-                {dados.superiores.map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
+                {/* O encarregado só pode ser superior de um ASG (teste de estresse). */}
+                {dados.superiores.filter((s) => s.papel !== 'encarregado' || papel === 'asg').map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
               </select></div>
             {valores.includes('cliente') && dados.clientes.length > 0 && (
               <div className="col-md-4" data-so-cliente hidden={!campos.cliente}><label className="form-label small fw-semibold" htmlFor="cliente_id">De qual cliente</label>

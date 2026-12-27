@@ -152,7 +152,9 @@ export type DadosDaEquipe = {
   eu: { nome: string; e_admin: boolean };
   // ``pendente``: convidada que ainda não aceitou o convite (teste 360-3).
   // Só quem cuida do cliente deste local (teste de estresse).
-  superiores: { id: number; nome: string; perfil: string; pendente?: boolean }[];
+  /** ``papel``: o perfil interno — o encarregado só é oferecido como superior
+   *  quando a função escolhida é ASG. */
+  superiores: { id: number; nome: string; perfil: string; papel?: string; pendente?: boolean }[];
   // Os locais do cliente deste local; os dos outros clientes, à parte.
   locais: Id[];
   outros_locais?: { cliente: string; locais: Id[] }[];

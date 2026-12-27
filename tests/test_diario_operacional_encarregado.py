@@ -608,7 +608,7 @@ def test_o_cabecalho_vem_preenchido_com_quem_e_onde(piso, app_module, operacao):
     d = ler(piso, '/api/v1/passagem/turno')
     # O nome (e o perfil) de quem está lançando.
     assert d['usuario'] == {'nome': 'Encarregado do T1',
-                            'perfil': 'Encarregado / ASG'}
+                            'perfil': 'Encarregado'}
     assert d['clients'] == [{'id': operacao['client_id'], 'nome': nome_cliente}]
     assert d['centro_custo'] == 'CC-TESTE-9'
 

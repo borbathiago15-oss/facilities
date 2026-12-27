@@ -431,10 +431,10 @@ def test_trilha_traz_os_dados_da_tela(app_module, cena, auth_client):
     [area] = [e for e in d['eventos'] if e['entidade_id'] == cena['area']]
     assert (area['acao'], area['autor'], area['quando'], area['com_antes']) == (
         'Cadastrado', 'Gerente Cadastros', quando, False)
-    assert ['nome', '—', f'Banheiro {SEGREDO}'] in area['mudancas']
+    assert ['Nome', '—', f'Banheiro {SEGREDO}'] in area['mudancas']
     # O ponto que veio sem autor (a fábrica): "sistema".
     [porta] = [e for e in d['eventos'] if e['entidade_id'] == cena['ponto']]
-    assert porta['autor'] == 'sistema' and ['nome', '—', 'Porta do banheiro'] in porta['mudancas']
+    assert porta['autor'] == 'sistema' and ['Nome', '—', 'Porta do banheiro'] in porta['mudancas']
 
     # Tipo que não existe: sem filtro (o histórico inteiro).
     d = fabrica.ler(c, f'{API}/trilha?entidade=xpto')
@@ -569,14 +569,17 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     d = fabrica.ler(c, f'{API}/novo-contrato/{a}/equipe')
     # Quem o gerente pode convidar, na ordem da lista.
     assert d['perfis'] == [['pleno', 'Coordenador'], ['supervisor', 'Supervisor'],
-                           ['encarregado', 'Encarregado / ASG'],
+                           ['encarregado', 'Encarregado'], ['asg', 'ASG'],
                            ['tecnico', 'Técnico de manutenção'],
                            ['cliente', 'Cliente (portal do cliente)']]
-    # "Responde a": "Você (Gerente Cadastros)" e a equipe dele (ninguém ainda).
+    # "Responde a": "Você (Gerente Cadastros)" e a equipe dele — só a
+    # encarregada convidada, que a tela oferece apenas para o convite de ASG
+    # (teste de estresse: o ASG pode responder a um encarregado).
     assert d['eu'] == {'nome': 'Gerente Cadastros', 'e_admin': False}
-    assert d['superiores'] == []
+    assert [(s['nome'], s['papel'], s['perfil'], s['pendente']) for s in d['superiores']] == [
+        (f'Convidada {SEGREDO}', 'encarregado', 'Encarregado', True)]
     assert d['convites'] == [{'id': cena['convite'], 'nome': f'Convidada {SEGREDO}',
-                              'perfil': 'Encarregado / ASG', 'situacao': 'pendente'}]
+                              'perfil': 'Encarregado', 'situacao': 'pendente'}]
     assert [x['nome'] for x in d['equipe']] == equipe
     # Cada pessoa com os locais dela (teste 360, 26/12/2026): o gerente não
     # altera os próprios locais.
@@ -598,7 +601,7 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     [conv] = d['convites']
     assert conv['email'].startswith('conv.') and conv['email'].endswith('@trino.com')
     assert {k: v for k, v in conv.items() if k != 'email'} == {
-        'id': cena['convite'], 'nome': f'Convidada {SEGREDO}', 'perfil': 'Encarregado / ASG',
+        'id': cena['convite'], 'nome': f'Convidada {SEGREDO}', 'perfil': 'Encarregado',
         'situacao': 'pendente', 'onde': LOCAL_A, 'criado_por': 'Gerente Cadastros',
         'criado_em': criado_em}
     # O link do convite não está em leitura nenhuma (só na resposta do envio).
@@ -948,8 +951,8 @@ def test_novo_contrato_grava_e_recusa(app_module, cena):
     j = r.get_json()
     assert r.status_code == 200 and r.headers['Cache-Control'] == 'no-store', j
     assert j['convite'] == {'nome': 'Joana', 'email': f'joana.n.{sufixo}@trino.com'}
-    assert j['perfil'] == 'Encarregado / ASG'
-    # "Joana · Encarregado / ASG · <os locais>".
+    assert j['perfil'] == 'Encarregado'
+    # "Joana · Encarregado · <os locais>".
     assert sorted(j['locais']) == sorted([LOCAL_A, f'L Novo {sufixo}'])
     assert j['enviado'] is None                          # sem servidor de e-mail
     link = re.fullmatch(r'http://localhost/convite/([A-Za-z0-9_-]{30,})', j['link'])

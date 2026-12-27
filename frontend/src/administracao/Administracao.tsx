@@ -21,6 +21,11 @@ const API = '/api/v1/admin';
 
 function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null }) {
   const sfx = u ? String(u.id) : 'novo';
+  // O encarregado só pode ser superior de um ASG: a lista segue o perfil escolhido
+  // (e mantém o superior que a pessoa já tem, para o formulário não o trocar calado).
+  const [papel, setPapel] = useState(u ? u.perfil : 'encarregado');
+  const superiores = dados.superiores.filter((s) => (!u || s.id !== u.id)
+    && (s.papel !== 'encarregado' || papel === 'asg' || (!!u && u.superior_id === s.id)));
   return (
     <div className="row g-2">
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`nome${sfx}`}>Nome</label>
@@ -28,24 +33,24 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`email${sfx}`}>E-mail (login)</label>
         <input className="form-control" id={`email${sfx}`} name="email" type="email" defaultValue={u ? u.email : ''} required maxLength={150} /></div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`perfil${sfx}`}>Perfil</label>
-        <select className="form-select" id={`perfil${sfx}`} name="role" defaultValue={u ? u.perfil : 'encarregado'}>
+        <select className="form-select" id={`perfil${sfx}`} name="role" defaultValue={u ? u.perfil : 'encarregado'} onChange={(ev) => setPapel(ev.target.value)}>
           {dados.perfis.map(([chave, rotulo]) => <option value={chave} key={chave}>{rotulo}</option>)}
         </select></div>
       <div className="col-md-6 d-flex align-items-end">
         <div className="form-check">
           <input className="form-check-input" type="checkbox" name="all_clients" value="1" id={`todos${sfx}`} defaultChecked={!!u && u.todos_os_locais} />
           <label className="form-check-label small" htmlFor={`todos${sfx}`}>Todos os locais (inclusive os futuros)</label>
-          <div className="form-text">Supervisor, encarregado e técnico: só os locais da gestão acima na cadeia. A diretoria vê sempre todos.</div>
+          <div className="form-text">Supervisor, encarregado, ASG e técnico: só os locais da gestão acima na cadeia. A diretoria vê sempre todos.</div>
         </div>
       </div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`sup${sfx}`}>Superior direto</label>
         <select className="form-select" id={`sup${sfx}`} name="superior_id" defaultValue={u && u.superior_id !== null ? String(u.superior_id) : ''}>
           <option value="">Ninguém (topo da cadeia, ou fora dela)</option>
-          {dados.superiores.filter((s) => !u || s.id !== u.id).map((s) => (
+          {superiores.map((s) => (
             <option value={s.id} key={s.id}>{s.nome} — {s.perfil}</option>
           ))}
         </select>
-        <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado/ASG e Técnico. Quem está acima vê os locais de quem está abaixo.</div></div>
+        <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado e Técnico › ASG. Quem está acima vê os locais de quem está abaixo.</div></div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`cli${sfx}`}>Cliente (só para o perfil Cliente)</label>
         <select className="form-select" id={`cli${sfx}`} name="cliente_id" defaultValue={u && u.cliente_id !== null ? String(u.cliente_id) : ''}>
           <option value="">—</option>

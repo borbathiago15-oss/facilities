@@ -42,7 +42,7 @@ NAO_E_TELA = {
     'chamados.baixar_anexo',
     'diario_operacional.baixar_anexo', 'materiais.foto', 'visitas.foto',
     'portal.documento', 'portal.foto_chamado', 'portal.foto_checklist', 'portal.foto_visita',
-    'portal.relatorio_arquivo', 'relatorios.baixar', 'rotas.documento', 'rotas.foto',
+    'portal.relatorio_arquivo', 'relatorios.baixar', 'relatorios.baixar_sla', 'rotas.documento', 'rotas.foto',
     'rotas.referencia', 'publico.foto_da_ocorrencia',
     # Dados (JSON) das telas e da integração.
     'diario_operacional.listar_tarefas_turno', 'publico.presenca_agora', 'publico.push_chave',

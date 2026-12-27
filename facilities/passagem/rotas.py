@@ -132,6 +132,11 @@ MSG_SEM_TURNO = ('Escolha o turno antes de salvar ou encerrar a passagem. Se a l
 RASCUNHOS_NA_TELA = 10
 
 
+# O que falta, na língua de quem está no posto (a mensagem dizia "falta o
+# client_id" — teste de estresse, 27/12/2026).
+_O_QUE_FALTA = {'client_id': 'o local', 'configuracao_id': 'o modelo de passagem'}
+
+
 def _id_do_corpo(data, campo):
     """O id que veio no JSON, ou 400 em JSON — nunca o 500 de ``int(None)``
     quando o corpo chega vazio ou sem o campo (a varredura de isolamento
@@ -139,8 +144,9 @@ def _id_do_corpo(data, campo):
     try:
         return int(data.get(campo))
     except (TypeError, ValueError):
-        abort(make_response(jsonify({'error': 'Envio incompleto: falta o '
-                                              f'{campo}. Recarregue a tela e tente de novo.'}),
+        falta = _O_QUE_FALTA.get(campo, 'uma informação')
+        abort(make_response(jsonify({'error': f'Envio incompleto: falta {falta}. '
+                                              'Recarregue a tela e tente de novo.'}),
                             400))
 
 
@@ -509,9 +515,15 @@ def criar_modelo_padrao():
     """O botão da passagem bloqueada (teste de estresse): o local sem modelo
     ganha o modelo padrão de limpeza com um toque, sem sair da tela. Só cria
     quando não há modelo ativo nenhum; nunca duplica nem reativa nada."""
+    from facilities.core.acesso import ID_MAXIMO
     from facilities.passagem import modelos_prontos
-    data = request.get_json(silent=True) or {}
-    client_id = _id_do_corpo(data, 'client_id')
+    data = request.get_json(silent=True)
+    # O corpo que não é um objeto (uma lista, um número) é envio incompleto,
+    # e o id que não cabe na coluna é local que não existe: 400 e 404, nunca
+    # 500 (a varredura de entradas hostis cobre esta rota).
+    client_id = _id_do_corpo(data if isinstance(data, dict) else {}, 'client_id')
+    if not 0 < client_id <= ID_MAXIMO:
+        abort(404)
     _client_allowed(client_id)
     criados = modelos_prontos.semear_padrao(client_id, criado_por=current_user.id)
     db.session.commit()
@@ -1474,7 +1486,7 @@ def contexto_relatorio_mensal():
 
     client_id = request.args.get('client_id', type=int)
     if not client_id:
-        abort(400, 'Informe o contrato (client_id).')
+        abort(400, 'Escolha o local.')
     require_client(client_id)
     cliente = Client.query.get_or_404(client_id)
 
@@ -1598,7 +1610,7 @@ LIMITE_DO_PISO = 50
 # de manutenção, que passa o turno da equipe dele. No Trino o encarregado era
 # o único perfil de piso; aqui, sem o técnico, o contrato de manutenção
 # atendido só por técnicos não recebia aviso nenhum.
-PERFIS_DO_PISO = ('encarregado', 'tecnico', 'supervisor')
+PERFIS_DO_PISO = ('encarregado', 'asg', 'tecnico', 'supervisor')
 
 
 def _pode_receber(u, client_id):

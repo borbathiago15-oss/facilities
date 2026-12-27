@@ -85,8 +85,10 @@ def api_admin_usuarios():
                    for x in c['contratos']],
         'perfis': [[k, v] for k, v in c['perfis'].items()],
         'permissoes': [[k, v] for k, v in c['permissoes'].items()],
-        'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo}
-                       for s in c['superiores']],
+        # ``papel``: o encarregado só é superior de ASG — a tela o oferece só
+        # quando o perfil escolhido é esse (teste de estresse).
+        'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
+                        'papel': s.role} for s in c['superiores']],
         'clientes': [{'id': k.id, 'nome': k.nome} for k in c['clientes']],
         # O registro do "Ver como": quem viu como quem, quando e como saiu.
         'ver_como': [_registro_do_ver_como(r) for r in ver_como.ultimos()],

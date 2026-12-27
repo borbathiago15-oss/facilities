@@ -107,10 +107,10 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     const a1 = { id: 1, nome: 'Alfa Armazém 1', cobridores: [{ id: 10, nome: 'Ana da Rota' }, { id: 'u44', nome: 'Carla Reserva' }],
       url_rotas: '/novo/rotas/locais/1/dia?data=2026-11-04', avisos: { abertos: 2, atrasados: 1 },
       rotas: [{ id: 3, nome: 'Manhã', horario: '06:00 às 14:00', quem: 'Ana da Rota', total: 8, feitas: 5, atrasadas: 1, nao_feitas: 0 }],
-      linhas: [{ escala_id: null, funcionario_id: 10, funcionario: 'Ana da Rota', detalhe: 'Rota Manhã · 06:00 às 14:00 · Encarregado / ASG',
+      linhas: [{ escala_id: null, funcionario_id: 10, funcionario: 'Ana da Rota', detalhe: 'Rota Manhã · 06:00 às 14:00 · Encarregado',
         presenca: { id: 9, situacao: 'faltou', rotulo: 'Faltou', cobertura: null }, da_rota: { rota_id: 3, user_id: 40 } }] };
     const b1 = { id: 2, nome: 'Beta Loja 1', cobridores: [], rotas: [], avisos: null, url_rotas: null,
-      linhas: [{ escala_id: null, funcionario_id: null, funcionario: 'Bruno da Rota', detalhe: 'Rota Tarde · 14:00 às 22:00 · Encarregado / ASG',
+      linhas: [{ escala_id: null, funcionario_id: null, funcionario: 'Bruno da Rota', detalhe: 'Rota Tarde · 14:00 às 22:00 · Encarregado',
         presenca: null, da_rota: { rota_id: 4, user_id: 41 } }] };
     return { ...base, e_hoje: true, cliente: null, url_avisos: '/novo/app/',
       filtro: [{ id: null, nome: 'Todos os clientes', url: '/novo/app/equipe?data=2026-11-04' },

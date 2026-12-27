@@ -39,8 +39,9 @@ from facilities.rotas.models import (
 
 DIAS_DA_SEMANA = {'1': 'seg', '2': 'ter', '3': 'qua', '4': 'qui', '5': 'sex', '6': 'sáb',
                   '7': 'dom'}
-PERFIS_QUE_EXECUTAM = ('encarregado', 'tecnico', 'supervisor', 'pleno', 'gerente', 'master')
-PERFIS_ESCALAVEIS = ('encarregado', 'tecnico', 'supervisor')
+PERFIS_QUE_EXECUTAM = ('encarregado', 'asg', 'tecnico', 'supervisor', 'pleno', 'gerente',
+                       'master')
+PERFIS_ESCALAVEIS = ('encarregado', 'asg', 'tecnico', 'supervisor')
 ITENS_MAX = 60
 FREQUENCIA_MIN, FREQUENCIA_MAX = 15, 12 * 60
 VALIDADE_DA_LEITURA = timedelta(hours=14)

@@ -24,7 +24,8 @@ from facilities.materiais.models import (AJUSTE, CONSUMO, ENTRADA, PEDIDO_ABERTO
                                          PedidoInsumo, fmt_qtd)
 
 PERFIS_QUE_VEEM_CUSTO = ('master', 'gerente', 'pleno', 'supervisor', 'visualizador')
-PERFIS_QUE_CONSOMEM = ('encarregado', 'tecnico', 'supervisor', 'pleno', 'gerente', 'master')
+PERFIS_QUE_CONSOMEM = ('encarregado', 'asg', 'tecnico', 'supervisor', 'pleno', 'gerente',
+                       'master')
 PRAZO_PEDIDO_PADRAO_H = 48
 JANELA_DE_REENVIO = timedelta(minutes=2)   # o mesmo pedido de novo é o mesmo pedido
 CENTAVO = Decimal('0.01')

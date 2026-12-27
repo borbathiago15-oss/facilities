@@ -50,7 +50,7 @@ ROTULO_DA_ORIGEM = {ORIGEM_CLIENTE: 'definido para este cliente',
 # Quem assume o aviso quando ninguém está escalado no ponto, nesta ordem.
 PERFIS_QUE_ASSUMEM = ('supervisor', 'pleno', 'gerente')
 # Quem atende pelo celular, no turno (o alerta leva ao ponto, não à tela da gestão).
-PERFIS_DE_CAMPO = ('encarregado', 'tecnico')
+PERFIS_DE_CAMPO = ('encarregado', 'asg', 'tecnico')
 
 # O aviso do estouro: o tipo no sino e até quando ainda vale avisar (um aviso
 # vencido há mais de um dia já não é "acabou de estourar").

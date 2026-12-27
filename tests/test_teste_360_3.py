@@ -284,7 +284,7 @@ def test_convidado_pendente_ja_e_superior_responsavel_e_entra_na_escala(app_modu
     # "Responde a": a convidada aparece, marcada; e vale como superior.
     equipe = ler(c, f'{CADASTROS}/novo-contrato/{cid}/equipe')
     assert {'id': sara['id'], 'nome': 'Sara Convidada', 'perfil': 'Supervisor',
-            'pendente': True} in equipe['superiores']
+            'papel': 'supervisor', 'pendente': True} in equipe['superiores']
     assert [(u['nome'], u['pendente']) for u in equipe['equipe']] == [('Sara Convidada', True)]
     r, j = _convidar(c, cid, role='encarregado', nome='Enzo Convidado',
                      email='enzo.360@trino.com', superior_id=str(sara['id']))
