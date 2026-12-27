@@ -16,6 +16,14 @@ Indicador sem dado no período sai da média (F8-1) — não conta como zero.
 Faixas (F8-1): abaixo de 70 crítica; de 70 a menos de 85 atenção; 85 ou
 mais, boa.
 
+Sem nota não é "sem movimento" (teste de estresse, 27/12/2026). A nota só
+conta o que já VENCEU ou foi encerrado; a tarefa que ainda vai vencer, o
+chamado em aberto, o aviso dentro do prazo e a visita por fazer não entram —
+nem para cima, nem para baixo. O local que só tem isso aparecia como "sem
+movimento no mês", ao lado do que realmente não teve nada. Agora cada linha
+traz o ``movimento`` do período e a ``situacao``: ``com_nota``,
+``em_andamento`` (há movimento, nada apurado ainda) ou ``sem_movimento``.
+
 Estas MESMAS funções alimentam a tela e a API: o número é um só.
 """
 from datetime import datetime, time, timedelta
@@ -51,8 +59,22 @@ def _utc(dia, h=time(0, 0)):
 # Cada indicador é calculado para TODOS os locais de uma vez, lendo só as
 # colunas da conta (sem montar objetos): o painel de 50 locais com um mês de
 # rotas eram 48 mil tarefas carregadas uma a uma. Devolve {local: (bom, base)}.
+# ``mov`` (opcional) recebe, na mesma passada, o MOVIMENTO de cada local: o
+# que existe no período e ainda não entrou na conta.
 
-def _aderencia(ids, de, ate, agora):
+MOVIMENTO_VAZIO = {
+    'tarefas': 0, 'tarefas_a_vencer': 0, 'tarefas_vencidas': 0,
+    'avisos': 0, 'avisos_no_prazo': 0, 'avisos_sem_prazo': 0,
+    'visitas': 0, 'visitas_a_fazer': 0,
+    'chamados_abertos_no_periodo': 0, 'chamados_em_aberto': 0,
+}
+
+
+def _mov(mov, cid):
+    return mov.setdefault(cid, dict(MOVIMENTO_VAZIO)) if mov is not None else None
+
+
+def _aderencia(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
     from facilities.rotas.models import CONCLUIDA_NO_PRAZO, ENCERRADAS, TarefaDia
     contas = {}
@@ -60,68 +82,185 @@ def _aderencia(ids, de, ate, agora):
             TarefaDia.client_id, TarefaDia.status, TarefaDia.previsto_para,
             TarefaDia.tolerancia_min).filter(TarefaDia.client_id.in_(ids), TarefaDia.data >= de,
                                              TarefaDia.data <= ate):
+        m = _mov(mov, cid)
+        if m is not None:
+            m['tarefas'] += 1
         # A mesma conta de ``rotas.servico.aderencia``.
         if status in ENCERRADAS or agora > previsto + timedelta(minutes=tol):
             bom, base = contas.get(cid, (0, 0))
             contas[cid] = (bom + (status == CONCLUIDA_NO_PRAZO), base + 1)
+            if m is not None and status not in ENCERRADAS:
+                m['tarefas_vencidas'] += 1          # venceu e continua em aberto
+        elif m is not None:
+            m['tarefas_a_vencer'] += 1              # futura: não entra na nota
     return contas
 
 
-def _ocorrencias(ids, de, ate, agora):
+def _ocorrencias(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
     from facilities.rotas.models import OCORRENCIA_RESOLVIDA, OcorrenciaPublica as O
     contas = {}
     for cid, status, prazo, resolvida in db.session.query(
             O.client_id, O.status, O.prazo, O.resolvida_em).filter(
-            O.client_id.in_(ids), O.prazo.isnot(None), O.criada_em >= _utc(de),
+            O.client_id.in_(ids), O.criada_em >= _utc(de),
             O.criada_em < _utc(ate + timedelta(days=1))):
+        m = _mov(mov, cid)
+        if m is not None:
+            m['avisos'] += 1
+        if prazo is None:
+            # Sem prazo não há o que cobrar: fica fora da conta (como sempre).
+            if m is not None and status != OCORRENCIA_RESOLVIDA:
+                m['avisos_sem_prazo'] += 1
+            continue
         if status == OCORRENCIA_RESOLVIDA or agora > prazo:
             bom, base = contas.get(cid, (0, 0))
             ok = status == OCORRENCIA_RESOLVIDA and resolvida and resolvida <= prazo
             contas[cid] = (bom + bool(ok), base + 1)
+        elif m is not None:
+            m['avisos_no_prazo'] += 1
     return contas
 
 
-def _visitas(ids, de, ate, agora):
+def _visitas(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
     from facilities.visitas.models import FEITA, Visita
     contas = {}
     for cid, status, vencimento, nc in db.session.query(
             Visita.client_id, Visita.status, Visita.vencimento, Visita.n_nao_conformes).filter(
             Visita.client_id.in_(ids), Visita.vencimento >= de, Visita.vencimento <= ate):
+        m = _mov(mov, cid)
+        if m is not None:
+            m['visitas'] += 1
         # O prazo da visita é o fim do dia do vencimento (``visitas.servico.prazo``).
         if status == FEITA or agora > _utc(vencimento, time(23, 59)):
             bom, base = contas.get(cid, (0, 0))
             contas[cid] = (bom + (status == FEITA and not nc), base + 1)
+        elif m is not None:
+            m['visitas_a_fazer'] += 1
     return contas
 
 
-def _chamados(ids, de, ate, agora):
-    from facilities.chamados.models import Chamado
+def _chamados(ids, de, ate, agora, mov=None):
+    from facilities.chamados.models import CANCELADO, Chamado
     from facilities.extensions import db
     contas = {}
+    ini, fim = _utc(de), _utc(ate + timedelta(days=1))
     for cid, prazo, resolvido in db.session.query(
             Chamado.client_id, Chamado.prazo, Chamado.resolvido_em).filter(
             Chamado.client_id.in_(ids), Chamado.resolvido_em.isnot(None),
-            Chamado.resolvido_em >= _utc(de),
-            Chamado.resolvido_em < _utc(ate + timedelta(days=1))):
+            Chamado.resolvido_em >= ini, Chamado.resolvido_em < fim):
         bom, base = contas.get(cid, (0, 0))
         contas[cid] = (bom + (prazo is None or resolvido <= prazo), base + 1)
+    if mov is not None:
+        # Os que não entram na conta acima: abertos no período e os que
+        # continuam em aberto (nenhum resolvido para medir o prazo).
+        for cid, aberto_em, resolvido in db.session.query(
+                Chamado.client_id, Chamado.aberto_em, Chamado.resolvido_em).filter(
+                Chamado.client_id.in_(ids), Chamado.status != CANCELADO,
+                Chamado.aberto_em < fim,
+                db.or_(Chamado.aberto_em >= ini, Chamado.resolvido_em.is_(None))):
+            m = _mov(mov, cid)
+            if aberto_em >= ini:
+                m['chamados_abertos_no_periodo'] += 1
+            if resolvido is None:
+                m['chamados_em_aberto'] += 1
     return contas
 
 
 CALCULO = {'aderencia': _aderencia, 'ocorrencias': _ocorrencias, 'visitas': _visitas,
            'chamados': _chamados}
 
+COM_NOTA, EM_ANDAMENTO, SEM_MOVIMENTO = 'com_nota', 'em_andamento', 'sem_movimento'
 
-def _linha(local, contas):
+
+def tem_movimento(mov):
+    return bool(mov) and any(mov.get(k) for k in (
+        'tarefas', 'avisos', 'visitas', 'chamados_abertos_no_periodo', 'chamados_em_aberto'))
+
+
+def _n(n, um, varios):
+    return f'{n} {um if n == 1 else varios}'
+
+
+def frases_do_movimento(mov):
+    """O movimento em palavras, para a linha sem nota: o que existe no período
+    e não entrou na conta (não venceu, não foi encerrado ou não tem prazo)."""
+    mov = mov or {}
+    frases = []
+    if mov.get('tarefas_a_vencer'):
+        frases.append(_n(mov['tarefas_a_vencer'], 'tarefa da rota a vencer',
+                         'tarefas da rota a vencer'))
+    if mov.get('chamados_em_aberto'):
+        frases.append(_n(mov['chamados_em_aberto'], 'chamado em aberto', 'chamados em aberto'))
+    elif mov.get('chamados_abertos_no_periodo'):
+        frases.append(_n(mov['chamados_abertos_no_periodo'], 'chamado aberto no período',
+                         'chamados abertos no período'))
+    em_atendimento = (mov.get('avisos_no_prazo') or 0) + (mov.get('avisos_sem_prazo') or 0)
+    if em_atendimento:
+        frases.append(_n(em_atendimento, 'aviso do público em atendimento',
+                         'avisos do público em atendimento'))
+    elif mov.get('avisos'):
+        frases.append(_n(mov['avisos'], 'aviso do público, sem prazo definido',
+                         'avisos do público, sem prazo definido'))
+    if mov.get('visitas_a_fazer'):
+        frases.append(_n(mov['visitas_a_fazer'], 'visita de supervisão por fazer',
+                         'visitas de supervisão por fazer'))
+    return frases
+
+
+def sem_nota(linha, periodo='no período'):
+    """Por que o local está sem nota — ``None`` quando ele tem.
+
+    ``em_andamento``: há movimento, mas nada venceu nem foi encerrado (não é
+    "sem movimento": era o que a tela dizia, teste de estresse). Linha de
+    antes disto (relatório congelado, sem ``movimento``): o texto de antes."""
+    if linha.get('nota') is not None:
+        return None
+    mov = linha.get('movimento')
+    if not tem_movimento(mov):
+        return {'situacao': SEM_MOVIMENTO, 'texto': f'sem movimento {periodo}', 'detalhe': ''}
+    frases = frases_do_movimento(mov)
+    lista = (', '.join(frases[:-1]) + ' e ' + frases[-1]) if len(frases) > 1 else ''.join(frases)
+    return {'situacao': EM_ANDAMENTO, 'texto': 'sem nota ainda',
+            'detalhe': (f'Há movimento {periodo}' + (f': {lista}' if lista else '')
+                        + '. A nota só conta o que já venceu ou foi encerrado.')}
+
+
+def base_do_indicador(chave, indicador, mov=None):
+    """O texto sob cada indicador: "8 de 10" quando há o que medir; sem base,
+    o que existe e ainda não entrou na conta — e só "sem movimento" quando
+    não há nada mesmo (teste de estresse). ``mov`` ausente (relatório
+    congelado antes disto): o texto de antes."""
+    if indicador.get('base'):
+        return f"{indicador['bom']} de {indicador['base']}"
+    mov = mov or {}
+    if chave == 'aderencia' and mov.get('tarefas_a_vencer'):
+        return _n(mov['tarefas_a_vencer'], 'tarefa a vencer', 'tarefas a vencer')
+    if chave == 'ocorrencias' and mov.get('avisos'):
+        if mov.get('avisos_no_prazo'):
+            return _n(mov['avisos_no_prazo'], 'aviso dentro do prazo', 'avisos dentro do prazo')
+        return _n(mov['avisos'], 'aviso, sem prazo definido', 'avisos, sem prazo definido')
+    if chave == 'visitas' and mov.get('visitas_a_fazer'):
+        return _n(mov['visitas_a_fazer'], 'visita por fazer, no prazo',
+                  'visitas por fazer, no prazo')
+    if chave == 'chamados' and mov.get('chamados_em_aberto'):
+        return _n(mov['chamados_em_aberto'], 'em aberto, nenhum resolvido',
+                  'em aberto, nenhum resolvido')
+    return 'sem movimento'
+
+
+def _linha(local, contas, mov=None):
     indicadores = {}
     for chave in CALCULO:
         bom, base = contas[chave].get(local.id, (0, 0))
         indicadores[chave] = {'bom': bom, 'base': base, 'pct': _pct(bom, base)}
     validos = [i['pct'] for i in indicadores.values() if i['pct'] is not None]
     nota = round(sum(validos) / len(validos), 1) if validos else None
-    return {'local': local, 'indicadores': indicadores, 'nota': nota, 'faixa': faixa(nota)}
+    movimento = dict((mov or {}).get(local.id) or MOVIMENTO_VAZIO)
+    situacao = (COM_NOTA if nota is not None
+                else EM_ANDAMENTO if tem_movimento(movimento) else SEM_MOVIMENTO)
+    return {'local': local, 'indicadores': indicadores, 'nota': nota, 'faixa': faixa(nota),
+            'movimento': movimento, 'situacao': situacao}
 
 
 def nota_do_local(local, de, ate, agora=None):
@@ -133,8 +272,9 @@ def notas(locais, de, ate, agora=None):
     if not locais:
         return []
     ids = [loc.id for loc in locais]
-    contas = {chave: conta(ids, de, ate, agora) for chave, conta in CALCULO.items()}
-    linhas = [_linha(loc, contas) for loc in locais]
+    mov = {}
+    contas = {chave: conta(ids, de, ate, agora, mov) for chave, conta in CALCULO.items()}
+    linhas = [_linha(loc, contas, mov) for loc in locais]
     return sorted(linhas, key=lambda x: (x['nota'] is None, x['nota'] if x['nota'] is not None
                                          else 0, x['local'].name))
 
@@ -143,7 +283,9 @@ def resumo(linhas):
     com_nota = [x['nota'] for x in linhas if x['nota'] is not None]
     return {'media': round(sum(com_nota) / len(com_nota), 1) if com_nota else None,
             'faixas': {k: sum(1 for x in linhas if x['faixa'] == k) for k in FAIXAS},
-            'sem_dado': sum(1 for x in linhas if x['nota'] is None)}
+            'sem_dado': sum(1 for x in linhas if x['nota'] is None),
+            # Dos sem nota: os que têm movimento em andamento (não é "sem dado").
+            'em_andamento': sum(1 for x in linhas if x.get('situacao') == EM_ANDAMENTO)}
 
 
 def por_cliente(linhas):

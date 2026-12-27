@@ -57,7 +57,7 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
     indicadores: [{ chave: 'aderencia', rotulo: 'Aderência à rota', pct: '50,0%', base: '1 de 2' },
       { chave: 'visitas', rotulo: 'Visitas conformes', pct: '—', base: 'sem movimento' }],
     chamados: [{ id: 7, numero: 'CH-00007', titulo: 'Lâmpada', situacao: 'Atrasado', atrasado: true, fotos: 2, quando: 'prazo 01/11 10:00', url: '/novo/cliente/chamados/7' }],
-    execucoes: [{ id: 5, onde: 'Banheiro · Pia', detalhe: 'Checklist · 01/11/2026 08:00 · Encarregado / ASG', nao_conformes: 1,
+    execucoes: [{ id: 5, onde: 'Banheiro · Pia', detalhe: 'Checklist · 01/11/2026 08:00 · Encarregado', nao_conformes: 1,
       fotos: [{ id: 11, url: '/cliente/fotos/checklist/11', alt: 'Foto depois do checklist' }] }],
     visitas: [], documentos: [{ id: 2, modelo: 'Checklist', nome: 'POP.pdf', url: '/cliente/documentos/2' }],
     links: { inicio: '/novo/cliente/', cobrar: '/novo/cliente/cobrancas?local=3' }, ...extra };
@@ -75,6 +75,20 @@ describe('seus locais', () => {
     expect(screen.getByText(/Período de 04\/10\/2026 a 02\/11\/2026\./)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Ver o período' }));
     expect(screen.getByTestId('onde')).toHaveTextContent('/cliente/?de=2026-10-04&ate=2026-11-02');
+  });
+
+  it('sem nota: o local com movimento aparece "em andamento", não "sem movimento" (teste de estresse)', () => {
+    const detalhe = 'Há movimento no período: 3 tarefas da rota a vencer. A nota só conta o que já venceu ou foi encerrado.';
+    const { unmount } = abrir(<InicioDoPortal dados={inicio({ linhas: [
+      { id: 5, nome: 'CD novo', nota: null, sem_nota: { situacao: 'em_andamento', texto: 'sem nota ainda', detalhe }, abertos: 0, url: '/novo/cliente/locais/5' },
+      { id: 6, nome: 'CD parado', nota: null, sem_nota: { situacao: 'sem_movimento', texto: 'sem movimento no período', detalhe: '' }, abertos: 0, url: '/novo/cliente/locais/6' }] })} />);
+    expect(screen.getByTestId('nota-em-andamento')).toHaveTextContent('em andamento, sem nota ainda');
+    expect(screen.getByTestId('nota-em-andamento')).toHaveAttribute('title', detalhe);
+    expect(screen.getByText('sem movimento no período')).toBeInTheDocument();
+    unmount();
+    // Na tela do local, o porquê vem escrito.
+    abrir(<LocalDoPortal dados={local({ nota: null, sem_nota: { situacao: 'em_andamento', texto: 'sem nota ainda', detalhe } })} />);
+    expect(screen.getByTestId('sem-nota-detalhe')).toHaveTextContent(detalhe);
   });
 
   it('sem local nem cobrança', () => {

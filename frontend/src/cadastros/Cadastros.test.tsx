@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,6 +92,9 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
     const previa = screen.getByRole('article', { name: 'Etiqueta de Pia' });
     expect(previa).toHaveTextContent('QR 007');
     expect(previa).toHaveTextContent('Administrativo · Copa');
+    // De quem é e onde fica, por extenso — como no PDF (teste de estresse).
+    expect(previa).toHaveTextContent('Cliente: Grupo GL');
+    expect(previa).toHaveTextContent('Local: CD 1');
     expect(previa).toHaveTextContent('abc123def456');
     expect(screen.getByRole('img', { name: 'QR de Pia' })).toBeInTheDocument();
     // Baixar (o caminho que funciona em todo aparelho) e abrir em outra aba.
@@ -188,7 +191,7 @@ describe('a estrutura do local', () => {
 function equipe(): DadosDaEquipe {
   return {
     local: { id: 9, nome: 'CD 9', cliente_id: 5 },
-    perfis: [['pleno', 'Coordenador'], ['encarregado', 'Encarregado / ASG'], ['cliente', 'Cliente (portal do cliente)']],
+    perfis: [['pleno', 'Coordenador'], ['encarregado', 'Encarregado'], ['cliente', 'Cliente (portal do cliente)']],
     eu: { nome: 'Gerente', e_admin: false },
     superiores: [], locais: [{ id: 9, nome: 'CD 9' }, { id: 10, nome: 'CD 10' }],
     clientes: [{ id: 5, nome: 'GL' }], convites: [], equipe: [],
@@ -211,11 +214,33 @@ describe('o convite', () => {
     expect(screen.getByLabelText('Responde a').closest('[data-so-equipe]')).toHaveAttribute('hidden');
   });
 
+  it('ASG é uma função à parte do encarregado, e só o ASG pode responder a um encarregado (teste de estresse)', async () => {
+    const d = equipe();
+    d.perfis = [['supervisor', 'Supervisor'], ['encarregado', 'Encarregado'], ['asg', 'ASG'], ['tecnico', 'Técnico de manutenção']];
+    d.superiores = [
+      { id: 3, nome: 'Sueli', perfil: 'Supervisor', papel: 'supervisor' },
+      { id: 4, nome: 'Elias', perfil: 'Encarregado', papel: 'encarregado' }];
+    abrir(<Equipe dados={d} />);
+    const funcao = screen.getByLabelText('Função');
+    expect(within(funcao).getByRole('option', { name: 'Encarregado' })).toBeInTheDocument();
+    expect(within(funcao).getByRole('option', { name: 'ASG' })).toBeInTheDocument();
+    expect(within(funcao).queryByRole('option', { name: 'Encarregado / ASG' })).toBeNull();
+    // Encarregado (a função que vem escolhida): o superior é da supervisão para cima.
+    const responde = screen.getByLabelText('Responde a');
+    expect(within(responde).getByRole('option', { name: 'Sueli — Supervisor' })).toBeInTheDocument();
+    expect(within(responde).queryByRole('option', { name: 'Elias — Encarregado' })).toBeNull();
+    // ASG: o encarregado entra na lista.
+    await userEvent.selectOptions(funcao, 'asg');
+    expect(within(responde).getByRole('option', { name: 'Elias — Encarregado' })).toBeInTheDocument();
+    await userEvent.selectOptions(funcao, 'tecnico');
+    expect(within(responde).queryByRole('option', { name: 'Elias — Encarregado' })).toBeNull();
+  });
+
   it('quem já trabalha aqui: mostra os locais da pessoa e deixa a gestão mudar', async () => {
     resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
     const d = equipe();
     d.equipe = [
-      { id: 7, nome: 'Rui', perfil: 'Encarregado / ASG', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
+      { id: 7, nome: 'Rui', perfil: 'Encarregado', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
       { id: 8, nome: 'Gil', perfil: 'Gerente', locais: [9, 10], locais_nomes: ['CD 10', 'CD 9'], todos_os_locais: false, pode_alterar: false }];
     abrir(<Equipe dados={d} />);
     expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
@@ -228,6 +253,53 @@ describe('o convite', () => {
     await waitFor(() => expect(chamadas).toHaveLength(1));
     expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/7/locais');
     expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10']);
+  });
+
+  it('o gestor do portal do cliente aparece na equipe, marcado, sem locais para alterar (teste de estresse)', () => {
+    const d = equipe();
+    d.equipe = [
+      { id: 7, nome: 'Rui', perfil: 'Encarregado', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
+      { id: 12, nome: 'Paula do Cliente', perfil: 'Cliente (portal do cliente)', locais: [], locais_nomes: [], todos_os_locais: false, pode_alterar: false, portal: 'Grupo GL' }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText('Paula do Cliente')).toBeInTheDocument();
+    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Entra só no portal do cliente e vê os locais de Grupo GL.');
+    // Não é "Locais: nenhum", nem ganha o "Alterar os locais".
+    expect(screen.queryByText('Locais: nenhum')).toBeNull();
+    expect(screen.queryByText('Alterar os locais de Paula do Cliente')).toBeNull();
+    expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
+  });
+
+  it('lista só os locais do cliente do local; os de outros clientes ficam à parte, por cliente (teste de estresse)', async () => {
+    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados.' }], destino: '/novo/novo-contrato/9/equipe' };
+    const d = equipe();
+    d.local.cliente = 'GL';
+    d.outros_locais = [{ cliente: 'Novo Atacarejo', locais: [{ id: 30, nome: 'NA Loja 1' }, { id: 31, nome: 'NA Loja 2' }] }];
+    d.equipe = [
+      { id: 7, nome: 'Rui', perfil: 'Supervisor', locais: [9, 31], locais_nomes: ['CD 9', 'NA Loja 2'], todos_os_locais: false, pode_alterar: true }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText(/As listas daqui mostram só as pessoas e os locais deste cliente/)).toBeInTheDocument();
+    expect(screen.getByText('Locais do cliente GL que a pessoa vai ver (marque um ou vários)')).toBeInTheDocument();
+    // No convite: os locais do cliente à vista; os do outro cliente recolhidos, com o nome do cliente.
+    const doConvite = screen.getByTestId('locoutros');
+    expect(doConvite).not.toHaveAttribute('open');
+    expect(doConvite).toHaveTextContent('Novo Atacarejo');
+    expect(document.getElementById('loc9')).toBeChecked();
+    expect(document.getElementById('loc30')).not.toBeChecked();
+    expect(document.getElementById('loc9')!.closest('details')).toBeNull();
+    expect(document.getElementById('loc30')!.closest('details')).toBe(doConvite);
+    // Em "alterar os locais": quem tem local de outro cliente já vê a parte aberta,
+    // e o envio leva esse local junto (salvar não o tira sem ninguém ver).
+    expect(screen.getByTestId('eq7locoutros')).toHaveAttribute('open');
+    expect(document.getElementById('eq7loc31')).toBeChecked();
+    await userEvent.click(document.getElementById('eq7loc10')!);
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar os locais' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10', '31']);
+  });
+
+  it('sem local de outro cliente na carteira, não há a parte dos outros clientes', () => {
+    abrir(<Equipe dados={equipe()} />);
+    expect(screen.queryByText(/também atende outro cliente/)).toBeNull();
   });
 
   it('inclui no local quem já tem acesso, pelo e-mail', async () => {
@@ -249,7 +321,7 @@ describe('o convite', () => {
     expect(screen.getByLabelText('E-mail (é com ele que a pessoa entra)')).toHaveValue('a@b.com');
     expect(screen.getByLabelText('Nome')).toHaveValue('Joana');
     resposta = { status: 200, corpo: {
-      convite: { nome: 'Joana', email: 'a@b.com' }, perfil: 'Encarregado / ASG', locais: ['CD 9'], enviado: false,
+      convite: { nome: 'Joana', email: 'a@b.com' }, perfil: 'Encarregado', locais: ['CD 9'], enviado: false,
       link: 'http://x/convite/abc', whatsapp: 'https://wa.me/55?text=x', email: 'mailto:a@b.com',
       local: { id: 9, nome: 'CD 9' }, passos: equipe().passos,
     } };

@@ -14,7 +14,9 @@ function Tabela({ linhas, indicadores }: { linhas: LinhaDoPainel[]; indicadores:
         <tbody>{linhas.map((x) => (
           <tr key={x.local_id}>
             <th scope="row" className="small">{x.local}</th>
-            <td className="text-center">{x.nota !== null ? <span className={`badge fc-nota fc-nota-${x.faixa}`}>{x.nota}</span> : <span className="small text-muted">sem dado</span>}</td>
+            <td className="text-center">{x.nota !== null ? <span className={`badge fc-nota fc-nota-${x.faixa}`}>{x.nota}</span>
+              : x.sem_nota?.situacao === 'em_andamento' ? <span className="badge text-bg-light" title={x.sem_nota.detalhe}>em andamento</span>
+                : <span className="small text-muted">{x.sem_nota ? 'sem movimento' : 'sem dado'}</span>}</td>
             {x.indicadores.map((i, n) => (
               <td className="text-center small" key={n}>{i ? <>{i.pct}<br /><span className="text-muted">{i.base}</span></> : <span className="text-muted">—</span>}</td>
             ))}
@@ -34,17 +36,21 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
     <div data-tela-pronta="painel">
       <RecadosDoEnvio />
       <h1 className="fc-titulo">Painel</h1>
-      <p className="fc-sub">A nota de cada local é a média, com pesos iguais, dos indicadores que tiveram movimento no período. Abaixo de {dados.faixa_critica}: crítica; de {dados.faixa_critica} a {dados.faixa_boa - 1}: atenção; {dados.faixa_boa} ou mais: boa.</p>
+      <p className="fc-sub">A nota de cada local é a média, com pesos iguais, dos indicadores que já têm o que medir no período: só entra o que venceu ou foi encerrado — tarefa que ainda vai vencer e chamado em aberto não contam. Abaixo de {dados.faixa_critica}: crítica; de {dados.faixa_critica} a {dados.faixa_boa - 1}: atenção; {dados.faixa_boa} ou mais: boa.</p>
       <form className="d-flex flex-wrap gap-2 mb-3" method="get"
         onSubmit={(ev) => { ev.preventDefault(); navegar('/painel?' + buscaDoFormulario(ev.currentTarget)); }}>
         <label className="visually-hidden" htmlFor="pde">De</label><input className="form-control w-auto" type="date" id="pde" name="de" defaultValue={dados.de} />
         <label className="visually-hidden" htmlFor="pate">Até</label><input className="form-control w-auto" type="date" id="pate" name="ate" defaultValue={dados.ate} />
         <button className="btn btn-outline-primary" type="submit">Ver</button>
+        <Ir className="btn btn-outline-secondary ms-auto" href={`/novo/relatorios/sla?de=${dados.de}&ate=${dados.ate}`}><i className="bi bi-stopwatch" aria-hidden="true"></i> SLA dos avisos pelo QR</Ir>
       </form>
       <div className="d-flex flex-wrap gap-2 mb-3">
         <div className="fc-cartao py-2 px-3"><div className="small text-muted">Nota média</div><div className="fs-4 fw-bold">{r.media}</div></div>
         {r.faixas.map(([rotulo, n]) => <div className="fc-cartao py-2 px-3" key={rotulo}><div className="small text-muted">{rotulo}</div><div className="fs-4 fw-bold">{n}</div></div>)}
-        {r.sem_dado > 0 && <div className="fc-cartao py-2 px-3"><div className="small text-muted">Sem dado</div><div className="fs-4 fw-bold">{r.sem_dado}</div></div>}
+        {/* Sem nota não é tudo a mesma coisa (teste de estresse): o local com
+            tarefa a vencer ou chamado em aberto está "em andamento". */}
+        {(r.em_andamento ?? 0) > 0 && <div className="fc-cartao py-2 px-3"><div className="small text-muted">Em andamento, sem nota ainda</div><div className="fs-4 fw-bold">{r.em_andamento}</div></div>}
+        {r.sem_dado - (r.em_andamento ?? 0) > 0 && <div className="fc-cartao py-2 px-3"><div className="small text-muted">Sem movimento</div><div className="fs-4 fw-bold">{r.sem_dado - (r.em_andamento ?? 0)}</div></div>}
       </div>
       {!dados.linhas.length ? <div className="fc-cartao fc-vazio">Nenhum local na sua carteira.</div>
         : dados.grupos ? dados.grupos.map((g, n) => (

@@ -35,8 +35,9 @@ Perfis (a cadeia, de cima para baixo): **Gerente** (os clientes dele) ›
 **Coordenador** (age como gestor nos seus locais; monta locais só nos
 clientes da carteira dele) › **Supervisor** (acompanha, faz checklist,
 distribui chamados — atribui, muda a prioridade, cancela, pode ser o
-responsável — e responde cobrança do cliente) › **Encarregado / ASG** e
-**Técnico de manutenção**. Fora da cadeia: **Administrador** (tudo) e
+responsável — e responde cobrança do cliente) › **Encarregado** e
+**Técnico de manutenção** › **ASG** (o mesmo acesso do encarregado; perfil
+separado desde 27/12/2026 — pode responder a um encarregado). Fora da cadeia: **Administrador** (tudo) e
 **Diretoria** (lê tudo, sempre todos os locais). **Cliente**: criado, mas
 sem login até a liberação do cliente externo. Quem está acima vê tudo o que
 os de baixo veem.
@@ -89,6 +90,44 @@ Do teste 360 de 26/12/2026:
   administrador e o cliente (para o cliente, a prévia do relatório).
 * **Nova demanda**: em Demandas, o botão abre um chamado (a demanda que se
   cria à mão) e a tela explica de onde nascem as outras.
+
+Do teste de estresse de 27/12/2026:
+
+* **Equipe de hoje**: a escala do dia sai das rotas — quem está escalado numa
+  rota do local aparece na equipe de hoje mesmo sem posto cadastrado. O
+  supervisor tem uma tela só por cliente, com todos os locais dele.
+* **Relatório mensal**: a nota do mês em andamento conta só o que já venceu;
+  o que ainda vai vencer aparece à parte, com a projeção do mês. Cliente com
+  tarefa programada aparece como "em andamento", não "sem movimento".
+* **SLA do aviso do QR** (`rotas/sla.py`): prazo por cliente e categoria
+  (Cadastros › Clientes; 0 = sem prazo; sem definição vale o padrão do
+  sistema — 30 min para limpeza e reposição, 1 h para vazamento, 4 h para
+  algo quebrado, 2 h para "outro"). Todo aviso nasce com responsável: o
+  escalado no ponto ou, sem ele, a supervisão do local (depois coordenador e
+  gerente). Prazo estourado gera um aviso, uma vez, a quem responde e a quem
+  acompanha. Relatórios › "Cumprimento do SLA" mostra por cliente e
+  categoria, com Excel.
+* **Passagem no local novo**: o local já nasce com o modelo padrão de limpeza
+  e conservação; no local antigo sem modelo, a tela bloqueada tem o botão que
+  o cria.
+* **Equipe por cliente**: no convite e em "Quem já trabalha aqui", os locais
+  listados são os do cliente do local; os de outros clientes ficam à parte.
+  A conta do portal do cliente aparece na equipe, marcada.
+* **Centro de custo**: o código não se repete entre clientes nem entre
+  locais; a tela diz com quem ele já está.
+* **Encarregado e ASG** são perfis separados (o ASG com o mesmo acesso que o
+  encarregado tinha; pode responder a um encarregado). Quem já estava
+  cadastrado continua como Encarregado até alguém trocar em Pessoas.
+* **Checklist da área**: o sugerido segue o tipo da área, pela primeira
+  palavra do nome ("Escritório do armazém" é escritório).
+* **Estados**: os 27 aparecem no cadastro do local; o escolhido entra "em
+  uso" sozinho.
+* **Etiqueta do QR**: traz "Cliente: …" e "Local: …" por extenso.
+* **Aviso do QR em Chamados**: a lista de chamados mostra também os avisos do
+  público em aberto dos mesmos locais, com o link de onde se atende (não
+  viram chamado em paralelo).
+* **Textos**: o histórico de cadastros fala o nome do campo e o valor em
+  palavras (não o nome da coluna); as recusas não citam nome de campo.
 
 ## Rodar localmente
 

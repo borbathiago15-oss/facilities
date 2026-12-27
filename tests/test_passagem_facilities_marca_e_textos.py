@@ -199,9 +199,10 @@ def _cabecalho_de(c, cid):
 def test_o_cabecalho_da_nova_passagem_diz_o_perfil(app_module, mestre, contrato, pessoas):
     assert _cabecalho_de(mestre, contrato['cid']) == {'nome': 'Administrador',
                                                       'perfil': 'Administrador'}
-    # Fase 2: os rótulos da cadeia (o antigo "Gestor" é o Coordenador; o
-    # encarregado é também o ASG).
-    for nome, role, rotulo in [('Ana Encarregada', 'encarregado', 'Encarregado / ASG'),
+    # Fase 2: os rótulos da cadeia (o antigo "Gestor" é o Coordenador). O ASG
+    # é um perfil à parte desde o teste de estresse (27/12/2026).
+    for nome, role, rotulo in [('Ana Encarregada', 'encarregado', 'Encarregado'),
+                               ('Zé ASG', 'asg', 'ASG'),
                                ('Téo Técnico', 'tecnico', 'Técnico de manutenção'),
                                ('Gil Gestor', 'pleno', 'Coordenador')]:
         _uid, c = pessoas(nome, role, [contrato['cid']])

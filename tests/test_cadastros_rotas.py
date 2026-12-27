@@ -76,17 +76,27 @@ def test_admin_cadastra_empresa_cliente_estado_e_liga_o_local(app_module, auth_c
     assert gl['locais'] == [{'id': lid, 'nome': 'GL — Armazém 2', 'estado': 'MG'}]
 
 
-def test_local_nao_aceita_estado_desativado(app_module, auth_client):
+def test_local_aceita_qualquer_estado_e_ele_entra_em_uso(app_module, auth_client):
+    """Teste de estresse (27/12/2026): os 27 estados valem no cadastro do
+    local — o que ainda não estava "em uso" passa a estar (antes era recusado
+    com "Escolha um estado ativo")."""
     with app_module.app.app_context():
         from facilities.cadastros.models import Estado
-        rj = Estado.query.filter_by(sigla='RJ').one().id
+        rj = Estado.query.filter_by(sigla='RJ').one()
+        assert not rj.is_active
+        rj = rj.id
+    fabrica.enviar(auth_client, '/api/v1/admin/contratos', {'name': 'Local no RJ', 'estado_id': rj})
+    with app_module.app.app_context():
+        from app import Client, db
+        assert Client.query.filter_by(name='Local no RJ').one().estado_id == rj
+        assert db.session.get(Estado, rj).is_active
+    # O estado que não existe continua recusado.
     j = fabrica.enviar(auth_client, '/api/v1/admin/contratos',
-                       {'name': 'Local no RJ', 'estado_id': rj}, status=400)
-    assert j['error'] == 'Escolha um estado ativo (Cadastros › Estados).'
+                       {'name': 'Local em lugar nenhum', 'estado_id': 99999}, status=400)
+    assert j['error'] == 'Escolha o estado do local.'
     assert j['destino'] == '/novo/admin/contratos'
     with app_module.app.app_context():
-        from app import Client
-        assert Client.query.filter_by(name='Local no RJ').first() is None
+        assert Client.query.filter_by(name='Local em lugar nenhum').first() is None
 
 
 def test_local_sem_cliente_continua_valendo(app_module, auth_client):

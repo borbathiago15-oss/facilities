@@ -25,7 +25,9 @@ from flask import request, url_for
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
+from facilities.paineis import servico as pns
 from facilities.paineis import telas as pnt
+from facilities.relatorios import cliente as rel
 from facilities.relatorios import telas as rlt
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
@@ -72,6 +74,13 @@ def relatorios_cliente(cid, mes):
 def relatorios_previa(cid, mes):
     rlt._so_quem_le()
     rlt._local(rlt.id_do_caminho(cid))
+    return _casca()
+
+
+@bp.get('/novo/relatorios/sla')
+@login_required
+def relatorios_sla():
+    rlt._so_quem_le()
     return _casca()
 
 
@@ -134,25 +143,57 @@ def _pedidos_de_limpeza(p):
             'tempo_medio': numero(p['tempo_medio_min'], 0, ' min')}
 
 
+def _andamento(a):
+    """O mês que ainda não fechou, como a tela escreve (teste de estresse):
+    até onde vai a apuração, o que falta vencer e a projeção do fechamento —
+    nas mesmas frases do PDF e do Excel (``frases_do_andamento``)."""
+    if not a:
+        return None
+    t, ad, nt = a['tarefas'], a['aderencia'], a['nota']
+    return {
+        'apurado_ate': a['apurado_ate'].strftime('%d/%m'),
+        'dias_restantes': a['dias_restantes'],
+        'tarefas': dict(t),
+        'aderencia': {'no_ritmo': numero(ad['no_ritmo'], 1, '%'),
+                      'melhor': numero(ad['melhor'], 1, '%')},
+        'nota': {'no_ritmo': numero(nt['no_ritmo']), 'melhor': numero(nt['melhor'])},
+        'frases': rel.frases_do_andamento(a),
+    }
+
+
 def corpo_do_relatorio(d, fotos, url_da_foto, portal):
     """O corpo do relatório (a macro ``corpo`` de ``_relatorio.html``), com
     os números já escritos como ela escreve."""
+    notas = pns
     nota = d['nota']
     c, oc = d['chamados'], d['ocorrencias']
     el = d['elogios']
+    mov = nota.get('movimento')
+    andamento = d.get('andamento')
     return {
         'nota': ({'texto': f"{numero(nota['nota'])} · {d['faixas'][nota['faixa']]}",
                   'faixa': nota['faixa']} if nota['nota'] is not None else None),
+        # Sem nota: "sem movimento" só quando não há nada mesmo; com tarefa a
+        # vencer, chamado em aberto ou aviso em atendimento, a tela diz isso.
+        'sem_nota': notas.sem_nota(nota, 'no mês'),
         'variacao': _variacao(d['variacao']),
         'indicadores': [{'chave': k, 'rotulo': rot,
                          'pct': numero(nota['indicadores'][k]['pct'], 1, '%'),
-                         'base': (f"{nota['indicadores'][k]['bom']} de {nota['indicadores'][k]['base']}"
-                                  if nota['indicadores'][k]['base'] else 'sem movimento')}
+                         'base': notas.base_do_indicador(k, nota['indicadores'][k], mov)}
                         for k, rot in d['indicadores'].items()],
+        # ``vencidas`` e ``a_vencer``: as tarefas em aberto, separadas (teste
+        # de estresse). Relatório liberado antes disto não tem as chaves.
         'rotinas': [{'ambiente': r['ambiente'], 'previstas': r['previstas'],
                      'no_prazo': r['no_prazo'], 'com_atraso': r['com_atraso'],
-                     'nao_feitas': r['nao_feitas'], 'pct': numero(r['pct'], 1, '%')}
+                     'nao_feitas': r['nao_feitas'],
+                     'vencidas': r.get('vencidas') or 0, 'a_vencer': r.get('a_vencer') or 0,
+                     'pct': numero(r['pct'], 1, '%')}
                     for r in d['rotinas']],
+        # As colunas das tarefas em aberto só aparecem quando há o que mostrar
+        # (mês em andamento, ou tarefa que ficou em aberto).
+        'rotinas_em_aberto': rel.tem_tarefa_em_aberto(d),
+        'rotinas_nota': rel.NOTA_DAS_TAREFAS_EM_ABERTO,
+        'andamento': _andamento(andamento),
         'chamados': {
             'abertos': c['abertos'], 'resolvidos': c['resolvidos'],
             'pct_no_prazo': numero(c['pct_no_prazo'], 1, '%'),
@@ -250,6 +291,50 @@ def api_relatorios_previa(cid, mes):
     })
 
 
+# ── O cumprimento do SLA dos avisos pelo QR (teste de estresse) ───────────
+
+def _conta_do_sla(x):
+    return {'recebidos': x['recebidos'], 'resolvidos': x['resolvidos'],
+            'no_prazo': x['no_prazo'], 'fora_do_prazo': x['fora_do_prazo'],
+            'estourados': x['estourados'], 'em_aberto_no_prazo': x['em_aberto_no_prazo'],
+            'sem_prazo': x['sem_prazo'], 'medidos': x['medidos'],
+            'pct': numero(x['pct'], 1, '%'),
+            'faixa': pns.faixa(x['pct']),
+            'tempo_medio': numero(x['tempo_medio_min'], 0, ' min')}
+
+
+@api.get('/relatorios/sla')
+@login_required
+def api_relatorios_sla():
+    from facilities.rotas import sla
+    c = rlt.contexto_sla(request.args)
+    de, ate = c['de'], c['ate']
+    busca = {'de': de.isoformat(), 'ate': ate.isoformat()}
+    return _sem_cache({
+        'de': busca['de'], 'ate': busca['ate'],
+        'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
+        'total': _conta_do_sla(c['total']),
+        'clientes': [{
+            'cliente_id': cli['cliente_id'], 'cliente': cli['cliente'],
+            'total': _conta_do_sla(cli['total']),
+            'categorias': [dict(_conta_do_sla(cat), tipo=cat['tipo'], rotulo=cat['rotulo'],
+                                sla=sla.em_palavras(cat['sla_min']),
+                                origem=sla.ROTULO_DA_ORIGEM[cat['origem']])
+                           for cat in cli['categorias']],
+            # O SLA de cada categoria para o cliente (todas, com ou sem aviso).
+            'sla': [{'tipo': x['tipo'], 'rotulo': x['rotulo'],
+                     'prazo': sla.em_palavras(x['minutos']),
+                     'origem': sla.ROTULO_DA_ORIGEM[x['origem']]} for x in cli['sla']],
+        } for cli in c['clientes']],
+        'links': {'xlsx': url_for('relatorios.baixar_sla', **busca),
+                  'relatorios': nova(url_for('relatorios.inicio')),
+                  'painel': url_for('telas.painel'),
+                  # Onde o SLA de cada cliente é definido (tela do administrador).
+                  'clientes': ('/novo/cadastros/clientes'
+                               if current_user._effective_role() == 'master' else None)},
+    })
+
+
 # ── Relatórios: os envios (a mesma ação da tela antiga) ───────────────────
 
 @api.post('/relatorios/cliente/<int:cid>/<mes>/<acao>')
@@ -274,6 +359,9 @@ def api_painel():
             'nota': (f"{_um(x['nota'])} · {faixas[x['faixa']]}" if x['nota'] is not None
                      else None),
             'faixa': x['faixa'],
+            # Sem nota: em andamento (há movimento, nada venceu ainda) ou sem
+            # movimento — não o mesmo "sem dado" para os dois.
+            'sem_nota': pns.sem_nota(x, 'no período'),
             'indicadores': [({'pct': f"{_um(i['pct'])}%", 'base': f"{i['bom']} de {i['base']}"}
                              if i['pct'] is not None else None)
                             for i in (x['indicadores'][k] for k in c['indicadores'])],
@@ -292,7 +380,8 @@ def api_painel():
         'indicadores': list(c['indicadores'].values()),
         'resumo': {'media': media(resumo),
                    'faixas': [[v, resumo['faixas'][k]] for k, v in faixas.items()],
-                   'sem_dado': resumo['sem_dado']},
+                   'sem_dado': resumo['sem_dado'],
+                   'em_andamento': resumo.get('em_andamento', 0)},
         'linhas': [linha(x) for x in c['linhas']],
         'grupos': ([{'cliente': g['cliente'], 'media': media(g['resumo']),
                      'linhas': [linha(x) for x in g['linhas']]} for g in c['grupos']]

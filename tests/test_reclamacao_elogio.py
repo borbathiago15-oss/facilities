@@ -117,8 +117,10 @@ def test_reclamacao_vai_para_o_escalado_mesmo_com_a_passada_feita(app_module, ce
 def test_sem_escalado_vai_para_a_supervisao(app_module, cena):
     from facilities.rotas.models import OcorrenciaPublica
     _reclamar(app_module, cena['qr'])
+    # Teste de estresse (27/12/2026): o aviso não fica mais SEM dono — sem
+    # ninguém escalado, quem responde é a supervisão do local.
     with app_module.app.app_context():
-        assert OcorrenciaPublica.query.one().responsavel_id is None
+        assert OcorrenciaPublica.query.one().responsavel_id == cena['sup']
     assert _avisos(app_module, cena['ana']) == []
     assert _avisos(app_module, cena['sup']) == ['Checar aviso: Lixeiras esvaziadas?']
     assert _avisos(app_module, cena['coord']) == ['Checar aviso: Lixeiras esvaziadas?']

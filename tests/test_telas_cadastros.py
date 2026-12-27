@@ -431,10 +431,10 @@ def test_trilha_traz_os_dados_da_tela(app_module, cena, auth_client):
     [area] = [e for e in d['eventos'] if e['entidade_id'] == cena['area']]
     assert (area['acao'], area['autor'], area['quando'], area['com_antes']) == (
         'Cadastrado', 'Gerente Cadastros', quando, False)
-    assert ['nome', '—', f'Banheiro {SEGREDO}'] in area['mudancas']
+    assert ['Nome', '—', f'Banheiro {SEGREDO}'] in area['mudancas']
     # O ponto que veio sem autor (a fábrica): "sistema".
     [porta] = [e for e in d['eventos'] if e['entidade_id'] == cena['ponto']]
-    assert porta['autor'] == 'sistema' and ['nome', '—', 'Porta do banheiro'] in porta['mudancas']
+    assert porta['autor'] == 'sistema' and ['Nome', '—', 'Porta do banheiro'] in porta['mudancas']
 
     # Tipo que não existe: sem filtro (o histórico inteiro).
     d = fabrica.ler(c, f'{API}/trilha?entidade=xpto')
@@ -455,10 +455,14 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
 
     d = fabrica.ler(c, f"{API}/centros/clientes/{cena['cliente']}")
     # "3 área(s) · 1 rota(s)".
+    # Os 27 estados vêm na lista do local (teste de estresse) — antes só os
+    # que o administrador tinha ativado.
+    estados = d.pop('estados')
+    assert len(estados) == 27 and {'id': cena['estado'], 'nome': 'Bahia'} in estados
+    assert [e['nome'] for e in estados][:3] == ['Acre', 'Alagoas', 'Amapá']
     assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'},
                  'centros': [{'id': a, 'nome': LOCAL_A, 'centro_custo': cc, 'areas': 3,
-                              'rotas': 1}],
-                 'estados': [{'id': cena['estado'], 'nome': 'Bahia'}]}
+                              'rotas': 1}]}
 
     for aba in ('areas', 'rotas'):
         d = fabrica.ler(c, f'{API}/centros/{a}?aba={aba}')
@@ -535,8 +539,11 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     assert d['empresas'] == [{'id': cena['empresa'], 'nome': 'Trino Serviços'}]
 
     d = fabrica.ler(c, f"{API}/novo-contrato/cliente/{cena['cliente']}/local")
+    # Os 27 estados (teste de estresse) — antes só os ativados.
+    estados = d.pop('estados')
+    assert len(estados) == 27 and {'id': cena['estado'], 'nome': 'Bahia'} in estados
     assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL', 'logo': None},
-                 'estados': [{'id': cena['estado'], 'nome': 'Bahia'}], 'pode_logo': True,
+                 'pode_logo': True,
                  'passos': {'atual': 2, 'local': None,
                             'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'}}}
 
@@ -562,23 +569,30 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     d = fabrica.ler(c, f'{API}/novo-contrato/{a}/equipe')
     # Quem o gerente pode convidar, na ordem da lista.
     assert d['perfis'] == [['pleno', 'Coordenador'], ['supervisor', 'Supervisor'],
-                           ['encarregado', 'Encarregado / ASG'],
+                           ['encarregado', 'Encarregado'], ['asg', 'ASG'],
                            ['tecnico', 'Técnico de manutenção'],
                            ['cliente', 'Cliente (portal do cliente)']]
-    # "Responde a": "Você (Gerente Cadastros)" e a equipe dele (ninguém ainda).
+    # "Responde a": "Você (Gerente Cadastros)" e a equipe dele — só a
+    # encarregada convidada, que a tela oferece apenas para o convite de ASG
+    # (teste de estresse: o ASG pode responder a um encarregado).
     assert d['eu'] == {'nome': 'Gerente Cadastros', 'e_admin': False}
-    assert d['superiores'] == []
+    assert [(s['nome'], s['papel'], s['perfil'], s['pendente']) for s in d['superiores']] == [
+        (f'Convidada {SEGREDO}', 'encarregado', 'Encarregado', True)]
     assert d['convites'] == [{'id': cena['convite'], 'nome': f'Convidada {SEGREDO}',
-                              'perfil': 'Encarregado / ASG', 'situacao': 'pendente'}]
+                              'perfil': 'Encarregado', 'situacao': 'pendente'}]
     assert [x['nome'] for x in d['equipe']] == equipe
     # Cada pessoa com os locais dela (teste 360, 26/12/2026): o gerente não
     # altera os próprios locais.
     [eu] = [x for x in d['equipe'] if x['nome'] == 'Gerente Cadastros']
     assert (eu['perfil'], eu['locais'], eu['locais_nomes'], eu['pode_alterar']) == (
         'Gerente', [a], [LOCAL_A], False)
-    assert d['locais'] == [{'id': a, 'nome': LOCAL_A}]          # a carteira dele
+    # Os locais do cliente deste local, dentro da carteira dele; os de outro
+    # cliente iriam à parte (teste de estresse) — aqui não há nenhum.
+    assert d['locais'] == [{'id': a, 'nome': LOCAL_A}]
+    assert d['outros_locais'] == []
     assert d['clientes'] == [{'id': cena['cliente'], 'nome': 'Grupo GL'}]
-    assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente_id': cena['cliente']}
+    assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente_id': cena['cliente'],
+                          'cliente': 'Grupo GL'}
     assert d['passos']['atual'] == 4
     assert d['links'] == {'concluir': f'/novo/rotas/locais/{a}'}
 
@@ -587,7 +601,7 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     [conv] = d['convites']
     assert conv['email'].startswith('conv.') and conv['email'].endswith('@trino.com')
     assert {k: v for k, v in conv.items() if k != 'email'} == {
-        'id': cena['convite'], 'nome': f'Convidada {SEGREDO}', 'perfil': 'Encarregado / ASG',
+        'id': cena['convite'], 'nome': f'Convidada {SEGREDO}', 'perfil': 'Encarregado',
         'situacao': 'pendente', 'onde': LOCAL_A, 'criado_por': 'Gerente Cadastros',
         'criado_em': criado_em}
     # O link do convite não está em leitura nenhuma (só na resposta do envio).
@@ -646,7 +660,8 @@ def test_empresas_clientes_e_estados_gravam_e_recusam(app_module, cena, auth_cli
     assert (na_tela['regua'], na_tela['prazos'], na_tela['prazo_pedido_insumo_horas'],
             na_tela['mostrar_nome_executor'], na_tela['gerente']) == (
         {'alta': 5}, {'sujo': 30}, 12, True, 'Gerente Cadastros')
-    ruim = {**form, 'nome': 'Cliente Ruim', 'regua_alta': '99999'}
+    # Outro código: o centro de custo é de um cliente só (teste de estresse).
+    ruim = {**form, 'nome': 'Cliente Ruim', 'centro_custo': 'CC-R', 'regua_alta': '99999'}
     j = fabrica.enviar(c, f'{API}/clientes', ruim, status=400)
     assert 'de 1 a 2160' in j['error'] and j == _recusa(j['error'], '/novo/cadastros/clientes')
     with app_module.app.app_context():
@@ -936,8 +951,8 @@ def test_novo_contrato_grava_e_recusa(app_module, cena):
     j = r.get_json()
     assert r.status_code == 200 and r.headers['Cache-Control'] == 'no-store', j
     assert j['convite'] == {'nome': 'Joana', 'email': f'joana.n.{sufixo}@trino.com'}
-    assert j['perfil'] == 'Encarregado / ASG'
-    # "Joana · Encarregado / ASG · <os locais>".
+    assert j['perfil'] == 'Encarregado'
+    # "Joana · Encarregado · <os locais>".
     assert sorted(j['locais']) == sorted([LOCAL_A, f'L Novo {sufixo}'])
     assert j['enviado'] is None                          # sem servidor de e-mail
     link = re.fullmatch(r'http://localhost/convite/([A-Za-z0-9_-]{30,})', j['link'])

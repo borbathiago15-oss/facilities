@@ -81,7 +81,7 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
       )}
       {d.equipe && (
         <Destino className="btn btn-outline-primary w-100 fc-app-acao mb-2" href={d.equipe}>
-          <i className="bi bi-people" aria-hidden="true"></i> Equipe de hoje (presença)
+          <i className="bi bi-people" aria-hidden="true"></i> Equipe de hoje, por cliente (presença, rotas e avisos)
         </Destino>
       )}
       {d.visitas && (

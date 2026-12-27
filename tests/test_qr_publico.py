@@ -4,7 +4,8 @@
   pessoal e leva ao acompanhamento;
 * vai para quem está na rota do ponto agora (e o supervisor); sem ninguém
   escalado, para supervisor e coordenador;
-* prazo só quando o cliente configurou;
+* prazo: o do cliente; sem configuração, o SLA padrão da categoria (teste
+  de estresse, 27/12/2026 — antes ficava sem prazo);
 * a equipe atende e resolve; quem é de fora não mexe;
 * robô (campo-isca), tipo inventado e foto falsa são recusados.
 """
@@ -58,7 +59,9 @@ def test_publico_abre_sem_login_e_acompanha(app_module, cena):
         oc = OcorrenciaPublica.query.one()
         cols = {col.name for col in OcorrenciaPublica.__table__.columns}
         assert not cols & {'nome', 'email', 'telefone', 'contato', 'ip'}
-        assert oc.prazo is None                  # o cliente não configurou prazo
+        # O cliente não configurou prazo: vale o SLA padrão da categoria
+        # (teste de estresse) — "Local sujo", 30 minutos.
+        assert round((oc.prazo - oc.criada_em).total_seconds() / 60) == 30
     # Token errado ou de outro QR não mostra nada.
     assert c.get(f"/q/{cena['qr']}/acompanhar/inventado").status_code == 404
 
@@ -98,21 +101,22 @@ def test_prazo_vem_do_cliente(app_module, cena, auth_client):
         cli = Contratante.query.one()
         cid, eid, nome = cli.id, cli.empresa_id, cli.nome
     url = f'/api/v1/cadastros/clientes/{cid}'
-    j = fabrica.enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '30'})
+    j = fabrica.enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '45'})
     assert fabrica.frases(j) == ['Cliente atualizado.']
     _enviar(app_module, cena['qr'])
     with app_module.app.app_context():
         from facilities.rotas.models import OcorrenciaPublica
         oc = OcorrenciaPublica.query.one()
-        assert round((oc.prazo - oc.criada_em).total_seconds() / 60) == 30
+        assert round((oc.prazo - oc.criada_em).total_seconds() / 60) == 45
     j = fabrica.enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '1'},
                        status=400)
-    assert j['error'] == 'Prazo de "Local sujo": em minutos, de 5 a 10080 (7 dias).'
-    # O prazo recusado não foi gravado: continua o de 30 minutos.
+    assert j['error'] == ('Prazo de "Local sujo": em minutos, de 5 a 10080 (7 dias) — '
+                          'ou 0 para ficar sem prazo.')
+    # O prazo recusado não foi gravado: continua o de 45 minutos.
     with app_module.app.app_context():
         import json
         from app import db
-        assert json.loads(db.session.get(Contratante, cid).prazos_ocorrencia_json) == {'sujo': 30}
+        assert json.loads(db.session.get(Contratante, cid).prazos_ocorrencia_json) == {'sujo': 45}
 
 
 def test_equipe_atende_e_resolve_e_quem_e_de_fora_nao(app_module, cena):

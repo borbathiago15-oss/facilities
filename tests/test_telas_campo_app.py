@@ -301,7 +301,10 @@ def test_a_equipe_traz_os_escalados_do_dia(app_module, cena):
         (cena['escala2'], 'Mariana Lima', 'Portaria · 06:00 às 18:00', None),
         (cena['escala'], f'Ana {SEGREDO}', 'Limpeza manhã · 07:00 às 15:00 · ASG', None)]
     assert d['situacoes'] == [['veio', 'Veio'], ['faltou', 'Faltou'], ['atrasou', 'Atrasou']]
-    assert sorted(f['nome'] for f in loc['cobridores']) == sorted(['Mariana Lima', f'Ana {SEGREDO}'])
+    # Quem pode cobrir: os funcionários do posto e — desde o teste de estresse —
+    # quem tem login de campo neste local (o banco dos testes é um só: outros
+    # arquivos deixam gente no local semeado, por isso "contém", não "é igual").
+    assert {'Mariana Lima', f'Ana {SEGREDO}'} <= {f['nome'] for f in loc['cobridores']}
     # O dia de ontem: a falta, sem cobertura, e quem pode cobrir.
     d = fabrica.ler(sup, f'/api/v1/campo/equipe?data={ontem}')
     assert d['data'] == ontem

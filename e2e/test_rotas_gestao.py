@@ -70,7 +70,7 @@ def test_checklist_rota_atividade_e_escala(servidor, navegador, perfil, rotas):
         assert pg.locator('text=Horários: 08:00, 10:00').count() == 1
         # A escala.
         pg.locator('summary', has_text='+ Escalar pessoa').click()
-        pg.select_option('#epes', label='Ana Souza — Encarregado / ASG')
+        pg.select_option('#epes', label='Ana Souza — Encarregado')
         pg.get_by_role('button', name='Escalar', exact=True).click()
         pg.wait_for_selector('text=Ana Souza escalado(a) nesta rota.')
         _pronta(pg, 'rotas-rota')

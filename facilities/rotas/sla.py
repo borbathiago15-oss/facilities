@@ -1,0 +1,295 @@
+"""O SLA dos avisos do público pelo QR (teste de estresse, 27/12/2026).
+
+O que havia: um prazo por tipo de aviso, configurável por cliente — e, sem
+valor configurado, o aviso ficava SEM prazo, sem responsável quando ninguém
+estava escalado no ponto, sem alerta quando vencia e sem relatório. Na
+prática o cliente novo não tinha SLA nenhum.
+
+O que há agora, por cliente e por categoria (o tipo do aviso):
+
+* **Prazo.** O do cliente (Cadastros › Clientes); sem valor, o PADRÃO da
+  categoria (``PRAZO_PADRAO_MIN``); ``0`` no cadastro = o cliente decidiu que
+  aquela categoria não tem prazo. O prazo é gravado no aviso quando ele
+  abre: mudar o SLA depois não mexe no que já está aberto.
+* **Responsável automático.** Quem está escalado no ponto (a régua de
+  sempre); sem ninguém escalado, quem cuida do local: o supervisor, depois o
+  coordenador, depois o gerente do cliente. O aviso não fica sem dono.
+* **Alerta de estouro.** Passou do prazo e continua em aberto: o sino e o
+  celular de quem responde por ele e de quem acompanha o local — uma vez por
+  aviso (a rotina de 15 em 15 minutos).
+* **Relatório de cumprimento.** Por cliente e categoria, no período: quantos
+  chegaram, quantos foram resolvidos dentro e fora do prazo, quantos estão
+  estourados em aberto, o percentual de cumprimento e o tempo médio.
+
+Nada disto pede coluna nova: o prazo e o responsável já são do aviso
+(``OcorrenciaPublica``), e o "já avisei" do estouro é o próprio aviso do
+sino (``Notification`` do tipo ``sla_qr`` com o endereço do aviso).
+"""
+import json
+from datetime import datetime, timedelta
+
+from facilities import tempo
+from facilities.extensions import db
+from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, TIPOS_OCORRENCIA_PUBLICA,
+                                     OcorrenciaPublica)
+
+# O SLA padrão de cada categoria, em minutos, para o cliente que não definiu
+# o dele. Reposição e limpeza: meia hora; vazamento: uma hora; conserto:
+# quatro horas (depende de manutenção); o resto: duas horas.
+PRAZO_PADRAO_MIN = {
+    'itens': 30, 'limpeza': 30, 'falta_papel': 30, 'falta_sabonete': 30, 'sujo': 30,
+    'lixo': 30, 'vazamento': 60, 'quebrado': 240, 'outro': 120,
+}
+SEM_PRAZO = 0          # no cadastro do cliente: esta categoria não tem prazo
+
+ORIGEM_CLIENTE, ORIGEM_PADRAO, ORIGEM_SEM_PRAZO = 'cliente', 'padrao', 'sem_prazo'
+ROTULO_DA_ORIGEM = {ORIGEM_CLIENTE: 'definido para este cliente',
+                    ORIGEM_PADRAO: 'padrão do sistema',
+                    ORIGEM_SEM_PRAZO: 'sem prazo (decisão do cliente)'}
+
+# Quem assume o aviso quando ninguém está escalado no ponto, nesta ordem.
+PERFIS_QUE_ASSUMEM = ('supervisor', 'pleno', 'gerente')
+# Quem atende pelo celular, no turno (o alerta leva ao ponto, não à tela da gestão).
+PERFIS_DE_CAMPO = ('encarregado', 'asg', 'tecnico')
+
+# O aviso do estouro: o tipo no sino e até quando ainda vale avisar (um aviso
+# vencido há mais de um dia já não é "acabou de estourar").
+TIPO_DO_ALERTA = 'sla_qr'
+JANELA_DO_ALERTA = timedelta(hours=24)
+
+
+# ── O prazo ───────────────────────────────────────────────────────────────
+
+def _do_cliente(contratante):
+    if contratante is None or not contratante.prazos_ocorrencia_json:
+        return {}
+    try:
+        cfg = json.loads(contratante.prazos_ocorrencia_json)
+    except (ValueError, TypeError):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def sla_da_categoria(contratante, tipo):
+    """``(minutos ou None, origem)`` do SLA de uma categoria para o cliente."""
+    cfg = _do_cliente(contratante)
+    if tipo in cfg:
+        try:
+            minutos = int(cfg[tipo])
+        except (ValueError, TypeError):
+            minutos = None
+        if minutos == SEM_PRAZO:
+            return None, ORIGEM_SEM_PRAZO
+        if minutos:
+            return minutos, ORIGEM_CLIENTE
+    padrao = PRAZO_PADRAO_MIN.get(tipo)
+    return padrao, ORIGEM_PADRAO
+
+
+def prazo_minutos(ponto, tipo):
+    """O SLA (minutos) do aviso que abre neste ponto, ou None (sem prazo)."""
+    cli = ponto.ambiente.setor.local.contratante if ponto.ambiente else None
+    return sla_da_categoria(cli, tipo)[0]
+
+
+def tabela_do_cliente(contratante):
+    """O SLA de cada categoria para o cliente: [{'tipo', 'rotulo', 'minutos',
+    'origem'}], na ordem das categorias."""
+    saida = []
+    for tipo, rotulo in TIPOS_OCORRENCIA_PUBLICA.items():
+        minutos, origem = sla_da_categoria(contratante, tipo)
+        saida.append({'tipo': tipo, 'rotulo': rotulo, 'minutos': minutos, 'origem': origem})
+    return saida
+
+
+def em_palavras(minutos):
+    """``90`` → "1 h 30 min"; ``30`` → "30 min"; ``None`` → "sem prazo"."""
+    if not minutos:
+        return 'sem prazo'
+    horas, resto = divmod(int(minutos), 60)
+    if not horas:
+        return f'{resto} min'
+    return f'{horas} h' + (f' {resto} min' if resto else '')
+
+
+# ── O responsável ─────────────────────────────────────────────────────────
+
+def quem_assume(client_id):
+    """Quem responde pelo aviso de um local quando ninguém está escalado no
+    ponto: o supervisor do local; sem supervisor, o coordenador; sem
+    coordenador, o gerente (o do cliente primeiro). Só gente ativa e com o
+    local na carteira (``quem_ve_o_local``, a régua dos avisos). Mais de um no
+    mesmo perfil: o mais antigo no cadastro — sempre o mesmo, para o aviso não
+    trocar de mão a cada vez. None se o local não tem ninguém."""
+    from facilities.core.hierarquia import quem_ve_o_local
+    from facilities.core.models import Client, User
+    ids = quem_ve_o_local(client_id)
+    if not ids:
+        return None
+    local = db.session.get(Client, client_id)
+    do_cliente = local.contratante.gerente_id if local is not None and local.contratante else None
+    pessoas = User.query.filter(User.id.in_(ids), User.role.in_(PERFIS_QUE_ASSUMEM),
+                                User.is_active.is_(True), User.is_deleted.is_(False)).all()
+    for papel in PERFIS_QUE_ASSUMEM:
+        do_papel = sorted((u.id for u in pessoas if u.role == papel),
+                          key=lambda uid: (uid != do_cliente, uid))
+        if do_papel:
+            return do_papel[0]
+    return None
+
+
+def responsavel_automatico(ponto, agora_utc):
+    """``(quem está escalado no ponto ou None, quem responde pelo aviso)``.
+    O primeiro decide para onde vai o aviso da hora (a régua de sempre); o
+    segundo é o dono do aviso: o escalado, ou quem assume o local."""
+    from facilities.rotas.ocorrencias import escalado_no_ponto
+    escalado = escalado_no_ponto(ponto, agora_utc)
+    return escalado, escalado or quem_assume(ponto.client_id)
+
+
+# ── O alerta de estouro ───────────────────────────────────────────────────
+
+def _links_do_alerta(oc):
+    """Os dois endereços do alerta de um aviso (campo e gestão). Levam o
+    número do aviso: é por eles que a rotina sabe que já avisou."""
+    return (f'/app/turno?ponto={oc.ponto.codigo_qr}&aviso={oc.id}',
+            f'/rotas/locais/{oc.client_id}/dia?aviso={oc.id}')
+
+
+def avisar_estouros(agora_utc=None):
+    """A parte do agendador: aviso do QR que passou do prazo e continua em
+    aberto → sino e celular de quem responde por ele (quem atende; senão o
+    responsável) e de quem acompanha o local (supervisor e coordenador; sem
+    nenhum deles, a gestão do local). Uma vez por aviso. Devolve quantos
+    avisos estouraram nesta rodada."""
+    from facilities.core import push
+    from facilities.core.models import Notification, User
+    from facilities.core.rotas import avisar as avisar_no_sino
+    from facilities.rotas.ocorrencias import _destinatarios
+    agora_utc = agora_utc or datetime.utcnow()
+    estourados = (OcorrenciaPublica.query.filter(
+        OcorrenciaPublica.status != OCORRENCIA_RESOLVIDA, OcorrenciaPublica.prazo.isnot(None),
+        OcorrenciaPublica.prazo < agora_utc,
+        OcorrenciaPublica.prazo >= agora_utc - JANELA_DO_ALERTA)
+        .order_by(OcorrenciaPublica.prazo).all())
+    if not estourados:
+        return 0
+    links = {oc.id: _links_do_alerta(oc) for oc in estourados}
+    ja_avisados = {link for (link,) in db.session.query(Notification.link).filter(
+        Notification.notification_type == TIPO_DO_ALERTA,
+        Notification.link.in_([x for par in links.values() for x in par]))}
+    n = 0
+    for oc in estourados:
+        link_campo, link_gestao = links[oc.id]
+        if link_campo in ja_avisados or link_gestao in ja_avisados:
+            continue
+        ponto = oc.ponto
+        dono = oc.atendida_por or oc.responsavel_id
+        acompanham = _destinatarios(ponto, None)
+        if not acompanham:
+            from facilities.chamados.servico import avisados_de_chamado_novo
+            acompanham = set(avisados_de_chamado_novo(oc.client_id))
+        titulo = f'Prazo estourado: {oc.titulo}'[:150]
+        onde = f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}'
+        mensagem = (f'{onde} — o aviso pelo QR venceu às '
+                    f'{tempo.fmt(oc.prazo, "%d/%m %H:%M")} e continua em aberto.')
+        # Quem está no campo abre o aviso pelo turno; a gestão, pela tela do dia.
+        no_campo = set()
+        if dono:
+            pessoa = db.session.get(User, dono)
+            if pessoa is not None and pessoa.role in PERFIS_DE_CAMPO:
+                no_campo = {dono}
+        avisados = set()
+        for quem, link in ((no_campo, link_campo), (({dono} | acompanham) - no_campo, link_gestao)):
+            recebeu = avisar_no_sino(quem, titulo, mensagem, link, tipo=TIPO_DO_ALERTA,
+                                     client_id=oc.client_id)
+            push.avisar_ao_gravar(recebeu, titulo, mensagem, link, marca=f'sla-qr-{oc.id}')
+            avisados |= recebeu
+        n += bool(avisados)
+    return n
+
+
+# ── O relatório de cumprimento ────────────────────────────────────────────
+
+def _conta_vazia():
+    return {'recebidos': 0, 'no_prazo': 0, 'fora_do_prazo': 0, 'estourados': 0,
+            'em_aberto_no_prazo': 0, 'sem_prazo': 0, '_segundos': 0, '_resolvidos': 0}
+
+
+def _somar(conta, status, prazo, criada_em, resolvida_em, agora):
+    conta['recebidos'] += 1
+    resolvido = status == OCORRENCIA_RESOLVIDA and resolvida_em is not None
+    if resolvido:
+        conta['_resolvidos'] += 1
+        conta['_segundos'] += max(0, (resolvida_em - criada_em).total_seconds())
+    if prazo is None:
+        conta['sem_prazo'] += 1
+    elif resolvido:
+        conta['no_prazo' if resolvida_em <= prazo else 'fora_do_prazo'] += 1
+    elif agora > prazo:
+        conta['estourados'] += 1
+    else:
+        conta['em_aberto_no_prazo'] += 1
+
+
+def _fechar(conta):
+    """A conta pronta: o cumprimento é o que foi resolvido no prazo sobre o
+    que já tem resultado (resolvido, ou estourado em aberto) — a mesma régua
+    do indicador "Ocorrências no prazo" da nota. O que ainda está dentro do
+    prazo e o que não tem prazo ficam fora da conta."""
+    medidos = conta['no_prazo'] + conta['fora_do_prazo'] + conta['estourados']
+    resolvidos, segundos = conta.pop('_resolvidos'), conta.pop('_segundos')
+    conta['medidos'] = medidos
+    conta['resolvidos'] = resolvidos
+    conta['pct'] = round(100.0 * conta['no_prazo'] / medidos, 1) if medidos else None
+    conta['tempo_medio_min'] = round(segundos / resolvidos / 60) if resolvidos else None
+    return conta
+
+
+def cumprimento(locais, de, ate, agora=None):
+    """O cumprimento do SLA dos avisos pelo QR, por CLIENTE e CATEGORIA, dos
+    avisos recebidos de ``de`` a ``ate`` nos ``locais`` (a carteira de quem
+    olha). Devolve::
+
+        {'total': conta, 'clientes': [{'cliente_id', 'cliente', 'total': conta,
+            'categorias': [{'tipo', 'rotulo', 'sla_min', 'origem', **conta}],
+            'sla': tabela_do_cliente}]}
+
+    Só entram as categorias com aviso no período; ``sla`` traz o SLA de
+    todas. Local sem cliente ligado vai no grupo "Sem cliente ligado"."""
+    agora = agora or datetime.utcnow()
+    por_local = {loc.id: loc for loc in locais}
+    grupos = {}
+    for loc in locais:
+        cli = loc.contratante
+        chave = cli.id if cli is not None else None
+        grupos.setdefault(chave, {'cliente_id': chave, 'contratante': cli,
+                                  'cliente': cli.nome if cli is not None else 'Sem cliente ligado',
+                                  'contas': {}})
+    ini, fim = tempo.para_utc(de, datetime.min.time()), tempo.para_utc(
+        ate + timedelta(days=1), datetime.min.time())
+    O = OcorrenciaPublica
+    for cid, tipo, status, prazo, criada_em, resolvida_em in db.session.query(
+            O.client_id, O.tipo, O.status, O.prazo, O.criada_em, O.resolvida_em).filter(
+            O.client_id.in_(list(por_local) or [-1]), O.criada_em >= ini, O.criada_em < fim):
+        cli = por_local[cid].contratante
+        contas = grupos[cli.id if cli is not None else None]['contas']
+        _somar(contas.setdefault(tipo, _conta_vazia()), status, prazo, criada_em, resolvida_em,
+               agora)
+    geral, clientes = _conta_vazia(), []
+    for g in sorted(grupos.values(), key=lambda g: (g['cliente_id'] is None, g['cliente'].lower())):
+        total, categorias = _conta_vazia(), []
+        for tipo, rotulo in TIPOS_OCORRENCIA_PUBLICA.items():
+            conta = g['contas'].get(tipo)
+            if conta is None:
+                continue
+            for k, v in conta.items():
+                total[k] += v
+                geral[k] += v
+            minutos, origem = sla_da_categoria(g['contratante'], tipo)
+            categorias.append({'tipo': tipo, 'rotulo': rotulo, 'sla_min': minutos,
+                               'origem': origem, **_fechar(dict(conta))})
+        clientes.append({'cliente_id': g['cliente_id'], 'cliente': g['cliente'],
+                         'total': _fechar(total), 'categorias': categorias,
+                         'sla': tabela_do_cliente(g['contratante'])})
+    return {'total': _fechar(geral), 'clientes': clientes}

@@ -116,7 +116,7 @@ mesmas funções em `core/auth.py` e `core/admin.py`):
   desde 05/11/2026 (regra R2 do dono), o **supervisor** — ele vê os locais
   da equipe, o painel e o custo de material, e distribui chamados. Até
   ativar o código, quem é obrigado só abre "Segurança da conta" (e trocar a
-  senha, sair), e não pode desligá-lo. Encarregado/ASG e técnico continuam
+  senha, sair), e não pode desligá-lo. Encarregado, ASG e técnico continuam
   sem a obrigação, mesmo com "acesso a todos os locais" (que para eles vale
   só os locais da cadeia acima, R1). A lista mora em
   `facilities/core/models.PERFIS_COM_SEGUNDA_ETAPA`; antes de publicar a

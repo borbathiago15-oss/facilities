@@ -72,8 +72,8 @@ def _utc(dia, h=time(0, 0)):
 
 def _rotinas_por_ambiente(local_id, de, ate, agora):
     from facilities.cadastros.models import Ambiente, PontoInspecao
-    from facilities.rotas.models import (CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, NAO_REALIZADA,
-                                         PERDIDA, TarefaDia)
+    from facilities.rotas.models import (CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, ENCERRADAS,
+                                         NAO_REALIZADA, PERDIDA, TarefaDia)
     from facilities.rotas.servico import aderencia
     linhas = (db.session.query(TarefaDia, Ambiente.nome)
               .join(PontoInspecao, PontoInspecao.id == TarefaDia.ponto_id)
@@ -87,13 +87,125 @@ def _rotinas_por_ambiente(local_id, de, ate, agora):
     for amb in sorted(grupos):
         ts = grupos[amb]
         bom, base, pct = aderencia(ts, agora)
+        abertas = [t for t in ts if t.status not in ENCERRADAS]
+        vencidas = sum(1 for t in abertas
+                       if agora > t.previsto_para + timedelta(minutes=t.tolerancia_min))
         saida.append({
             'ambiente': amb, 'previstas': len(ts),
             'no_prazo': sum(1 for t in ts if t.status == CONCLUIDA_NO_PRAZO),
             'com_atraso': sum(1 for t in ts if t.status == CONCLUIDA_COM_ATRASO),
             'nao_feitas': sum(1 for t in ts if t.status in (NAO_REALIZADA, PERDIDA)),
+            # Teste de estresse: a tarefa em aberto ou já VENCEU (passou do
+            # horário e da tolerância: conta contra a aderência) ou é FUTURA
+            # (ainda vai vencer: não conta). As duas vinham escondidas na
+            # diferença entre "previstas" e as outras colunas.
+            'vencidas': vencidas, 'a_vencer': len(abertas) - vencidas,
+            # A base da aderência: o que já venceu ou foi encerrado.
+            'apuradas': base,
             'pct': pct})
     return saida
+
+
+def _pct(bom, base):
+    return round(100.0 * bom / base, 1) if base else None
+
+
+# O que as duas colunas das tarefas em aberto querem dizer — a tela, o PDF e
+# o Excel escrevem a mesma frase.
+NOTA_DAS_TAREFAS_EM_ABERTO = (
+    'Vencidas em aberto: passaram do horário e da tolerância e ainda não foram feitas — '
+    'já contam contra a aderência, porque não dá mais para concluir no prazo. '
+    'A vencer: ainda estão dentro do horário e não entram na conta.')
+
+
+def tem_tarefa_em_aberto(d):
+    """As colunas "vencidas em aberto" e "a vencer" só aparecem quando há o
+    que mostrar: mês em andamento, ou tarefa que ficou em aberto."""
+    return bool(d.get('andamento')) or any(
+        r.get('vencidas') or r.get('a_vencer') for r in d['rotinas'])
+
+
+def _br(v, sufixo=''):
+    return '—' if v is None else f'{v:.1f}'.replace('.', ',') + sufixo
+
+
+def frases_do_andamento(a):
+    """O mês em andamento em frases — as MESMAS na tela, no PDF e no Excel
+    (cada um refazendo o texto do seu jeito é como a tela e o anexo passam a
+    dizer coisas diferentes). Vazio no mês fechado."""
+    if not a:
+        return []
+    t, ad, nt = a['tarefas'], a['aderencia'], a['nota']
+    falta = ('o mês fecha hoje' if not a['dias_restantes'] else
+             f"falta {a['dias_restantes']} dia para o mês fechar" if a['dias_restantes'] == 1
+             else f"faltam {a['dias_restantes']} dias para o mês fechar")
+    frases = [f"Mês em andamento: os números vão até {a['apurado_ate'].strftime('%d/%m')} "
+              f"e {falta}. Eles ainda mudam."]
+    if not (t['apuradas'] or t['faltam']):
+        return frases
+    frases.append(
+        f"Tarefas da rota até agora: {t['apuradas']} já venceram ou foram encerradas "
+        f"({t['no_prazo']} no prazo; {t['vencidas']} vencida(s) e ainda em aberto). "
+        f"Ainda vão vencer: {t['a_vencer']} de hoje e {t['programadas']} programada(s) até o "
+        f"fim do mês, pela programação atual das rotas.")
+    if ad['no_ritmo'] is None:
+        frases.append('Projeção do fechamento: ainda não há tarefa vencida ou encerrada para '
+                      'medir o ritmo. Ela aparece depois da primeira.')
+    elif not t['faltam']:
+        frases.append('Não há mais tarefa de rota programada até o fim do mês: a aderência '
+                      f"fecha em {_br(ad['no_ritmo'], '%')}, salvo mudança na rota.")
+    else:
+        frases.append(
+            f"Projeção do fechamento: aderência à rota de {_br(ad['no_ritmo'], '%')} se o ritmo "
+            f"de hoje se mantiver, e de até {_br(ad['melhor'], '%')} se todas as tarefas que "
+            f"faltam forem feitas no prazo. Nota do mês: {_br(nt['no_ritmo'])} no ritmo de hoje, "
+            f"até {_br(nt['melhor'])} no melhor caso. É estimativa: os outros indicadores "
+            f"entram como estão hoje.")
+    return frases
+
+
+def _andamento(local, primeiro, ate, agora, rotinas, nota):
+    """O mês que ainda não fechou (teste de estresse): até onde os números
+    vão, o que falta vencer e a PROJEÇÃO do fechamento — sem fingir que meio
+    mês é o mês. ``None`` no mês fechado (e no que ainda não começou).
+
+    A projeção é da aderência à rota (o indicador que tem programação
+    conhecida até o fim do mês) e da nota com ela:
+
+    * no ritmo atual — a aderência de hoje se mantém nas tarefas que faltam;
+    * melhor caso — todas as tarefas que faltam são feitas no prazo.
+    """
+    from facilities.rotas.models import TarefaDia
+    from facilities.rotas.servico import programadas_no_periodo
+    hoje = tempo.local(agora).date()
+    if not primeiro <= hoje <= ate:
+        return None
+    apuradas = sum(r['apuradas'] for r in rotinas)
+    no_prazo = sum(r['no_prazo'] for r in rotinas)
+    a_vencer = sum(r['a_vencer'] for r in rotinas)
+    # As de hoje já estão no banco (são as "a vencer") — salvo se a rotina
+    # ainda não passou hoje: aí o dia de hoje entra pela programação.
+    hoje_gerado = db.session.query(TarefaDia.id).filter(
+        TarefaDia.client_id == local.id, TarefaDia.data == hoje).first() is not None
+    programadas = programadas_no_periodo(
+        local.id, hoje + timedelta(days=1 if hoje_gerado else 0), ate)
+    faltam = a_vencer + programadas
+    no_ritmo = _pct(no_prazo, apuradas)
+    melhor = _pct(no_prazo + faltam, apuradas + faltam)
+
+    def nota_com(aderencia):
+        pcts = [aderencia if k == 'aderencia' else i['pct']
+                for k, i in nota['indicadores'].items()]
+        pcts = [p for p in pcts if p is not None]
+        return round(sum(pcts) / len(pcts), 1) if pcts else None
+    return {
+        'apurado_ate': hoje, 'dias_restantes': (ate - hoje).days,
+        'tarefas': {'apuradas': apuradas, 'no_prazo': no_prazo,
+                    'vencidas': sum(r['vencidas'] for r in rotinas),
+                    'a_vencer': a_vencer, 'programadas': programadas, 'faltam': faltam},
+        'aderencia': {'no_ritmo': no_ritmo, 'melhor': melhor},
+        'nota': {'no_ritmo': nota_com(no_ritmo), 'melhor': nota_com(melhor)},
+    }
 
 
 def _horas(segundos):
@@ -235,12 +347,17 @@ def dados(local, primeiro, agora=None):
     nota_ant = nota_do_local(local, anterior, fim_do_mes(anterior), agora)
     variacao = (round(nota['nota'] - nota_ant['nota'], 1)
                 if nota['nota'] is not None and nota_ant['nota'] is not None else None)
+    rotinas = _rotinas_por_ambiente(local.id, primeiro, ate, agora)
     return {
         'local': local, 'cliente': local.contratante.nome if local.contratante else None,
         'mes': primeiro, 'ate': ate, 'nome_do_mes': nome_do_mes(primeiro),
         'nota': nota, 'nota_anterior': nota_ant, 'variacao': variacao,
         'faixas': FAIXAS, 'indicadores': INDICADORES,
-        'rotinas': _rotinas_por_ambiente(local.id, primeiro, ate, agora),
+        'rotinas': rotinas,
+        # O mês em andamento: até onde vai a apuração e a projeção do
+        # fechamento (``None`` no mês fechado; ausente no relatório liberado
+        # antes do teste de estresse).
+        'andamento': _andamento(local, primeiro, ate, agora, rotinas, nota),
         'chamados': _chamados(local.id, primeiro, ate),
         'ncs': _nao_conformidades(local.id, primeiro, ate),
         'ocorrencias': _ocorrencias(local.id, primeiro, ate),

@@ -398,7 +398,7 @@ def test_competencia_invalida_e_recusada(auth_client, contrato):
 
 
 def test_sem_contrato_informado_e_recusado(auth_client):
-    assert ler(auth_client, API, 400)['error'] == 'Informe o contrato (client_id).'
+    assert ler(auth_client, API, 400)['error'] == 'Escolha o local.'
     assert auth_client.get(ANTIGO + '?format=pdf').status_code == 400
 
 

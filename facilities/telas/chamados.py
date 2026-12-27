@@ -253,7 +253,54 @@ def api_chamados_lista():
         'prioridades': _pares(c['prioridades']), 'categorias': _pares(c['categorias']),
         'numeros': numeros_escritos(c['numeros']),
         'pode_abrir': c['pode_abrir'],
+        'avisos_do_qr': ([] if c['prioridade'] or c['categoria'] else
+                         avisos_do_qr(c['contratos'], c['client_id'], agora, c['visao'])),
     })
+
+
+def avisos_do_qr(contratos, client_id, agora, visao='abertos'):
+    """Os avisos do público pelo QR EM ABERTO nos locais de quem olha (ou só
+    no local do filtro), para a lista de Chamados (teste de estresse): o
+    aviso do QR é uma demanda como o chamado, e quem procurava em Chamados
+    não achava — ele só aparecia no dia da rota e no aplicativo do campo.
+
+    O aviso continua sendo atendido onde sempre foi (o link leva lá): não
+    vira um chamado paralelo, para não contar duas vezes nos indicadores.
+    Segue a visão da lista: "Atrasados" = só os que passaram do prazo; "Meus"
+    = os que estão com quem olha; "Para confirmar" não tem aviso (ele não
+    pede confirmação). Com filtro de prioridade ou categoria a lista é só de
+    chamados (o aviso não tem nem uma nem outra)."""
+    if visao == 'confirmar':
+        return []
+    from facilities import tempo
+    from facilities.campo.rotas import PERFIS_DO_CAMPO
+    from facilities.rotas import ocorrencias
+    from facilities.rotas.models import SITUACOES_OCORRENCIA
+    ids = [client_id] if client_id else [x.id for x in contratos]
+    do_campo = current_user._effective_role() in PERFIS_DO_CAMPO
+    saida = []
+    for o in ocorrencias.abertas(ids):
+        ponto = o.ponto
+        dono = o.quem_atendeu or o.responsavel
+        if visao == 'atrasados' and not ocorrencias.atrasada(o, agora):
+            continue
+        if visao == 'meus' and current_user.id not in (o.atendida_por, o.responsavel_id):
+            continue
+        saida.append({
+            'id': o.id, 'titulo': o.titulo,
+            'onde': f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}',
+            'situacao': SITUACOES_OCORRENCIA[o.status],
+            'quando': tempo.fmt(o.criada_em, '%d/%m %H:%M'),
+            'prazo': tempo.fmt(o.prazo, '%d/%m %H:%M') if o.prazo else None,
+            'atrasada': ocorrencias.atrasada(o, agora),
+            'responsavel': dono.name if dono else None,
+            # O encarregado e o técnico atendem pelo aplicativo, no ponto; a
+            # gestão e a supervisão, pela tela do dia do local.
+            'url': nova(f'/app/turno?ponto={ponto.codigo_qr}' if do_campo
+                        else f'/rotas/locais/{o.client_id}/dia'),
+        })
+    saida.sort(key=lambda a: (not a['atrasada'], a['prazo'] is None, a['id']))
+    return saida
 
 
 @api.get('/chamados/novo')

@@ -194,6 +194,40 @@ describe('nova passagem', () => {
     expect(screen.getByRole('button', { name: 'Encerrar turno' })).toBeDisabled();
   });
 
+  it('local sem modelo: quem pode configurar cria o modelo padrão com um toque (teste de estresse)', async () => {
+    const semModelo = { pendencias: [], configs: [], areas: [], encerrados: {}, anteriores: [], anterior_inicial: '' };
+    // Quem não configura continua com o recado de sempre, sem botão.
+    const { unmount } = abrir(dados(semModelo));
+    expect(screen.getByTestId('passagem-bloqueio')).toHaveTextContent('peça ao gestor do local ou ao administrador');
+    expect(screen.queryByTestId('criar-modelo-padrao')).toBeNull();
+    unmount();
+    // Quem configura: o botão direto e o link de Configurar, na própria tela.
+    const recarregar = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload: recarregar });
+    abrir(dados({ ...semModelo, pode_configurar: true, links: { ...dados().links,
+      configurar: '/novo/passagem-de-turno/configuracao?client_id=1' } }));
+    const bloqueio = screen.getByTestId('passagem-bloqueio');
+    expect(bloqueio).toHaveTextContent('Este local ainda não tem um modelo de passagem. Crie agora o modelo padrão');
+    expect(within(bloqueio).getByRole('link', { name: /Configurar a passagem/ }))
+      .toHaveAttribute('href', '/novo/passagem-de-turno/configuracao?client_id=1');
+    await userEvent.click(screen.getByTestId('criar-modelo-padrao'));
+    await waitFor(() => expect(recarregar).toHaveBeenCalled());
+    const envio = chamadas.find((c) => c.url === '/passagem-de-turno/api/modelo-padrao')!;
+    expect(envio.init!.method).toBe('POST');
+    expect(JSON.parse(String(envio.init!.body))).toEqual({ client_id: 1 });
+    vi.unstubAllGlobals();
+  });
+
+  it('o modelo padrão recusado (existe e está desativado): o recado aparece junto do botão', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      JSON.stringify({ error: 'O modelo padrão já existe neste local, mas está desativado.' }), { status: 409 }));
+    abrir(dados({ pendencias: [], configs: [], areas: [], encerrados: {}, anteriores: [], anterior_inicial: '',
+      pode_configurar: true }));
+    await userEvent.click(screen.getByTestId('criar-modelo-padrao'));
+    expect(await screen.findByTestId('erro-modelo-padrao')).toHaveTextContent('está desativado');
+    expect(screen.getByTestId('criar-modelo-padrao')).toBeEnabled();
+  });
+
   it('o rascunho salvo volta para a tela, com o aviso', async () => {
     abrir(dados({ pendencias: [], rascunhos: [{ id: 90, configuracao_id: 7, data_turno: '2026-11-01',
       turno: '2º Turno', dados: { sit: 'CRÍTICO' }, observacao: 'Doca 3 parada', salvo_em: '01/11 às 14:10',

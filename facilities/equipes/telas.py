@@ -168,31 +168,121 @@ def _dia_pedido(bruto):
     return dia if hoje - timedelta(days=servico.DIAS_PARA_TRAS) <= dia <= hoje else hoje
 
 
-def contexto_app_equipe(data):
+def _clientes_dos_locais(locais):
+    """Os locais agrupados pelo CLIENTE (a contratante), em ordem de nome:
+    ``[(id do cliente ou 0, nome, [locais])]``; os locais sem cliente ligado
+    ficam juntos, por último."""
+    grupos = {}
+    for c in locais:
+        ct = c.contratante
+        chave = (ct.id, ct.nome) if ct is not None else (0, 'Sem cliente ligado')
+        grupos.setdefault(chave, []).append(c)
+    return [(cid, nome, grupos[(cid, nome)])
+            for cid, nome in sorted(grupos, key=lambda k: (k[0] == 0, k[1].lower()))]
+
+
+def _rotas_do_dia_por_local(client_ids, dia):
+    """O andamento das rotas do dia, por local e por rota: quantas tarefas,
+    quantas feitas, quantas atrasadas (venceram sem execução) — o resumo da
+    tela do supervisor."""
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, ENCERRADAS
+    agora = datetime.utcnow()
+    por_local = {}
+    for t in rotas.tarefas_do_dia(client_ids, dia):
+        r = por_local.setdefault(t.client_id, {}).setdefault(t.rota_id, {
+            'rota': t.rota, 'total': 0, 'feitas': 0, 'atrasadas': 0, 'nao_feitas': 0,
+            'pessoas': []})
+        r['total'] += 1
+        if t.status in (CONCLUIDA_NO_PRAZO, CONCLUIDA_COM_ATRASO):
+            r['feitas'] += 1
+        elif t.status in ENCERRADAS:
+            r['nao_feitas'] += 1
+        elif rotas.situacao(t, agora) == 'atrasada':
+            r['atrasadas'] += 1
+        if t.pessoa is not None and t.pessoa.name not in r['pessoas']:
+            r['pessoas'].append(t.pessoa.name)
+    return {cid: sorted(rs.values(), key=lambda x: (x['rota'].hora_inicio, x['rota'].nome))
+            for cid, rs in por_local.items()}
+
+
+def contexto_app_equipe(data, cliente=None):
+    """A tela única do supervisor (teste de estresse, 27/12/2026): por
+    CLIENTE, cada local com a equipe do dia (a escala de posto e quem está
+    escalado nas rotas), o andamento das rotas e os avisos do público em
+    aberto. ``cliente`` (id da contratante; 0 = sem cliente) mostra um só."""
+    from facilities.rotas import ocorrencias
+    from facilities.rotas import servico as rotas
     _pode_lancar()
     dia = _dia_pedido(data)
-    locais = clientes_visiveis()
-    linhas = servico.escalados_do_dia([c.id for c in locais], dia)
+    todos = clientes_visiveis()
+    if dia == tempo.hoje():
+        # A rede de segurança das telas do dia: se o agendador ainda não
+        # rodou, as tarefas de hoje nascem aqui (o resumo das rotas não fica
+        # vazio por falta de rodada).
+        rotas.garantir_hoje_e_gravar(todos)
+    grupos = _clientes_dos_locais(todos)
+    try:
+        escolhido = int(cliente) if cliente not in (None, '') else None
+    except (TypeError, ValueError):
+        escolhido = None
+    if escolhido is not None and escolhido not in {cid for cid, _, _ in grupos}:
+        escolhido = None
+    locais = [c for cid, _, ls in grupos for c in ls if escolhido in (None, cid)]
+    ids = [c.id for c in locais]
+    linhas = servico.escalados_do_dia(ids, dia)
     por_local = {}
     for linha in linhas:
-        por_local.setdefault(linha['escala'].client_id, []).append(linha)
-    cobridores = {c.id: servico.funcionarios_ativos(c.id) for c in locais if c.id in por_local}
+        por_local.setdefault(linha['client_id'], []).append(linha)
+    rotas_por_local = _rotas_do_dia_por_local(ids, dia)
+    avisos = {}
     hoje = tempo.hoje()
+    if dia == hoje:
+        agora = datetime.utcnow()
+        for o in ocorrencias.abertas(ids):
+            a = avisos.setdefault(o.client_id, {'abertos': 0, 'atrasados': 0})
+            a['abertos'] += 1
+            if ocorrencias.atrasada(o, agora):
+                a['atrasados'] += 1
+    cobridores = {c.id: servico.cobridores(c.id) for c in locais if c.id in por_local}
+    com_algo = set(por_local) | set(rotas_por_local) | set(avisos)
     return dict(dia=dia, hoje=hoje,
                 ontem=(dia - timedelta(days=1)).isoformat(),
                 amanha=(dia + timedelta(days=1)).isoformat() if dia < hoje else None,
+                clientes=[(cid, nome, [c for c in ls if c.id in com_algo],
+                           [c for c in ls if c.id not in com_algo])
+                          for cid, nome, ls in grupos if escolhido in (None, cid)],
+                todos_os_clientes=[(cid, nome) for cid, nome, _ in grupos],
+                cliente=escolhido,
                 locais=[c for c in locais if c.id in por_local],
-                por_local=por_local, cobridores=cobridores,
-                situacoes=SITUACOES_PRESENCA)
+                por_local=por_local, rotas=rotas_por_local, avisos=avisos,
+                acompanha_rotas=_acompanha_rotas(),
+                cobridores=cobridores, situacoes=SITUACOES_PRESENCA)
+
+
+def _acompanha_rotas():
+    """Quem lança a presença também abre o dia das rotas no site? (O link
+    só aparece para quem a tela de lá atende.)"""
+    from facilities.rotas.telas import _pode_acompanhar
+    return _pode_acompanhar()
+
+
+def _volta_da_equipe(dia, dados, ancora=''):
+    """O endereço de volta da tela do supervisor, no mesmo cliente escolhido."""
+    cliente = str(dados.get('cliente') or '').strip()
+    return url_for('equipes.app_equipe', data=dia.isoformat(),
+                   cliente=cliente if cliente.isdigit() else None) + ancora
 
 
 def acao_app_presenca(dados, data):
     _pode_lancar()
+    dia = _dia_pedido(data)
+    if servico._id(dados, 'rota_id') and not servico._id(dados, 'escala_id'):
+        return _presenca_da_rota(dados, dia)
     e = db.session.get(EscalaTrabalho, servico._id(dados, 'escala_id'))
     if e is None:
         abort(404)
     require_client(e.client_id)
-    dia = _dia_pedido(data)
     try:
         p = servico.registrar_presenca(current_user, e, dia, dados.get('situacao'),
                                        dados.get('observacao'))
@@ -204,7 +294,31 @@ def acao_app_presenca(dados, data):
         flash(f'{e.funcionario.nome}: {p.situacao_rotulo.lower()}.'
               + (' Registre quem cobriu, se alguém cobriu.' if p.situacao == 'faltou' else ''),
               'success')
-    return url_for('equipes.app_equipe', data=dia.isoformat()) + f'#escala-{e.id}'
+    return _volta_da_equipe(dia, dados, f'#escala-{e.id}')
+
+
+def _presenca_da_rota(dados, dia):
+    """A presença de quem está escalado na rota, sem escala de posto (teste
+    de estresse): a linha da equipe do dia que saiu da rota."""
+    from facilities.core.models import User
+    from facilities.rotas.models import Rota
+    rota = db.session.get(Rota, servico._id(dados, 'rota_id'))
+    pessoa = db.session.get(User, servico._id(dados, 'user_id'))
+    if rota is None or pessoa is None:
+        abort(404)
+    require_client(rota.client_id)
+    try:
+        p = servico.registrar_presenca_da_rota(current_user, rota, pessoa, dia,
+                                               dados.get('situacao'), dados.get('observacao'))
+        db.session.commit()
+    except RegraDaEquipe as erro:
+        db.session.rollback()
+        flash(erro.mensagem, 'danger')
+    else:
+        flash(f'{pessoa.name}: {p.situacao_rotulo.lower()}.'
+              + (' Registre quem cobriu, se alguém cobriu.' if p.situacao == 'faltou' else ''),
+              'success')
+    return _volta_da_equipe(dia, dados, f'#rota-{rota.id}-{pessoa.id}')
 
 
 def acao_app_cobertura(prid, dados):
@@ -212,6 +326,10 @@ def acao_app_cobertura(prid, dados):
     p = db.get_or_404(Presenca, prid)
     require_client(p.client_id)
     try:
+        # Quem cobre pode ser alguém do campo ainda sem cadastro de
+        # funcionário (a equipe que saiu das rotas): o cadastro nasce aqui.
+        dados = {**dados, 'funcionario_id': servico.funcionario_que_cobre(
+            dados, p.client_id, current_user)}
         c, passadas = servico.registrar_cobertura(current_user, p, dados)
         db.session.commit()
     except RegraDaEquipe as erro:
@@ -225,4 +343,4 @@ def acao_app_cobertura(prid, dados):
                      f' {passadas} tarefa(s) da rota ficaram sem escalado: '
                      f'{c.funcionario.nome} não usa o aplicativo.')
         flash(f'Cobertura registrada: {c.funcionario.nome}.{extra}', 'success')
-    return url_for('equipes.app_equipe', data=p.data.isoformat())
+    return _volta_da_equipe(p.data, dados)

@@ -108,6 +108,75 @@ def _nome_livre(modelo, nome, atual=None, **pai):
     raise CadastroInvalido(f'Já existe "{outro.nome}" aqui.')
 
 
+# ── Centro de custo: um código, um dono (teste de estresse, 27/12/2026) ───
+# Dois locais (ou dois clientes) ficavam com o mesmo centro de custo sem
+# aviso nenhum — e é por esse código que a operação se reconhece no
+# financeiro. A conferência não olha maiúsculas nem os espaços das pontas; o
+# cadastro excluído não prende o código, o desativado prende (o histórico
+# dele continua saindo nos relatórios com esse código). Só confere quando o
+# código é novo ou mudou: um repetido antigo não trava a edição do resto.
+
+def _chave_do_codigo(valor):
+    return (valor or '').strip().lower()
+
+
+def local_com_o_centro_de_custo(codigo, local=None):
+    """O OUTRO local (não excluído) que já usa este centro de custo, ou None."""
+    from facilities.core.models import Client
+    chave = _chave_do_codigo(codigo)
+    if not chave:
+        return None
+    q = Client.query.filter(Client.is_deleted.is_(False), Client.cost_center.isnot(None),
+                            db.func.lower(db.func.trim(Client.cost_center)) == chave)
+    if local is not None and local.id is not None:
+        q = q.filter(Client.id != local.id)
+    return q.order_by(Client.id).first()
+
+
+def conferir_centro_de_custo_do_local(codigo, local=None, antes=None):
+    """Recusa o centro de custo que já é de outro local, dizendo de quem é.
+    ``antes``: o código que o local tinha — igual ao novo, nada a conferir."""
+    if _chave_do_codigo(codigo) == _chave_do_codigo(antes):
+        return
+    with db.session.no_autoflush:
+        outro = local_com_o_centro_de_custo(codigo, local)
+    if outro is None:
+        return
+    de_quem = f'do local "{outro.name}"'
+    if outro.contratante is not None:
+        de_quem += f' (cliente {outro.contratante.nome})'
+    if not outro.is_active:
+        de_quem += ', que está desativado'
+    raise CadastroInvalido(
+        f'O centro de custo "{outro.cost_center.strip()}" já é {de_quem}. Cada local tem o '
+        'seu código: use outro ou deixe o campo em branco.')
+
+
+def cliente_com_o_centro_de_custo(codigo, contratante=None):
+    """O OUTRO cliente que já usa este centro de custo (o "pai"), ou None."""
+    chave = _chave_do_codigo(codigo)
+    if not chave:
+        return None
+    q = Contratante.query.filter(Contratante.centro_custo.isnot(None),
+                                 db.func.lower(db.func.trim(Contratante.centro_custo)) == chave)
+    if contratante is not None and contratante.id is not None:
+        q = q.filter(Contratante.id != contratante.id)
+    return q.order_by(Contratante.id).first()
+
+
+def conferir_centro_de_custo_do_cliente(codigo, contratante=None, antes=None):
+    if _chave_do_codigo(codigo) == _chave_do_codigo(antes):
+        return
+    with db.session.no_autoflush:
+        outro = cliente_com_o_centro_de_custo(codigo, contratante)
+    if outro is None:
+        return
+    raise CadastroInvalido(
+        f'O centro de custo "{outro.centro_custo.strip()}" já é do cliente "{outro.nome}"'
+        + ('' if outro.is_active else ', que está desativado')
+        + '. Cada cliente tem o seu código: use outro ou deixe o campo em branco.')
+
+
 def _do_local(modelo, oid, local, rotulo):
     obj = db.session.get(modelo, oid) if oid else None
     if obj is None or obj.client_id != local.id:
@@ -179,7 +248,10 @@ def salvar_contratante(contratante, dados, autor):
     _nome_livre(Contratante, nome, contratante, empresa_id=empresa.id)
     contratante.nome = nome
     contratante.empresa_id = empresa.id
-    contratante.centro_custo = _texto(dados, 'centro_custo', 50)
+    centro_custo = _texto(dados, 'centro_custo', 50)
+    conferir_centro_de_custo_do_cliente(centro_custo, contratante,
+                                        antes=None if nova else contratante.centro_custo)
+    contratante.centro_custo = centro_custo
     contratante.gerente_id = _gerente_valido(_id(dados, 'gerente_id'))
     contratante.prazos_ocorrencia_json = _prazos_de_ocorrencia(dados)
     # A régua de prazo e (teste 360-2) a regra da foto de conclusão moram no
@@ -204,15 +276,17 @@ def salvar_contratante(contratante, dados, autor):
 
 
 def _prazos_de_ocorrencia(dados):
-    """Prazo (minutos) por tipo de ocorrência do QR público; vazio = sem prazo."""
+    """O SLA (minutos) por categoria de aviso do QR público. Vazio = o padrão
+    da categoria (``rotas/sla.py``); 0 = o cliente não tem prazo nela."""
     from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
     prazos = {}
     for tipo, rotulo in TIPOS_OCORRENCIA_PUBLICA.items():
         bruto = str(dados.get(f'prazo_{tipo}') or '').strip()
         if not bruto:
             continue
-        if not bruto.isdigit() or not 5 <= int(bruto) <= 7 * 24 * 60:
-            raise CadastroInvalido(f'Prazo de "{rotulo}": em minutos, de 5 a 10080 (7 dias).')
+        if not bruto.isdigit() or not (int(bruto) == 0 or 5 <= int(bruto) <= 7 * 24 * 60):
+            raise CadastroInvalido(f'Prazo de "{rotulo}": em minutos, de 5 a 10080 (7 dias) — '
+                                   'ou 0 para ficar sem prazo.')
         prazos[tipo] = int(bruto)
     return json.dumps(prazos, sort_keys=True) if prazos else None
 
@@ -338,8 +412,11 @@ def vincular_local(local, dados, autor):
             raise CadastroInvalido('Escolha um cliente ativo.')
     if eid is not None:
         e = db.session.get(Estado, eid)
-        if e is None or (not e.is_active and e.id != local.estado_id):
-            raise CadastroInvalido('Escolha um estado ativo (Cadastros › Estados).')
+        if e is None:
+            raise CadastroInvalido('Escolha o estado do local.')
+        # Qualquer um dos 27 estados vale (teste de estresse): o escolhido
+        # passa a "em uso" sozinho.
+        definir_estado_ativo(e, True, autor)
     local.contratante_id = cid
     local.estado_id = eid
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +40,7 @@ function pessoas(): DadosDasPessoas {
       { id: 1, nome: 'Administrador', email: 'admin@x.com', perfil: 'master', perfil_rotulo: 'Administrador',
         ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [], locais_nomes: [], permissoes: [],
         segunda_etapa: true, propria: false, alcance: 'todos os locais', cadeia: [], pode_ver_como: false },
-      { id: 2, nome: 'Ana', email: 'ana@x.com', perfil: 'encarregado', perfil_rotulo: 'Encarregado / ASG',
+      { id: 2, nome: 'Ana', email: 'ana@x.com', perfil: 'encarregado', perfil_rotulo: 'Encarregado',
         ativo: false, todos_os_locais: false, superior_id: 3, cliente_id: null, locais: [7], locais_nomes: ['CD 1'], permissoes: [],
         segunda_etapa: false, propria: false, alcance: '1 local(is) direto(s)',
         cadeia: [{ nome: 'Gustavo', perfil: 'Gerente' }, { nome: 'Sueli', perfil: 'Supervisor' }],
@@ -50,9 +50,10 @@ function pessoas(): DadosDasPessoas {
         ativo: true, todos_os_locais: false, superior_id: null, cliente_id: null, locais: [8], locais_nomes: ['CD 2'], permissoes: [],
         segunda_etapa: false, propria: false, alcance: '1 local direto', cadeia: [], pode_ver_como: true }],
     locais: [{ id: 7, nome: 'CD 1', ativo: true }, { id: 8, nome: 'CD 2', ativo: false }],
-    perfis: [['master', 'Administrador'], ['encarregado', 'Encarregado / ASG']],
+    perfis: [['master', 'Administrador'], ['encarregado', 'Encarregado'], ['asg', 'ASG']],
     permissoes: [['diario_config', 'Configurar o modelo de passagem de turno']],
-    superiores: [{ id: 3, nome: 'Sueli', perfil: 'Supervisor' }],
+    superiores: [{ id: 3, nome: 'Sueli', perfil: 'Supervisor', papel: 'supervisor' },
+      { id: 4, nome: 'Elias', perfil: 'Encarregado', papel: 'encarregado' }],
     clientes: [{ id: 9, nome: 'Grupo GL' }],
     ver_como: [],
   };
@@ -84,6 +85,20 @@ describe('as pessoas', () => {
     expect(screen.getAllByRole('button', { name: /Desligar a segunda etapa/ })).toHaveLength(1);
     expect(screen.getAllByText('(inativo)', { exact: false }).length).toBeGreaterThan(0);
     expect(document.querySelector('[data-tela-pronta="pessoas"]')).not.toBeNull();
+  });
+
+  it('ASG é um perfil à parte, e só para ele o encarregado aparece como superior (teste de estresse)', async () => {
+    abrirPessoas();
+    await screen.findByText('Ana');
+    const perfil = document.querySelector<HTMLSelectElement>('#perfilnovo')!;
+    const superior = document.querySelector<HTMLSelectElement>('#supnovo')!;
+    expect(within(perfil).getByRole('option', { name: 'ASG', hidden: true })).toBeInTheDocument();
+    expect(within(superior).getByRole('option', { name: 'Sueli — Supervisor', hidden: true })).toBeInTheDocument();
+    expect(within(superior).queryByRole('option', { name: 'Elias — Encarregado', hidden: true })).toBeNull();
+    fireEvent.change(perfil, { target: { value: 'asg' } });
+    expect(within(superior).getByRole('option', { name: 'Elias — Encarregado', hidden: true })).toBeInTheDocument();
+    fireEvent.change(perfil, { target: { value: 'encarregado' } });
+    expect(within(superior).queryByRole('option', { name: 'Elias — Encarregado', hidden: true })).toBeNull();
   });
 
   it('a senha temporária aparece uma vez, só na memória da tela, e some ao sair', async () => {
@@ -254,7 +269,7 @@ describe('o "Ver como"', () => {
     base.ver_como = [
       { id: 2, admin: 'Administrador', pessoa: 'Bruno', perfil: 'Supervisor', inicio: '26/12/2026 às 15:10',
         fim: null, como_terminou: null, agir: true, envios: 1 },
-      { id: 1, admin: 'Administrador', pessoa: 'Ana', perfil: 'Encarregado / ASG', inicio: '26/12/2026 às 14:00',
+      { id: 1, admin: 'Administrador', pessoa: 'Ana', perfil: 'Encarregado', inicio: '26/12/2026 às 14:00',
         fim: '26/12/2026 às 14:20', como_terminou: 'Voltou ao Administrador', agir: false, envios: 0 }];
     vi.mocked(globalThis.fetch).mockImplementation(async () => new Response(JSON.stringify(base), { status: 200 }));
     abrirPessoas();
@@ -262,7 +277,7 @@ describe('o "Ver como"', () => {
     const linhas = within(registro).getAllByRole('row').slice(1).map((l) => l.textContent);
     expect(linhas).toEqual([
       '26/12/2026 às 15:10AdministradorBruno (Supervisor)Ver e testar envios · 1 envioEm andamento, ou a sessão acabou sem a saída',
-      '26/12/2026 às 14:00AdministradorAna (Encarregado / ASG)Só ver26/12/2026 às 14:20 · Voltou ao Administrador']);
+      '26/12/2026 às 14:00AdministradorAna (Encarregado)Só ver26/12/2026 às 14:20 · Voltou ao Administrador']);
   });
 
   it('sem uso, o registro diz que ninguém usou', async () => {
@@ -293,7 +308,9 @@ describe('os locais', () => {
     const novo = screen.getByLabelText('Cliente', { selector: '#lclinovo' });
     expect(within(novo).queryByText('Grupo GL')).toBeNull();
     expect(within(screen.getByLabelText('Cliente', { selector: '#lcli5' })).getByText('Grupo GL')).toBeInTheDocument();
-    expect(within(screen.getByLabelText('Estado', { selector: '#lestnovo' })).queryByText('Acre')).toBeNull();
+    // Os 27 estados valem no cadastro do local (teste de estresse): o que ainda
+    // não está "em uso" também aparece na lista.
+    expect(within(screen.getByLabelText('Estado', { selector: '#lestnovo' })).getByText('Acre')).toBeInTheDocument();
   });
 
   it('sem cliente, o aviso da antiga; sem local, o cadastro aberto', () => {

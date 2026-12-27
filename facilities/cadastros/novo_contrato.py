@@ -206,13 +206,19 @@ def acao_criar_estrutura(cid, f):
 
 def contexto_equipe(loc, erro_dados=None):
     perfis = [(p, PERFIS[p]) for p in montagem.perfis_que_convida(current_user)]
+    # As pessoas e os locais são os do CLIENTE deste local (teste de
+    # estresse): antes vinha a carteira inteira de quem convida, misturando
+    # os clientes. Os de outros clientes vão à parte, por cliente.
     return dict(local=loc, perfis=perfis,
-                superiores=montagem.superiores_para(current_user),
-                locais=montagem._locais_permitidos(current_user),
+                superiores=montagem.superiores_do_local(current_user, loc),
+                locais=montagem.locais_do_cliente(current_user, loc),
+                outros_locais=montagem.locais_de_outros_clientes(current_user, loc),
                 clientes=montagem.clientes_da_montagem(current_user),
                 convites=montagem.convites_do_local(loc),
                 equipe=sorted((u for u in loc.linked_users if u.is_active and not u.is_deleted),
                               key=lambda u: u.name),
+                # O gestor do portal do cliente deste local (teste de estresse).
+                do_portal=montagem.contas_do_portal(loc),
                 andamento=montagem.andamento(loc), perfis_nome=PERFIS,
                 dados=erro_dados or {}, passos=_passos(4, local=loc))
 

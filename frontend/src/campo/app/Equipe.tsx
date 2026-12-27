@@ -1,36 +1,64 @@
-// A equipe do dia no aplicativo de campo (Fase 1d; a tela antiga era
-// templates/equipes/app_equipe.html, com os mesmos textos, campos e classes).
+// A equipe do dia no aplicativo de campo — a tela única do supervisor, por
+// cliente (teste de estresse, 27/12/2026): em cada local, quem está escalado
+// (pela escala de posto OU pela rota), o andamento das rotas do dia e os
+// avisos do público em aberto. Nasceu na Fase 1d como cópia de
+// templates/equipes/app_equipe.html, que lia só a escala de posto.
 // Os envios vão a /api/v1/campo/equipe/... e chamam a mesma ação da antiga
 // (equipes.telas.acao_app_presenca e acao_app_cobertura).
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 import { Destino } from '../CascaCampo';
 import { useEnvioDoCampo } from './comum';
-import type { DadosDaEquipe, LinhaDaEquipe } from './tipos';
+import type { DadosDaEquipe, LinhaDaEquipe, LocalDaEquipe } from './tipos';
 
 const API = '/api/v1/campo/equipe';
 
-function Linha({ l, dia, situacoes, cobridores, mandar, ocupado }: {
-  l: LinhaDaEquipe; dia: string; situacoes: [string, string][];
-  cobridores: { id: number; nome: string }[];
+function plural(n: number, um: string, varios: string) {
+  return `${n} ${n === 1 ? um : varios}`;
+}
+
+/** A âncora da linha: a escala de posto ou, na linha da rota, rota + pessoa. */
+function ancora(l: LinhaDaEquipe) {
+  return l.da_rota ? `rota-${l.da_rota.rota_id}-${l.da_rota.user_id}` : `escala-${l.escala_id}`;
+}
+
+function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado }: {
+  l: LinhaDaEquipe; dia: string; cliente: number | null; situacoes: [string, string][];
+  cobridores: { id: number | string; nome: string }[];
   mandar: (url: string, corpo: FormData) => void; ocupado: boolean;
 }) {
   const p = l.presenca;
   const marcar = (situacao: string) => {
     const fd = new FormData();
-    fd.append('escala_id', String(l.escala_id));
+    if (l.da_rota) {
+      fd.append('rota_id', String(l.da_rota.rota_id));
+      fd.append('user_id', String(l.da_rota.user_id));
+    } else {
+      fd.append('escala_id', String(l.escala_id));
+    }
     fd.append('data', dia);
     fd.append('situacao', situacao);
+    if (cliente !== null) fd.append('cliente', String(cliente));
     mandar(`${API}/presenca`, fd);
   };
   const cobrir = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
-    if (p) mandar(`${API}/presencas/${p.id}/cobertura`, new FormData(ev.currentTarget));
+    if (!p) return;
+    const fd = new FormData(ev.currentTarget);
+    // "u7" = pessoa do campo ainda sem cadastro de funcionário: vai o login.
+    const quem = String(fd.get('funcionario_id') || '');
+    if (quem.startsWith('u')) {
+      fd.delete('funcionario_id');
+      fd.append('user_id', quem.slice(1));
+    }
+    if (cliente !== null) fd.append('cliente', String(cliente));
+    mandar(`${API}/presencas/${p.id}/cobertura`, fd);
   };
   return (
-    <div className="fc-app-item" id={`escala-${l.escala_id}`}>
+    <div className="fc-app-item" id={ancora(l)}>
       <div className="d-flex flex-wrap align-items-center gap-2">
         <span className="fw-semibold">{l.funcionario}</span>
+        {l.da_rota && <span className="badge text-bg-light" title="Escalado(a) na rota, sem escala de posto">Pela rota</span>}
         {p && <span className={`badge fc-pres-badge fc-pres-${p.situacao}`}>{p.rotulo}</span>}
       </div>
       <span className="small text-muted">{l.detalhe}</span>
@@ -52,7 +80,7 @@ function Linha({ l, dia, situacoes, cobridores, mandar, ocupado }: {
           <form method="post" className="mt-2" onSubmit={cobrir}>
             <label className="form-label small" htmlFor={`cq${p.id}`}>Quem cobriu</label>
             <select className="form-select mb-2" id={`cq${p.id}`} name="funcionario_id" required>
-              {cobridores.filter((f) => f.id !== l.funcionario_id).map((f) => <option value={f.id} key={f.id}>{f.nome}</option>)}
+              {cobridores.filter((f) => String(f.id) !== String(l.funcionario_id)).map((f) => <option value={f.id} key={f.id}>{f.nome}</option>)}
             </select>
             <label className="form-label small" htmlFor={`cm${p.id}`}>Motivo</label>
             <input className="form-control mb-2" id={`cm${p.id}`} name="motivo" required minLength={3} maxLength={300} placeholder="Ex.: atestado médico, folga trocada" />
@@ -64,6 +92,47 @@ function Linha({ l, dia, situacoes, cobridores, mandar, ocupado }: {
   );
 }
 
+/** Um local no dia: os avisos em aberto, as rotas e a equipe. */
+function LocalDoDia({ loc, dados, mandar, ocupado }: {
+  loc: LocalDaEquipe; dados: DadosDaEquipe; mandar: (url: string, corpo: FormData) => void; ocupado: boolean;
+}) {
+  const rotas = loc.rotas || [];
+  const avisos = loc.avisos;
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby={`tit-l${loc.id}`} data-local={loc.id}>
+      <h3 className="h6 fw-bold" id={`tit-l${loc.id}`}><i className="bi bi-geo-alt" aria-hidden="true"></i> {loc.nome}</h3>
+      {avisos && avisos.abertos > 0 && (
+        <p className="small mb-2" data-testid={`avisos-${loc.id}`}>
+          <Destino className="badge text-bg-warning text-decoration-none" href={dados.url_avisos || '/novo/app/'}>
+            <i className="bi bi-megaphone" aria-hidden="true"></i> {plural(avisos.abertos, 'aviso do público em aberto', 'avisos do público em aberto')}
+          </Destino>
+          {avisos.atrasados > 0 && <> <span className="badge text-bg-danger">{plural(avisos.atrasados, 'fora do prazo', 'fora do prazo')}</span></>}
+        </p>
+      )}
+      {rotas.length > 0 && (
+        <div className="mb-2" data-testid={`rotas-${loc.id}`}>
+          <div className="small fw-semibold"><i className="bi bi-list-check" aria-hidden="true"></i> Rotas do dia</div>
+          {rotas.map((r) => (
+            <div className="small d-flex flex-wrap align-items-center gap-2 py-1" key={r.id}>
+              <span>{r.nome} · {r.horario}{r.quem ? ` · ${r.quem}` : ' · sem escalado'}</span>
+              <span className="badge text-bg-light">{r.feitas} de {plural(r.total, 'tarefa feita', 'tarefas feitas')}</span>
+              {r.atrasadas > 0 && <span className="badge text-bg-danger">{plural(r.atrasadas, 'atrasada', 'atrasadas')}</span>}
+              {r.nao_feitas > 0 && <span className="badge text-bg-secondary">{plural(r.nao_feitas, 'não feita', 'não feitas')}</span>}
+            </div>
+          ))}
+          {loc.url_rotas && <a className="small" href={loc.url_rotas}>Ver as tarefas do dia no site</a>}
+        </div>
+      )}
+      {loc.linhas.length > 0 ? loc.linhas.map((l) => (
+        <Linha l={l} dia={dados.data} cliente={dados.cliente ?? null} situacoes={dados.situacoes}
+          cobridores={loc.cobridores} mandar={mandar} ocupado={ocupado} key={ancora(l)} />
+      )) : (
+        <p className="small text-muted mb-0">Ninguém escalado neste local neste dia. Escale alguém na rota ("Quem faz") ou lance a escala de posto, no site.</p>
+      )}
+    </section>
+  );
+}
+
 export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const { mandar, ocupado, aviso } = useEnvioDoCampo();
   const { hash } = useLocation();
@@ -71,25 +140,40 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'center' });
   }, [hash, dados]);
+  // Por cliente; a resposta antiga (só ``locais``) vira um grupo sem nome.
+  const clientes = dados.clientes ?? [{ id: -1, nome: '', locais: dados.locais, sem_nada: [] }];
+  const temAlgo = clientes.some((c) => c.locais.length > 0);
+  const filtro = dados.filtro || [];
   return (
     <div data-tela-pronta="campo-equipe">
       {aviso}
       <h1 className="fc-titulo">Equipe · {dados.dia}</h1>
-      <p className="fc-sub">Marque quem veio, quem faltou e quem atrasou. Se alguém cobriu a falta, registre quem foi e o motivo.</p>
+      <p className="fc-sub">O dia de cada cliente num lugar só: quem está escalado (pela escala de posto ou pela rota), como andam as rotas e os avisos do público em aberto. Marque quem veio, quem faltou e quem atrasou. Se alguém cobriu a falta, registre quem foi e o motivo.</p>
       <div className="d-flex gap-2 mb-3">
         <Destino className="btn btn-outline-secondary flex-fill" href={dados.ontem}><i className="bi bi-chevron-left" aria-hidden="true"></i> Dia anterior</Destino>
         {dados.amanha && <Destino className="btn btn-outline-secondary flex-fill" href={dados.amanha}>Dia seguinte <i className="bi bi-chevron-right" aria-hidden="true"></i></Destino>}
       </div>
-      {dados.locais.length ? dados.locais.map((loc) => (
-        <section className="fc-cartao mb-3" aria-labelledby={`tit-l${loc.id}`} key={loc.id}>
-          <h2 className="h6 fw-bold" id={`tit-l${loc.id}`}><i className="bi bi-geo-alt" aria-hidden="true"></i> {loc.nome}</h2>
-          {loc.linhas.map((l) => (
-            <Linha l={l} dia={dados.data} situacoes={dados.situacoes} cobridores={loc.cobridores}
-              mandar={mandar} ocupado={ocupado} key={l.escala_id} />
-          ))}
+      {filtro.length > 0 && (
+        <nav className="d-flex flex-wrap gap-2 mb-3" aria-label="Escolher o cliente">
+          {filtro.map((f) => {
+            const atual = (f.id ?? null) === (dados.cliente ?? null);
+            return (
+              <Destino className={`btn btn-sm ${atual ? 'btn-primary' : 'btn-outline-primary'}`} href={f.url}
+                aria-current={atual ? 'page' : undefined} key={f.id ?? 'todos'}>{f.nome}</Destino>
+            );
+          })}
+        </nav>
+      )}
+      {temAlgo ? clientes.map((c) => (c.locais.length > 0 || c.sem_nada.length > 0) && (
+        <section className="mb-3" aria-label={c.nome || 'Locais'} key={c.id} data-cliente={c.id}>
+          {c.nome && <h2 className="h6 fw-bold text-uppercase text-muted"><i className="bi bi-building" aria-hidden="true"></i> {c.nome}</h2>}
+          {c.locais.map((loc) => <LocalDoDia loc={loc} dados={dados} mandar={mandar} ocupado={ocupado} key={loc.id} />)}
+          {c.sem_nada.length > 0 && (
+            <p className="small text-muted">Sem escala nem rota neste dia: {c.sem_nada.join(', ')}.</p>
+          )}
         </section>
       )) : (
-        <div className="fc-cartao fc-vazio">Ninguém escalado neste dia nos seus locais. A escala é lançada no site, em Rotas › Equipe.</div>
+        <div className="fc-cartao fc-vazio">Ninguém escalado neste dia nos seus locais. A equipe do dia sai de quem está escalado nas rotas (em cada rota, "Quem faz") e da escala de posto. A escala é lançada no site, em Rotas › Equipe.</div>
       )}
     </div>
   );

@@ -26,7 +26,11 @@ def test_sueli_lanca_a_falta_e_a_cobertura(servidor, navegador, perfil, campo):
         pg.wait_for_url(f'**{campo}/equipe')
         tela_pronta(pg, 'campo-equipe')
         pg.wait_for_selector('text=Ana Souza')
-        pg.get_by_role('button', name='Faltou').click()
+        # A tela é por cliente e a equipe do dia sai também das rotas (teste
+        # de estresse): no Armazém 2, onde só há a rota, a Ana aparece "Pela
+        # rota". A falta é a do posto do Armazém 1.
+        assert pg.get_by_text('Pela rota').count() >= 1
+        pg.get_by_role('region', name='GL Armazém 1').get_by_role('button', name='Faltou').click()
         pg.wait_for_selector('text=Alguém cobriu esta falta?')
         pg.wait_for_selector('text=Ana Souza: faltou.')
         pg.get_by_text('Alguém cobriu esta falta?').click()

@@ -154,7 +154,7 @@ export function NovoLocal({ dados }: { dados: DadosDoNovoLocal }) {
                 <option value="">Escolha</option>
                 {dados.estados.map((e) => <option value={e.id} key={e.id}>{e.nome}</option>)}
               </select>
-              {!dados.estados.length && <div className="form-text text-danger">Nenhum estado em uso. Peça ao administrador para ativar em Cadastros › Estados em uso.</div>}</div>
+            </div>
             <div className="col-12"><label className="form-label small fw-semibold" htmlFor="endereco">Endereço</label>
               <input className="form-control" id="endereco" name="endereco" maxLength={255} /></div>
           </div>
@@ -314,6 +314,38 @@ export function ConviteCriado({ dados }: { dados: DadosDoConviteCriado }) {
   );
 }
 
+/** As caixas "locais que a pessoa vê": primeiro os do CLIENTE deste local;
+ * os dos outros clientes ficam recolhidos, separados por cliente (teste de
+ * estresse: vinham todos misturados numa lista só). A parte recolhida já
+ * abre quando a pessoa tem local marcado nela — e vai no envio de qualquer
+ * jeito, então salvar não tira o local de outro cliente sem ninguém ver. */
+function CaixasDeLocais({ dados, prefixo, marcados }: { dados: DadosDaEquipe; prefixo: string; marcados: number[] }) {
+  const outros = dados.outros_locais || [];
+  const caixa = (l: { id: number; nome: string }) => (
+    <div className="form-check" key={l.id}>
+      <input className="form-check-input" type="checkbox" name="locais" value={l.id} id={`${prefixo}${l.id}`} defaultChecked={marcados.includes(l.id)} />
+      <label className="form-check-label" htmlFor={`${prefixo}${l.id}`}>{l.nome}</label>
+    </div>
+  );
+  const temDeFora = outros.some((g) => g.locais.some((l) => marcados.includes(l.id)));
+  return (
+    <>
+      <div className="d-flex flex-wrap gap-3">{dados.locais.map(caixa)}</div>
+      {outros.length > 0 && (
+        <details className="mt-2" open={temDeFora} data-testid={`${prefixo}outros`}>
+          <summary className="small">A pessoa também atende outro cliente? Ver os locais dos outros clientes</summary>
+          {outros.map((g) => (
+            <div className="mt-2" key={g.cliente}>
+              <div className="small fw-semibold text-muted">{g.cliente}</div>
+              <div className="d-flex flex-wrap gap-3">{g.locais.map(caixa)}</div>
+            </div>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
 export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const loc = dados.local;
   const valores = dados.perfis.map(([v]) => v);
@@ -343,7 +375,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       <RecadosDoEnvio />{locais.aviso}
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       <h1 className="fc-titulo">Equipe</h1>
-      <p className="fc-sub">Convide quem vai trabalhar neste local. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
+      <p className="fc-sub">Convide quem vai trabalhar neste local{loc.cliente ? ` (cliente ${loc.cliente})` : ''}. As listas daqui mostram só as pessoas e os locais deste cliente. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
       <Passos p={dados.passos} />
 
       <div className="fc-cartao mb-3">
@@ -363,7 +395,8 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="col-md-4" data-so-equipe hidden={!campos.equipe}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
               <select className="form-select" id="superior_id" name="superior_id" defaultValue="">
                 <option value="">{dados.eu.e_admin ? 'Ninguém (fora da cadeia)' : `Você (${dados.eu.nome})`}</option>
-                {dados.superiores.map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
+                {/* O encarregado só pode ser superior de um ASG (teste de estresse). */}
+                {dados.superiores.filter((s) => s.papel !== 'encarregado' || papel === 'asg').map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
               </select></div>
             {valores.includes('cliente') && dados.clientes.length > 0 && (
               <div className="col-md-4" data-so-cliente hidden={!campos.cliente}><label className="form-label small fw-semibold" htmlFor="cliente_id">De qual cliente</label>
@@ -373,15 +406,8 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             )}
             <div className="col-12" data-so-equipe hidden={!campos.equipe}>
               <fieldset>
-                <legend className="form-label small fw-semibold">Locais que a pessoa vai ver (marque um ou vários)</legend>
-                <div className="d-flex flex-wrap gap-3">
-                  {dados.locais.map((l) => (
-                    <div className="form-check" key={l.id}>
-                      <input className="form-check-input" type="checkbox" name="locais" value={l.id} id={`loc${l.id}`} defaultChecked={l.id === loc.id} />
-                      <label className="form-check-label" htmlFor={`loc${l.id}`}>{l.nome}</label>
-                    </div>
-                  ))}
-                </div>
+                <legend className="form-label small fw-semibold">Locais {loc.cliente ? `do cliente ${loc.cliente} ` : ''}que a pessoa vai ver (marque um ou vários)</legend>
+                <CaixasDeLocais dados={dados} prefixo="loc" marcados={[loc.id]} />
               </fieldset>
             </div>
           </div>
@@ -397,20 +423,15 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             {dados.equipe.length ? dados.equipe.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>
                 <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span>{u.pendente && <span className="badge text-bg-warning">convite pendente</span>}</div>
-                <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>
+                {u.portal
+                  ? <div className="small text-muted" data-testid="conta-do-portal">Entra só no portal do cliente e vê os locais de {u.portal}.</div>
+                  : <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>}
                 {u.pode_alterar && (
                   <details className="mt-1"><summary className="small">Alterar os locais de {u.nome}</summary>
                     <form method="post" className="mt-2" onSubmit={locais.submeter(`${API}/novo-contrato/${loc.id}/equipe/${u.id}/locais`)}>
                       <fieldset>
                         <legend className="form-label small fw-semibold">Locais que {u.nome} vê (marque um ou vários)</legend>
-                        <div className="d-flex flex-wrap gap-3">
-                          {dados.locais.map((l) => (
-                            <div className="form-check" key={l.id}>
-                              <input className="form-check-input" type="checkbox" name="locais" value={l.id} id={`eq${u.id}loc${l.id}`} defaultChecked={u.locais.includes(l.id)} />
-                              <label className="form-check-label" htmlFor={`eq${u.id}loc${l.id}`}>{l.nome}</label>
-                            </div>
-                          ))}
-                        </div>
+                        <CaixasDeLocais dados={dados} prefixo={`eq${u.id}loc`} marcados={u.locais} />
                       </fieldset>
                       <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Salvar os locais</button>
                     </form>

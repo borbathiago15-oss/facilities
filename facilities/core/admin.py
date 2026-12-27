@@ -314,18 +314,37 @@ def _vincular(c, dados):
     return None
 
 
+def _centro_de_custo_repetido(c, antes=None):
+    """O centro de custo do local não pode ser o de outro local (teste de
+    estresse): a recusa diz de quem ele já é. ``antes``: o código que o local
+    tinha — sem mudança, o repetido antigo não trava a edição do resto."""
+    from facilities.cadastros.servico import (CadastroInvalido,
+                                              conferir_centro_de_custo_do_local)
+    try:
+        conferir_centro_de_custo_do_local(c.cost_center, c, antes=antes)
+    except CadastroInvalido as erro:
+        return str(erro)
+    return None
+
+
 def acao_criar_contrato(dados):
     from facilities.cadastros.servico import registrar_local
     c = Client(is_active=True)
     _aplicar_contrato(c, dados)
     erro = ('Informe o nome do local.' if not c.name
-            else _responsavel_invalido(c) or _vincular(c, dados))
+            else _responsavel_invalido(c) or _vincular(c, dados)
+            or _centro_de_custo_repetido(c))
     if erro:
         db.session.rollback()
         flash(erro, 'danger')
         return url_for('admin.contratos')
     db.session.add(c)
     registrar_local(c, None, current_user, nova=True)
+    # O local novo já nasce com o modelo padrão de passagem (teste de
+    # estresse): a passagem de turno não começa bloqueada.
+    from facilities.passagem.modelos_prontos import semear_padrao
+    db.session.flush()
+    semear_padrao(c.id, criado_por=current_user.id)
     db.session.commit()
     flash(f'Local {c.name} cadastrado. Agora cadastre a estrutura dele (setores, '
           f'ambientes e pontos) e configure a passagem de turno.', 'success')
@@ -336,10 +355,12 @@ def acao_editar_contrato(cid, dados):
     from facilities.cadastros.servico import foto, registrar_local
     c = db.get_or_404(Client, cid)
     antes = foto(c)
+    centro_antes = c.cost_center
     _aplicar_contrato(c, dados)
     c.is_active = bool(dados.get('is_active'))
     erro = ('Informe o nome do local.' if not c.name
-            else _responsavel_invalido(c) or _vincular(c, dados))
+            else _responsavel_invalido(c) or _vincular(c, dados)
+            or _centro_de_custo_repetido(c, antes=centro_antes))
     if erro:
         db.session.rollback()
         flash(erro, 'danger')

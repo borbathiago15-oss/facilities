@@ -51,7 +51,7 @@ function rota(extra: Partial<DadosDaRota> = {}): DadosDaRota {
       horarios_por_dia: [['sex', '08:00']], hoje: ['07:00', '09:00'] }],
     pontos: [{ id: 4, setor: 'Geral', ambiente: 'Copa', nome: 'Pia' }, { id: 6, setor: 'Geral', ambiente: 'Hall', nome: 'Porta' }],
     modelos: [{ id: 5, nome: 'Copa' }],
-    pessoas: [{ id: 11, nome: 'Ana', perfil: 'Encarregado / ASG' }],
+    pessoas: [{ id: 11, nome: 'Ana', perfil: 'Encarregado' }],
     escalas: [{ id: 12, nome: 'Ana', dias_semana: '13', desde: '01/11/2026', ate: null }],
     pode_montar: true, dias: DIAS, hoje: '2026-11-01', links: { estrutura: '/novo/cadastros/locais/3' },
     ...extra,

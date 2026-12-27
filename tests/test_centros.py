@@ -34,11 +34,13 @@ def montado(app_module, base):  # noqa: F811
         'logo': (io.BytesIO(_png()), 'logo.png')}, content_type='multipart/form-data')
     ctid = int(re.fullmatch(r'/novo/novo-contrato/cliente/(\d+)/local', j['destino']).group(1))
     nome = f'CD Teste {uuid.uuid4().hex[:6]}'
+    # O centro de custo é de um local só (teste de estresse): código único.
+    cc = f'CC-{uuid.uuid4().hex[:6]}'
     j = fabrica.enviar(c, f'{API}/clientes/{ctid}/centros', {
-        'name': nome, 'cost_center': 'CC-01', 'estado_id': str(base['ba'])})
+        'name': nome, 'cost_center': cc, 'estado_id': str(base['ba'])})
     assert fabrica.frases(j) == [f'Centro de custo "{nome}" criado. Agora cadastre as áreas.']
     cid = int(re.fullmatch(r'/novo/centros/(\d+)', j['destino']).group(1))
-    return {'c': c, 'ctid': ctid, 'cid': cid, **base}
+    return {'c': c, 'ctid': ctid, 'cid': cid, 'cc': cc, **base}
 
 
 def _areas(app_module, cid):
@@ -60,7 +62,7 @@ def test_menu_e_lista_de_clientes(app_module, montado):
     [cliente] = [x for x in d['clientes'] if x['id'] == montado['ctid']]
     assert cliente['nome'].startswith('Cliente Centros ')
     [centro] = cliente['centros']
-    assert (centro['id'], centro['centro_custo']) == (montado['cid'], 'CC-01')
+    assert (centro['id'], centro['centro_custo']) == (montado['cid'], montado['cc'])
     assert centro['nome'].startswith('CD Teste ')
     # O cliente aberto: o resumo de cada centro ("0 área(s) · 0 rota(s)").
     d = fabrica.ler(c, f"{API}/clientes/{montado['ctid']}")

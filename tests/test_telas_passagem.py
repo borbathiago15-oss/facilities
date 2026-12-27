@@ -128,7 +128,7 @@ def test_nova_passagem_traz_os_dados_do_local(app_module, cena):
     assert novo['configs'] == [_modelo_da_cena(cena)]
     assert novo['encerrados'] == {str(cena['cfg']): {tempo.hoje().isoformat(): ['1º Turno']}}
     assert novo['client_id'] == cena['local'] and novo['hoje'] == tempo.hoje().isoformat()
-    assert novo['usuario'] == {'nome': 'Ana Passagem', 'perfil': 'Encarregado / ASG'}
+    assert novo['usuario'] == {'nome': 'Ana Passagem', 'perfil': 'Encarregado'}
     assert novo['areas'] == [{'id': cena['area'], 'nome': 'Expedição'}]
     # As pendências em aberto do local, com o que a tela escreve.
     assert [p['id'] for p in novo['pendencias']] == pendencias and len(pendencias) == 1

@@ -64,6 +64,30 @@ function chamado(extra: Partial<DadosDoChamado> = {}): DadosDoChamado {
 }
 
 describe('a lista', () => {
+  it('traz também os avisos do público pelo QR em aberto, com o link de onde se atende (teste de estresse)', () => {
+    abrir(<Lista dados={lista({ avisos_do_qr: [
+      { id: 31, titulo: 'Local sujo', onde: 'CD 1 · Banheiro · Porta', situacao: 'Recebida', quando: '27/12 08:00',
+        prazo: '27/12 08:30', atrasada: true, responsavel: 'Sueli', url: '/novo/rotas/locais/3/dia' },
+      { id: 32, titulo: 'Algo quebrado', onde: 'CD 1 · Copa · Pia', situacao: 'Em atendimento', quando: '27/12 09:00',
+        prazo: null, atrasada: false, responsavel: null, url: '/novo/rotas/locais/3/dia' }] })} />, '/chamados/');
+    const avisos = screen.getByTestId('avisos-do-qr');
+    expect(within(avisos).getByRole('heading', { level: 2 })).toHaveTextContent('Avisos do público pelo QR em aberto (2)');
+    const sujo = within(avisos).getByText('Local sujo').closest('a')!;
+    expect(sujo).toHaveAttribute('href', '/rotas/locais/3/dia');
+    expect(sujo).toHaveClass('ch-item', 'atrasado');
+    expect(sujo).toHaveTextContent('prazo estourado · 27/12 08:30');
+    expect(sujo).toHaveTextContent('CD 1 · Banheiro · Porta · recebido 27/12 08:00 · com Sueli');
+    const quebrado = within(avisos).getByText('Algo quebrado').closest('a')!;
+    expect(quebrado).not.toHaveClass('atrasado');
+    expect(quebrado).toHaveTextContent('sem prazo');
+    expect(quebrado).toHaveTextContent('sem responsável');
+  });
+
+  it('sem aviso do QR em aberto, a seção não aparece', () => {
+    abrir(<Lista dados={lista({ avisos_do_qr: [] })} />, '/chamados/');
+    expect(screen.queryByTestId('avisos-do-qr')).toBeNull();
+  });
+
   it('mostra os números, os selos e os links como a tela antiga', () => {
     abrir(<Lista dados={lista()} />, '/chamados/');
     expect(screen.getByText('66,7%')).toBeInTheDocument();

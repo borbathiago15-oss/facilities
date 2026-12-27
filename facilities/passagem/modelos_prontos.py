@@ -146,3 +146,21 @@ def semear(client_id, servicos=None, criado_por=None):
             ativo=True, created_by=criado_por))
         criados.append(m['nome'])
     return criados
+
+
+# ── O modelo padrão do local novo (teste de estresse, 27/12/2026) ─────────
+# A passagem de turno nascia BLOQUEADA no cliente novo: sem modelo não dá
+# para salvar nem encerrar, e a tela mandava "pedir ao gestor". Agora o local
+# já nasce com o modelo de limpeza e conservação (o serviço de quase todo
+# contrato) e, no local antigo que ficou sem modelo, a tela bloqueada tem o
+# botão que o cria. É ponto de partida: o gestor ajusta em Configurar.
+SERVICO_PADRAO = 'limpeza'
+
+
+def semear_padrao(client_id, criado_por=None):
+    """Cria o modelo padrão SÓ se o local ainda não tem modelo ativo nenhum
+    → os nomes criados (vazio: já tinha modelo, ou o padrão existe e está
+    desativado — reativar é decisão do gestor). O commit é de quem chama."""
+    if DiarioConfiguracao.query.filter_by(client_id=client_id, ativo=True).first() is not None:
+        return []
+    return semear(client_id, [SERVICO_PADRAO], criado_por=criado_por)

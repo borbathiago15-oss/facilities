@@ -118,10 +118,14 @@ def dados_do_turno(c):
                                                   '%d/%m %H:%M')}
                                  if p['ultima_tentativa'] else None),
         } for p in c['pending']],
+        # Teste de estresse: quem pode configurar ganha, na tela bloqueada
+        # (local sem modelo), o botão do modelo padrão e o link de Configurar.
+        'pode_configurar': u.pode('diario_config'),
         'links': {
             'painel': nova('', client_id=c['client_id']),
             'trocar_contrato': nova('turno') + '?client_id=',
             'ver_turno': nova('turno') + '/',
+            'configurar': nova('configuracao', client_id=c['client_id']),
         },
     }
 

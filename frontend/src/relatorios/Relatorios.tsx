@@ -23,6 +23,8 @@ export function InicioDosRelatorios({ dados }: { dados: DadosDoInicio }) {
         <Ir className="btn btn-outline-secondary" href={dados.links.anterior} aria-label="Mês anterior"><i className="bi bi-chevron-left"></i></Ir>
         <span className="fw-bold">{dados.nome_do_mes}</span>
         <Ir className="btn btn-outline-secondary" href={dados.links.seguinte} aria-label="Mês seguinte"><i className="bi bi-chevron-right"></i></Ir>
+        {/* O cumprimento do SLA dos avisos do QR, por cliente e categoria. */}
+        <Ir className="btn btn-outline-primary ms-auto" href="/novo/relatorios/sla"><i className="bi bi-stopwatch" aria-hidden="true"></i> SLA dos avisos pelo QR</Ir>
       </div>
       {/* A tela abre no mês ATUAL (teste 360-3). Ele ainda não pode ser
           liberado: a tela diz isso e leva ao mês que fechou. */}
@@ -56,24 +58,42 @@ export function CorpoDoRelatorioDoMes({ c, recado }: { c: CorpoDoRelatorio; reca
         <h2 className="h6 fw-bold" id="r-nota">Nota do mês</h2>
         <div className="fc-rel-nota">
           <div className="fc-rel-grande">
-            {c.nota ? <span className={`badge fc-nota fc-nota-${c.nota.faixa} fs-4`}>{c.nota.texto}</span> : <span className="text-muted">sem movimento no mês</span>}
+            {/* Sem nota não é "sem movimento" (teste de estresse): com tarefa a
+                vencer ou chamado em aberto, a tela diz que o mês está em
+                andamento e o que há nele. */}
+            {c.nota ? <span className={`badge fc-nota fc-nota-${c.nota.faixa} fs-4`}>{c.nota.texto}</span>
+              : <span className="text-muted" data-testid="sem-nota">{c.sem_nota ? c.sem_nota.texto : 'sem movimento no mês'}</span>}
             <div className="small text-muted mt-1">{c.variacao}</div>
           </div>
           {c.indicadores.map((i) => (
             <div className="fc-rel-ind" key={i.chave}><div className="small text-muted">{i.rotulo}</div><div className="fs-5 fw-bold">{i.pct}</div><div className="small text-muted">{i.base}</div></div>
           ))}
         </div>
+        {!c.nota && c.sem_nota?.detalhe && <p className="small text-muted mb-0 mt-2" data-testid="sem-nota-detalhe">{c.sem_nota.detalhe}</p>}
       </section>
+      {c.andamento && (
+        <section className="fc-cartao mb-3" aria-labelledby="r-andamento" data-testid="mes-em-andamento">
+          <h2 className="h6 fw-bold" id="r-andamento">Mês em andamento <span className="badge text-bg-light fw-normal">parcial até {c.andamento.apurado_ate}</span></h2>
+          {c.andamento.frases.map((frase, n) => <p className={`small ${n === c.andamento!.frases.length - 1 ? 'mb-0' : 'mb-1'}`} key={n}>{frase}</p>)}
+        </section>
+      )}
       {recado && <section className="fc-cartao mb-3 fc-rel-recado"><h2 className="h6 fw-bold">Recado da coordenação</h2><p className="mb-0 fc-texto-livre">{recado}</p></section>}
 
       <section className="fc-cartao p-0 mb-3" aria-labelledby="r-rot">
         <h2 className="h6 fw-bold px-3 pt-3" id="r-rot">Rotinas por ambiente</h2>
         <div className="fc-mes-rolar"><table className="table table-sm mb-0 align-middle">
-          <thead><tr><th scope="col">Ambiente</th><th scope="col" className="text-end">Previstas</th><th scope="col" className="text-end">No prazo</th><th scope="col" className="text-end">Com atraso</th><th scope="col" className="text-end">Não feitas</th><th scope="col" className="text-end">Aderência</th></tr></thead>
+          <thead><tr><th scope="col">Ambiente</th><th scope="col" className="text-end">Previstas</th><th scope="col" className="text-end">No prazo</th><th scope="col" className="text-end">Com atraso</th><th scope="col" className="text-end">Não feitas</th>
+            {/* As tarefas em aberto, separadas (teste de estresse): a vencida
+                conta contra a aderência; a que ainda vai vencer, não. */}
+            {c.rotinas_em_aberto && <><th scope="col" className="text-end">Vencidas em aberto</th><th scope="col" className="text-end">A vencer</th></>}
+            <th scope="col" className="text-end">Aderência</th></tr></thead>
           <tbody>{c.rotinas.length ? c.rotinas.map((r) => (
-            <tr key={r.ambiente}><th scope="row" className="small">{r.ambiente}</th><td className="text-end">{r.previstas}</td><td className="text-end">{r.no_prazo}</td><td className="text-end">{r.com_atraso}</td><td className="text-end">{r.nao_feitas}</td><td className="text-end fw-semibold">{r.pct}</td></tr>
-          )) : <tr><td colSpan={6} className="fc-vazio">Sem rotinas programadas no mês.</td></tr>}</tbody>
+            <tr key={r.ambiente}><th scope="row" className="small">{r.ambiente}</th><td className="text-end">{r.previstas}</td><td className="text-end">{r.no_prazo}</td><td className="text-end">{r.com_atraso}</td><td className="text-end">{r.nao_feitas}</td>
+              {c.rotinas_em_aberto && <><td className="text-end">{r.vencidas ?? 0}</td><td className="text-end text-muted">{r.a_vencer ?? 0}</td></>}
+              <td className="text-end fw-semibold">{r.pct}</td></tr>
+          )) : <tr><td colSpan={c.rotinas_em_aberto ? 8 : 6} className="fc-vazio">Sem rotinas programadas no mês.</td></tr>}</tbody>
         </table></div>
+        {c.rotinas_em_aberto && c.rotinas.length > 0 && c.rotinas_nota && <p className="small text-muted px-3 py-2 mb-0" data-testid="rotinas-nota">{c.rotinas_nota}</p>}
       </section>
 
       <section className="fc-cartao mb-3" aria-labelledby="r-ch">

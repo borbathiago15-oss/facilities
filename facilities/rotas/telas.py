@@ -995,7 +995,7 @@ def api_turno():
     """O turno de hoje da pessoa no local ``?local=<id>`` (o do QR lido)."""
     bruto = str(request.args.get('local') or request.args.get('client_id') or '').strip()
     if not bruto.isdigit():
-        return jsonify({'error': 'Diga o local (?local=<id>).'}), 400
+        return jsonify({'error': 'Escolha o local.'}), 400
     try:
         dados = servico.turno_de_hoje(current_user, int(bruto))
         db.session.commit()
@@ -1014,7 +1014,7 @@ def api_materiais():
     from facilities.materiais.models import Material
     bruto = str(request.args.get('local') or '').strip()
     if not bruto.isdigit():
-        return jsonify({'error': 'Diga o local (?local=<id>).'}), 400
+        return jsonify({'error': 'Escolha o local.'}), 400
     require_client(int(bruto))
     import unicodedata
     no_local = set(materiais.saldos(int(bruto)))

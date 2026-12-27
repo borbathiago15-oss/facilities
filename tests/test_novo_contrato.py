@@ -63,7 +63,8 @@ def _cliente_e_local(app_module, base, c=None):
     ctid = int(re.fullmatch(r'/novo/novo-contrato/cliente/(\d+)/local', j['destino']).group(1))
     j = fabrica.enviar(c, f'{API}/novo-contrato/cliente/{ctid}/local', {
         'name': f'Trino Frio — Armazém Teste {sufixo}', 'estado_id': str(base['ba']),
-        'cost_center': 'TF-01'})
+        # O centro de custo é de um local só (teste de estresse): código único.
+        'cost_center': f'TF-{sufixo}'})
     cid = int(re.fullmatch(r'/novo/novo-contrato/(\d+)/estrutura', j['destino']).group(1))
     return c, ctid, cid
 

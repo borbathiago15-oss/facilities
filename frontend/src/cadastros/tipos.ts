@@ -32,6 +32,9 @@ export type DadosDosClientes = {
   empresas: { id: number; nome: string; ativo: boolean }[];
   gerentes: Id[];
   tipos_ocorrencia: [string, string][];
+  /** O SLA padrão (minutos) de cada categoria de aviso do QR: vale para o
+   *  cliente que deixa o campo vazio. */
+  prazos_padrao?: Record<string, number>;
   prioridades: [string, string][];
   categorias_de_chamado?: [string, string][];
   regua_padrao: Record<string, number>;
@@ -144,17 +147,25 @@ export type DadosDaEstrutura = {
 };
 
 export type DadosDaEquipe = {
-  local: { id: number; nome: string; cliente_id: number | null };
+  local: { id: number; nome: string; cliente_id: number | null; cliente?: string | null };
   perfis: [string, string][];
   eu: { nome: string; e_admin: boolean };
   // ``pendente``: convidada que ainda não aceitou o convite (teste 360-3).
-  superiores: { id: number; nome: string; perfil: string; pendente?: boolean }[];
+  // Só quem cuida do cliente deste local (teste de estresse).
+  /** ``papel``: o perfil interno — o encarregado só é oferecido como superior
+   *  quando a função escolhida é ASG. */
+  superiores: { id: number; nome: string; perfil: string; papel?: string; pendente?: boolean }[];
+  // Os locais do cliente deste local; os dos outros clientes, à parte.
   locais: Id[];
+  outros_locais?: { cliente: string; locais: Id[] }[];
   clientes: Id[];
   convites: { id: number; nome: string; perfil: string; situacao: string }[];
   equipe: {
     id: number; nome: string; perfil: string; locais: number[]; locais_nomes: string[];
     todos_os_locais: boolean; pode_alterar: boolean; pendente?: boolean;
+    /** Conta do PORTAL DO CLIENTE (o gestor do lado do cliente): o nome do
+     *  cliente cujos locais ela vê — não tem local marcado. */
+    portal?: string;
   }[];
   passos: Passos;
   links: { concluir: string };

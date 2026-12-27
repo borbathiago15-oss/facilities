@@ -771,14 +771,17 @@ def semear_trino_frio(autor=None):
     cli = Contratante.query.filter(
         db.func.lower(Contratante.nome) == NOME_CLIENTE_TRINO_FRIO.lower()).first()
     if cli is None:
+        # O centro de custo "TF" só entra se ainda for livre: o exemplo não
+        # pode ser recusado (nem repetir o código de um cliente de verdade).
+        cc = '' if cad.cliente_com_o_centro_de_custo('TF') else 'TF'
         cli = cad.salvar_contratante(None, {'nome': NOME_CLIENTE_TRINO_FRIO,
-                                            'empresa_id': emp.id, 'centro_custo': 'TF'}, autor)
+                                            'empresa_id': emp.id, 'centro_custo': cc}, autor)
         db.session.flush()
     loc = Client.query.filter(db.func.lower(Client.name) == NOME_LOCAL_TRINO_FRIO.lower(),
                               Client.is_deleted.is_(False)).first()
     if loc is None:
-        loc = Client(name=NOME_LOCAL_TRINO_FRIO, cost_center='TF-01', is_active=True,
-                     contratante_id=cli.id)
+        loc = Client(name=NOME_LOCAL_TRINO_FRIO, is_active=True, contratante_id=cli.id,
+                     cost_center=None if cad.local_com_o_centro_de_custo('TF-01') else 'TF-01')
         db.session.add(loc)
         db.session.flush()
         registrar_local(loc, None, autor, nova=True)

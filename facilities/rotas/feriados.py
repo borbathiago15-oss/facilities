@@ -67,6 +67,16 @@ def locais_em_feriado(client_ids, dia):
         Feriado.client_id.in_(list(ids)), Feriado.data == dia)}
 
 
+def dias_de_feriado(local_id, de, ate):
+    """Os dias de feriado do local entre ``de`` e ``ate`` (nacionais e os do
+    local), numa consulta só — a projeção do mês lê um por dia."""
+    dias = {d for ano in range(de.year, ate.year + 1) for d in nacionais(ano)
+            if de <= d <= ate}
+    dias |= {d for (d,) in db.session.query(Feriado.data).filter(
+        Feriado.client_id == local_id, Feriado.data >= de, Feriado.data <= ate)}
+    return dias
+
+
 def do_ano(local_id, ano):
     """Os feriados que valem no local no ano, em ordem: [(data, nome, Feriado|None)].
     ``None`` = nacional (não se remove)."""

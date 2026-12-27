@@ -549,6 +549,26 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
   // (alert/confirm) não aparece em todo aparelho — no aplicativo instalado
   // ela pode ser engolida, e o botão parecia não fazer nada.
   const bloqueio = bloqueioDoEnvio(!!cfg, turno, dia);
+  // Teste de estresse: o local sem modelo (o cliente novo, o local antigo)
+  // deixa de ser beco sem saída para quem pode configurar — um toque cria o
+  // modelo padrão de limpeza, e a tela recarrega já liberada.
+  const semModelo = !cfg;
+  const [criandoModelo, setCriandoModelo] = useState(false);
+  const [erroDoModelo, setErroDoModelo] = useState<string | null>(null);
+  const criarModeloPadrao = () => {
+    if (criandoModelo) return;
+    setCriandoModelo(true);
+    setErroDoModelo(null);
+    enviarBruto('/passagem-de-turno/api/modelo-padrao', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: Number(clientId || 0) }),
+    }).then((r) => r.json().then((x) => ({ ok: r.ok, x })))
+      .then((res) => {
+        if (!res.ok) { setErroDoModelo(res.x.error || 'Não foi possível criar o modelo.'); setCriandoModelo(false); return; }
+        window.location.reload();
+      })
+      .catch(() => { setErroDoModelo('Sem conexão. Tente de novo quando o sinal voltar.'); setCriandoModelo(false); });
+  };
   const [erroAoSalvar, setErroAoSalvar] = useState<string | null>(null);
   const [perguntando, setPerguntando] = useState<{ texto: string; tocadoEm: string } | null>(null);
   const reclamar = (texto: string) => {
@@ -939,7 +959,25 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
 
             {!guardado && bloqueio && (
               <div className="alert alert-warning mb-2" role="alert" data-testid="passagem-bloqueio">
-                <i className="bi bi-lock-fill" aria-hidden="true"></i> <strong>Não dá para salvar nem encerrar ainda.</strong> {bloqueio}
+                <i className="bi bi-lock-fill" aria-hidden="true"></i> <strong>Não dá para salvar nem encerrar ainda.</strong>{' '}
+                {semModelo && dados.pode_configurar ? (
+                  <>
+                    Este local ainda não tem um modelo de passagem. Crie agora o modelo padrão de limpeza e conservação
+                    (perguntas, turnos e tipos de ocorrência prontos, que você ajusta depois) ou monte o seu em Configurar.
+                    <div className="d-flex flex-wrap gap-2 mt-2">
+                      <button type="button" className="btn btn-primary btn-sm fw-bold" disabled={criandoModelo}
+                        onClick={criarModeloPadrao} data-testid="criar-modelo-padrao">
+                        <i className="bi bi-magic" aria-hidden="true"></i> Criar o modelo padrão de limpeza
+                      </button>
+                      {dados.links.configurar && (
+                        <a className="btn btn-outline-dark btn-sm" href={dados.links.configurar}>
+                          <i className="bi bi-gear" aria-hidden="true"></i> Configurar a passagem
+                        </a>
+                      )}
+                    </div>
+                    {erroDoModelo && <div className="text-danger small mt-2" data-testid="erro-modelo-padrao">{erroDoModelo}</div>}
+                  </>
+                ) : bloqueio}
               </div>
             )}
             {!guardado && erroAoSalvar && !bloqueio && (

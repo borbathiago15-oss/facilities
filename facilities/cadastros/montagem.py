@@ -29,17 +29,18 @@ from facilities.core import senhas
 from facilities.extensions import db
 from facilities.core.models import NIVEL_NA_CADEIA, PERFIS, Client, Notification, User
 from facilities.cadastros.models import Contratante, Convite, Empresa, Estado
-from facilities.cadastros.servico import (CadastroInvalido, registrar, registrar_local,
-                                          salvar_contratante, foto)
+from facilities.cadastros.servico import (CadastroInvalido,
+                                          conferir_centro_de_custo_do_local, registrar,
+                                          registrar_local, salvar_contratante, foto)
 
 PERFIS_QUE_MONTAM = ('master', 'gerente', 'pleno')
 
 # Quem convida quem (D: hierarquia, 22/10/2026).
 CONVIDA = {
-    'master': ('visualizador', 'gerente', 'pleno', 'supervisor', 'encarregado', 'tecnico',
-               'cliente'),
-    'gerente': ('pleno', 'supervisor', 'encarregado', 'tecnico', 'cliente'),
-    'pleno': ('supervisor', 'encarregado', 'tecnico'),
+    'master': ('visualizador', 'gerente', 'pleno', 'supervisor', 'encarregado', 'asg',
+               'tecnico', 'cliente'),
+    'gerente': ('pleno', 'supervisor', 'encarregado', 'asg', 'tecnico', 'cliente'),
+    'pleno': ('supervisor', 'encarregado', 'asg', 'tecnico'),
 }
 
 DIAS_DO_CONVITE = 7
@@ -185,11 +186,14 @@ def criar_local(contratante, dados, autor):
                                'diferencie (ex.: a cidade ou o número do armazém).')
     eid = str(dados.get('estado_id') or '').strip()
     estado = db.session.get(Estado, int(eid)) if eid.isdigit() else None
-    if estado is None or not estado.is_active:
+    if estado is None:
         raise CadastroInvalido('Escolha o estado do local.')
+    usar_estado(estado, autor)
+    centro_custo = (dados.get('cost_center') or '').strip()[:50] or None
+    # Teste de estresse: o centro de custo repetido entrava sem aviso.
+    conferir_centro_de_custo_do_local(centro_custo)
     local = Client(name=nome, is_active=True, contratante_id=contratante.id,
-                   estado_id=estado.id,
-                   cost_center=(dados.get('cost_center') or '').strip()[:50] or None,
+                   estado_id=estado.id, cost_center=centro_custo,
                    endereco=(dados.get('endereco') or '').strip()[:255] or None)
     if _papel(autor) in ('gerente', 'pleno'):
         local.responsible_user_id = autor.id
@@ -199,11 +203,31 @@ def criar_local(contratante, dados, autor):
         # O coordenador passa a ver o local que montou (a carteira dele).
         autor.clients.append(local)
     registrar_local(local, None, autor, nova=True)
+    # A passagem de turno do local novo não nasce bloqueada (teste de
+    # estresse): ele já vem com o modelo padrão, que o gestor ajusta depois.
+    from facilities.passagem.modelos_prontos import semear_padrao
+    semear_padrao(local.id, criado_por=autor.id)
     return local
 
 
-def estados_ativos():
-    return Estado.query.filter_by(is_active=True).order_by(Estado.nome).all()
+def estados_do_brasil():
+    """Os 27 estados, em ordem de nome, para o cadastro do local (teste de
+    estresse): antes só apareciam os que o administrador tinha ativado, e o
+    gestor de um contrato num estado novo ficava sem como cadastrar o local.
+    O estado escolhido passa a "em uso" sozinho (``usar_estado``)."""
+    return Estado.query.order_by(Estado.nome).all()
+
+
+estados_ativos = estados_do_brasil      # o nome antigo, para quem já importa
+
+
+def usar_estado(estado, autor):
+    """O estado escolhido num local entra em uso (fica marcado em Cadastros ›
+    Estados), com o registro na trilha."""
+    from facilities.cadastros.servico import definir_estado_ativo
+    if estado is not None and not estado.is_active:
+        definir_estado_ativo(estado, True, autor)
+    return estado
 
 
 def andamento(local):
@@ -245,8 +269,10 @@ def _hash(token):
 def superiores_para(autor):
     """Quem pode ser superior num convite deste autor: ele e a equipe dele."""
     from facilities.core.hierarquia import subordinados
+    # O encarregado entra na lista: o ASG pode responder a ele (teste de
+    # estresse). Para os outros perfis a conferência do nível o recusa.
     q = User.query.filter(User.is_deleted.is_(False), User.is_active.is_(True),
-                          User.role.in_(('gerente', 'pleno', 'supervisor')))
+                          User.role.in_(('gerente', 'pleno', 'supervisor', 'encarregado')))
     if _papel(autor) != 'master':
         ids = {autor.id} | subordinados(autor.id)
         q = q.filter(User.id.in_(ids))
@@ -260,6 +286,54 @@ def _locais_permitidos(autor):
     if ids is not None:
         q = q.filter(Client.id.in_(ids or [-1]))
     return q.order_by(Client.name).all()
+
+
+# ── O cadastro de equipe é do CLIENTE do local (teste de estresse) ────────
+# A tela de equipe de um local oferecia as pessoas e os locais da carteira
+# INTEIRA de quem convida: no local da PepsiCo apareciam os supervisores e
+# os armazéns do Novo Atacarejo. Agora as listas são as do cliente do local,
+# pela mesma régua de "quem faz" da rota (``rotas.servico.pessoas_escalaveis``
+# → ``hierarquia.quem_ve_o_local``): quem cuida de algum local do cliente.
+# Os locais dos outros clientes continuam ao alcance (a pessoa que atende
+# dois clientes existe), mas separados, por cliente, e só para quem pedir.
+# O que o envio ACEITA não mudou: continua sendo a carteira de quem convida.
+
+def _locais_do_mesmo_cliente(local):
+    """Os ids dos locais (não excluídos) do cliente de ``local``; sem cliente
+    ligado, só ele."""
+    if local.contratante_id is None:
+        return {local.id}
+    return {cid for (cid,) in db.session.query(Client.id).filter(
+        Client.contratante_id == local.contratante_id, Client.is_deleted.is_(False))} | {local.id}
+
+
+def locais_do_cliente(autor, local):
+    """Os locais que o cadastro de equipe de ``local`` oferece para marcar:
+    os do mesmo cliente, dentro da carteira de quem convida."""
+    do_cliente = _locais_do_mesmo_cliente(local)
+    return [c for c in _locais_permitidos(autor) if c.id in do_cliente]
+
+
+def locais_de_outros_clientes(autor, local):
+    """Os locais da carteira de quem convida que são de OUTRO cliente, por
+    cliente: ``[(nome do cliente, [locais])]`` — para quem atende mais de um."""
+    do_cliente = _locais_do_mesmo_cliente(local)
+    grupos = {}
+    for c in _locais_permitidos(autor):
+        if c.id in do_cliente:
+            continue
+        nome = c.contratante.nome if c.contratante is not None else 'Sem cliente ligado'
+        grupos.setdefault(nome, []).append(c)
+    return sorted(grupos.items(), key=lambda par: (par[0] == 'Sem cliente ligado', par[0].lower()))
+
+
+def superiores_do_local(autor, local):
+    """Quem pode ser o "Responde a" de um convite DESTE local: da equipe de
+    quem convida (``superiores_para``), só quem cuida do cliente do local —
+    tem algum local dele na carteira — e o próprio autor."""
+    from facilities.core.hierarquia import quem_ve_os_locais
+    do_cliente = quem_ve_os_locais(_locais_do_mesmo_cliente(local)) | {autor.id}
+    return [u for u in superiores_para(autor) if u.id in do_cliente]
 
 
 def _email_valido(email):
@@ -330,7 +404,7 @@ def criar_convite(autor, dados, agora=None):
             if NIVEL_NA_CADEIA.get(sup.role, 99) >= NIVEL_NA_CADEIA[role]:
                 raise CadastroInvalido('O superior precisa estar num nível acima '
                                        '(gerente › coordenador › supervisor › encarregado e '
-                                       'técnico).')
+                                       'técnico › ASG).')
 
     # Um convite aberto por e-mail e por quem convida: o novo substitui o
     # anterior (o convite de outra pessoa da gestão continua valendo).
@@ -516,11 +590,17 @@ def _dentro_da_carteira(autor, pessoa):
     return do_autor is None or da_pessoa <= do_autor
 
 
+# O ASG era o mesmo perfil do encarregado ("Encarregado / ASG"): continua
+# podendo ser autorizado (a separação dos perfis não tira nada de ninguém).
+PERFIS_AUTORIZAVEIS_NA_PASSAGEM = ('encarregado', 'asg')
+
+
 def pode_autorizar_passagem(autor, pessoa):
     """A gestão autoriza o encarregado ativo cujos locais estão TODOS na
     carteira dela (quem também atende o local de outro coordenador fica com
     a gestão de cima ou com o administrador)."""
-    return (pode_montar(autor) and pessoa is not None and pessoa.role == 'encarregado'
+    return (pode_montar(autor) and pessoa is not None
+            and pessoa.role in PERFIS_AUTORIZAVEIS_NA_PASSAGEM
             and pessoa.is_active and not pessoa.is_deleted
             and _dentro_da_carteira(autor, pessoa))
 
@@ -529,7 +609,8 @@ def encarregados_autorizaveis(autor):
     """Os encarregados que este gestor pode autorizar, em ordem de nome."""
     if not pode_montar(autor):
         return []
-    pessoas = (User.query.filter(User.role == 'encarregado', User.is_active.is_(True),
+    pessoas = (User.query.filter(User.role.in_(PERFIS_AUTORIZAVEIS_NA_PASSAGEM),
+                                 User.is_active.is_(True),
                                  User.is_deleted.is_(False)).order_by(User.name).all())
     return [p for p in pessoas if pode_autorizar_passagem(autor, p)]
 
@@ -571,6 +652,18 @@ def autorizar_passagem(autor, pessoa, autorizar):
 # Local que a pessoa tem fora da carteira de quem altera fica como está.
 
 PERFIS_SEM_LOCAL = ('cliente', 'visualizador')   # não veem por local marcado
+
+
+def contas_do_portal(local):
+    """Quem entra no PORTAL DO CLIENTE deste local (o gestor do contrato do
+    lado do cliente): a conta é do cliente, não de um local marcado — por
+    isso não aparecia em "Quem já trabalha aqui" (teste de estresse)."""
+    if local.contratante_id is None:
+        return []
+    return (User.query.filter(User.role == 'cliente',
+                              User.cliente_id == local.contratante_id,
+                              User.is_active.is_(True), User.is_deleted.is_(False))
+            .order_by(User.name).all())
 
 
 def pode_alterar_locais(autor, pessoa):

@@ -43,7 +43,7 @@ export function Inicio({ dados }: { dados: DadosDoInicio }) {
           </a>
           <Ir className="fc-cartao fc-modulo" href="/novo/cadastros/estados">
             <i className="bi bi-map"></i><h2>Estados</h2>
-            <p>{dados.n_estados} em uso. Ative os estados onde há operação.</p>
+            <p>{dados.n_estados} em uso. Os 27 estados já aparecem no cadastro do local.</p>
           </Ir>
           <Ir className="fc-cartao fc-modulo" href="/novo/cadastros/trilha">
             <i className="bi bi-clock-history"></i><h2>Histórico de alterações</h2>
@@ -140,7 +140,7 @@ export function Estados({ dados }: { dados: DadosDosEstados }) {
       <Migalhas itens={[['Cadastros', '/novo/cadastros/'], ['Estados', null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">Estados</h1>
-      <p className="fc-sub">Os 27 estados já vêm na lista. Ative os estados onde há operação: só eles aparecem no cadastro do local.</p>
+      <p className="fc-sub">Os 27 estados já aparecem no cadastro do local. O estado entra “em uso” sozinho quando um local é cadastrado nele; aqui você vê quais estão em uso e desliga o que não tem mais operação.</p>
       <div className="fc-cartao p-0">
         {dados.estados.map((e) => (
           <form method="post" className="d-flex align-items-center gap-2 border-bottom px-3 py-2 m-0" key={e.id}
@@ -232,14 +232,17 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
         <input className="form-check-input" type="checkbox" id={`mne${sfx}`} name="mostrar_nome_executor" value="1"
           defaultChecked={!!(c && c.mostrar_nome_executor)} disabled={!dados.pode_mostrar_nome} />
         <label className="form-check-label small fw-semibold" htmlFor={`mne${sfx}`}>No portal do cliente, mostrar o nome de quem fez o checklist</label>
-        <div className="form-text">Desligado, o cliente vê só a função (ex.: Encarregado / ASG). Só o administrador muda, e só depois do aval do jurídico.</div>
+        <div className="form-text">Desligado, o cliente vê só a função (ex.: Encarregado, ASG). Só o administrador muda, e só depois do aval do jurídico.</div>
       </div></div>
-      <details className="col-12"><summary className="small fw-semibold">Prazo de atendimento das ocorrências do QR público (minutos)</summary>
-        <p className="form-text">Vazio = sem prazo. O prazo conta da hora em que a pessoa enviou o aviso.</p>
+      {/* O SLA dos avisos do QR, por categoria (teste de estresse): vazio não
+          é mais "sem prazo" — vale o padrão da categoria, escrito no campo. */}
+      <details className="col-12"><summary className="small fw-semibold">SLA dos avisos do público pelo QR: prazo de atendimento por categoria (minutos)</summary>
+        <p className="form-text">Vazio = o prazo padrão da categoria (o número em cinza). 0 = este cliente não tem prazo nessa categoria. O prazo conta da hora em que a pessoa enviou o aviso; quando ele estoura, o responsável e quem acompanha o local são avisados. O cumprimento sai em Relatórios › SLA dos avisos pelo QR.</p>
         <div className="row g-2">
           {dados.tipos_ocorrencia.map(([k, v]) => (
             <div className="col-6 col-md-3" key={k}><label className="form-label small" htmlFor={`pz${sfx}${k}`}>{v}</label>
-              <input className="form-control form-control-sm" id={`pz${sfx}${k}`} name={`prazo_${k}`} type="number" min={5} max={10080}
+              <input className="form-control form-control-sm" id={`pz${sfx}${k}`} name={`prazo_${k}`} type="number" min={0} max={10080}
+                placeholder={dados.prazos_padrao?.[k] ? `Padrão: ${dados.prazos_padrao[k]}` : undefined}
                 defaultValue={prazos[k] ?? ''} /></div>
           ))}
         </div>
@@ -343,7 +346,7 @@ export function Trilha({ dados }: { dados: DadosDaTrilha }) {
             {ev.mudancas.length > 0 && (
               <ul className="small mb-0 mt-1">
                 {ev.mudancas.map(([campo, antes, depois], n) => (
-                  <li key={n}><code>{campo}</code>: {mudanca(ev.com_antes, antes, depois)}</li>
+                  <li key={n}><strong>{campo}</strong>: {mudanca(ev.com_antes, antes, depois)}</li>
                 ))}
               </ul>
             )}

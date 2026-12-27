@@ -10,16 +10,21 @@ import { CorpoDoRelatorioDoMes } from '../relatorios/Relatorios';
 import { AbasDasCobrancas, AvisosPeloQr, Filtros, Trilha } from './comum';
 import type {
   CobrancaNaLista, DadosDaCobranca, DadosDasCobrancas, DadosDoChamado, DadosDoInicio, DadosDoLocal,
-  DadosDoRelatorio, DadosDosAvisos, DadosDosRelatorios, Nota, Selo,
+  DadosDoRelatorio, DadosDosAvisos, DadosDosRelatorios, Nota, Selo, SemNota,
 } from './tipos';
 
 const API = '/api/v1/cliente';
 const INICIO = '/novo/cliente/';
 
-function NotaDoLocal({ nota }: { nota: Nota }) {
-  return nota
-    ? <span className={`badge fc-nota fc-nota-${nota.faixa}`}>{nota.texto}</span>
-    : <span className="small text-muted">sem dado no período</span>;
+/** A nota do local — e, sem nota, o porquê (teste de estresse): "em
+ * andamento" quando há movimento que ainda não venceu nem foi encerrado, e
+ * só "sem movimento" quando não há nada no período. */
+function NotaDoLocal({ nota, semNota }: { nota: Nota; semNota?: SemNota | null }) {
+  if (nota) return <span className={`badge fc-nota fc-nota-${nota.faixa}`}>{nota.texto}</span>;
+  if (semNota?.situacao === 'em_andamento') {
+    return <span className="badge text-bg-light" title={semNota.detalhe} data-testid="nota-em-andamento">em andamento, sem nota ainda</span>;
+  }
+  return <span className="small text-muted">{semNota ? semNota.texto : 'sem dado no período'}</span>;
 }
 
 function SeloDaCobranca({ s }: { s: Selo }) {
@@ -77,7 +82,7 @@ export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
           {dados.linhas.map((x) => (
             <Ir className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-3 text-reset text-decoration-none" href={x.url} key={x.id}>
               <span className="fw-semibold">{x.nome}</span>
-              <NotaDoLocal nota={x.nota} />
+              <NotaDoLocal nota={x.nota} semNota={x.sem_nota} />
               <span className="small text-muted ms-auto">{x.abertos} chamado(s) em aberto</span>
               <i className="bi bi-chevron-right" aria-hidden="true"></i>
             </Ir>
@@ -112,7 +117,8 @@ export function LocalDoPortal({ dados }: { dados: DadosDoLocal }) {
       <Migalhas itens={[['Seus locais', dados.links.inicio], [dados.local.nome, null]]} />
       <RecadosDoEnvio />
       <h1 className="fc-titulo">{dados.local.nome}</h1>
-      <p className="fc-sub">Nota do período: <NotaDoLocal nota={dados.nota} /></p>
+      <p className="fc-sub">Nota do período: <NotaDoLocal nota={dados.nota} semNota={dados.sem_nota} /></p>
+      {!dados.nota && dados.sem_nota?.detalhe && <p className="small text-muted" data-testid="sem-nota-detalhe">{dados.sem_nota.detalhe}</p>}
       <Ir className="btn btn-outline-primary fw-bold mb-3" href={dados.links.cobrar}><i className="bi bi-megaphone"></i> Cobrar algo deste local</Ir>
       <Periodo de={dados.de} ate={dados.ate} />
 

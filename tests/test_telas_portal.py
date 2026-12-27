@@ -333,6 +333,10 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
             'cobrancas': [_vidros(mais)],
             # Só os locais do cliente; sem movimento no período, sem nota.
             'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': nota, 'abertos': 0,
+                        # Sem nota em janeiro: não houve nada (não é "em andamento").
+                        'sem_nota': None if nota else {
+                            'situacao': 'sem_movimento', 'texto': 'sem movimento no período',
+                            'detalhe': ''},
                         'url': f'/novo/cliente/locais/{a}?de={de}&ate={ate}'}],
             'links': {'cobrancas': '/novo/cliente/cobrancas'},
         }, busca
@@ -366,7 +370,9 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     assert d['nota'] == {'faixa': 'boa', 'texto': '100,0 · Boa'}
     assert [(i['chave'], i['rotulo'], i['pct'], i['base']) for i in d['indicadores']] == [
         ('aderencia', 'Aderência à rota', '—', 'sem movimento'),
-        ('ocorrencias', 'Ocorrências no prazo', '—', 'sem movimento'),
+        # O aviso do público do período: o cliente não definiu prazo, vale o SLA
+        # padrão da categoria (teste de estresse) — resolvido dentro dele.
+        ('ocorrencias', 'Ocorrências no prazo', '100,0%', '1 de 1'),
         ('visitas', 'Visitas conformes', '—', 'sem movimento'),
         ('chamados', 'Chamados no prazo', '100,0%', '1 de 1')]
     assert d['chamados'] == [{
@@ -377,7 +383,7 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     assert d['execucoes'] == [{
         'id': ex, 'onde': 'Banheiro masculino 2º andar · Porta do banheiro',
         # R5: a função, não o nome.
-        'detalhe': f'Checklist do banheiro · {concluida} · Encarregado / ASG',
+        'detalhe': f'Checklist do banheiro · {concluida} · Encarregado',
         'nao_conformes': 0,
         'fotos': [{'id': foto, 'url': f'/cliente/fotos/checklist/{foto}',
                    'alt': 'Foto depois do checklist'}]}]
@@ -437,8 +443,13 @@ def test_o_relatorio_liberado_e_so_o_corpo_do_cliente(app_module, mais):
     assert d['links'] == {'inicio': '/novo/cliente/relatorios', 'pdf': pdf,
                           'xlsx': f'/cliente/relatorios/{a}/{mes}/arquivo.xlsx'}
     corpo = d['corpo']
-    assert set(corpo) == {'nota', 'variacao', 'indicadores', 'rotinas', 'chamados', 'ncs',
+    assert set(corpo) == {'nota', 'sem_nota', 'variacao', 'indicadores', 'rotinas',
+                          'rotinas_em_aberto', 'rotinas_nota', 'andamento', 'chamados', 'ncs',
                           'ocorrencias', 'visitas', 'cobrancas', 'elogios', 'fotos'}
+    # Mês fechado e sem nada: "sem movimento no mês", sem projeção.
+    assert corpo['sem_nota'] == {'situacao': 'sem_movimento', 'texto': 'sem movimento no mês',
+                                 'detalhe': ''}
+    assert corpo['andamento'] is None and corpo['rotinas_em_aberto'] is False
     # O mês passado não teve movimento (a cena é toda de hoje); o relatório
     # com números está em ``tests/test_relatorio_cliente.py``.
     assert corpo['nota'] is None and corpo['variacao'] == 'sem comparação com o mês anterior'
@@ -711,11 +722,16 @@ def test_a_lista_da_equipe_traz_as_cobrancas_e_os_avisos(app_module, mais):
     # Os avisos pelo QR: a equipe vê quem ficou com a tarefa e se passou do
     # prazo, e vai ao dia do local.
     with app_module.app.app_context():
-        criada = db.session.get(OcorrenciaPublica, mais['aviso']).criada_em
+        oc = db.session.get(OcorrenciaPublica, mais['aviso'])
+        criada = oc.criada_em
+        # Sem ninguém escalado no ponto, o aviso já nasce com quem cuida do
+        # local como responsável (teste de estresse) — antes ficava sem dono.
+        dono = oc.responsavel.name
+        assert oc.responsavel.role in ('supervisor', 'pleno', 'gerente')
     aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
              'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida',
              'quando': tempo.fmt(criada, '%d/%m %H:%M'), 'atrasada': False,
-             'responsavel': None,
+             'responsavel': dono,
              'url': f"/novo/rotas/locais/{a}/dia?data={tempo.fmt(criada, '%Y-%m-%d')}"}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
                  ('resolvida', 'Resolvida'))

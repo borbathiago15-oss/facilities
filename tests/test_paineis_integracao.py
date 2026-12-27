@@ -97,7 +97,7 @@ def test_nota_media_dos_indicadores_com_dado(app_module, cena):
 
 def test_painel_por_perfil(app_module, cena):
     linha = {'local': 'Shopping Centro', 'local_id': cena['local'], 'nota': '50,0 · Crítica',
-             'faixa': 'critica', 'atrasadas': 0, 'elogios': None,
+             'faixa': 'critica', 'sem_nota': None, 'atrasadas': 0, 'elogios': None,
              'atrasadas_url': f"/novo/demandas/?local={cena['local']}&situacao=atrasada",
              # aderência à rota, ocorrências, visitas, chamados no prazo
              'indicadores': [{'pct': '50,0%', 'base': '1 de 2'}, None, None,

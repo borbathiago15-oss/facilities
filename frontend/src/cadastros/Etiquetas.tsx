@@ -53,7 +53,9 @@ function Etiqueta({ e, local, cliente }: { e: EtiquetaDoQr; local: string; clien
           {e.numero != null && <div className="fw-bold" style={{ color: '#9d202c' }}>QR {tresDigitos(e.numero)}</div>}
           <div className="fw-bold fs-5 lh-sm">{e.nome}</div>
           <div className="small text-muted">{e.setor} · {e.ambiente}</div>
-          <div className="small">{local}</div>
+          {/* De quem é e onde fica, por extenso — como sai no PDF (teste de estresse). */}
+          {cliente && <div className="small"><strong>Cliente:</strong> {cliente}</div>}
+          <div className="small"><strong>Local:</strong> {local}</div>
         </div>
       </div>
       <div className="small text-muted mt-2">Aponte a câmera do celular para o QR.</div>
