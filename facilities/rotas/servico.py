@@ -1034,7 +1034,7 @@ def rodar(origem='comando', agora_utc=None):
     from facilities.arquivo_fotos import servico as arquivo_fotos
     from facilities.core import retencao
     from facilities.preventiva.servico import gerar_ordens
-    from facilities.rotas import presenca
+    from facilities.rotas import presenca, sla
     from facilities.visitas.servico import fechar_vencidas, gerar_visitas
     erros = []
 
@@ -1064,6 +1064,8 @@ def rodar(origem='comando', agora_utc=None):
         ('avisos das tarefas', lambda: avisar_tarefas(agora_utc)),
         ('presença', lambda: presenca.avisar_e_fechar(agora_utc)),
         ('prazos dos chamados', lambda: avisar_prazos(agora_utc)),
+        # O aviso do público pelo QR que passou do SLA e continua em aberto.
+        ('SLA dos avisos do QR', lambda: sla.avisar_estouros(agora_utc)),
         ('confirmação dos chamados', lambda: lembrar_confirmacao(agora_utc)),
         ('tarefas perdidas', _perdidas),
         ('retenção', lambda: retencao.aplicar(agora_utc)),

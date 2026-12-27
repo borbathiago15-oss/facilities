@@ -32,6 +32,9 @@ export type DadosDosClientes = {
   empresas: { id: number; nome: string; ativo: boolean }[];
   gerentes: Id[];
   tipos_ocorrencia: [string, string][];
+  /** O SLA padrão (minutos) de cada categoria de aviso do QR: vale para o
+   *  cliente que deixa o campo vazio. */
+  prazos_padrao?: Record<string, number>;
   prioridades: [string, string][];
   categorias_de_chamado?: [string, string][];
   regua_padrao: Record<string, number>;

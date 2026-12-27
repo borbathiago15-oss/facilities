@@ -276,15 +276,17 @@ def salvar_contratante(contratante, dados, autor):
 
 
 def _prazos_de_ocorrencia(dados):
-    """Prazo (minutos) por tipo de ocorrência do QR público; vazio = sem prazo."""
+    """O SLA (minutos) por categoria de aviso do QR público. Vazio = o padrão
+    da categoria (``rotas/sla.py``); 0 = o cliente não tem prazo nela."""
     from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
     prazos = {}
     for tipo, rotulo in TIPOS_OCORRENCIA_PUBLICA.items():
         bruto = str(dados.get(f'prazo_{tipo}') or '').strip()
         if not bruto:
             continue
-        if not bruto.isdigit() or not 5 <= int(bruto) <= 7 * 24 * 60:
-            raise CadastroInvalido(f'Prazo de "{rotulo}": em minutos, de 5 a 10080 (7 dias).')
+        if not bruto.isdigit() or not (int(bruto) == 0 or 5 <= int(bruto) <= 7 * 24 * 60):
+            raise CadastroInvalido(f'Prazo de "{rotulo}": em minutos, de 5 a 10080 (7 dias) — '
+                                   'ou 0 para ficar sem prazo.')
         prazos[tipo] = int(bruto)
     return json.dumps(prazos, sort_keys=True) if prazos else None
 

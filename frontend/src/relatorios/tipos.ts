@@ -79,3 +79,22 @@ export type DadosDaPrevia = {
   };
   links: { relatorio: string; atual: string; liberada: string; pdf: string; xlsx: string };
 };
+
+/** O cumprimento do SLA dos avisos do público pelo QR (teste de estresse),
+ * como a API /api/v1/relatorios/sla entrega: por cliente e categoria. */
+export type ContaDoSla = {
+  recebidos: number; resolvidos: number; no_prazo: number; fora_do_prazo: number; estourados: number;
+  em_aberto_no_prazo: number; sem_prazo: number; medidos: number;
+  pct: string; faixa: string | null; tempo_medio: string;
+};
+
+export type DadosDoSla = {
+  de: string; ate: string; de_br: string; ate_br: string;
+  total: ContaDoSla;
+  clientes: {
+    cliente_id: number | null; cliente: string; total: ContaDoSla;
+    categorias: (ContaDoSla & { tipo: string; rotulo: string; sla: string; origem: string })[];
+    sla: { tipo: string; rotulo: string; prazo: string; origem: string }[];
+  }[];
+  links: { xlsx: string; relatorios: string; painel: string; clientes: string | null };
+};

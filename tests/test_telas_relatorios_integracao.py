@@ -100,8 +100,9 @@ def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 3
     # Com a prévia "como o cliente vê" (teste 360, 26/12/2026): a página e os dados.
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 5
-    assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 5
+    # Mais o cumprimento do SLA dos avisos pelo QR (teste de estresse, 27/12/2026).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 6
+    assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 6
     for metodo, url in rotas:
         r = client.open(url, method=metodo)
         if url.startswith('/api/v1/'):

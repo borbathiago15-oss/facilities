@@ -205,6 +205,30 @@ def acao_agir(cid, mes, acao, dados):
     return destino
 
 
+# ── O cumprimento do SLA dos avisos pelo QR (teste de estresse) ───────────
+
+def contexto_sla(args):
+    """Por cliente e categoria, no período (o mesmo ``?de=&ate=`` do painel),
+    dos locais da carteira de quem olha."""
+    from facilities.paineis.servico import ler_periodo
+    from facilities.rotas import sla
+    _so_quem_le()
+    de, ate = ler_periodo(args, maximo_dias=366)
+    return dict(de=de, ate=ate, **sla.cumprimento(clientes_visiveis(), de, ate))
+
+
+@bp.get('/sla/arquivo.xlsx')
+@login_required
+def baixar_sla():
+    from flask import request
+    from facilities.relatorios import arquivos
+    c = contexto_sla(request.args)
+    nome = f"sla-avisos-qr-{c['de'].isoformat()}-a-{c['ate'].isoformat()}.xlsx"
+    return send_file(io.BytesIO(arquivos.excel_do_sla(c)), as_attachment=True,
+                     download_name=nome,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
 @bp.get('/cliente/<int:cid>/<mes>/arquivo.<formato>')
 @login_required
 def baixar(cid, mes, formato):

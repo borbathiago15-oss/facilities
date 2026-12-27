@@ -6,8 +6,11 @@
 * Vira pendência para quem está na rota daquele ponto no turno (escalado
   numa tarefa de hoje ainda em aberto) e alerta o supervisor; sem ninguém
   escalado, alerta o supervisor e o coordenador do local (Q1).
-* Prazo por tipo, configurável por cliente; sem valor configurado, fica
-  sem prazo (Q2: o valor padrão é decisão do proprietário).
+* Prazo por tipo, configurável por cliente; sem valor configurado, vale o
+  SLA padrão da categoria (teste de estresse, 27/12/2026 — ``rotas/sla.py``:
+  antes ficava sem prazo). ``0`` no cadastro do cliente = sem prazo.
+* Sem ninguém escalado no ponto, o aviso não fica sem dono: assume quem
+  cuida do local (supervisor, coordenador, gerente — ``sla.quem_assume``).
 * Quem abriu acompanha pelo link com o código de acompanhamento (Q3).
 * Bloco do técnico (22/10/2026): o formulário mostra os ITENS do checklist
   ativo do ponto como problemas marcáveis ("Falta papel", "Lixeira cheia";
@@ -44,14 +47,10 @@ FOTO_MAX = 15 * 1024 * 1024
 
 
 def prazo_minutos(ponto, tipo):
-    cli = ponto.ambiente.setor.local.contratante if ponto.ambiente else None
-    if cli is None or not cli.prazos_ocorrencia_json:
-        return None
-    try:
-        valor = json.loads(cli.prazos_ocorrencia_json).get(tipo)
-        return int(valor) if valor else None
-    except (ValueError, TypeError, AttributeError):
-        return None
+    """O SLA do aviso: o do cliente para a categoria; sem valor, o padrão da
+    categoria (``rotas/sla.py``, teste de estresse)."""
+    from facilities.rotas import sla
+    return sla.prazo_minutos(ponto, tipo)
 
 
 def itens_reportaveis(ponto):
@@ -162,11 +161,15 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
             # O pedido de limpeza continua com o nome dele na fila, mesmo
             # quando a pessoa também marcou itens do checklist.
             oc.resumo = f'{TIPOS_OCORRENCIA_PUBLICA[tipo]}: {oc.resumo}'[:300]
-    oc.responsavel_id = escalado_no_ponto(ponto, agora_utc)
+    # O dono do aviso: quem está escalado no ponto; sem ninguém escalado, quem
+    # cuida do local (teste de estresse — antes ficava sem responsável). O
+    # aviso da hora segue a régua de sempre: vai ao campo só para o escalado.
+    from facilities.rotas import sla
+    escalado, oc.responsavel_id = sla.responsavel_automatico(ponto, agora_utc)
     db.session.add(oc)
     db.session.flush()
-    na_rota = {oc.responsavel_id} if oc.responsavel_id else set()
-    acompanham = _destinatarios(ponto, oc.responsavel_id)
+    na_rota = {escalado} if escalado else set()
+    acompanham = _destinatarios(ponto, escalado)
     titulo = f'Checar aviso: {oc.titulo}'[:200]
     onde = f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}'
     link_campo = f'/app/turno?ponto={ponto.codigo_qr}'

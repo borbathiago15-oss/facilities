@@ -370,9 +370,9 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     assert d['nota'] == {'faixa': 'boa', 'texto': '100,0 · Boa'}
     assert [(i['chave'], i['rotulo'], i['pct'], i['base']) for i in d['indicadores']] == [
         ('aderencia', 'Aderência à rota', '—', 'sem movimento'),
-        # Há um aviso do público no período, sem prazo para medir: a tela diz
-        # isso — "sem movimento" seria mentira (teste de estresse).
-        ('ocorrencias', 'Ocorrências no prazo', '—', '1 aviso, sem prazo definido'),
+        # O aviso do público do período: o cliente não definiu prazo, vale o SLA
+        # padrão da categoria (teste de estresse) — resolvido dentro dele.
+        ('ocorrencias', 'Ocorrências no prazo', '100,0%', '1 de 1'),
         ('visitas', 'Visitas conformes', '—', 'sem movimento'),
         ('chamados', 'Chamados no prazo', '100,0%', '1 de 1')]
     assert d['chamados'] == [{
@@ -722,11 +722,16 @@ def test_a_lista_da_equipe_traz_as_cobrancas_e_os_avisos(app_module, mais):
     # Os avisos pelo QR: a equipe vê quem ficou com a tarefa e se passou do
     # prazo, e vai ao dia do local.
     with app_module.app.app_context():
-        criada = db.session.get(OcorrenciaPublica, mais['aviso']).criada_em
+        oc = db.session.get(OcorrenciaPublica, mais['aviso'])
+        criada = oc.criada_em
+        # Sem ninguém escalado no ponto, o aviso já nasce com quem cuida do
+        # local como responsável (teste de estresse) — antes ficava sem dono.
+        dono = oc.responsavel.name
+        assert oc.responsavel.role in ('supervisor', 'pleno', 'gerente')
     aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
              'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida',
              'quando': tempo.fmt(criada, '%d/%m %H:%M'), 'atrasada': False,
-             'responsavel': None,
+             'responsavel': dono,
              'url': f"/novo/rotas/locais/{a}/dia?data={tempo.fmt(criada, '%Y-%m-%d')}"}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
                  ('resolvida', 'Resolvida'))

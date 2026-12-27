@@ -77,6 +77,13 @@ def relatorios_previa(cid, mes):
     return _casca()
 
 
+@bp.get('/novo/relatorios/sla')
+@login_required
+def relatorios_sla():
+    rlt._so_quem_le()
+    return _casca()
+
+
 @bp.get('/novo/painel')
 @login_required
 def painel():
@@ -281,6 +288,50 @@ def api_relatorios_previa(cid, mes):
         'links': {'relatorio': nova(url_for('relatorios.cliente', cid=loc.id, mes=mes)),
                   'atual': previa('atual'), 'liberada': previa('liberada'),
                   'pdf': arquivo('pdf'), 'xlsx': arquivo('xlsx')},
+    })
+
+
+# ── O cumprimento do SLA dos avisos pelo QR (teste de estresse) ───────────
+
+def _conta_do_sla(x):
+    return {'recebidos': x['recebidos'], 'resolvidos': x['resolvidos'],
+            'no_prazo': x['no_prazo'], 'fora_do_prazo': x['fora_do_prazo'],
+            'estourados': x['estourados'], 'em_aberto_no_prazo': x['em_aberto_no_prazo'],
+            'sem_prazo': x['sem_prazo'], 'medidos': x['medidos'],
+            'pct': numero(x['pct'], 1, '%'),
+            'faixa': pns.faixa(x['pct']),
+            'tempo_medio': numero(x['tempo_medio_min'], 0, ' min')}
+
+
+@api.get('/relatorios/sla')
+@login_required
+def api_relatorios_sla():
+    from facilities.rotas import sla
+    c = rlt.contexto_sla(request.args)
+    de, ate = c['de'], c['ate']
+    busca = {'de': de.isoformat(), 'ate': ate.isoformat()}
+    return _sem_cache({
+        'de': busca['de'], 'ate': busca['ate'],
+        'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
+        'total': _conta_do_sla(c['total']),
+        'clientes': [{
+            'cliente_id': cli['cliente_id'], 'cliente': cli['cliente'],
+            'total': _conta_do_sla(cli['total']),
+            'categorias': [dict(_conta_do_sla(cat), tipo=cat['tipo'], rotulo=cat['rotulo'],
+                                sla=sla.em_palavras(cat['sla_min']),
+                                origem=sla.ROTULO_DA_ORIGEM[cat['origem']])
+                           for cat in cli['categorias']],
+            # O SLA de cada categoria para o cliente (todas, com ou sem aviso).
+            'sla': [{'tipo': x['tipo'], 'rotulo': x['rotulo'],
+                     'prazo': sla.em_palavras(x['minutos']),
+                     'origem': sla.ROTULO_DA_ORIGEM[x['origem']]} for x in cli['sla']],
+        } for cli in c['clientes']],
+        'links': {'xlsx': url_for('relatorios.baixar_sla', **busca),
+                  'relatorios': nova(url_for('relatorios.inicio')),
+                  'painel': url_for('telas.painel'),
+                  # Onde o SLA de cada cliente é definido (tela do administrador).
+                  'clientes': ('/novo/cadastros/clientes'
+                               if current_user._effective_role() == 'master' else None)},
     })
 
 

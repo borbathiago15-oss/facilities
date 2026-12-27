@@ -277,28 +277,72 @@ def pdf(d, fotos, carregar_foto, recado=None):
     return buf.getvalue()
 
 
-def excel(d):
-    from openpyxl import Workbook
+def _aba(ws, cabecalho, linhas):
+    """Uma aba: o cabeçalho em destaque, as linhas e a largura das colunas."""
     from openpyxl.styles import Font, PatternFill
-    wb = Workbook()
     cab = Font(bold=True, color='FFFFFF')
     fundo = PatternFill('solid', fgColor='0F172A')
+    ws.append(cabecalho)
+    for c in ws[1]:
+        c.font, c.fill = cab, fundo
+    for linha in linhas:
+        ws.append(list(linha))
+        # Texto que começa com "=" (título de chamado, item de checklist)
+        # o openpyxl grava como FÓRMULA, que o Excel executa ao abrir.
+        # Aqui fica sempre texto (auditoria SEC-009).
+        for c in ws[ws.max_row]:
+            if isinstance(c.value, str) and c.value.startswith('='):
+                c.data_type = 's'
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = max(
+            12, min(60, max(len(str(c.value or '')) for c in col) + 2))
 
-    def aba(ws, cabecalho, linhas):
-        ws.append(cabecalho)
-        for c in ws[1]:
-            c.font, c.fill = cab, fundo
-        for linha in linhas:
-            ws.append(list(linha))
-            # Texto que começa com "=" (título de chamado, item de checklist)
-            # o openpyxl grava como FÓRMULA, que o Excel executa ao abrir.
-            # Aqui fica sempre texto (auditoria SEC-009).
-            for c in ws[ws.max_row]:
-                if isinstance(c.value, str) and c.value.startswith('='):
-                    c.data_type = 's'
-        for col in ws.columns:
-            ws.column_dimensions[col[0].column_letter].width = max(
-                12, min(60, max(len(str(c.value or '')) for c in col) + 2))
+
+CABECALHO_DO_SLA = ['Cliente', 'Categoria', 'SLA (min)', 'De onde vem o SLA', 'Recebidos',
+                    'Resolvidos no prazo', 'Resolvidos fora do prazo', 'Estourados em aberto',
+                    'Em aberto no prazo', 'Sem prazo', 'Cumprimento (%)',
+                    'Tempo médio de solução (min)']
+
+
+def excel_do_sla(c):
+    """O cumprimento do SLA dos avisos pelo QR (``rotas.sla.cumprimento``) em
+    planilha: uma linha por cliente e categoria, o total de cada cliente e o
+    total geral; na segunda aba, o SLA de cada categoria por cliente."""
+    from openpyxl import Workbook
+    from facilities.rotas import sla
+
+    def conta(x):
+        return [x['recebidos'], x['no_prazo'], x['fora_do_prazo'], x['estourados'],
+                x['em_aberto_no_prazo'], x['sem_prazo'], x['pct'], x['tempo_medio_min']]
+    linhas = []
+    for cli in c['clientes']:
+        for cat in cli['categorias']:
+            linhas.append([cli['cliente'], cat['rotulo'], cat['sla_min'],
+                           sla.ROTULO_DA_ORIGEM[cat['origem']]] + conta(cat))
+        if cli['categorias']:
+            linhas.append([cli['cliente'], 'Total do cliente', None, ''] + conta(cli['total']))
+    linhas.append(['Todos os clientes', 'Total geral', None, ''] + conta(c['total']))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Cumprimento do SLA'
+    _aba(ws, CABECALHO_DO_SLA, linhas)
+    ws.append([])
+    ws.append([f"Avisos recebidos de {c['de'].strftime('%d/%m/%Y')} a "
+               f"{c['ate'].strftime('%d/%m/%Y')}. Cumprimento = resolvidos no prazo sobre os "
+               'que já têm resultado (resolvidos ou estourados em aberto).'])
+    _aba(wb.create_sheet('SLA por categoria'),
+         ['Cliente', 'Categoria', 'SLA (min)', 'De onde vem o SLA'],
+         [[cli['cliente'], x['rotulo'], x['minutos'], sla.ROTULO_DA_ORIGEM[x['origem']]]
+          for cli in c['clientes'] for x in cli['sla']])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def excel(d):
+    from openpyxl import Workbook
+    wb = Workbook()
+    aba = _aba
 
     ws = wb.active
     ws.title = 'Resumo'

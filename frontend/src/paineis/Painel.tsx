@@ -42,6 +42,7 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
         <label className="visually-hidden" htmlFor="pde">De</label><input className="form-control w-auto" type="date" id="pde" name="de" defaultValue={dados.de} />
         <label className="visually-hidden" htmlFor="pate">Até</label><input className="form-control w-auto" type="date" id="pate" name="ate" defaultValue={dados.ate} />
         <button className="btn btn-outline-primary" type="submit">Ver</button>
+        <Ir className="btn btn-outline-secondary ms-auto" href={`/novo/relatorios/sla?de=${dados.de}&ate=${dados.ate}`}><i className="bi bi-stopwatch" aria-hidden="true"></i> SLA dos avisos pelo QR</Ir>
       </form>
       <div className="d-flex flex-wrap gap-2 mb-3">
         <div className="fc-cartao py-2 px-3"><div className="small text-muted">Nota média</div><div className="fs-4 fw-bold">{r.media}</div></div>

@@ -5,6 +5,10 @@
 2. Relatório do mês: a tarefa em aberto ou já venceu ou ainda vai vencer
    (colunas separadas; a futura não entra na nota); o mês em andamento traz a
    projeção do fechamento; local com movimento não aparece "sem movimento".
+3. SLA do aviso pelo QR, por cliente e categoria: prazo padrão da categoria
+   quando o cliente não definiu o dele (0 = sem prazo), responsável
+   automático (o escalado; senão supervisor → coordenador → gerente), alerta
+   de estouro uma vez só e relatório de cumprimento (tela e planilha).
 4. Passagem de turno: o local novo nasce com o modelo padrão, e o local antigo
    sem modelo ganha o botão de criar.
 5. Equipe do contrato: as listas mostram as pessoas e os locais do CLIENTE do
@@ -376,11 +380,11 @@ def supervisao(app_module, dois_clientes):
     with app_module.app.app_context():
         ids['sup'] = fabrica.pessoa(app_module, 'sup.dia@trino.com', 'supervisor',
                                     locais=[d['a1'], d['a2'], d['b1']], nome='Sueli Supervisora')
-        ids['ana'] = fabrica.pessoa(app_module, 'ana.rota@trino.com', 'encarregado',
+        ids['ana'] = fabrica.pessoa(app_module, 'ana.estresse@trino.com', 'encarregado',
                                     locais=[d['a1']], nome='Ana da Rota')
-        ids['bruno'] = fabrica.pessoa(app_module, 'bruno.rota@trino.com', 'encarregado',
+        ids['bruno'] = fabrica.pessoa(app_module, 'bruno.estresse@trino.com', 'encarregado',
                                       locais=[d['b1']], nome='Bruno da Rota')
-        ids['carla'] = fabrica.pessoa(app_module, 'carla.rota@trino.com', 'encarregado',
+        ids['carla'] = fabrica.pessoa(app_module, 'carla.estresse@trino.com', 'encarregado',
                                       locais=[d['a1']], nome='Carla Reserva')
         db.session.get(User, ids['sup']).superior_id = d['gerente']
         for chave, quem in (('a1', 'ana'), ('b1', 'bruno')):
@@ -831,3 +835,258 @@ def test_telas_do_mes_em_andamento_no_relatorio_e_no_painel(app_module, rotina_d
     assert linhas[r['a2']]['sem_nota']['situacao'] == 'sem_movimento'
     assert painel['resumo']['em_andamento'] >= 1
     assert painel['resumo']['sem_dado'] >= painel['resumo']['em_andamento'] + 1
+
+
+# ── 3. O SLA do aviso pelo QR, por cliente e categoria ────────────────────
+
+def _ponto_de_qr(local_id, nome='Porta'):
+    """Um ponto com QR num local (setor → ambiente → ponto); devolve o id."""
+    from app import Client, db
+    from facilities.cadastros import servico as cad
+    loc = db.session.get(Client, local_id)
+    setor = cad.salvar_setor(loc, None, {'nome': f'Setor {uuid.uuid4().hex[:4]}'}, None)
+    amb = cad.salvar_ambiente(loc, None, {'nome': 'Banheiro', 'setor_id': setor.id}, None)
+    return cad.salvar_ponto(loc, None, {'nome': nome, 'ambiente_id': amb.id}, None).id
+
+
+@pytest.fixture()
+def qr_do_sla(app_module, dois_clientes):
+    """Um ponto com QR em cada local dos dois clientes, SEM rota (ninguém
+    escalado): o 1º do Alfa tem supervisor, o 2º só a coordenadora, o do Beta
+    tem supervisor. Nenhum cliente definiu prazo."""
+    from app import db
+    d = dois_clientes
+    with app_module.app.app_context():
+        pontos = {chave: _ponto_de_qr(d[chave]) for chave in ('a1', 'a2', 'b1')}
+        db.session.commit()
+    return {**d, 'pontos': pontos}
+
+
+def _avisar_pelo_qr(ponto_id, tipo, quando, texto='piso molhado'):
+    """O aviso do público (o serviço que a página do QR chama); devolve o id."""
+    from app import db
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import ocorrencias
+    oc = ocorrencias.abrir(db.session.get(PontoInspecao, ponto_id), tipo, texto,
+                           agora_utc=quando)
+    db.session.commit()
+    return oc.id
+
+
+def _avisos_de_sla(uid):
+    from facilities.core.models import Notification
+    from facilities.rotas.sla import TIPO_DO_ALERTA
+    return [(n.title, n.link) for n in Notification.query.filter_by(
+        user_id=uid, notification_type=TIPO_DO_ALERTA).order_by(Notification.id)]
+
+
+def test_aviso_do_qr_nasce_com_prazo_e_com_responsavel(app_module, qr_do_sla):
+    """O erro: no cliente que não configurou prazo, o aviso do QR nascia sem
+    prazo e, sem ninguém escalado, sem responsável. Agora vale o SLA padrão
+    da categoria e assume quem cuida do local."""
+    from app import db
+    from facilities.rotas.models import OcorrenciaPublica
+    from facilities.rotas.sla import PRAZO_PADRAO_MIN
+    d, agora = qr_do_sla, _as(tempo.hoje(), '10:00')
+    with app_module.app.app_context():
+        casos = (('a1', 'sujo', d['sup_a']),            # supervisor do local
+                 ('a2', 'quebrado', d['coord_a']),      # sem supervisor: a coordenadora
+                 ('b1', 'vazamento', d['sup_b']))
+        for chave, tipo, dono in casos:
+            oc = db.session.get(OcorrenciaPublica,
+                                _avisar_pelo_qr(d['pontos'][chave], tipo, agora))
+            assert oc.prazo == agora + timedelta(minutes=PRAZO_PADRAO_MIN[tipo]), (chave, tipo)
+            assert oc.responsavel_id == dono, (chave, tipo)
+        assert (PRAZO_PADRAO_MIN['sujo'], PRAZO_PADRAO_MIN['quebrado'],
+                PRAZO_PADRAO_MIN['vazamento']) == (30, 240, 60)
+        # Sem supervisor nem coordenador no local, assume o gerente do cliente.
+        from app import User
+        db.session.get(User, d['coord_a']).is_active = False
+        db.session.commit()
+        oc = db.session.get(OcorrenciaPublica,
+                            _avisar_pelo_qr(d['pontos']['a2'], 'lixo', agora))
+        assert oc.responsavel_id == d['gerente']
+
+
+def test_escalado_na_rota_continua_sendo_o_responsavel(app_module, supervisao):
+    """Com alguém escalado no ponto, nada muda: o aviso é dele — só ganha o
+    prazo padrão."""
+    from app import db
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import OcorrenciaPublica
+    d = supervisao
+    with app_module.app.app_context():
+        rotas.garantir_hoje([d['a1']])
+        db.session.commit()
+        ponto = PontoInspecao.query.filter_by(client_id=d['a1']).one()
+        oc = db.session.get(OcorrenciaPublica,
+                            _avisar_pelo_qr(ponto.id, 'falta_papel', None))
+        assert oc.responsavel_id == d['ana']
+        assert round((oc.prazo - oc.criada_em).total_seconds() / 60) == 30
+
+
+def test_sla_do_cliente_vale_no_lugar_do_padrao(app_module, qr_do_sla, auth_client):
+    """Cadastros › Clientes: o prazo do cliente vale no lugar do padrão; 0 =
+    o cliente não tem prazo naquela categoria; vazio volta ao padrão."""
+    from app import db
+    from facilities.cadastros.models import Contratante
+    from facilities.rotas.models import OcorrenciaPublica
+    d, agora = qr_do_sla, _as(tempo.hoje(), '10:00')
+    with app_module.app.app_context():
+        cli = db.session.get(Contratante, d['alfa'])
+        nome, eid = cli.nome, cli.empresa_id
+    url = f'{CADASTROS}/clientes/{d["alfa"]}'
+    j = enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '45',
+                                  'prazo_outro': '0'})
+    assert frases(j) == ['Cliente atualizado.']
+    tela = ler(auth_client, f'{CADASTROS}/clientes')
+    assert tela['prazos_padrao']['sujo'] == 30 and tela['prazos_padrao']['quebrado'] == 240
+    do_alfa = next(x for x in tela['clientes'] if x['id'] == d['alfa'])
+    assert do_alfa['prazos'] == {'sujo': 45, 'outro': 0}
+    with app_module.app.app_context():
+        def minutos(chave, tipo):
+            oc = db.session.get(OcorrenciaPublica,
+                                _avisar_pelo_qr(d['pontos'][chave], tipo, agora))
+            return None if oc.prazo is None else round((oc.prazo - agora).total_seconds() / 60)
+        assert minutos('a1', 'sujo') == 45          # o do cliente
+        assert minutos('a2', 'sujo') == 45          # vale para todos os locais dele
+        assert minutos('a1', 'outro') is None       # 0 = sem prazo
+        assert minutos('a1', 'limpeza') == 30       # não definido: o padrão
+        assert minutos('b1', 'sujo') == 30          # o outro cliente segue no padrão
+    # Fora da faixa continua recusado — e a recusa diz como ficar sem prazo.
+    j = enviar(auth_client, url, {'nome': nome, 'empresa_id': eid, 'prazo_sujo': '3'},
+               status=400)
+    assert j['error'] == ('Prazo de "Local sujo": em minutos, de 5 a 10080 (7 dias) — '
+                          'ou 0 para ficar sem prazo.')
+
+
+def test_estouro_do_sla_avisa_uma_vez_quem_responde_e_quem_acompanha(app_module, qr_do_sla):
+    """O erro: o aviso vencia e ninguém era avisado. Agora a rotina avisa —
+    uma vez — o responsável e quem acompanha o local; resolvido não avisa."""
+    from app import User, db
+    from facilities.rotas import ocorrencias, sla
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import OcorrenciaPublica
+    d, agora = qr_do_sla, _as(tempo.hoje(), '10:00')
+    with app_module.app.app_context():
+        no_a1 = _avisar_pelo_qr(d['pontos']['a1'], 'sujo', agora)           # vence 10:30
+        no_a2 = _avisar_pelo_qr(d['pontos']['a2'], 'sujo', agora)           # vence 10:30
+        resolvido = _avisar_pelo_qr(d['pontos']['b1'], 'sujo', agora)
+        ocorrencias.resolver(db.session.get(OcorrenciaPublica, resolvido),
+                             db.session.get(User, d['sup_b']), 'Limpo.',
+                             agora + timedelta(minutes=10))
+        db.session.commit()
+        # Antes do prazo: nada.
+        assert sla.avisar_estouros(agora + timedelta(minutes=29)) == 0
+        assert _avisos_de_sla(d['sup_a']) == []
+        # Passou do prazo: a rotina de 15 em 15 minutos avisa (pelo agendador).
+        reg = rotas.rodar(origem='teste', agora_utc=agora + timedelta(minutes=31))
+        assert reg.erro in (None, ''), reg.erro
+        link_a1 = f'/rotas/locais/{d["a1"]}/dia?aviso={no_a1}'
+        link_a2 = f'/rotas/locais/{d["a2"]}/dia?aviso={no_a2}'
+        assert _avisos_de_sla(d['sup_a']) == [('Prazo estourado: Local sujo', link_a1)]
+        assert _avisos_de_sla(d['coord_a']) == [('Prazo estourado: Local sujo', link_a2)]
+        assert _avisos_de_sla(d['sup_b']) == []        # resolvido no prazo: sem alerta
+        from facilities.core.models import Notification
+        n = Notification.query.filter_by(user_id=d['sup_a'], link=link_a1).one()
+        assert 'venceu às' in n.message and 'continua em aberto' in n.message
+        # Roda de novo: ninguém recebe o mesmo alerta duas vezes.
+        assert sla.avisar_estouros(agora + timedelta(minutes=46)) == 0
+        db.session.commit()
+        assert len(_avisos_de_sla(d['sup_a'])) == 1 and len(_avisos_de_sla(d['coord_a'])) == 1
+
+
+def test_estouro_do_sla_chama_o_escalado_pelo_turno(app_module, supervisao):
+    """Com alguém escalado, o alerta vai para o celular dele (abre no turno,
+    no ponto) e para a supervisão (abre na tela do dia)."""
+    from app import db
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import servico as rotas, sla
+    from facilities.rotas.models import OcorrenciaPublica
+    d = supervisao
+    with app_module.app.app_context():
+        rotas.garantir_hoje([d['a1']])
+        db.session.commit()
+        ponto = PontoInspecao.query.filter_by(client_id=d['a1']).one()
+        oc = db.session.get(OcorrenciaPublica, _avisar_pelo_qr(ponto.id, 'sujo', None))
+        assert oc.responsavel_id == d['ana']
+        assert sla.avisar_estouros(oc.prazo + timedelta(minutes=1)) == 1
+        db.session.commit()
+        assert _avisos_de_sla(d['ana']) == [
+            ('Prazo estourado: Local sujo', f'/app/turno?ponto={ponto.codigo_qr}&aviso={oc.id}')]
+        assert _avisos_de_sla(d['sup']) == [
+            ('Prazo estourado: Local sujo', f'/rotas/locais/{d["a1"]}/dia?aviso={oc.id}')]
+
+
+def test_relatorio_de_cumprimento_do_sla_por_cliente_e_categoria(app_module, qr_do_sla):
+    """O relatório: por cliente e categoria, quantos chegaram, quantos foram
+    resolvidos dentro e fora do prazo, quantos estouraram em aberto, o
+    cumprimento e o tempo médio — na tela e na planilha."""
+    import io
+    from app import User, db
+    from facilities.rotas import ocorrencias
+    from facilities.rotas.models import OcorrenciaPublica
+    d = qr_do_sla
+    # Os avisos são de ONTEM às 08:00: o que ficou em aberto já estourou.
+    hoje = tempo.hoje() - timedelta(days=1)
+    cedo = _as(hoje, '08:00')
+    with app_module.app.app_context():
+        sup_a, sup_b = db.session.get(User, d['sup_a']), db.session.get(User, d['sup_b'])
+
+        def resolvido_em(chave, tipo, minutos, quem):
+            oc = db.session.get(OcorrenciaPublica,
+                                _avisar_pelo_qr(d['pontos'][chave], tipo, cedo))
+            ocorrencias.resolver(oc, quem, 'Feito.', cedo + timedelta(minutes=minutos))
+        resolvido_em('a1', 'sujo', 10, sup_a)        # no prazo (30)
+        resolvido_em('a1', 'sujo', 20, sup_a)        # no prazo
+        resolvido_em('a2', 'sujo', 90, sup_a)        # fora do prazo
+        _avisar_pelo_qr(d['pontos']['a1'], 'sujo', cedo)          # estourado em aberto
+        resolvido_em('a1', 'quebrado', 60, sup_a)    # no prazo (240)
+        resolvido_em('b1', 'vazamento', 30, sup_b)   # no prazo (60)
+        db.session.commit()
+    c = d['c']                                       # o gerente dos dois clientes
+    busca = f'?de={hoje.isoformat()}&ate={hoje.isoformat()}'
+    j = ler(c, f'/api/v1/relatorios/sla{busca}')
+    assert j['de'] == hoje.isoformat() and j['links']['xlsx'].endswith(busca)
+    clientes = {x['cliente_id']: x for x in j['clientes']}
+    alfa, beta = clientes[d['alfa']], clientes[d['beta']]
+    assert [x['rotulo'] for x in alfa['categorias']] == ['Local sujo', 'Algo quebrado']
+    sujo = alfa['categorias'][0]
+    assert (sujo['sla'], sujo['origem']) == ('30 min', 'padrão do sistema')
+    assert (sujo['recebidos'], sujo['no_prazo'], sujo['fora_do_prazo']) == (4, 2, 1)
+    assert (sujo['estourados'], sujo['em_aberto_no_prazo']) == (1, 0)
+    # Cumprimento: 2 no prazo sobre 4 com resultado (2 + 1 fora + 1 estourado).
+    assert (sujo['medidos'], sujo['pct'], sujo['faixa']) == (4, '50,0%', 'critica')
+    assert sujo['tempo_medio'] == '40 min'           # (10 + 20 + 90) / 3
+    quebrado = alfa['categorias'][1]
+    assert (quebrado['sla'], quebrado['recebidos'], quebrado['pct']) == ('4 h', 1, '100,0%')
+    assert alfa['total']['recebidos'] == 5 and alfa['total']['no_prazo'] == 3
+    assert alfa['total']['pct'] == '60,0%'           # 3 de 5
+    assert [x['rotulo'] for x in beta['categorias']] == ['Vazamento ou entupimento']
+    assert beta['total']['pct'] == '100,0%' and beta['total']['tempo_medio'] == '30 min'
+    assert j['total']['recebidos'] == 6 and j['total']['no_prazo'] == 4
+    assert j['total']['estourados'] == 1
+    # O SLA de cada categoria do cliente vai junto (todas, com ou sem aviso).
+    assert {'tipo': 'vazamento', 'rotulo': 'Vazamento ou entupimento', 'prazo': '1 h',
+            'origem': 'padrão do sistema'} in alfa['sla']
+    assert len(alfa['sla']) == 9
+    # A página existe e a planilha traz as mesmas linhas.
+    assert c.get('/novo/relatorios/sla').status_code == 200
+    r = c.get(f'/relatorios/sla/arquivo.xlsx{busca}')
+    assert r.status_code == 200 and 'spreadsheetml' in r.headers['Content-Type']
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(r.data))
+    assert wb.sheetnames == ['Cumprimento do SLA', 'SLA por categoria']
+    linhas = [list(x) for x in wb['Cumprimento do SLA'].iter_rows(values_only=True)]
+    assert linhas[0][:5] == ['Cliente', 'Categoria', 'SLA (min)', 'De onde vem o SLA',
+                             'Recebidos']
+    do_sujo = next(x for x in linhas if x[0] == alfa['cliente'] and x[1] == 'Local sujo')
+    assert do_sujo[2:7] == [30, 'padrão do sistema', 4, 2, 1]
+    assert any(x[1] == 'Total geral' and x[4] == 6 for x in linhas)
+    # Quem não lê relatórios (o encarregado) não entra — a porta de sempre.
+    with app_module.app.app_context():
+        fabrica.pessoa(app_module, 'asg.sla@trino.com', 'encarregado', locais=[d['a1']])
+        db.session.commit()
+    asg = fabrica.entrar(app_module, 'asg.sla@trino.com')
+    assert asg.get(f'/api/v1/relatorios/sla{busca}').status_code == 403

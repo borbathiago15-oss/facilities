@@ -37,6 +37,7 @@ from facilities.cadastros import rotas as cad
 from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required, id_do_caminho
 from facilities.extensions import limiter
+from facilities.rotas.sla import PRAZO_PADRAO_MIN
 from facilities.telas import _casca, api, bp
 from facilities.telas.estreia import url_nova
 
@@ -275,6 +276,9 @@ def dados_dos_clientes(c):
                      for e in c['empresas']],
         'gerentes': [{'id': g.id, 'nome': g.name} for g in c['gerentes']],
         'tipos_ocorrencia': [[k, v] for k, v in c['tipos_ocorrencia'].items()],
+        # O SLA padrão de cada categoria de aviso do QR (minutos): vale para o
+        # cliente que deixa o campo vazio (teste de estresse).
+        'prazos_padrao': dict(PRAZO_PADRAO_MIN),
         'prioridades': [[k, v] for k, v in c['prioridades'].items()],
         'categorias_de_chamado': [[k, v] for k, v in c['categorias'].items()],
         'regua_padrao': c['regua_padrao'],

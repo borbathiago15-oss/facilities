@@ -23,6 +23,8 @@ export function InicioDosRelatorios({ dados }: { dados: DadosDoInicio }) {
         <Ir className="btn btn-outline-secondary" href={dados.links.anterior} aria-label="Mês anterior"><i className="bi bi-chevron-left"></i></Ir>
         <span className="fw-bold">{dados.nome_do_mes}</span>
         <Ir className="btn btn-outline-secondary" href={dados.links.seguinte} aria-label="Mês seguinte"><i className="bi bi-chevron-right"></i></Ir>
+        {/* O cumprimento do SLA dos avisos do QR, por cliente e categoria. */}
+        <Ir className="btn btn-outline-primary ms-auto" href="/novo/relatorios/sla"><i className="bi bi-stopwatch" aria-hidden="true"></i> SLA dos avisos pelo QR</Ir>
       </div>
       {/* A tela abre no mês ATUAL (teste 360-3). Ele ainda não pode ser
           liberado: a tela diz isso e leva ao mês que fechou. */}

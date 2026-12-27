@@ -5,7 +5,8 @@
 import { useLocation, useParams } from 'react-router';
 import { Pagina } from '../cadastros/comum';
 import { InicioDosRelatorios, PreviaDoRelatorio, RelatorioDoCliente } from './Relatorios';
-import type { DadosDaPrevia, DadosDoInicio, DadosDoRelatorio } from './tipos';
+import { CumprimentoDoSla } from './Sla';
+import type { DadosDaPrevia, DadosDoInicio, DadosDoRelatorio, DadosDoSla } from './tipos';
 
 export function PaginaInicio() {
   const { search } = useLocation();
@@ -22,4 +23,10 @@ export function PaginaPrevia() {
   const { id, mes } = useParams();
   const { search } = useLocation();
   return <Pagina<DadosDaPrevia> api={`/relatorios/cliente/${id}/${encodeURIComponent(mes || '')}/previa${search}`}>{(d) => <PreviaDoRelatorio dados={d} />}</Pagina>;
+}
+
+/** O cumprimento do SLA dos avisos pelo QR (teste de estresse). */
+export function PaginaSla() {
+  const { search } = useLocation();
+  return <Pagina<DadosDoSla> api={`/relatorios/sla${search}`}>{(d) => <CumprimentoDoSla dados={d} />}</Pagina>;
 }

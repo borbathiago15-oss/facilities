@@ -234,12 +234,15 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
         <label className="form-check-label small fw-semibold" htmlFor={`mne${sfx}`}>No portal do cliente, mostrar o nome de quem fez o checklist</label>
         <div className="form-text">Desligado, o cliente vê só a função (ex.: Encarregado / ASG). Só o administrador muda, e só depois do aval do jurídico.</div>
       </div></div>
-      <details className="col-12"><summary className="small fw-semibold">Prazo de atendimento das ocorrências do QR público (minutos)</summary>
-        <p className="form-text">Vazio = sem prazo. O prazo conta da hora em que a pessoa enviou o aviso.</p>
+      {/* O SLA dos avisos do QR, por categoria (teste de estresse): vazio não
+          é mais "sem prazo" — vale o padrão da categoria, escrito no campo. */}
+      <details className="col-12"><summary className="small fw-semibold">SLA dos avisos do público pelo QR: prazo de atendimento por categoria (minutos)</summary>
+        <p className="form-text">Vazio = o prazo padrão da categoria (o número em cinza). 0 = este cliente não tem prazo nessa categoria. O prazo conta da hora em que a pessoa enviou o aviso; quando ele estoura, o responsável e quem acompanha o local são avisados. O cumprimento sai em Relatórios › SLA dos avisos pelo QR.</p>
         <div className="row g-2">
           {dados.tipos_ocorrencia.map(([k, v]) => (
             <div className="col-6 col-md-3" key={k}><label className="form-label small" htmlFor={`pz${sfx}${k}`}>{v}</label>
-              <input className="form-control form-control-sm" id={`pz${sfx}${k}`} name={`prazo_${k}`} type="number" min={5} max={10080}
+              <input className="form-control form-control-sm" id={`pz${sfx}${k}`} name={`prazo_${k}`} type="number" min={0} max={10080}
+                placeholder={dados.prazos_padrao?.[k] ? `Padrão: ${dados.prazos_padrao[k]}` : undefined}
                 defaultValue={prazos[k] ?? ''} /></div>
           ))}
         </div>
