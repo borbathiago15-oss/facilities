@@ -143,6 +143,22 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     expect(screen.queryByTestId('avisos-2')).toBeNull();
   });
 
+  it('o atrasado agora do local e o turno que começou ontem (teste de estresse 3)', () => {
+    const d = porCliente();
+    const a1 = d.clientes![0].locais[0];
+    a1.atraso = { paradas: 2, demandas: 1, total: 3, texto: '2 paradas da rota e 1 aviso pelo QR' };
+    a1.rotas = [
+      { id: 9, nome: 'Vigília', horario: '22:00 às 06:00', quem: 'Bia da Noite', total: 2, feitas: 0, atrasadas: 2, nao_feitas: 0, de_ontem: true },
+      { id: 9, nome: 'Vigília', horario: '22:00 às 06:00', quem: 'Bia da Noite', total: 2, feitas: 0, atrasadas: 0, nao_feitas: 0, de_ontem: false }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByTestId('atrasado-agora-1')).toHaveTextContent('Atrasado agora 2 paradas da rota e 1 aviso pelo QR');
+    expect(screen.queryByTestId('atrasado-agora-2')).toBeNull();
+    // A mesma rota duas vezes: o turno em curso (de ontem) e o de hoje à noite.
+    expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('Vigília · das 22:00 às 06:00 (começou ontem) · quem faz: Bia da Noite');
+    expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('2 atrasadas');
+    expect(screen.getByTestId('rota-do-dia-9')).not.toHaveTextContent('começou ontem');
+  });
+
   it('a presença de quem saiu da rota vai pela rota e pelo login; a cobertura aceita quem ainda não tem cadastro', async () => {
     respostas['/api/v1/campo/equipe/presenca'] = { status: 200, corpo: {
       recados: [{ tipo: 'success', texto: 'Bruno da Rota: veio.' }], destino: '/novo/app/equipe?data=2026-11-04&cliente=8#rota-4-41' } };

@@ -87,8 +87,11 @@ def api_admin_usuarios():
         'permissoes': [[k, v] for k, v in c['permissoes'].items()],
         # ``papel``: o encarregado só é superior de ASG — a tela o oferece só
         # quando o perfil escolhido é esse (teste de estresse).
+        # ``pendente`` (teste de estresse 3): quem ainda não aceitou o convite
+        # já pode ser o superior — a lista diz isso, como a do convite.
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
-                        'papel': s.role} for s in c['superiores']],
+                        'papel': s.role, 'pendente': bool(s.convite_pendente)}
+                       for s in c['superiores']],
         'clientes': [{'id': k.id, 'nome': k.nome} for k in c['clientes']],
         # O registro do "Ver como": quem viu como quem, quando e como saiu.
         'ver_como': [_registro_do_ver_como(r) for r in ver_como.ultimos()],

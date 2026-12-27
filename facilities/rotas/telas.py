@@ -80,9 +80,11 @@ def _rota(rid, montar=False):
     return r
 
 
-def _gravar(funcao, *args, sucesso=None, destino, replanejar=None):
+def _gravar(funcao, *args, sucesso=None, destino, replanejar=None, alerta=None):
     """Grava, deixa o recado e devolve o endereço de volta. A API das telas
-    (``telas/rotas.py``) devolve o recado e o endereço em JSON (Fase 3b)."""
+    (``telas/rotas.py``) devolve o recado e o endereço em JSON (Fase 3b).
+    ``alerta(obj)``: uma frase para conferir (ou None) — o que foi gravado
+    vale; o alerta só chama a atenção."""
     try:
         obj = funcao(*args)
         db.session.commit()
@@ -92,6 +94,9 @@ def _gravar(funcao, *args, sucesso=None, destino, replanejar=None):
         return destino
     if sucesso:
         flash(sucesso(obj) if callable(sucesso) else sucesso, 'success')
+    aviso = alerta(obj) if alerta is not None else None
+    if aviso:
+        flash(aviso, 'warning')
     if replanejar is not None:
         _replanejar(replanejar)
     return destino
@@ -186,8 +191,13 @@ def contexto_ao_vivo(args, agora=None):
         servico.garantir_hoje_e_gravar(locais)
     painel = ao_vivo.painel(locais, agora, str(args.get('turno') or ''))
     visiveis = {c.id for c in locais}
+    # Teste de estresse 3: o que está atrasado agora em cada local, pela conta
+    # única (``facilities.atrasos``) — as paradas E as demandas com o prazo
+    # vencido, como o Painel e a Equipe de hoje mostram.
+    from facilities import atrasos
+    atraso = atrasos.para(current_user, visiveis, painel['agora'])
     return dict(
-        painel=painel, cliente=cliente, local=local,
+        painel=painel, cliente=cliente, local=local, atraso=atraso,
         clientes=[(cid, nome) for cid, nome, _ in grupos],
         locais_do_filtro=do_cliente,
         grupos=[(cid, nome, [c for c in ls if c.id in visiveis]) for cid, nome, ls in grupos
@@ -621,7 +631,14 @@ def contexto_rota(rid):
               .order_by(PontoInspecao.nome).all())
     modelos = (ChecklistModelo.query.filter_by(client_id=r.client_id, is_active=True)
                .order_by(ChecklistModelo.nome).all())
+    # Teste de estresse 3: o checklist que cada ponto já tem e o modelo que
+    # ele pede (pelo nome, pelo ambiente ou pelo setor) — para a inclusão
+    # "automática" e para o alerta de checklist que não combina.
+    from facilities.cadastros import centros
     return dict(rota=r, pontos=pontos, modelos=[m for m in modelos if m.versao_atual],
+                do_ponto={p.id: centros.para_a_rota(p) for p in pontos},
+                origem_do_modelo=centros.modelo_de_origem, curto=centros._curto,
+                automatico=servico.CHECKLIST_AUTOMATICO,
                 pessoas=servico.pessoas_escalaveis(r.client_id),
                 pode_montar=_pode_montar(), dias=servico.DIAS_DA_SEMANA,
                 hoje=tempo.hoje().isoformat(), agenda=servico.agenda_de_hoje(r),
@@ -646,19 +663,29 @@ def acao_ativo_rota(rid, dados):
 
 
 def acao_criar_item(rid, dados):
+    """"+ Incluir pontos na rota" (teste de estresse 3): com o checklist
+    "automático", cada ponto entra com o checklist DELE (o da área; sem
+    nenhum, o que o nome, o ambiente ou o setor pedem); com um checklist
+    escolhido à mão, a tela alerta os pontos em que ele não combina. O recado
+    conta o que entrou de fato."""
+    from facilities.cadastros import centros
     r = _rota(rid, montar=True)
     ids = dados.getlist('ponto_id')
-    if len(ids) > 1:
-        return _gravar(servico.salvar_itens_em_lote, r, ids, _com_dias(dados),
-                       sucesso=f'{len(ids)} pontos incluídos na rota, com o mesmo checklist e '
-                               'os mesmos horários.',
-                       destino=url_for('rotas.rota', rid=r.id), replanejar=r)
-    return _gravar(servico.salvar_item, r, None, _com_dias(dados),
-                   sucesso='Atividade incluída na rota.', destino=url_for('rotas.rota', rid=r.id),
-                   replanejar=r)
+    campos = _com_dias(dados)
+    automatico = str(campos.get('modelo_id') or '').strip() == servico.CHECKLIST_AUTOMATICO
+
+    def incluir():
+        if len(ids) > 1:
+            return servico.salvar_itens_em_lote(r, ids, campos, current_user)
+        return [servico.salvar_item(r, None, campos, current_user)]
+    return _gravar(incluir,
+                   sucesso=lambda itens: servico.recado_da_inclusao(itens, automatico),
+                   alerta=centros.alerta_da_inclusao,
+                   destino=url_for('rotas.rota', rid=r.id), replanejar=r)
 
 
 def acao_editar_item(rid, iid, dados):
+    from facilities.cadastros import centros
     r = _rota(rid, montar=True)
     it = db.get_or_404(RotaItem, iid)
     if it.rota_id != r.id:
@@ -669,7 +696,8 @@ def acao_editar_item(rid, iid, dados):
         flash('Atividade reativada.' if it.is_active else 'Atividade tirada da rota.', 'success')
         _replanejar(r)
         return url_for('rotas.rota', rid=r.id)
-    return _gravar(servico.salvar_item, r, it, _com_dias(dados),
+    return _gravar(servico.salvar_item, r, it, _com_dias(dados), current_user,
+                   alerta=lambda item: centros.alerta_da_inclusao([item]),
                    sucesso='Atividade atualizada.', destino=url_for('rotas.rota', rid=r.id),
                    replanejar=r)
 

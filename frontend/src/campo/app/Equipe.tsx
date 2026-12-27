@@ -10,6 +10,7 @@ import { useLocation } from 'react-router';
 import { Destino } from '../CascaCampo';
 import { useEnvioDoCampo } from './comum';
 import type { DadosDaEquipe, LinhaDaEquipe, LocalDaEquipe } from './tipos';
+import { AtrasadoAgora } from '../../atrasos';
 
 const API = '/api/v1/campo/equipe';
 
@@ -108,6 +109,8 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
   return (
     <section className="fc-cartao mb-3" aria-labelledby={`tit-l${loc.id}`} data-local={loc.id}>
       <h3 className="h6 fw-bold" id={`tit-l${loc.id}`}><i className="bi bi-geo-alt" aria-hidden="true"></i> {loc.nome}</h3>
+      {/* A mesma conta do Painel e do Rotas ao vivo (teste de estresse 3). */}
+      <AtrasadoAgora atraso={loc.atraso} id={loc.id} />
       {avisos && avisos.abertos > 0 && (
         <p className="small mb-2" data-testid={`avisos-${loc.id}`}>
           <Destino className="badge text-bg-warning text-decoration-none" href={dados.url_avisos || '/novo/app/'}>
@@ -120,8 +123,8 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
         <div className="mb-2" data-testid={`rotas-${loc.id}`}>
           <div className="small fw-semibold"><i className="bi bi-list-check" aria-hidden="true"></i> Rotas do dia</div>
           {rotas.map((r) => (
-            <div className="small d-flex flex-wrap align-items-center gap-2 py-1" key={r.id}>
-              <span>{r.nome} · das {r.horario}{r.quem ? ` · quem faz: ${r.quem}` : ' · ninguém escalado'}</span>
+            <div className="small d-flex flex-wrap align-items-center gap-2 py-1" key={`${r.id}-${r.de_ontem ? 'ontem' : 'hoje'}`} data-testid={`rota-do-dia-${r.id}${r.de_ontem ? '-ontem' : ''}`}>
+              <span>{r.nome} · das {r.horario}{r.de_ontem ? ' (começou ontem)' : ''}{r.quem ? ` · quem faz: ${r.quem}` : ' · ninguém escalado'}</span>
               <span className="badge text-bg-light">{r.feitas} de {plural(r.total, 'tarefa feita', 'tarefas feitas')}</span>
               {r.atrasadas > 0 && <span className="badge text-bg-danger">{plural(r.atrasadas, 'atrasada', 'atrasadas')}</span>}
               {r.nao_feitas > 0 && <span className="badge text-bg-secondary">{plural(r.nao_feitas, 'não feita', 'não feitas')}</span>}

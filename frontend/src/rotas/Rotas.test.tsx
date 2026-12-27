@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,8 +84,39 @@ describe('a rota', () => {
     expect(chamadas[0].url).toBe('/api/v1/rotas/7/itens');
     const corpo = chamadas[0].init!.body as FormData;
     expect(corpo.getAll('ponto_id')).toEqual(['4', '6']);
-    expect(corpo.get('modelo_id')).toBe('5');
+    // O padrão é o checklist de cada ponto (teste de estresse 3).
+    expect(corpo.get('modelo_id')).toBe('auto');
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/7');
+  });
+
+  it('cada ponto marcado mostra o checklist que vai receber; o escolhido à mão que não combina alerta (teste de estresse 3)', async () => {
+    abrir(<Rota dados={rota({
+      checklist_automatico: 'auto',
+      pontos: [
+        { id: 4, setor: 'Geral', ambiente: 'Banheiro', nome: 'Porta', checklist: null, pede: 'Limpeza de banheiro', pede_origem: 'pelo ambiente' },
+        { id: 6, setor: 'Geral', ambiente: 'Doca 3', nome: 'Portão', checklist: { id: 8, nome: 'Docas — padrão Trino' }, pede: 'Piso operacional, docas e armazém', pede_origem: 'pelo ambiente' }],
+      modelos: [{ id: 5, nome: 'Banheiro — padrão Trino', origem: 'Limpeza de banheiro' }, { id: 8, nome: 'Docas — padrão Trino', origem: 'Piso operacional, docas e armazém' }],
+    })} />, '/rotas/7');
+    await userEvent.click(screen.getByText('+ Incluir pontos na rota'));
+    const checklist = screen.getByLabelText('Checklist', { selector: '#imnovo' });
+    expect(checklist).toHaveValue('auto');
+    expect(within(checklist).getByRole('option', { name: 'Automático: o checklist de cada ponto' })).toBeInTheDocument();
+    // Nada marcado, nada listado.
+    expect(screen.queryByTestId('checklist-dos-pontos')).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: /Banheiro · Porta/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Doca 3 · Portão/ }));
+    // Automático: o que o ponto já tem, ou o que o ambiente pede.
+    expect(screen.getByTestId('checklist-do-ponto-4')).toHaveTextContent('Banheiro · Porta: Limpeza de banheiro (pelo ambiente; copiado da biblioteca)');
+    expect(screen.getByTestId('checklist-do-ponto-6')).toHaveTextContent('Doca 3 · Portão: Docas — padrão Trino');
+    expect(screen.queryByTestId('alerta-de-checklist')).toBeNull();
+    // À mão, o de banheiro para os dois: a doca alerta — e dá para incluir assim mesmo.
+    await userEvent.selectOptions(checklist, '5');
+    expect(screen.getByTestId('checklist-do-ponto-4')).not.toHaveTextContent('Confira');
+    expect(screen.getByTestId('checklist-do-ponto-6')).toHaveTextContent('Confira pelo ambiente, este ponto pede o checklist de "Piso operacional, docas e armazém".');
+    expect(screen.getByTestId('alerta-de-checklist')).toHaveTextContent('O checklist escolhido não combina com 1 ponto marcado.');
+    await userEvent.click(screen.getByRole('button', { name: 'Incluir' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect((chamadas[0].init!.body as FormData).get('modelo_id')).toBe('5');
   });
 
   it('sem ponto com QR, leva à estrutura do local (já na tela nova)', () => {

@@ -232,7 +232,21 @@ def usar_estado(estado, autor):
 
 
 def andamento(local):
-    """O que já está pronto no local, para os passos do assistente."""
+    """O que já está pronto no local, para os passos do assistente.
+
+    A conta de pessoas (teste de estresse 3) é cada PESSOA uma vez. Desde o
+    teste 360-3 a conta nasce com o convite: a convidada que ainda não aceitou
+    aparecia em ``equipe`` (a conta dela) E em ``convites`` (o convite aberto),
+    e a tela somava as duas — "2 pessoa(s) · 1 convite(s) aberto(s)" para duas
+    pessoas. Agora:
+
+    * ``pessoas`` — todo mundo do local, cada um uma vez: quem tem conta
+      ligada ao local (com o convite aceito ou ainda pendente), os contatos
+      do cliente e o convite aberto de quem ainda não tem conta;
+    * ``convites`` — DESSAS pessoas, quantas ainda não aceitaram o convite
+      (a mesma pessoa convidada por dois gestores conta uma vez);
+    * ``equipe`` e ``contatos`` — como sempre: as contas do local (com os
+      contatos do cliente) e, delas, os contatos."""
     from facilities.cadastros.models import PontoInspecao
     from facilities.cadastros.servico import ponto_de_entrada
     pontos = PontoInspecao.query.filter_by(client_id=local.id, is_active=True).count()
@@ -240,16 +254,28 @@ def andamento(local):
     # do portal ligado ao local. Teste de estresse 2: o contato aparecia na
     # lista da equipe e ficava fora da conta ("0 pessoa(s)" com uma pessoa
     # na lista).
-    equipe = User.query.filter(User.clients.any(Client.id == local.id),
-                               User.role != 'cliente',
-                               User.is_active.is_(True), User.is_deleted.is_(False)).count()
-    contatos = len(contas_do_portal(local))
-    pendentes = [c for c in convites_do_local(local) if c.situacao() == 'pendente']
+    ligados = User.query.filter(User.clients.any(Client.id == local.id),
+                                User.role != 'cliente',
+                                User.is_active.is_(True), User.is_deleted.is_(False)).all()
+    do_portal = contas_do_portal(local)
+    na_lista = {u.id: u for u in ligados + do_portal}
+    # Quem espera aceitar: a conta que ainda não criou a senha e, à parte, o
+    # convite aberto de quem não está na lista (o convite sem conta, de antes
+    # do teste 360-3, conta pelo e-mail). O convite aberto de uma pessoa da
+    # lista não é outra pessoa.
+    pendentes = {('conta', uid) for uid, u in na_lista.items() if u.convite_pendente}
+    fora_da_lista = set()
+    for c in convites_do_local(local):
+        if c.situacao() != 'pendente' or c.usuario_id in na_lista:
+            continue
+        fora_da_lista.add(('conta', c.usuario_id) if c.usuario_id
+                          else ('email', (c.email or '').strip().lower()))
     from facilities.rotas.models import Rota
     rotas = Rota.query.filter_by(client_id=local.id).count()
     return {'pontos': pontos, 'entrada': ponto_de_entrada(local.id) is not None,
-            'rotas': rotas, 'equipe': equipe + contatos, 'contatos': contatos,
-            'convites': len(pendentes)}
+            'rotas': rotas, 'equipe': len(ligados) + len(do_portal),
+            'contatos': len(do_portal), 'convites': len(pendentes | fora_da_lista),
+            'pessoas': len(na_lista) + len(fora_da_lista)}
 
 
 def numeros_dos_pontos(local_id):

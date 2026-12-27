@@ -214,12 +214,15 @@ def acao_adicionar_linhas(cid, rid, form):
     r = _rota(loc, rid)
     linhas = list(zip(form.getlist('hora'), form.getlist('area')))
     try:
-        centros.adicionar_linhas(r, linhas, current_user)
+        conta = centros.adicionar_linhas(r, linhas, current_user)
         db.session.commit()
     except _regras() as erro:
         return _erro(erro, url_for('centros.rota', cid=loc.id, rid=r.id))
-    flash('Horários incluídos na rota.', 'success')
-    _replanejar(r)
+    # Teste de estresse 3: o recado conta o que entrou de fato (o horário que
+    # a área já tinha não é repetido — e o recado dizia "incluídos" mesmo assim).
+    flash(centros.recado_das_linhas(conta), 'success' if conta['incluidos'] else 'info')
+    if conta['incluidos']:
+        _replanejar(r)
     return url_for('centros.rota', cid=loc.id, rid=r.id)
 
 

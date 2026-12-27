@@ -19,7 +19,11 @@ O que há agora, por cliente e por categoria (o tipo do aviso):
   aviso (a rotina de 15 em 15 minutos).
 * **Relatório de cumprimento.** Por cliente e categoria, no período: quantos
   chegaram, quantos foram resolvidos dentro e fora do prazo, quantos estão
-  estourados em aberto, o percentual de cumprimento e o tempo médio.
+  estourados em aberto, o percentual de cumprimento e o tempo médio. A conta
+  fecha (teste de estresse 3): os recebidos são sempre a soma das seis
+  parcelas de ``PARCELAS`` — as três que o cumprimento mede, o que ainda está
+  no prazo, o que não tem prazo e o LEGADO (o aviso antigo que o saneamento
+  tirou da fila, que nunca conta como estourado).
 
 Nada disto pede coluna nova: o prazo e o responsável já são do aviso
 (``OcorrenciaPublica``), e o "já avisei" do estouro é o próprio aviso do
@@ -30,8 +34,8 @@ from datetime import datetime, timedelta
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, OCORRENCIAS_EM_ABERTO,
-                                     TIPOS_OCORRENCIA_PUBLICA,
+from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
+                                     OCORRENCIAS_EM_ABERTO, TIPOS_OCORRENCIA_PUBLICA,
                                      OcorrenciaPublica)
 
 # O SLA padrão de cada categoria, em minutos, para o cliente que não definiu
@@ -213,19 +217,42 @@ def avisar_estouros(agora_utc=None):
 
 # ── O relatório de cumprimento ────────────────────────────────────────────
 
+# As seis parcelas dos avisos recebidos (teste de estresse 3): cada aviso cai
+# em UMA só, então a soma delas é sempre o que chegou. As três primeiras são o
+# que o cumprimento mede; as outras ficam fora dele.
+PARCELAS = (('no_prazo', 'resolvido(s) no prazo'),
+            ('fora_do_prazo', 'resolvido(s) fora do prazo'),
+            ('estourados', 'estourado(s) em aberto'),
+            ('em_aberto_no_prazo', 'em aberto no prazo'),
+            ('sem_prazo', 'sem prazo'),
+            ('legado', 'legado(s)'))
+
+
 def _conta_vazia():
     return {'recebidos': 0, 'no_prazo': 0, 'fora_do_prazo': 0, 'estourados': 0,
-            'em_aberto_no_prazo': 0, 'sem_prazo': 0, '_segundos': 0, '_resolvidos': 0}
+            'em_aberto_no_prazo': 0, 'sem_prazo': 0, 'sem_prazo_em_aberto': 0, 'legado': 0,
+            '_segundos': 0, '_resolvidos': 0}
 
 
 def _somar(conta, status, prazo, criada_em, resolvida_em, agora):
     conta['recebidos'] += 1
+    if status == OCORRENCIA_LEGADO:
+        # O aviso antigo que o saneamento tirou da fila (``rotas.saneamento``):
+        # não foi atendido nem espera ninguém — não é resolvido, não é
+        # estourado e não é "em aberto". Tem a parcela dele (teste de
+        # estresse 3: caía em "sem prazo", que a tela nem mostrava, e os
+        # recebidos não batiam com a soma das colunas).
+        conta['legado'] += 1
+        return
     resolvido = status == OCORRENCIA_RESOLVIDA and resolvida_em is not None
     if resolvido:
         conta['_resolvidos'] += 1
         conta['_segundos'] += max(0, (resolvida_em - criada_em).total_seconds())
     if prazo is None:
         conta['sem_prazo'] += 1
+        if status in OCORRENCIAS_EM_ABERTO:
+            # O que ainda espera alguém dar prazo e responsável (Demandas).
+            conta['sem_prazo_em_aberto'] += 1
     elif resolvido:
         conta['no_prazo' if resolvida_em <= prazo else 'fora_do_prazo'] += 1
     elif agora > prazo:
@@ -238,14 +265,23 @@ def _fechar(conta):
     """A conta pronta: o cumprimento é o que foi resolvido no prazo sobre o
     que já tem resultado (resolvido, ou estourado em aberto) — a mesma régua
     do indicador "Ocorrências no prazo" da nota. O que ainda está dentro do
-    prazo e o que não tem prazo ficam fora da conta."""
+    prazo, o que não tem prazo e o legado ficam fora da conta."""
     medidos = conta['no_prazo'] + conta['fora_do_prazo'] + conta['estourados']
     resolvidos, segundos = conta.pop('_resolvidos'), conta.pop('_segundos')
     conta['medidos'] = medidos
     conta['resolvidos'] = resolvidos
+    conta['fora_do_cumprimento'] = conta['recebidos'] - medidos
     conta['pct'] = round(100.0 * conta['no_prazo'] / medidos, 1) if medidos else None
     conta['tempo_medio_min'] = round(segundos / resolvidos / 60) if resolvidos else None
     return conta
+
+
+def fechamento(conta):
+    """A conta dos recebidos por extenso — "10 recebidos = 2 resolvido(s) no
+    prazo + 1 … + 2 legado(s)" —, para a tela mostrar de onde sai cada número.
+    As parcelas somam sempre os recebidos (cada aviso cai em uma só)."""
+    return (f"{conta['recebidos']} recebido(s) = "
+            + ' + '.join(f'{conta[chave]} {rotulo}' for chave, rotulo in PARCELAS))
 
 
 def cumprimento(locais, de, ate, agora=None):

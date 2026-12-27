@@ -112,6 +112,63 @@ def _rotinas_por_ambiente(local_id, de, ate, agora):
     return saida
 
 
+def _projetar_o_mes(local_id, rotinas, hoje, ate):
+    """O mês em andamento, linha a linha (teste de estresse 3). A coluna
+    "Previstas" mostrava só o que o agendador já gerou — até hoje e o próximo
+    dia —, com o nome de quem prevê o mês: no dia 10, um ambiente com 3
+    tarefas por dia aparecia com "33 previstas" num mês de 93.
+
+    Cada linha ganha ``programadas`` (o que a programação atual das rotas
+    ainda vai gerar até o fim do mês) e ``previstas_no_mes`` (o que já está
+    na agenda + isso). O ambiente que só tem tarefa por gerar entra com a
+    linha zerada. ``previstas`` não muda de sentido: são as tarefas da
+    agenda, a base das outras colunas. Devolve o total das programadas — o
+    mesmo número do quadro "Mês em andamento"."""
+    from facilities.rotas.servico import ja_geradas, programadas_por_ambiente
+    por_ambiente = programadas_por_ambiente(local_id, hoje, ate,
+                                            fora=ja_geradas(local_id, hoje, ate))
+    total = sum(por_ambiente.values())
+    for r in rotinas:
+        r['programadas'] = por_ambiente.pop(r['ambiente'], 0)
+        r['previstas_no_mes'] = r['previstas'] + r['programadas']
+    for ambiente, n in por_ambiente.items():
+        rotinas.append({'ambiente': ambiente, 'previstas': 0, 'no_prazo': 0, 'com_atraso': 0,
+                        'nao_feitas': 0, 'vencidas': 0, 'a_vencer': 0, 'a_vencer_depois': 0,
+                        'apuradas': 0, 'pct': None, 'programadas': n, 'previstas_no_mes': n})
+    rotinas.sort(key=lambda r: r['ambiente'])
+    return total
+
+
+# Como a tabela "Rotinas por ambiente" chama a contagem das tarefas — a tela,
+# o PDF e o Excel usam os mesmos nomes e a mesma frase (teste de estresse 3).
+NOTA_DO_MES_INTEIRO = (
+    'Previstas no mês: as tarefas que já estão na agenda mais as que a programação atual '
+    'das rotas ainda vai gerar até o último dia do mês — é estimativa, porque a rota pode '
+    'mudar até lá. Já na agenda: as tarefas que o sistema já gerou (até hoje e o próximo '
+    'dia de trabalho). As outras colunas contam só as que já estão na agenda.')
+NOTA_SO_DA_AGENDA = (
+    'Já na agenda: as tarefas que o sistema já tinha gerado quando este relatório foi '
+    'fechado — não é o mês inteiro. O total previsto para o mês está no quadro '
+    '"Mês em andamento".')
+
+
+def colunas_das_rotinas(d):
+    """``{'agenda': rótulo da coluna das tarefas do banco, 'do_mes': tem a
+    coluna "Previstas no mês"?, 'nota': a frase que explica (ou None)}``.
+
+    Mês fechado: tudo o que estava previsto já foi gerado — a coluna é
+    "Previstas", como sempre. Mês em andamento: a agenda gerada é rotulada
+    como agenda, separada do previsto para o mês inteiro. O relatório
+    liberado antes disto, com o mês em andamento, não tem a projeção por
+    ambiente: fica só com a agenda, já com o nome certo."""
+    if not d.get('andamento'):
+        return {'agenda': 'Previstas', 'do_mes': False, 'nota': None}
+    do_mes = bool(d['rotinas']) and all('previstas_no_mes' in r for r in d['rotinas'])
+    return {'agenda': 'Já na agenda', 'do_mes': do_mes,
+            'nota': (NOTA_DO_MES_INTEIRO if do_mes
+                     else NOTA_SO_DA_AGENDA if d['rotinas'] else None)}
+
+
 def _pct(bom, base):
     return round(100.0 * bom / base, 1) if base else None
 
@@ -192,7 +249,7 @@ def frases_do_andamento(a):
     return frases
 
 
-def _andamento(local, primeiro, ate, agora, rotinas, nota):
+def _andamento(local, primeiro, ate, agora, rotinas, nota, programadas=None):
     """O mês que ainda não fechou (teste de estresse): até onde os números
     vão, o que falta vencer e a PROJEÇÃO do fechamento — sem fingir que meio
     mês é o mês. ``None`` no mês fechado (e no que ainda não começou).
@@ -218,8 +275,11 @@ def _andamento(local, primeiro, ate, agora, rotinas, nota):
     # era contado em dobro. Agora cada (rota, dia) com tarefa gravada fica
     # fora da projeção; o dia que a rotina ainda não gerou (o de hoje, se ela
     # não passou) entra por ela.
-    programadas = programadas_no_periodo(local.id, hoje, ate,
-                                         fora=ja_geradas(local.id, hoje, ate))
+    # (``programadas``: o total que ``_projetar_o_mes`` já contou, ambiente a
+    # ambiente — a tabela e este quadro saem da mesma conta.)
+    if programadas is None:
+        programadas = programadas_no_periodo(local.id, hoje, ate,
+                                             fora=ja_geradas(local.id, hoje, ate))
     faltam = a_vencer + programadas
     no_ritmo = _pct(no_prazo, apuradas)
     melhor = _pct(no_prazo + faltam, apuradas + faltam)
@@ -393,6 +453,11 @@ def dados(local, primeiro, agora=None):
     variacao = (round(nota['nota'] - nota_ant['nota'], 1)
                 if nota['nota'] is not None and nota_ant['nota'] is not None else None)
     rotinas = _rotinas_por_ambiente(local.id, primeiro, ate, agora)
+    # Mês em andamento: cada ambiente com o mês inteiro projetado (teste de
+    # estresse 3). No mês fechado não há o que projetar.
+    hoje = tempo.local(agora).date()
+    programadas = (_projetar_o_mes(local.id, rotinas, hoje, ate)
+                   if primeiro <= hoje <= ate else None)
     return {
         'local': local, 'cliente': local.contratante.nome if local.contratante else None,
         'mes': primeiro, 'ate': ate, 'nome_do_mes': nome_do_mes(primeiro),
@@ -402,7 +467,7 @@ def dados(local, primeiro, agora=None):
         # O mês em andamento: até onde vai a apuração e a projeção do
         # fechamento (``None`` no mês fechado; ausente no relatório liberado
         # antes do teste de estresse).
-        'andamento': _andamento(local, primeiro, ate, agora, rotinas, nota),
+        'andamento': _andamento(local, primeiro, ate, agora, rotinas, nota, programadas),
         'chamados': _chamados(local.id, primeiro, ate),
         'ncs': _nao_conformidades(local.id, primeiro, ate),
         'ocorrencias': _ocorrencias(local.id, primeiro, ate),

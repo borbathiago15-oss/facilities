@@ -193,6 +193,22 @@ describe('Rotas ao vivo: o que a tela responde', () => {
     expect(screen.getByTestId('sem-rota-1')).toHaveTextContent('Sem rota do turno "2º Turno" hoje: GL Armazém 1.');
   });
 
+  it('atrasado agora: a conta única em cada local — com rota e sem rota hoje (teste de estresse 3)', () => {
+    abrir(<AoVivo dados={dados({ grupos: [{ cliente: { id: 1, nome: 'Grupo GL' },
+      locais: [local({ atraso: { paradas: 1, demandas: 2, total: 3, texto: '1 parada da rota e 2 chamados',
+        url_demandas: '/novo/demandas/?local=3&situacao=atrasada' } })],
+      sem_rota: [{ id: 4, nome: 'GL Armazém 2', atraso: { paradas: 0, demandas: 1, total: 1, texto: '1 cobrança do cliente',
+        url_demandas: '/novo/demandas/?local=4&situacao=atrasada' } },
+      { id: 5, nome: 'GL Armazém 3', atraso: null }] }] })} />);
+    const com = screen.getByTestId('atrasado-agora-local-3');
+    expect(com).toHaveTextContent('Atrasado agora 1 parada da rota e 2 chamados');
+    expect(within(com).getByRole('link', { name: 'ver as demandas atrasadas' })).toHaveAttribute('href', '/demandas/?local=3&situacao=atrasada');
+    // O local sem rota hoje também diz o que está atrasado nele, com o nome.
+    expect(screen.getByTestId('atrasado-agora-local-4')).toHaveTextContent('Atrasado agora GL Armazém 2: 1 cobrança do cliente');
+    expect(screen.queryByTestId('atrasado-agora-local-5')).toBeNull();
+    expect(screen.getByText(/O turno que começou ontem e virou a noite fica aqui até o fim do dia/)).toBeInTheDocument();
+  });
+
   it('dois clientes: cada um no seu bloco, com os locais dele', () => {
     abrir(<AoVivo dados={dados({ grupos: [
       { cliente: { id: 1, nome: 'Grupo GL' }, locais: [local()], sem_rota: [] },

@@ -13,7 +13,7 @@
 
 O commit é sempre de quem chama.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
@@ -35,16 +35,49 @@ def _carteira(user, client_id):
         raise _regra('Este local não está entre os seus.', 403)
 
 
+# Quanto antes de o turno começar a chegada já vale para ele (quem chega
+# cedo): a de ontem só serve ao turno que virou a noite se foi lida perto dele.
+ANTECEDENCIA_DA_CHEGADA = timedelta(hours=3)
+
+
+def _do_turno_de_ontem(uid, client_ids, agora_utc):
+    """``{local: chegada}`` de ONTEM que ainda vale agora (teste de estresse
+    3): a do turno que começou ontem e ainda não acabou — o noturno. Quem leu
+    o QR da entrada às 21h50 e segue no posto à 1h da manhã já chegou: antes,
+    a meia-noite apagava a chegada e o checklist era recusado ("Confirme a
+    chegada no local") no meio do turno.
+
+    Só vale a chegada lida a partir de ``ANTECEDENCIA_DA_CHEGADA`` antes do
+    começo desse turno: a de ontem de manhã não abre o noturno."""
+    from facilities.rotas import dia_operacional
+    inicios = dia_operacional.turno_de_ontem_em_curso(client_ids, agora_utc, user_id=uid)
+    if not inicios:
+        return {}
+    ontem = tempo.local(agora_utc).date() - timedelta(days=1)
+    return {ch.client_id: ch for ch in Chegada.query.filter(
+        Chegada.user_id == uid, Chegada.client_id.in_(list(inicios)), Chegada.data == ontem)
+        if ch.chegou_em >= inicios[ch.client_id] - ANTECEDENCIA_DA_CHEGADA}
+
+
 def de_hoje(user, client_id, agora_utc=None):
-    """A chegada da pessoa neste local no dia LOCAL de ``agora_utc`` (ou None)."""
-    dia = tempo.local(agora_utc or datetime.utcnow()).date()
-    return no_dia(user, client_id, dia)
+    """A chegada da pessoa neste local que vale AGORA (ou None): a do dia
+    LOCAL de ``agora_utc`` ou, no turno que virou a noite, a de ontem
+    (``_do_turno_de_ontem``)."""
+    agora_utc = agora_utc or datetime.utcnow()
+    dia = tempo.local(agora_utc).date()
+    chegada = no_dia(user, client_id, dia)
+    if chegada is None:
+        uid = user if isinstance(user, int) else user.id
+        chegada = _do_turno_de_ontem(uid, [client_id], agora_utc).get(client_id)
+    return chegada
 
 
 def dos_locais(user, client_ids, agora_utc=None):
     """Para a tela com vários locais: ``({local: ponto de entrada},
-    {local: chegada de hoje da pessoa})`` em duas consultas."""
+    {local: chegada de hoje da pessoa})`` em poucas consultas. A chegada de
+    hoje é a que vale agora (``de_hoje``)."""
     from facilities.cadastros.models import PontoInspecao
+    agora_utc = agora_utc or datetime.utcnow()
     ids = list(client_ids) or [-1]
     entradas = {}
     for p in (PontoInspecao.query.filter(PontoInspecao.client_id.in_(ids),
@@ -52,10 +85,13 @@ def dos_locais(user, client_ids, agora_utc=None):
                                          PontoInspecao.is_active.is_(True))
               .order_by(PontoInspecao.id)):
         entradas.setdefault(p.client_id, p)      # o mesmo de ``ponto_de_entrada``
-    dia = tempo.local(agora_utc or datetime.utcnow()).date()
+    dia = tempo.local(agora_utc).date()
     uid = user if isinstance(user, int) else user.id
     hoje = {ch.client_id: ch for ch in Chegada.query.filter(
         Chegada.user_id == uid, Chegada.client_id.in_(ids), Chegada.data == dia)}
+    faltam = [cid for cid in ids if cid not in hoje]     # a mesma régua de ``de_hoje``
+    if faltam:
+        hoje.update(_do_turno_de_ontem(uid, faltam, agora_utc))
     return entradas, hoje
 
 

@@ -1,6 +1,7 @@
 // Os dados do painel (Fase 4c), como a API /api/v1/painel entrega: as notas
 // e as porcentagens já escritas como a tela antiga escreve (``85,3``).
 
+import type { AtrasoDoLocal } from '../atrasos';
 import type { SemNota } from '../relatorios/tipos';
 
 export type LinhaDoPainel = {
@@ -9,7 +10,10 @@ export type LinhaDoPainel = {
   sem_nota?: SemNota | null;
   indicadores: ({ pct: string; base: string } | null)[];
   elogios: { media: string; total: number } | null;
+  /** O total atrasado agora: as demandas com o prazo vencido e as paradas da
+   *  rota atrasadas (a conta única, a mesma do Rotas ao vivo). */
   atrasadas: number; atrasadas_url: string;
+  atraso?: AtrasoDoLocal | null;
 };
 
 export type DadosDoPainel = {

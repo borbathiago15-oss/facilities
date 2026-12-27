@@ -121,7 +121,8 @@ export type DadosDoCentro = {
 export type DadosDaRota = {
   local: Id;
   rota: { id: number; nome: string; turno: string; inicio: string; fim: string; dias: string[]; tolerancia_min?: number };
-  linhas: { hora: string; item_id: number; area: string; checklist: string }[];
+  /** ``dia_seguinte``: no turno noturno, o horário depois da meia-noite. */
+  linhas: { hora: string; item_id: number; area: string; checklist: string; dia_seguinte?: boolean }[];
   areas: Id[];
   pessoas: Id[];
   escalados: { nome: string; desde: string }[];
@@ -133,9 +134,12 @@ export type DadosDaRota = {
 // ── Novo contrato e convites ─────────────────────────────────────────────
 
 export type Passos = { atual: number; local: Id | null; cliente: Id | null };
-/** ``equipe`` conta quem trabalha no local E os contatos do cliente (o
- *  gestor do portal ligado ao local); ``contatos`` é só a parte deles. */
-export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number; contatos?: number };
+/** ``pessoas``: todo mundo do local, cada um uma vez; ``convites``: dessas
+ *  pessoas, quantas ainda não aceitaram o convite (teste de estresse 3: a
+ *  convidada era somada como pessoa E como convite). ``equipe``: as contas do
+ *  local — quem trabalha nele E os ``contatos`` do cliente (o gestor do
+ *  portal ligado ao local). */
+export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number; contatos?: number; pessoas?: number };
 
 export type DadosDoNovoContrato = {
   clientes: {
@@ -171,6 +175,9 @@ export type DadosDaEquipe = {
   /** ``papel``: o perfil interno — o encarregado só é oferecido como superior
    *  quando a função escolhida é ASG. */
   superiores: { id: number; nome: string; perfil: string; papel?: string; pendente?: boolean }[];
+  /** O único encarregado deste local (aceito ou com o convite pendente): vem
+   *  escolhido em "Responde a" quando a função é ASG. */
+  encarregado_do_local?: number | null;
   // Os locais do cliente deste local; os dos outros clientes, à parte.
   locais: Id[];
   outros_locais?: { cliente: string; locais: Id[] }[];

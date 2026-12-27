@@ -533,10 +533,11 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     assert (cli['id'], cli['nome'], cli['centro_custo'], cli['logo']) == (
         cena['cliente'], 'Grupo GL', 'GL', None)
     [loc] = cli['locais']
-    # "3 QR · N pessoa(s) · 1 convite(s) aberto(s)".
+    # "3 QR · N pessoa(s), 1 com convite pendente" — a convidada é UMA das N
+    # pessoas (a conta dela nasce com o convite), não uma a mais (estresse 3).
     assert loc == {'id': a, 'nome': LOCAL_A, 'andamento': {
         'pontos': 3, 'entrada': False, 'rotas': 1, 'equipe': len(equipe), 'convites': 1,
-        'contatos': 0}}
+        'contatos': 0, 'pessoas': len(equipe)}}
     assert d['passos'] == {'atual': 1, 'local': None, 'cliente': None}
     assert d['pode_criar'] is True
     assert d['empresas'] == [{'id': cena['empresa'], 'nome': 'Trino Serviços'}]
@@ -842,7 +843,7 @@ def test_cadastro_simplificado_grava_e_recusa(app_module, cena):
     # As linhas: o recado (e o da agenda refeita, se houver).
     j = fabrica.enviar(c, f'{api}/{c2}/rotas/{r2}/linhas',
                        {'hora': ['06:00', '', '08:00'], 'area': [str(p2), '', str(p2)]})
-    assert j['recados'][0] == {'tipo': 'success', 'texto': 'Horários incluídos na rota.'}
+    assert j['recados'][0] == {'tipo': 'success', 'texto': '2 horários incluídos na rota.'}
     assert j['destino'] == volta
     j = fabrica.enviar(c, f'{api}/{c2}/rotas/{r2}/linhas', {'hora': ['25:00'], 'area': [str(p2)]},
                        status=400)

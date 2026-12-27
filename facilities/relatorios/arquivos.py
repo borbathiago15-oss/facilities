@@ -18,8 +18,8 @@ from reportlab.platypus import (Image, KeepTogether, Paragraph, SimpleDocTemplat
 
 from facilities import tempo
 from facilities.paineis import servico as notas
-from facilities.relatorios.cliente import (NOTA_DAS_TAREFAS_EM_ABERTO, frases_do_andamento,
-                                           tem_tarefa_em_aberto)
+from facilities.relatorios.cliente import (NOTA_DAS_TAREFAS_EM_ABERTO, colunas_das_rotinas,
+                                           frases_do_andamento, tem_tarefa_em_aberto)
 
 NAVY = colors.HexColor('#0f172a')
 MARCA = colors.HexColor('#9d202c')
@@ -170,18 +170,31 @@ def pdf(d, fotos, carregar_foto, recado=None):
         h += [Paragraph('Recado da coordenação', est['secao']), Paragraph(_esc(recado), est['txt'])]
 
     h.append(Paragraph('Rotinas por ambiente', est['secao']))
+    # Mês em andamento (teste de estresse 3): a agenda já gerada tem o nome
+    # dela, separada do previsto para o mês inteiro.
+    col = colunas_das_rotinas(d)
+    contagem = (['Previstas no mês'] if col['do_mes'] else []) + [col['agenda']]
+
+    def contadas(r):
+        return ([r['previstas_no_mes']] if col['do_mes'] else []) + [r['previstas']]
     if d['rotinas'] and tem_tarefa_em_aberto(d):
         # As tarefas em aberto separadas: as que já venceram (contam contra a
         # aderência) e as que ainda vão vencer (não contam).
-        h.append(_tabela(['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
-                          'Vencidas em aberto', 'A vencer', 'Aderência'],
-                         [[r['ambiente'], r['previstas'], r['no_prazo'], r['com_atraso'],
-                           r['nao_feitas'], r.get('vencidas') or 0, r.get('a_vencer') or 0,
-                           _num(r['pct'], 1, '%')] for r in d['rotinas']],
-                         [largura * x for x in (.26, .1, .1, .1, .1, .12, .1, .12)], est))
+        h.append(_tabela(['Ambiente'] + contagem + ['No prazo', 'Com atraso', 'Não feitas',
+                                                    'Vencidas em aberto', 'A vencer',
+                                                    'Aderência'],
+                         [[r['ambiente']] + contadas(r) + [
+                             r['no_prazo'], r['com_atraso'], r['nao_feitas'],
+                             r.get('vencidas') or 0, r.get('a_vencer') or 0,
+                             _num(r['pct'], 1, '%')] for r in d['rotinas']],
+                         [largura * x for x in (
+                             (.2, .1, .1, .09, .09, .09, .12, .09, .12) if col['do_mes']
+                             else (.26, .1, .1, .1, .1, .12, .1, .12))], est))
+        if col['nota']:
+            h.append(Paragraph(_esc(col['nota']), est['pe']))
         h.append(Paragraph(NOTA_DAS_TAREFAS_EM_ABERTO, est['pe']))
     elif d['rotinas']:
-        h.append(_tabela(['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
+        h.append(_tabela(['Ambiente', col['agenda'], 'No prazo', 'Com atraso', 'Não feitas',
                           'Aderência'],
                          [[r['ambiente'], r['previstas'], r['no_prazo'], r['com_atraso'],
                            r['nao_feitas'], _num(r['pct'], 1, '%')] for r in d['rotinas']],
@@ -298,10 +311,12 @@ def _aba(ws, cabecalho, linhas):
             12, min(60, max(len(str(c.value or '')) for c in col) + 2))
 
 
+# "Recebidos" é sempre a soma das seis colunas seguintes (teste de estresse 3:
+# o legado — o aviso antigo encerrado no saneamento — caía em "Sem prazo").
 CABECALHO_DO_SLA = ['Cliente', 'Categoria', 'SLA (min)', 'De onde vem o SLA', 'Recebidos',
                     'Resolvidos no prazo', 'Resolvidos fora do prazo', 'Estourados em aberto',
-                    'Em aberto no prazo', 'Sem prazo', 'Cumprimento (%)',
-                    'Tempo médio de solução (min)']
+                    'Em aberto no prazo', 'Sem prazo', 'Legado (encerrado sem atendimento)',
+                    'Cumprimento (%)', 'Tempo médio de solução (min)']
 
 
 def excel_do_sla(c):
@@ -313,7 +328,8 @@ def excel_do_sla(c):
 
     def conta(x):
         return [x['recebidos'], x['no_prazo'], x['fora_do_prazo'], x['estourados'],
-                x['em_aberto_no_prazo'], x['sem_prazo'], x['pct'], x['tempo_medio_min']]
+                x['em_aberto_no_prazo'], x['sem_prazo'], x['legado'], x['pct'],
+                x['tempo_medio_min']]
     linhas = []
     for cli in c['clientes']:
         for cat in cli['categorias']:
@@ -358,11 +374,17 @@ def excel(d):
          for k, rot in d['indicadores'].items()]
       + [['Mês em andamento' if n == 0 else '', frase, '']
          for n, frase in enumerate(frases_do_andamento(d.get('andamento')))])
+    # Mês em andamento (teste de estresse 3): "Previstas no mês" é o mês
+    # inteiro; a agenda já gerada vai na coluna dela.
+    col = colunas_das_rotinas(d)
     aba(wb.create_sheet('Rotinas por ambiente'),
-        ['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
-         'Vencidas em aberto', 'A vencer', 'Aderência (%)'],
-        [[r['ambiente'], r['previstas'], r['no_prazo'], r['com_atraso'], r['nao_feitas'],
-          r.get('vencidas') or 0, r.get('a_vencer') or 0, r['pct']] for r in d['rotinas']])
+        ['Ambiente'] + (['Previstas no mês (estimativa)'] if col['do_mes'] else [])
+        + [col['agenda'], 'No prazo', 'Com atraso', 'Não feitas',
+           'Vencidas em aberto', 'A vencer', 'Aderência (%)'],
+        [[r['ambiente']] + ([r['previstas_no_mes']] if col['do_mes'] else [])
+         + [r['previstas'], r['no_prazo'], r['com_atraso'], r['nao_feitas'],
+            r.get('vencidas') or 0, r.get('a_vencer') or 0, r['pct']] for r in d['rotinas']]
+        + ([['', col['nota']]] if col['nota'] else []))
     aba(wb.create_sheet('Chamados'),
         ['Nº', 'Assunto', 'Tipo', 'Aberto em', 'Prazo', 'Resolvido em', 'Situação', 'No prazo'],
         [[x['numero'], x['titulo'], x['categoria'], tempo.fmt(x['aberto_em'], vazio=''),

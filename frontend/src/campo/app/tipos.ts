@@ -2,6 +2,7 @@
 // (facilities/telas/campo_app.py): os mesmos de equipes/app_equipe.html,
 // materiais/app.html, visitas/app_lista.html e visitas/app_visita.html.
 import type { LinksDoCampo } from '../tipos';
+import type { AtrasoDoLocal } from '../../atrasos';
 
 export type PresencaDoDia = {
   id: number;
@@ -27,6 +28,9 @@ export type LinhaDaEquipe = {
 export type RotaDoDia = {
   id: number; nome: string; horario: string; quem: string | null;
   total: number; feitas: number; atrasadas: number; nao_feitas: number;
+  pendentes?: number;
+  /** O turno que começou ontem e atravessou a meia-noite (o noturno). */
+  de_ontem?: boolean;
 };
 
 export type LocalDaEquipe = {
@@ -41,6 +45,9 @@ export type LocalDaEquipe = {
    *  encarregado sem rota e o contato do cliente (o gestor do portal). */
   tambem?: { nome: string; papel: string; detalhe: string; tipo: 'encarregado' | 'contato' }[];
   avisos?: { abertos: number; atrasados: number } | null;
+  /** O que está atrasado agora no local, pela conta única (as paradas da
+   *  rota e as demandas com o prazo vencido). */
+  atraso?: AtrasoDoLocal | null;
   url_rotas?: string | null;
 };
 

@@ -3,11 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Estados } from './Cadastros';
-import { Centro } from './Centros';
+import { Centro, Rota as RotaSimples } from './Centros';
 import { DesenhoDoQr, Etiquetas } from './Etiquetas';
 import { Local } from './Local';
-import { Convites, Equipe } from './NovoContrato';
-import type { DadosDaEquipe, DadosDasEtiquetas, DadosDoCentro, DadosDoLocal } from './tipos';
+import { Convites, Equipe, NovoContrato } from './NovoContrato';
+import type { DadosDaEquipe, DadosDaRota, DadosDasEtiquetas, DadosDoCentro, DadosDoLocal, DadosDoNovoContrato } from './tipos';
 
 let chamadas: { url: string; init?: RequestInit }[] = [];
 let resposta: { status: number; corpo: unknown };
@@ -235,6 +235,62 @@ describe('o convite', () => {
     expect(within(responde).getByRole('option', { name: 'Elias — Encarregado' })).toBeInTheDocument();
     await userEvent.selectOptions(funcao, 'tecnico');
     expect(within(responde).queryByRole('option', { name: 'Elias — Encarregado' })).toBeNull();
+  });
+
+  it('o encarregado do local já vem escolhido para o ASG, mesmo com o convite pendente (teste de estresse 3)', async () => {
+    const d = equipe();
+    d.perfis = [['supervisor', 'Supervisor'], ['encarregado', 'Encarregado'], ['asg', 'ASG']];
+    d.superiores = [
+      { id: 3, nome: 'Sueli', perfil: 'Supervisor', papel: 'supervisor', pendente: false },
+      { id: 4, nome: 'Elias', perfil: 'Encarregado', papel: 'encarregado', pendente: true }];
+    d.encarregado_do_local = 4;
+    abrir(<Equipe dados={d} />);
+    const funcao = screen.getByLabelText('Função');
+    const responde = screen.getByLabelText('Responde a');
+    // Outra função: a primeira opção (quem convida), sem a dica.
+    await userEvent.selectOptions(funcao, 'encarregado');
+    expect(responde).toHaveValue('');
+    expect(screen.queryByTestId('responde-ao-encarregado')).toBeNull();
+    // ASG: o encarregado do local, com a marca do convite pendente — e dá para trocar.
+    await userEvent.selectOptions(funcao, 'asg');
+    expect(responde).toHaveValue('4');
+    expect(within(responde).getByRole('option', { name: 'Elias — Encarregado (convite pendente)' })).toBeInTheDocument();
+    expect(screen.getByTestId('responde-ao-encarregado')).toHaveTextContent('que já veio escolhido (mesmo com o convite dele ainda pendente)');
+    await userEvent.selectOptions(responde, '3');
+    expect(responde).toHaveValue('3');
+    // Voltar para outra função desfaz a escolha automática.
+    await userEvent.selectOptions(funcao, 'supervisor');
+    expect(responde).toHaveValue('');
+  });
+
+  it('sem um encarregado único no local, o ASG não ganha superior escolhido; o aceito vem sem a marca', async () => {
+    const d = equipe();
+    d.perfis = [['encarregado', 'Encarregado'], ['asg', 'ASG']];
+    d.superiores = [{ id: 4, nome: 'Elias', perfil: 'Encarregado', papel: 'encarregado', pendente: false }];
+    d.encarregado_do_local = null;
+    const { unmount } = abrir(<Equipe dados={d} />);
+    await userEvent.selectOptions(screen.getByLabelText('Função'), 'asg');
+    expect(screen.getByLabelText('Responde a')).toHaveValue('');
+    expect(screen.queryByTestId('responde-ao-encarregado')).toBeNull();
+    unmount();
+    abrir(<Equipe dados={{ ...d, encarregado_do_local: 4 }} />);
+    await userEvent.selectOptions(screen.getByLabelText('Função'), 'asg');
+    expect(screen.getByLabelText('Responde a')).toHaveValue('4');
+    expect(screen.getByTestId('responde-ao-encarregado')).not.toHaveTextContent('pendente');
+  });
+
+  it('a conta de pessoas: o total e, dele, quantas com convite pendente — cada pessoa uma vez (teste de estresse 3)', () => {
+    const d = equipe();
+    d.equipe = [
+      { id: 1, nome: 'Ana', perfil: 'Encarregado', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pendente: false, pode_alterar: false },
+      { id: 2, nome: 'Bia', perfil: 'ASG', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pendente: true, pode_alterar: false }];
+    d.andamento = { pontos: 3, entrada: true, rotas: 1, equipe: 2, contatos: 0, convites: 1, pessoas: 2 };
+    const { unmount } = abrir(<Equipe dados={d} />);
+    expect(screen.getByTestId('conta-da-equipe')).toHaveTextContent('Quem já trabalha aqui (2, 1 com convite pendente)');
+    unmount();
+    // Sem convite pendente, só o total.
+    abrir(<Equipe dados={{ ...d, andamento: { ...d.andamento, convites: 0 } }} />);
+    expect(screen.getByTestId('conta-da-equipe')).toHaveTextContent('Quem já trabalha aqui (2)');
   });
 
   it('quem já trabalha aqui: mostra os locais da pessoa e deixa a gestão mudar', async () => {
@@ -476,5 +532,40 @@ describe('o contato do cliente na equipe (teste de estresse 2)', () => {
     abrir(<Equipe dados={d} />);
     expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Contato do cliente Grupo GL: entra só no portal do cliente. É o contato de CD 9.');
     expect(screen.getByText('Contato do cliente', { selector: 'span' })).toBeInTheDocument();
+  });
+});
+
+describe('a lista do Novo contrato (teste de estresse 3)', () => {
+  it('a linha do local conta cada pessoa uma vez: o total e, dele, as com convite pendente', () => {
+    const dados: DadosDoNovoContrato = {
+      clientes: [{ id: 5, nome: 'GL', centro_custo: 'GL', logo: null, locais: [
+        { id: 9, nome: 'CD 9', andamento: { pontos: 3, entrada: true, rotas: 1, equipe: 2, contatos: 1, convites: 1, pessoas: 2 } },
+        { id: 10, nome: 'CD 10', andamento: { pontos: 0, entrada: false, rotas: 0, equipe: 1, contatos: 0, convites: 0, pessoas: 1 } }] }],
+      pode_criar: true, empresas: [], passos: { atual: 1, local: null, cliente: null },
+    };
+    abrir(<NovoContrato dados={dados} />);
+    // Antes: "2 pessoa(s) · 1 convite(s) aberto(s)" — a convidada contada duas vezes.
+    expect(screen.getByTestId('conta-do-local-9')).toHaveTextContent('3 QR · 2 pessoa(s) (1 contato(s) do cliente), 1 com convite pendente');
+    expect(screen.getByTestId('conta-do-local-10')).toHaveTextContent('0 QR · 1 pessoa(s)');
+    expect(screen.getByTestId('conta-do-local-10')).not.toHaveTextContent('convite');
+  });
+});
+
+describe('a rota simples do turno noturno (teste de estresse 3)', () => {
+  it('os horários saem na ordem do turno, e a madrugada vem marcada como do dia seguinte', () => {
+    const dados: DadosDaRota = {
+      local: { id: 9, nome: 'CD 9' },
+      rota: { id: 4, nome: 'Vigília', turno: 'Noturno', inicio: '22:00', fim: '06:00', dias: ['seg', 'ter'], tolerancia_min: 20 },
+      linhas: [
+        { hora: '22:30', item_id: 1, area: 'Doca 1', checklist: 'Docas', dia_seguinte: false },
+        { hora: '01:00', item_id: 1, area: 'Doca 1', checklist: 'Docas', dia_seguinte: true }],
+      areas: [{ id: 1, nome: 'Doca 1' }], pessoas: [], escalados: [], hoje: '2026-12-27', vazias: 2,
+      links: { avancado: '/novo/rotas/4' },
+    };
+    abrir(<RotaSimples dados={dados} />);
+    const linhas = Array.from(document.querySelectorAll('[data-linha]'));
+    expect(linhas.map((l) => l.getAttribute('data-linha'))).toEqual(['22:30', '01:00']);
+    expect(linhas[0]).not.toHaveTextContent('dia seguinte');
+    expect(linhas[1]).toHaveTextContent('01:00dia seguinte');
   });
 });

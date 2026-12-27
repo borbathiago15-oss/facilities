@@ -143,9 +143,10 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     url = f"/relatorios/cliente/{cena['local']}/2026-09"
     api = '/api/v1' + url
     # Mês fechado: nenhuma tarefa em aberto (vencida ou a vencer).
+    # (``previstas_no_mes`` só existe no mês em andamento — estresse 3.)
     rotinas = [{'ambiente': 'Banheiro masculino 2º andar', 'previstas': 2, 'no_prazo': 1,
                 'com_atraso': 0, 'nao_feitas': 1, 'vencidas': 0, 'a_vencer': 0,
-                'pct': '50,0%'}]
+                'pct': '50,0%', 'previstas_no_mes': None}]
     d = fabrica.ler(coord, api)
     # As rotinas por ambiente e os chamados do mês; a gestão pode liberar.
     assert d['corpo']['rotinas'] == rotinas

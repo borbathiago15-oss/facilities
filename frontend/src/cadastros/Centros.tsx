@@ -310,6 +310,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
         {dados.linhas.length ? dados.linhas.map((l) => (
           <div className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2" data-linha={l.hora} key={l.item_id + ' ' + l.hora}>
             <span className="fw-bold fs-5">{l.hora}</span>
+            {l.dia_seguinte && <span className="badge text-bg-light" title="O turno começa num dia e este horário cai depois da meia-noite: é do dia seguinte ao começo do turno.">dia seguinte</span>}
             <span className="fw-semibold">{l.area}</span>
             <span className="small text-muted">{l.checklist}</span>
             <form method="post" className="ms-auto m-0" onSubmit={submeter(`${base}/linhas/${l.item_id}/remover`)}>

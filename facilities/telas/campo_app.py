@@ -31,6 +31,7 @@ tela diz que precisa de sinal, e o que a pessoa preencheu continua na tela.
 from flask import request, url_for
 from flask_login import login_required
 
+from facilities import atrasos
 from facilities.equipes import telas as eqt
 from facilities.materiais import telas as mtt
 from facilities.telas import _casca, api, bp
@@ -104,7 +105,9 @@ def _rota_do_dia(r):
             'horario': f'{_hm(rota.hora_inicio)} às {_hm(rota.hora_fim)}',
             'quem': ', '.join(r['pessoas']) or None,
             'total': r['total'], 'feitas': r['feitas'], 'atrasadas': r['atrasadas'],
-            'nao_feitas': r['nao_feitas']}
+            'nao_feitas': r['nao_feitas'], 'pendentes': r['pendentes'],
+            # O turno que começou ontem e atravessou a meia-noite (o noturno).
+            'de_ontem': bool(r.get('de_ontem'))}
 
 
 def _local_da_equipe(loc, c):
@@ -117,6 +120,9 @@ def _local_da_equipe(loc, c):
             # rota e o contato do cliente (teste de estresse 2).
             'tambem': c['tambem'].get(loc.id, []),
             'avisos': c['avisos'].get(loc.id),
+            # O que está atrasado agora no local, pela conta única
+            # (``facilities.atrasos``): a mesma do Painel e do Rotas ao vivo.
+            'atraso': atrasos.resumo(c.get('atraso', {}).get(loc.id)),
             'url_rotas': (nova(url_for('rotas.dia', cid=loc.id, data=c['dia'].isoformat()))
                           if c['acompanha_rotas'] else None)}
 

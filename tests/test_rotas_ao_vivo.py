@@ -151,10 +151,15 @@ def _conta(x):
 # ── A conta: paradas, auxiliar, desvio, percentual ────────────────────────
 
 def test_painel_conta_as_paradas_por_local_turno_e_auxiliar(app_module, cena):
+    from app import db
     from facilities.rotas import ao_vivo
+    from facilities.rotas import servico as rotas
     d = cena
     with app_module.app.app_context():
         chamado = _manha_em_andamento(d)
+        # 06:05: a vigília de ontem acabou; o agendador dá por perdidas as duas.
+        rotas.fechar_perdidas(_as(DIA, '06:05'))
+        db.session.commit()
         p = ao_vivo.painel(_locais(d), agora=_as(DIA, '10:00'))
     # Os turnos do dia, na ordem do relógio (o filtro da tela).
     assert p['turnos'] == ['1º Turno', 'Comercial', '2º Turno', 'Noturno'] and p['turno'] is None
@@ -199,9 +204,20 @@ def test_painel_conta_as_paradas_por_local_turno_e_auxiliar(app_module, cena):
         None, 'nao_comecou', 'Não começou', None)
     assert r['atrasadas_lista'] == [{'onde': 'Banheiro Ronda · Porta', 'hora': '08:00'}]
     assert r['proxima'] == {'onde': 'Banheiro Ronda · Porta', 'hora': '08:00', 'atrasada': True}
-    # A vigília de hoje só começa às 22:00; a de ontem acabou às 06:00 e não aparece.
+    # A vigília de hoje só começa às 22:00. A de ontem acabou às 06:00 e
+    # CONTINUA no painel até o fim do dia, como encerrada (teste de estresse
+    # 3): a madrugada dela é de hoje, e as paradas que ninguém fez contam no
+    # total, nas não feitas e no percentual.
     assert [(t['nome'], t['estado'], t['de_ontem']) for t in p['locais'][d['a2']]['turnos']] == [
-        ('1º Turno', 'em_andamento', False), ('Noturno', 'nao_comecou', False)]
+        ('1º Turno', 'em_andamento', False), ('Noturno', 'nao_comecou', False),
+        ('Noturno', 'encerrado', True)]
+    vigilia = _turno(p, d['a2'], 'Noturno', de_ontem=True)
+    assert _conta(vigilia) == {'total': 2, 'feitas': 0, 'pendentes': 0, 'atrasadas': 0,
+                               'nao_feitas': 2, 'desvios': 0, 'pct': 0}
+    assert (vigilia['tempo_pct'], vigilia['rotas'][0]['estado']) == (100, 'encerrada')
+    assert _conta(p['locais'][d['a2']]) == {'total': 6, 'feitas': 0, 'pendentes': 3,
+                                            'atrasadas': 1, 'nao_feitas': 2, 'desvios': 0,
+                                            'pct': 0}
 
     # Loja 1 (o outro cliente): a parada dada como não realizada é desvio em
     # aberto e conta como não feita; quem a registrou está em rota.
@@ -216,9 +232,9 @@ def test_painel_conta_as_paradas_por_local_turno_e_auxiliar(app_module, cena):
         'texto': 'Parada não realizada: Falta de material', 'chamado': None}]
 
     # O resumo é a soma — cada parada uma vez.
-    assert p['resumo'] == {'total': 12, 'feitas': 2, 'pendentes': 8, 'atrasadas': 1,
-                           'nao_feitas': 1, 'desvios': 2, 'pct': 17, 'em_rota': 2, 'rotas': 5,
-                           'rotas_concluidas': 0}
+    assert p['resumo'] == {'total': 14, 'feitas': 2, 'pendentes': 8, 'atrasadas': 1,
+                           'nao_feitas': 3, 'desvios': 2, 'pct': 14, 'em_rota': 2, 'rotas': 6,
+                           'rotas_concluidas': 1}
     for chave in ('total', 'feitas', 'pendentes', 'atrasadas', 'nao_feitas', 'desvios'):
         assert p['resumo'][chave] == sum(x[chave] for x in p['locais'].values())
         for loc in p['locais'].values():
@@ -252,8 +268,9 @@ def test_painel_filtra_pelo_turno(app_module, cena):
     assert set(primeiro['locais']) == {d['a1'], d['a2']}
     assert (primeiro['resumo']['total'], primeiro['resumo']['feitas'],
             primeiro['resumo']['atrasadas'], primeiro['resumo']['em_rota']) == (6, 2, 1, 1)
-    # Turno que não existe hoje: o filtro é ignorado (a tela mostra tudo).
-    assert todos['turno'] is None and todos['resumo']['total'] == 12
+    # Turno que não existe hoje: o filtro é ignorado (a tela mostra tudo — as
+    # 12 paradas dos turnos de hoje e as 2 da vigília que começou ontem).
+    assert todos['turno'] is None and todos['resumo']['total'] == 14
 
 
 def test_desvio_sai_da_conta_quando_o_chamado_e_resolvido(app_module, cena):
@@ -326,7 +343,8 @@ def test_o_que_ja_terminou_e_o_turno_encerrado(app_module, cena):
     assert (r['auxiliar'], r['tambem'], r['estado'], r['estado_rotulo'], r['terminou'],
             r['proxima']) == (None, ['Bia Auxiliar'], 'concluida', 'Terminou', '10:05', None)
     assert (ronda['rotas_concluidas'], ronda['em_rota'], ronda['estado']) == (1, 0, 'em_andamento')
-    assert (as_1030['resumo']['rotas_concluidas'], as_1030['resumo']['rotas']) == (1, 5)
+    # (As 5 rotas de hoje e a vigília que começou ontem e virou a noite.)
+    assert (as_1030['resumo']['rotas_concluidas'], as_1030['resumo']['rotas']) == (1, 6)
 
     # 14:30 — Armazém 1: a tarde em andamento vem antes; a manhã, encerrada.
     assert [(t['nome'], t['estado']) for t in as_1430['locais'][d['a1']]['turnos']] == [
@@ -341,18 +359,41 @@ def test_o_que_ja_terminou_e_o_turno_encerrado(app_module, cena):
     assert r['terminou'] is not None
     # A ronda terminada continua terminada depois do turno.
     assert _turno(as_1430, d['a2'], '1º Turno')['rotas'][0]['estado'] == 'concluida'
-    assert as_1430['resumo']['rotas_concluidas'] == 2
+    # Terminadas: a manhã (devendo parada), a ronda e a vigília de ontem.
+    assert as_1430['resumo']['rotas_concluidas'] == 3
     assert as_1430['resumo']['em_rota'] == 1            # o Bruno, na loja (turno até as 16:00)
 
 
 def test_turno_que_virou_a_noite_continua_no_painel(app_module, cena):
     """02:30: a vigília que começou ontem às 22:00 está acontecendo agora —
     aparece, marcada, antes dos turnos de hoje que ainda não começaram. Às
-    10:00 ela já acabou e sai."""
+    10:00 ela já acabou e FICA no painel, encerrada, até o fim do dia (teste
+    de estresse 3: saía no minuto em que acabava, e as paradas da madrugada
+    sumiam da conta de hoje). No dia seguinte, sai."""
+    from app import db
     from facilities.rotas import ao_vivo
+    from facilities.rotas import servico as rotas
     d = cena
     with app_module.app.app_context():
         p = ao_vivo.painel(_locais(d), agora=_as(DIA, '02:30'))
+        # Sem o agendador ter passado, as duas seguem em aberto: atrasadas.
+        as_10_sem_agendador = ao_vivo.painel(_locais(d), agora=_as(DIA, '10:00'))
+        rotas.fechar_perdidas(_as(DIA, '06:05'))
+        db.session.commit()
+        as_10 = ao_vivo.painel(_locais(d), agora=_as(DIA, '10:00'))
+        amanha = DIA + timedelta(days=1)
+        virou = ao_vivo.painel(_locais(d), agora=_as(amanha, '00:30'))
+    for painel, chave in ((as_10_sem_agendador, 'atrasadas'), (as_10, 'nao_feitas')):
+        v = _turno(painel, d['a2'], 'Noturno', de_ontem=True)
+        assert (v['estado'], v['estado_rotulo'], v['total'], v[chave], v['pct']) == (
+            'encerrado', 'Encerrado', 2, 2, 0)
+        # Depois dos turnos de hoje (em andamento e por começar).
+        assert [t['de_ontem'] for t in painel['locais'][d['a2']]['turnos']] == [False, False, True]
+        assert painel['locais'][d['a2']]['total'] == 2 + 2 + 2
+    # 00:30 do dia seguinte: a vigília de anteontem saiu; a que começou na
+    # véspera (a de DIA) é o turno em curso. A ronda de DIA acabou em DIA: fora.
+    assert [(t['nome'], t['estado'], t['de_ontem'], t['total'])
+            for t in virou['locais'][d['a2']]['turnos']] == [('Noturno', 'em_andamento', True, 2)]
     assert [(t['nome'], t['estado'], t['de_ontem']) for t in p['locais'][d['a2']]['turnos']] == [
         ('Noturno', 'em_andamento', True), ('1º Turno', 'nao_comecou', False),
         ('Noturno', 'nao_comecou', False)]

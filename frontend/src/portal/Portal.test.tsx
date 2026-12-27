@@ -77,6 +77,17 @@ describe('seus locais', () => {
     expect(screen.getByTestId('onde')).toHaveTextContent('/cliente/?de=2026-10-04&ate=2026-11-02');
   });
 
+  it('atrasado agora: os chamados e as cobranças do cliente com o prazo vencido, pela conta do sistema (teste de estresse 3)', () => {
+    abrir(<InicioDoPortal dados={inicio({ linhas: [
+      { id: 3, nome: 'CD 1', nota: null, abertos: 2, atrasados: 2, atrasados_texto: '1 chamado e 1 cobrança do cliente', url: '/novo/cliente/locais/3' },
+      { id: 4, nome: 'CD 2', nota: null, abertos: 1, atrasados: 0, atrasados_texto: '', url: '/novo/cliente/locais/4' }] })} />, '/cliente/');
+    const selos = screen.getAllByTestId('atrasado-agora-do-local');
+    expect(selos).toHaveLength(1);
+    expect(selos[0]).toHaveTextContent('Atrasado agora: 1 chamado e 1 cobrança do cliente');
+    // Nada da operação interna: nem parada da rota, nem aviso pelo QR.
+    expect(document.body).not.toHaveTextContent('parada');
+  });
+
   it('sem nota: o local com movimento aparece "em andamento", não "sem movimento" (teste de estresse)', () => {
     const detalhe = 'Há movimento no período: 3 tarefas da rota a vencer. A nota só conta o que já venceu ou foi encerrado.';
     const { unmount } = abrir(<InicioDoPortal dados={inicio({ linhas: [

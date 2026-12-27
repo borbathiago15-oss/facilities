@@ -111,8 +111,8 @@ def _aderencia(ids, de, ate, agora, mov=None):
 
 def _ocorrencias(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
-    from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, OCORRENCIAS_EM_ABERTO,
-                                         OcorrenciaPublica as O)
+    from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
+                                         OCORRENCIAS_EM_ABERTO, OcorrenciaPublica as O)
     contas = {}
     for cid, status, prazo, resolvida in db.session.query(
             O.client_id, O.status, O.prazo, O.resolvida_em).filter(
@@ -121,7 +121,7 @@ def _ocorrencias(ids, de, ate, agora, mov=None):
         m = _mov(mov, cid)
         if m is not None:
             m['avisos'] += 1
-        if prazo is None:
+        if prazo is None or status == OCORRENCIA_LEGADO:
             # Sem prazo não há o que cobrar: fica fora da conta (como sempre).
             # (O legado — aviso antigo tirado da fila — não espera ninguém.)
             if m is not None and status in OCORRENCIAS_EM_ABERTO:

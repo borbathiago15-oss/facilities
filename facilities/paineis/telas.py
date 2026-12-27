@@ -22,16 +22,19 @@ def ve_painel(user):
 
 
 def contexto_painel(args):
-    from facilities import demandas
+    from facilities import atrasos
     if not ve_painel(current_user):
         raise Forbidden('O painel é da supervisão, da gestão e da diretoria.')
     de, ate = servico.ler_periodo(args, maximo_dias=366)
     locais = clientes_visiveis()
     linhas = servico.notas(locais, de, ate)
-    atrasadas = {}
-    for item in demandas.demandas([c.id for c in locais]):
-        if item['situacao'] == 'atrasada':
-            atrasadas[item['client_id']] = atrasadas.get(item['client_id'], 0) + 1
+    # Teste de estresse 3: "atrasado agora" é a conta única
+    # (``facilities.atrasos``) — as demandas com o prazo vencido E as paradas
+    # da rota atrasadas no dia operacional. Antes eram só as demandas (e com
+    # um recorte diferente do da fila de Demandas de quem olha): o painel
+    # dizia zero com a rota atrasada no "Rotas ao vivo".
+    atraso = atrasos.para(current_user, [c.id for c in locais])
+    atrasadas = {cid: conta['total'] for cid, conta in atraso.items()}
     # Elogios do público (27/10/2026): a média de estrelas do período por
     # local. Fica FORA da nota — é a voz de quem usa o local, não execução.
     from datetime import timedelta
@@ -41,6 +44,7 @@ def contexto_painel(args):
     agrupar = current_user._effective_role() != 'supervisor'
     return dict(de=de, ate=ate, linhas=linhas,
                 grupos=servico.por_cliente(linhas) if agrupar else None,
-                resumo=servico.resumo(linhas), atrasadas=atrasadas, elogios=elogios,
+                resumo=servico.resumo(linhas), atrasadas=atrasadas, atraso=atraso,
+                elogios=elogios,
                 faixas=servico.FAIXAS, indicadores=servico.INDICADORES,
                 faixa_critica=servico.FAIXA_CRITICA, faixa_boa=servico.FAIXA_BOA)

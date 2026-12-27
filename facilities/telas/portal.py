@@ -128,7 +128,9 @@ def _situacao_da_cobranca(c, agora):
         classe = 'text-bg-light'
     else:
         classe = 'text-bg-warning'
-    return {'classe': classe, 'texto': 'Prazo vencido' if c.atrasada(agora) else c.status_rotulo}
+    # "Atrasada": a mesma palavra da cobrança aberta e da tela da equipe
+    # (teste de estresse 3 — a lista do cliente dizia "Prazo vencido").
+    return {'classe': classe, 'texto': 'Atrasada' if c.atrasada(agora) else c.status_rotulo}
 
 
 def _cobranca_na_lista(c, agora):
@@ -199,6 +201,10 @@ def api_portal_inicio():
                     'sem_nota': _sem_nota(x),
                     'abertos': c['abertos'].get(x['local'].id, 0),
                     'avisos_qr': c['avisos'].get(x['local'].id, 0),
+                    # Quantos estão atrasados agora (os chamados e as
+                    # cobranças do cliente), pela conta única do sistema.
+                    'atrasados': (c['atraso'].get(x['local'].id) or {}).get('total', 0),
+                    'atrasados_texto': (c['atraso'].get(x['local'].id) or {}).get('texto', ''),
                     'url': nova(url_for('portal.local', cid=x['local'].id, de=de.isoformat(),
                                         ate=ate.isoformat()))} for x in c['linhas']],
         'links': {'cobrancas': nova(url_for('portal.cobrancas'))},

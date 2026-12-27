@@ -34,7 +34,7 @@ def test_cliente_centro_areas_e_rota(servidor, navegador, perfil, cadastros):
         pg.fill('#h1', '06:30')
         pg.select_option('#a1', label='Banheiro 02')
         pg.get_by_role('button', name='Incluir na rota').click()
-        pg.wait_for_selector('text=Horários incluídos na rota.')
+        pg.wait_for_selector('text=2 horários incluídos na rota.')
         linhas = pg.locator('[data-linha]')
         assert linhas.count() == 2
         assert 'Banheiro 01' in linhas.nth(0).inner_text() and '06:00' in linhas.nth(0).inner_text()

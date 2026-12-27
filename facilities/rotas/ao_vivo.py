@@ -19,23 +19,25 @@ dada como não realizada (com o motivo) e o item do checklist que não ficou
 bom — enquanto o chamado que nasceu dele não for resolvido (sem chamado,
 segue em aberto).
 
-O turno que começou ontem e ainda não acabou (o noturno) aparece: ele está
-acontecendo agora.
+O painel mostra o DIA OPERACIONAL de agora (``rotas.dia_operacional``, teste
+de estresse 3): os turnos que começam hoje e o turno que começou ontem e
+atravessou a meia-noite (o noturno) — enquanto ele corre e, depois que acaba,
+até o fim do dia, como "Encerrado". As paradas da madrugada aconteceram hoje:
+antes, o turno saía do painel no minuto em que acabava, e as paradas dele
+sumiam do total, das não feitas e do percentual.
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy.orm import selectinload
 
 from facilities import tempo
-from facilities.extensions import db
 from facilities.cadastros.models import PontoInspecao
-from facilities.rotas import servico
+from facilities.rotas import dia_operacional, servico
 from facilities.rotas.models import (
-    CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, ENCERRADAS, MOTIVOS_NAO_REALIZADA,
-    NAO_REALIZADA, Execucao, NaoConformidade, TarefaDia,
+    ENCERRADAS, MOTIVOS_NAO_REALIZADA, NAO_REALIZADA, Execucao, NaoConformidade, TarefaDia,
 )
 
-FEITAS = (CONCLUIDA_NO_PRAZO, CONCLUIDA_COM_ATRASO)
+FEITAS = dia_operacional.FEITAS
 ATRASADAS_NA_LISTA = 5      # as paradas atrasadas que a rota mostra pelo nome
 ITENS_DO_DESVIO = 3         # os itens não conformes que o desvio cita
 
@@ -74,13 +76,11 @@ def _pct(parte, todo):
 
 
 def _tarefas(client_ids, agora):
-    """As paradas dos turnos de hoje e as do turno de ontem ainda aberto."""
-    hoje = tempo.local(agora).date()
-    ontem = hoje - timedelta(days=1)
+    """As paradas do dia operacional de agora: as dos turnos de hoje e as do
+    turno de ontem que atravessou a meia-noite (``dia_operacional.filtro``)."""
     return (TarefaDia.query
             .filter(TarefaDia.client_id.in_(list(client_ids) or [-1]))
-            .filter(db.or_(TarefaDia.data == hoje,
-                           db.and_(TarefaDia.data == ontem, TarefaDia.fim_do_turno > agora)))
+            .filter(dia_operacional.filtro(agora))
             .options(selectinload(TarefaDia.ponto).selectinload(PontoInspecao.ambiente),
                      selectinload(TarefaDia.rota), selectinload(TarefaDia.pessoa))
             .order_by(TarefaDia.previsto_para, TarefaDia.id).all())
@@ -193,16 +193,13 @@ def _rota(rota, dia, tarefas, execucoes, ncs, chamados, agora):
         # Quem passou no ponto e deu a parada como não realizada também está
         # em rota (a parada que o turno perdeu sozinho não conta).
         comecou = comecou or bool(execs) or t.status == NAO_REALIZADA
-        if t.status in FEITAS:
-            conta['feitas'] += 1
-        elif t.status in ENCERRADAS:
-            conta['nao_feitas'] += 1
-        else:
-            if servico.situacao(t, agora) == 'atrasada':
-                conta['atrasadas'] += 1
+        # A situação da parada é a de ``dia_operacional.estado`` — a mesma
+        # conta da Equipe de hoje e do Painel.
+        situacao = dia_operacional.estado(t, agora)
+        conta[dia_operacional.CHAVE[situacao]] += 1
+        if situacao in (dia_operacional.ATRASADA, dia_operacional.PENDENTE):
+            if situacao == dia_operacional.ATRASADA:
                 atrasadas.append(t)
-            else:
-                conta['pendentes'] += 1
             # A hora da parada já chegou (atrasada ou ainda dentro da tolerância).
             devida = devida or agora >= t.previsto_para
             if proxima is None:
@@ -290,7 +287,9 @@ def painel(locais, agora=None, turno=None):
     grupos = {}                 # (local, dia, turno) → {rota: [tarefas]}
     for t in tarefas:
         nome = (t.rota.turno or '').strip() or 'Sem turno'
-        inicio = tempo.para_utc(t.data, t.rota.hora_inicio)
+        # A ordem do filtro é a do relógio (a hora em que o turno começa), e
+        # não muda porque o noturno de ontem ainda está no painel.
+        inicio = t.rota.hora_inicio
         if nome not in primeiros or inicio < primeiros[nome]:
             primeiros[nome] = inicio
         grupos.setdefault((t.client_id, t.data, nome), {}).setdefault(t.rota_id, []).append(t)

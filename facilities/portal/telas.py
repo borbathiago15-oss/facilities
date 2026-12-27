@@ -82,8 +82,16 @@ def contexto_inicio():
                           OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO))
                   .group_by(OcorrenciaPublica.client_id).all())
     cobrancas = [c for c in servico.cobrancas_do_cliente(current_user) if c.status != FECHADA]
+    # Teste de estresse 3: quantos desses estão ATRASADOS agora, pela conta
+    # única (``facilities.atrasos``) — a mesma regra do Painel da gestão, só
+    # com o que o cliente já vê marcado como atrasado: os chamados e as
+    # cobranças dele. O prazo interno do aviso pelo QR e a operação ao vivo
+    # (as paradas da rota) continuam fora do portal.
+    from facilities import atrasos
+    agora = datetime.utcnow()
+    atraso = atrasos.para(current_user, [c.id for c in locais], agora, atrasos.DO_CLIENTE)
     return dict(linhas=notas(locais, de, ate), de=de, ate=ate, faixas=FAIXAS, abertos=abertos,
-                avisos=avisos, cobrancas=cobrancas, agora=datetime.utcnow())
+                avisos=avisos, cobrancas=cobrancas, atraso=atraso, agora=agora)
 
 
 def contexto_local(cid):

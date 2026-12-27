@@ -242,11 +242,38 @@ describe('o relatório do mês', () => {
     frases.forEach((frase) => expect(andamento).toHaveTextContent(frase));
   });
 
+  it('mês em andamento: "Previstas no mês" separado de "Já na agenda", com a frase que explica (teste de estresse 3)', () => {
+    const nota = 'Previstas no mês: as tarefas que já estão na agenda mais as que a programação atual das rotas ainda vai gerar até o último dia do mês.';
+    abrir(<RelatorioDoCliente dados={relatorio({ mes_fechado: false, corpo: corpo({
+      rotinas: [{ ambiente: 'Banheiro', previstas: 12, previstas_no_mes: 69, no_prazo: 6, com_atraso: 0, nao_feitas: 1, vencidas: 1, a_vencer: 4, pct: '75,0%' },
+        { ambiente: 'Refeitório', previstas: 0, previstas_no_mes: 19, no_prazo: 0, com_atraso: 0, nao_feitas: 0, vencidas: 0, a_vencer: 0, pct: '—' }],
+      rotinas_em_aberto: true, rotinas_nota: 'A vencer: não entram na conta.',
+      rotinas_colunas: { agenda: 'Já na agenda', do_mes: true, nota } }) })} />);
+    expect(screen.getByRole('columnheader', { name: 'Previstas no mês' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Já na agenda' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Previstas' })).toBeNull();
+    const celulas = (ambiente: string) => Array.from(screen.getByRole('rowheader', { name: ambiente }).closest('tr')!.querySelectorAll('td')).map((td) => td.textContent);
+    expect(celulas('Banheiro')).toEqual(['69', '12', '6', '0', '1', '1', '4', '75,0%']);
+    expect(celulas('Refeitório').slice(0, 2)).toEqual(['19', '0']);
+    expect(screen.getByTestId('rotinas-do-mes')).toHaveTextContent(nota);
+  });
+
+  it('relatório congelado antes da projeção por ambiente: a agenda já vem com o nome certo, sem a coluna do mês', () => {
+    abrir(<RelatorioDoCliente dados={relatorio({ mes_fechado: false, corpo: corpo({
+      rotinas_colunas: { agenda: 'Já na agenda', do_mes: false, nota: 'Já na agenda: as tarefas que o sistema já tinha gerado.' } }) })} />);
+    expect(screen.getByRole('columnheader', { name: 'Já na agenda' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Previstas no mês' })).toBeNull();
+    expect(screen.getByTestId('rotinas-do-mes')).toHaveTextContent('Já na agenda: as tarefas que o sistema já tinha gerado.');
+  });
+
   it('mês fechado: sem as colunas das tarefas em aberto e sem a projeção', () => {
     abrir(<RelatorioDoCliente dados={relatorio({ corpo: corpo({ rotinas_em_aberto: false, andamento: null }) })} />);
     expect(screen.queryByRole('columnheader', { name: 'Vencidas em aberto' })).toBeNull();
     expect(screen.queryByTestId('mes-em-andamento')).toBeNull();
     expect(screen.queryByTestId('rotinas-nota')).toBeNull();
+    // A coluna segue "Previstas" (tudo o que estava previsto já foi gerado).
+    expect(screen.getByRole('columnheader', { name: 'Previstas' })).toBeInTheDocument();
+    expect(screen.queryByTestId('rotinas-do-mes')).toBeNull();
   });
 
   it('sem nota, mas com movimento: "sem nota ainda" e o que há no mês — não "sem movimento" (teste de estresse)', () => {
@@ -308,6 +335,24 @@ describe('o painel', () => {
     expect(document.getElementById('pde')).toHaveValue('2026-10-04');
     await userEvent.click(screen.getByRole('button', { name: 'Ver' }));
     expect(screen.getByTestId('onde')).toHaveTextContent('/painel?de=2026-10-04&ate=2026-11-02');
+  });
+
+  it('atrasado agora: o número da conta única, com as partes e os dois caminhos (teste de estresse 3)', () => {
+    abrir(<Painel dados={painel({ linhas: [
+      linha({ atrasadas: 4, atraso: { paradas: 1, demandas: 3, total: 4, texto: '1 parada da rota, 2 chamados e 1 aviso pelo QR',
+        url_demandas: '/novo/demandas/?local=3&situacao=atrasada', url_paradas: '/novo/rotas/ao-vivo?local=3' } }),
+      // Só paradas: o número leva ao Rotas ao vivo.
+      linha({ local_id: 4, local: 'CD 2', atrasadas: 2, atraso: { paradas: 2, demandas: 0, total: 2, texto: '2 paradas da rota',
+        url_demandas: null, url_paradas: '/novo/rotas/ao-vivo?local=4' } }),
+      linha({ local_id: 5, local: 'CD 3', atrasadas: 0, atraso: null })] })} />, '/painel');
+    const cd1 = screen.getByTestId('atrasado-3');
+    expect(cd1).toHaveTextContent('41 parada da rota, 2 chamados e 1 aviso pelo QR');
+    expect(within(cd1).getByRole('link', { name: '4' })).toHaveAttribute('href', '/demandas/?local=3&situacao=atrasada');
+    expect(within(cd1).getByRole('link', { name: 'ver as rotas ao vivo' })).toHaveAttribute('href', '/rotas/ao-vivo?local=3');
+    const cd2 = screen.getByTestId('atrasado-4');
+    expect(within(cd2).getByRole('link', { name: '2' })).toHaveAttribute('href', '/rotas/ao-vivo?local=4');
+    expect(within(cd2).queryByRole('link', { name: 'ver as rotas ao vivo' })).toBeNull();
+    expect(screen.getByTestId('atrasado-5')).toHaveTextContent('0');
   });
 
   it('agrupado por cliente; sem local', () => {

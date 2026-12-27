@@ -352,20 +352,17 @@ def situacao_do_checklist(ponto):
 
     Checklist montado pela gestão (sem modelo de origem) não alerta: foi
     escolha de quem conhece o local."""
-    ambiente, setor = _onde_da_area(ponto)
-    sugerido, origem = inferir_modelo(ponto.nome, ambiente, setor)
+    sugerido, origem = _pedido_da_area(ponto)
     m = ponto.checklist
     saida = {'sugerido': sugerido, 'origem': origem, 'alerta': None}
     if m is None or not m.is_active or m.versao_atual is None:
         saida['alerta'] = {'tipo': 'sem_checklist',
                            'texto': 'Esta área está sem checklist. Escolha um na lista.'}
         return saida
-    from facilities.rotas.models import ChecklistModelo
-    origem_do_checklist = db.session.get(ChecklistModelo, m.origem_id) if m.origem_id else None
-    de_origem = origem_do_checklist.nome if origem_do_checklist is not None else None
+    de_origem = modelo_de_origem(m)
     if de_origem is None:
         return saida
-    if sugerido is not None and de_origem != sugerido:
+    if incompatibilidade(ponto, m) is not None:
         saida['alerta'] = {
             'tipo': 'incompativel',
             'texto': (f'O checklist atual é o de "{_curto(de_origem)}", mas '
@@ -378,6 +375,70 @@ def situacao_do_checklist(ponto):
                       f'com o checklist de "{_curto(SUGESTAO_PADRAO)}". Se a área é de outro '
                       'tipo, escolha o modelo certo na lista.')}
     return saida
+
+
+def _pedido_da_area(ponto):
+    """``(modelo da biblioteca que a área pede, de onde saiu)`` — pelo nome,
+    pelo ambiente ou pelo setor dela; ``(None, None)`` sem pista."""
+    return inferir_modelo(ponto.nome, *_onde_da_area(ponto))
+
+
+def modelo_de_origem(modelo):
+    """O nome do modelo da biblioteca de que este checklist é cópia, ou None
+    (checklist montado pela gestão, sem modelo de origem)."""
+    from facilities.rotas.models import ChecklistModelo
+    if modelo is None or not modelo.origem_id:
+        return None
+    origem = db.session.get(ChecklistModelo, modelo.origem_id)
+    return origem.nome if origem is not None else None
+
+
+def incompatibilidade(ponto, modelo):
+    """O checklist ``modelo`` combina com a área? ``None`` se combina; senão,
+    ``{'pede', 'origem', 'tem'}`` — o modelo que a área pede (pelo nome, pelo
+    ambiente ou pelo setor), de onde saiu, e o modelo de que o checklist é
+    cópia. É a regra do alerta da tela de áreas e do que se inclui na rota
+    (teste de estresse 3).
+
+    Só o checklist copiado de um modelo da biblioteca é comparado: o montado
+    pela gestão foi escolha de quem conhece o local."""
+    sugerido, origem = _pedido_da_area(ponto)
+    de_origem = modelo_de_origem(modelo)
+    if sugerido is None or de_origem is None or de_origem == sugerido:
+        return None
+    return {'pede': sugerido, 'origem': origem, 'tem': de_origem}
+
+
+def para_a_rota(ponto):
+    """O que a tela da rota diz de cada ponto na hora de incluir (teste de
+    estresse 3): o checklist que o ponto já tem e o modelo que ele pede.
+
+    → ``{'checklist': modelo ou None, 'pede': nome curto ou None, 'origem':
+    'pelo ambiente' ou None}``."""
+    m = ponto.checklist
+    if m is None or not m.is_active or m.versao_atual is None:
+        m = None
+    sugerido, origem = _pedido_da_area(ponto)
+    return {'checklist': m, 'pede': _curto(sugerido) if sugerido else None,
+            'origem': ROTULO_DA_ORIGEM[origem] if origem else None}
+
+
+def alerta_da_inclusao(itens):
+    """A frase de alerta para os itens de rota recém-incluídos cujo checklist
+    não combina com o ponto (ou ``None``): a inclusão vale — o alerta é para
+    conferir."""
+    frases = []
+    for item in itens:
+        x = incompatibilidade(item.ponto, item.modelo)
+        if x is not None:
+            frases.append(f'"{item.ponto.nome}" ({ROTULO_DA_ORIGEM[x["origem"]]}, pede o de '
+                          f'"{_curto(x["pede"])}") entrou com o de "{_curto(x["tem"])}"')
+    if not frases:
+        return None
+    resto = len(frases) - 5
+    return ('Confira o checklist: ' + '; '.join(frases[:5])
+            + (f'; e mais {resto}' if resto > 0 else '')
+            + '. Para trocar, abra a atividade em "Alterar" e escolha outro checklist.')
 
 
 def _curto(nome_do_modelo):
@@ -431,6 +492,9 @@ def adicionar_linhas(rota, linhas, autor):
         raise CadastroInvalido('Preencha ao menos uma linha: horário e área.')
     if len(validas) > LINHAS_POR_VEZ:
         raise CadastroInvalido(f'No máximo {LINHAS_POR_VEZ} linhas por vez.')
+    # Teste de estresse 3: a contagem do recado é a do que ENTROU. O horário
+    # que a área já tinha na rota não é repetido — e não conta como incluído.
+    incluidos = repetidos = 0
     for h, ponto in validas:
         modelo = checklist_da_area(ponto, autor)
         item = RotaItem.query.filter_by(rota_id=rota.id, ponto_id=ponto.id, modelo_id=modelo.id,
@@ -439,21 +503,43 @@ def adicionar_linhas(rota, linhas, autor):
         if item is None:
             rotas.salvar_item(rota, None, {'ponto_id': ponto.id, 'modelo_id': modelo.id,
                                            'horarios': h.strftime('%H:%M')})
+            incluidos += 1
             continue
         atuais = [x.strip() for x in (item.horarios or '').split(',') if x.strip()]
         if h.strftime('%H:%M') in atuais:
+            repetidos += 1
             continue
+        # (O tempo previsto, a ordem e os dias da linha ficam como estão.)
         rotas.salvar_item(rota, item, {
             'ponto_id': ponto.id, 'modelo_id': modelo.id,
             'horarios': ', '.join(atuais + [h.strftime('%H:%M')]),
             'tempo_previsto_min': item.tempo_previsto_min or '', 'ordem': item.ordem,
             'dias_semana': item.dias_semana or ''})
+        incluidos += 1
     db.session.flush()
+    return {'incluidos': incluidos, 'repetidos': repetidos}
+
+
+def recado_das_linhas(conta):
+    """"3 horários incluídos na rota. 1 já estava na rota e não foi repetido."
+    — com a contagem do que entrou de fato."""
+    n, m = conta['incluidos'], conta['repetidos']
+    partes = []
+    if n:
+        partes.append(f'{n} horário{"s" if n > 1 else ""} incluído{"s" if n > 1 else ""} na rota.')
+    else:
+        partes.append('Nenhum horário novo: a rota já tinha todos os que você escreveu.')
+    if m and n:
+        partes.append(f'{m} já estava{"m" if m > 1 else ""} na rota e não '
+                      f'{"foram repetidos" if m > 1 else "foi repetido"}.')
+    return ' '.join(partes)
 
 
 def linhas_da_rota(rota):
-    """[{'hora', 'item', 'ponto', 'checklist'}] em ordem de horário (as de
-    frequência, "a cada N min", no fim)."""
+    """[{'hora', 'item', 'ponto', 'checklist', 'dia_seguinte'}] em ordem de
+    horário (as de frequência, "a cada N min", no fim). ``dia_seguinte``: o
+    horário cai depois da meia-noite num turno que começou no dia anterior."""
+    virada = rota.hora_fim <= rota.hora_inicio
     linhas = []
     for item in rota.itens:
         if not item.is_active:
@@ -461,14 +547,23 @@ def linhas_da_rota(rota):
         horas = [x.strip() for x in (item.horarios or '').split(',') if x.strip()]
         for h in horas:
             linhas.append({'hora': h, 'item': item, 'ponto': item.ponto,
-                           'checklist': item.modelo})
+                           'checklist': item.modelo,
+                           'dia_seguinte': virada and h < rota.hora_inicio.strftime('%H:%M')})
         if item.frequencia_min:
             linhas.append({'hora': f'a cada {item.frequencia_min} min', 'item': item,
                            'ponto': item.ponto, 'checklist': item.modelo})
         if item.horarios_por_dia and not horas and not item.frequencia_min:
             linhas.append({'hora': 'horários por dia', 'item': item, 'ponto': item.ponto,
                            'checklist': item.modelo})
-    return sorted(linhas, key=lambda x: (not x['hora'][:1].isdigit(), x['hora']))
+    # Na ordem do TURNO (teste de estresse 3): no noturno, a madrugada é do
+    # dia seguinte ao começo do turno — 01:00 vem depois de 23:00. A ordem
+    # do relógio punha a madrugada no começo da rota.
+    from facilities.rotas.servico import minutos_no_turno
+
+    def ordem(x):
+        fixa = x['hora'][:1].isdigit()
+        return (not fixa, minutos_no_turno(rota, x['hora']) if fixa else 0, x['hora'])
+    return sorted(linhas, key=ordem)
 
 
 def remover_horario(rota, item, hora):

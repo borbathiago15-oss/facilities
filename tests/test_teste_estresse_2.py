@@ -117,9 +117,10 @@ def test_pdf_e_planilha_escrevem_a_mesma_conta_da_tela(app_module, rotina_do_mes
         celulas = [str(c.value) for ws in planilha for linha in ws.iter_rows() for c in linha
                    if c.value is not None]
         assert esperado in celulas
-        # Na aba das rotinas, a coluna "Previstas" é o que está no banco (12).
+        # Na aba das rotinas, "Já na agenda" é o que está no banco (12) e
+        # "Previstas no mês", o total do quadro (69) — teste de estresse 3.
         rotinas = planilha['Rotinas por ambiente']
-        assert [c.value for c in rotinas[2]][:2] == ['Banheiro', 12]
+        assert [c.value for c in rotinas[2]][:3] == ['Banheiro', 69, 12]
         assert arquivos.pdf(d, [], None)[:4] == b'%PDF'
         # Relatório liberado antes do teste de estresse 2: só as chaves antigas.
         antigo = {'apurado_ate': date(2027, 3, 10), 'dias_restantes': 21,
