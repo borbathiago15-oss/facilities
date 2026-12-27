@@ -354,7 +354,10 @@ def test_gerente_convida_cliente_do_portal(app_module, base):
                                                         'confirma': 'senha-do-cliente'})
     with app_module.app.app_context():
         u = User.query.filter_by(email='cli.nc@frio.com').one()
-        assert u.role == 'cliente' and u.cliente_id == ctid and u.clients == []
+        # O contato do cliente nasce ligado aos locais do cliente dele (teste de
+        # estresse 2): é o que o põe na equipe e nas contagens do local.
+        assert u.role == 'cliente' and u.cliente_id == ctid
+        assert [x.id for x in u.clients] == [cid]
         assert Convite.query.filter_by(email='cli.nc@frio.com').one().usuario_id == u.id
         fabrica.CRIADAS.add(u.email)
 

@@ -438,7 +438,7 @@ def test_equipe_de_hoje_sai_das_rotas_e_a_tela_e_por_cliente(app_module, supervi
     a1 = _local_da_tela(tela, d['a1'])
     assert a1['linhas'] == [{
         'escala_id': None, 'funcionario_id': None, 'funcionario': 'Ana da Rota',
-        'detalhe': 'Rota Manhã · 00:00 às 23:59 · Encarregado', 'presenca': None,
+        'detalhe': 'Rota Manhã · das 00:00 às 23:59 · Encarregado', 'presenca': None,
         'da_rota': {'rota_id': d['rota_a1'], 'user_id': d['ana']}}]
     assert [x['funcionario'] for x in _local_da_tela(tela, d['b1'])['linhas']] == [
         'Bruno da Rota']
@@ -546,7 +546,7 @@ def test_escala_de_posto_vale_no_lugar_da_linha_da_rota(app_module, supervisao):
     [linha] = _local_da_tela(ler(d['cs'], EQUIPE), d['a1'])['linhas']
     assert linha == {'escala_id': escala_id, 'funcionario_id': ana_id,
                      'funcionario': 'Ana da Rota',
-                     'detalhe': 'Limpeza — manhã · 07:00 às 15:00 · ASG', 'presenca': None}
+                     'detalhe': 'Limpeza — manhã · das 07:00 às 15:00 · ASG', 'presenca': None}
 
 
 def test_grade_do_mes_mostra_quem_esta_escalado_so_na_rota(app_module, supervisao):
@@ -692,8 +692,11 @@ def test_relatorio_do_mes_em_andamento_projeta_o_fechamento(app_module, rotina_d
         assert rotas.programadas_no_periodo(loc.id, date(2027, 3, 26), date(2027, 3, 26)) == 0
         a = rel.dados(loc, MARCO, agora=agora)['andamento']
         assert a['apurado_ate'] == date(2027, 3, 10) and a['dias_restantes'] == 21
+        # (Teste de estresse 2: a conta diz também o que é de hoje, o que já
+        # foi gerado para depois e o total — 8 apuradas + 61 que faltam = 69.)
         assert a['tarefas'] == {'apuradas': 8, 'no_prazo': 6, 'vencidas': 1, 'a_vencer': 1,
-                                'programadas': 60, 'faltam': 61}
+                                'a_vencer_hoje': 1, 'a_vencer_depois': 0, 'previstas': 9,
+                                'programadas': 60, 'faltam': 61, 'total_do_mes': 69}
         # No ritmo de hoje: 75%. No melhor caso (as 61 que faltam, no prazo):
         # 67 de 69 = 97,1%. A nota acompanha (só a aderência tem dado).
         assert a['aderencia'] == {'no_ritmo': 75.0, 'melhor': 97.1}
@@ -1121,7 +1124,8 @@ def test_gestor_do_portal_aparece_na_equipe_do_local(app_module, dois_clientes):
     for chave in ('a1', 'a2'):                       # os dois locais do cliente
         equipe = ler(d['c'], f'{CADASTROS}/novo-contrato/{d[chave]}/equipe')['equipe']
         [conta] = [u for u in equipe if u['id'] == portal]
-        assert conta['perfil'] == 'Cliente (portal do cliente)'
+        # (Teste de estresse 2: na equipe ele aparece como o contato do cliente.)
+        assert conta['perfil'] == 'Contato do cliente'
         assert conta['portal'] == nome_alfa and conta['pode_alterar'] is False
         assert conta['locais'] == [] and conta['todos_os_locais'] is False
     # No local de OUTRO cliente ela não aparece.

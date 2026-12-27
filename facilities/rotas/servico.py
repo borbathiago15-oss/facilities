@@ -34,7 +34,7 @@ from facilities.cadastros.models import PontoInspecao
 from facilities.rotas.models import (
     CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, ENCERRADAS, MOTIVOS_ATRASO, MOTIVOS_NAO_FEITO,
     MOTIVOS_NAO_REALIZADA, MOTIVOS_TROCA, NAO_REALIZADA, PERDIDA, PREVISTA, RESPOSTA_NAO_FEITO, TIPOS_DE_ITEM,
-    TOLERANCIA_ATRASO_MIN, AgendadorExecucao, ChecklistModelo, ChecklistVersao, Execucao,
+    TOLERANCIA_ATRASO_MIN, TOLERANCIA_PADRAO_MIN, AgendadorExecucao, ChecklistModelo, ChecklistVersao, Execucao,
     ExecucaoCorrecao, ExecucaoFoto, NaoConformidade, Rota, RotaEscala, RotaItem, TarefaDia)
 
 DIAS_DA_SEMANA = {'1': 'seg', '2': 'ter', '3': 'qua', '4': 'qui', '5': 'sex', '6': 'sáb',
@@ -340,9 +340,15 @@ def salvar_rota(local, rota, dados):
     fim = _hora(dados.get('hora_fim'), 'Fim do turno')
     if inicio == fim:
         raise RegraDaRota('O turno precisa ter duração (início e fim iguais).')
+    # Campo ausente ou vazio: a rota que já existe fica com a dela; a nova,
+    # com o padrão. "0" é zero mesmo (teste de estresse 2: ``or 15`` trocava
+    # o zero por 15 e a edição sem o campo voltava a tolerância ao padrão).
+    bruta = dados.get('tolerancia_min')
     try:
-        tolerancia = int(dados.get('tolerancia_min') or 15)
-    except ValueError:
+        tolerancia = (int(bruta) if str(bruta if bruta is not None else '').strip() != ''
+                      else (rota.tolerancia_min if rota is not None
+                            else TOLERANCIA_PADRAO_MIN))
+    except (ValueError, TypeError):
         raise RegraDaRota('Tolerância em minutos, só o número.')
     if not 0 <= tolerancia <= 240:
         raise RegraDaRota('A tolerância vai de 0 a 240 minutos.')
@@ -695,23 +701,43 @@ def _rotas_do_dia(dia, client_ids=None, rota_ids=None):
     return [r for r in rotas if r.funciona_em_feriado or r.client_id not in em_feriado]
 
 
-def programadas_no_periodo(client_id, de, ate):
+def ja_geradas(client_id, de, ate):
+    """Os pares ``(rota, dia)`` do local que JÁ têm tarefa gravada de ``de`` a
+    ``ate``. O agendador gera o dia de hoje e o de AMANHÃ (``rodar``): quem
+    projeta o que falta precisa saber o que já está no banco, para não contar
+    o mesmo dia duas vezes (teste de estresse 2)."""
+    if de > ate:
+        return set()
+    return {(rota_id, dia) for rota_id, dia in db.session.query(
+        TarefaDia.rota_id, TarefaDia.data).filter(
+        TarefaDia.client_id == client_id, TarefaDia.data >= de,
+        TarefaDia.data <= ate).distinct()}
+
+
+def programadas_no_periodo(client_id, de, ate, fora=None):
     """Quantas tarefas as rotas ativas do local pedem de ``de`` a ``ate``, pela
     programação de HOJE (dias da semana, feriados, horários de cada
     atividade) — a mesma conta do agendador, sem gravar nada. É a projeção do
     relatório do mês em andamento (teste de estresse): estimativa, porque a
-    gestão pode mudar a rota até lá."""
+    gestão pode mudar a rota até lá.
+
+    ``fora``: os pares ``(rota, dia)`` que não entram — os que já têm tarefa
+    gravada (``ja_geradas``). Sem isso, o dia de amanhã, que o agendador já
+    gerou, era contado duas vezes: nas tarefas do banco e na programação."""
     from facilities.rotas import feriados
     if de > ate:
         return 0
     rotas = _rotas_ativas([client_id])
     if not rotas:
         return 0
+    fora = fora or ()
     em_feriado = feriados.dias_de_feriado(client_id, de, ate)
     total, dia = 0, de
     while dia <= ate:
         dia_semana = str(dia.isoweekday())
         for r in rotas:
+            if (r.id, dia) in fora:
+                continue
             if dia_semana in r.dias_semana and (r.funciona_em_feriado or dia not in em_feriado):
                 total += len(_previstas(r, dia))
         dia += timedelta(days=1)

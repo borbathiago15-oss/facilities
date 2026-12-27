@@ -83,13 +83,15 @@ def _rotinas_por_ambiente(local_id, de, ate, agora):
     grupos = defaultdict(list)
     for t, amb in linhas:
         grupos[amb].append(t)
+    hoje = tempo.local(agora).date()
     saida = []
     for amb in sorted(grupos):
         ts = grupos[amb]
         bom, base, pct = aderencia(ts, agora)
         abertas = [t for t in ts if t.status not in ENCERRADAS]
-        vencidas = sum(1 for t in abertas
-                       if agora > t.previsto_para + timedelta(minutes=t.tolerancia_min))
+        a_vencer = [t for t in abertas
+                    if agora <= t.previsto_para + timedelta(minutes=t.tolerancia_min)]
+        vencidas = len(abertas) - len(a_vencer)
         saida.append({
             'ambiente': amb, 'previstas': len(ts),
             'no_prazo': sum(1 for t in ts if t.status == CONCLUIDA_NO_PRAZO),
@@ -99,7 +101,11 @@ def _rotinas_por_ambiente(local_id, de, ate, agora):
             # horário e da tolerância: conta contra a aderência) ou é FUTURA
             # (ainda vai vencer: não conta). As duas vinham escondidas na
             # diferença entre "previstas" e as outras colunas.
-            'vencidas': vencidas, 'a_vencer': len(abertas) - vencidas,
+            'vencidas': vencidas, 'a_vencer': len(a_vencer),
+            # Teste de estresse 2: das que ainda vão vencer, as de turnos
+            # DEPOIS de hoje. O agendador gera o dia de amanhã na véspera;
+            # estas já estão no banco e não são "de hoje".
+            'a_vencer_depois': sum(1 for t in a_vencer if t.data > hoje),
             # A base da aderência: o que já venceu ou foi encerrado.
             'apuradas': base,
             'pct': pct})
@@ -143,12 +149,34 @@ def frases_do_andamento(a):
               f"e {falta}. Eles ainda mudam."]
     if not (t['apuradas'] or t['faltam']):
         return frases
-    frases.append(
-        f"Tarefas da rota até agora: {t['apuradas']} já venceram ou foram encerradas "
-        f"({t['no_prazo']} no prazo; {t['vencidas']} vencida(s) e ainda em aberto). "
-        f"Ainda vão vencer: {t['a_vencer']} de hoje e {t['programadas']} programada(s) até o "
-        f"fim do mês, pela programação atual das rotas.")
-    if ad['no_ritmo'] is None:
+    # Teste de estresse 2: o que ainda vai vencer, cada tarefa UMA vez. As de
+    # hoje, as que o agendador já gerou para os próximos dias (ele gera o dia
+    # seguinte na véspera) e as que ainda não foram geradas. Antes, o dia de
+    # amanhã entrava duas vezes: como "de hoje" e como "programada".
+    hoje_ = t.get('a_vencer_hoje', t['a_vencer'])
+    depois = t.get('a_vencer_depois', 0)
+    partes = [f'{hoje_} de hoje']
+    if depois:
+        partes.append(f'{depois} já na agenda dos próximos dias')
+    partes.append(f"{t['programadas']} programada(s) até o fim do mês")
+    ainda = ', '.join(partes[:-1]) + ' e ' + partes[-1]
+    frase = (f"Tarefas da rota até agora: {t['apuradas']} já venceram ou foram encerradas "
+             f"({t['no_prazo']} no prazo; {t['vencidas']} vencida(s) e ainda em aberto). "
+             f"Ainda vão vencer: {ainda}, pela programação atual das rotas.")
+    if t.get('total_do_mes') is not None:
+        frase += (f" Total previsto para o mês: {t['total_do_mes']} tarefa(s) "
+                  f"({t['apuradas']} + {t['a_vencer']} + {t['programadas']}), cada uma "
+                  f"contada uma vez só.")
+    frases.append(frase)
+    if a.get('base_pequena'):
+        # Teste de estresse 2: com um ou dois itens apurados a projeção diria
+        # "nota 0,0 no ritmo de hoje" por causa de UMA tarefa — a mesma nota
+        # enganosa que o relatório deixou de mostrar.
+        frases.append('Projeção do fechamento: ainda há pouco apurado para medir o ritmo. '
+                      f'Ela aparece com pelo menos {a["base_minima"]} itens apurados '
+                      '(tarefas vencidas ou encerradas, avisos, visitas e chamados com '
+                      'resultado).')
+    elif ad['no_ritmo'] is None:
         frases.append('Projeção do fechamento: ainda não há tarefa vencida ou encerrada para '
                       'medir o ritmo. Ela aparece depois da primeira.')
     elif not t['faltam']:
@@ -175,20 +203,23 @@ def _andamento(local, primeiro, ate, agora, rotinas, nota):
     * no ritmo atual — a aderência de hoje se mantém nas tarefas que faltam;
     * melhor caso — todas as tarefas que faltam são feitas no prazo.
     """
-    from facilities.rotas.models import TarefaDia
-    from facilities.rotas.servico import programadas_no_periodo
+    from facilities.paineis.servico import BASE_INSUFICIENTE, BASE_MINIMA
+    from facilities.rotas.servico import ja_geradas, programadas_no_periodo
     hoje = tempo.local(agora).date()
     if not primeiro <= hoje <= ate:
         return None
     apuradas = sum(r['apuradas'] for r in rotinas)
     no_prazo = sum(r['no_prazo'] for r in rotinas)
     a_vencer = sum(r['a_vencer'] for r in rotinas)
-    # As de hoje já estão no banco (são as "a vencer") — salvo se a rotina
-    # ainda não passou hoje: aí o dia de hoje entra pela programação.
-    hoje_gerado = db.session.query(TarefaDia.id).filter(
-        TarefaDia.client_id == local.id, TarefaDia.data == hoje).first() is not None
-    programadas = programadas_no_periodo(
-        local.id, hoje + timedelta(days=1 if hoje_gerado else 0), ate)
+    a_vencer_depois = sum(r.get('a_vencer_depois') or 0 for r in rotinas)
+    # Teste de estresse 2: a projeção conta só o que AINDA NÃO está no banco.
+    # O agendador gera hoje e amanhã (``rotas.servico.rodar``): as tarefas de
+    # amanhã já entram em "a vencer", e a projeção começava em amanhã — o dia
+    # era contado em dobro. Agora cada (rota, dia) com tarefa gravada fica
+    # fora da projeção; o dia que a rotina ainda não gerou (o de hoje, se ela
+    # não passou) entra por ela.
+    programadas = programadas_no_periodo(local.id, hoje, ate,
+                                         fora=ja_geradas(local.id, hoje, ate))
     faltam = a_vencer + programadas
     no_ritmo = _pct(no_prazo, apuradas)
     melhor = _pct(no_prazo + faltam, apuradas + faltam)
@@ -200,11 +231,23 @@ def _andamento(local, primeiro, ate, agora, rotinas, nota):
         return round(sum(pcts) / len(pcts), 1) if pcts else None
     return {
         'apurado_ate': hoje, 'dias_restantes': (ate - hoje).days,
+        # A conta fecha: ``previstas`` (as do banco, a coluna da tabela) =
+        # apuradas + a_vencer; ``faltam`` = a_vencer + programadas; e o total
+        # do mês = previstas + programadas. ``a_vencer`` = as de hoje + as
+        # já geradas para os próximos dias.
         'tarefas': {'apuradas': apuradas, 'no_prazo': no_prazo,
                     'vencidas': sum(r['vencidas'] for r in rotinas),
-                    'a_vencer': a_vencer, 'programadas': programadas, 'faltam': faltam},
+                    'a_vencer': a_vencer, 'a_vencer_hoje': a_vencer - a_vencer_depois,
+                    'a_vencer_depois': a_vencer_depois,
+                    'programadas': programadas, 'faltam': faltam,
+                    'previstas': apuradas + a_vencer,
+                    'total_do_mes': apuradas + a_vencer + programadas},
         'aderencia': {'no_ritmo': no_ritmo, 'melhor': melhor},
         'nota': {'no_ritmo': nota_com(no_ritmo), 'melhor': nota_com(melhor)},
+        # Pouco apurado para dar nota (``paineis.servico.BASE_MINIMA``): a
+        # projeção também espera a base.
+        'base_pequena': nota.get('situacao') == BASE_INSUFICIENTE,
+        'base_minima': BASE_MINIMA,
     }
 
 
@@ -297,8 +340,8 @@ def _elogios(local_id, de, ate):
 
 
 def _pedidos_de_limpeza(local_id, de, ate):
-    from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, TIPO_PEDIDO_DE_LIMPEZA,
-                                         OcorrenciaPublica)
+    from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, OCORRENCIAS_EM_ABERTO,
+                                         TIPO_PEDIDO_DE_LIMPEZA, OcorrenciaPublica)
     lista = OcorrenciaPublica.query.filter(
         OcorrenciaPublica.client_id == local_id,
         OcorrenciaPublica.tipo == TIPO_PEDIDO_DE_LIMPEZA,
@@ -307,7 +350,9 @@ def _pedidos_de_limpeza(local_id, de, ate):
     concluidos = [o for o in lista if o.status == OCORRENCIA_RESOLVIDA and o.resolvida_em]
     tempos = [(o.resolvida_em - o.criada_em).total_seconds() for o in concluidos]
     return {'total': len(lista), 'concluidos': len(concluidos),
-            'abertos': len(lista) - len(concluidos),
+            # Em aberto de verdade: o legado (tirado da fila no saneamento)
+            # não é concluído nem aberto.
+            'abertos': sum(1 for o in lista if o.status in OCORRENCIAS_EM_ABERTO),
             'tempo_medio_min': round(sum(tempos) / len(tempos) / 60) if tempos else None}
 
 

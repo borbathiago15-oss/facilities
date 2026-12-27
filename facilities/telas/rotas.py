@@ -56,6 +56,13 @@ def rotas_inicio():
     return _casca()
 
 
+@bp.get('/novo/rotas/ao-vivo')
+@login_required
+def rotas_ao_vivo():
+    rt.contexto_inicio()        # a mesma porta do início das rotas
+    return _casca()
+
+
 @bp.get('/novo/rotas/biblioteca')
 @login_required
 def rotas_biblioteca():
@@ -135,6 +142,47 @@ def api_rotas_inicio():
                     'cliente': x.contratante.nome if x.contratante else None,
                     'links': _links_do_local(x.id)} for x in c['locais']],
         'pode_montar': c['pode_montar'],
+    })
+
+
+@api.get('/rotas/ao-vivo')
+@login_required
+def api_rotas_ao_vivo():
+    """Rotas ao vivo: as rotas de hoje, agora, por cliente, local e turno."""
+    c = rt.contexto_ao_vivo(request.args)
+    p = c['painel']
+
+    def desvio(d):
+        ch = d['chamado']
+        return {'tipo': d['tipo'], 'onde': d['onde'], 'hora': d['hora'], 'texto': d['texto'],
+                'chamado': ({'numero': ch['numero'], 'situacao': ch['situacao'],
+                             'url': nova(url_for('chamados.ver', chamado_id=ch['id']))}
+                            if ch else None)}
+
+    def rota(r):
+        return dict(r, desvios_lista=[desvio(d) for d in r['desvios_lista']])
+
+    def local(loc):
+        x = p['locais'][loc.id]
+        return dict({k: v for k, v in x.items() if k != 'turnos'}, id=loc.id, nome=loc.name,
+                    url_dia=nova(url_for('rotas.dia', cid=loc.id)),
+                    turnos=[dict(t, rotas=[rota(r) for r in t['rotas']]) for t in x['turnos']])
+    return _sem_cache({
+        'agora': _hora(p['agora'], '%H:%M'), 'data_br': p['hoje'].strftime('%d/%m/%Y'),
+        'atualiza_a_cada_s': c['atualiza_a_cada_s'],
+        'clientes': [{'id': cid, 'nome': nome} for cid, nome in c['clientes']],
+        'cliente': c['cliente'],
+        'locais': [{'id': x.id, 'nome': x.name} for x in c['locais_do_filtro']],
+        'local': c['local'],
+        'turnos': p['turnos'], 'turno': p['turno'] or '',
+        'resumo': p['resumo'],
+        'grupos': [{'cliente': {'id': cid, 'nome': nome},
+                    'locais': [local(x) for x in ls if x.id in p['locais']],
+                    # Os locais do filtro sem rota hoje: ficam citados, para
+                    # ninguém achar que foram esquecidos.
+                    'sem_rota': [{'id': x.id, 'nome': x.name} for x in ls
+                                 if x.id not in p['locais']]}
+                   for cid, nome, ls in c['grupos']],
     })
 
 
@@ -425,6 +473,9 @@ def api_rotas_dia(cid):
             'prazo': _hora(o.prazo, '%H:%M') if o.prazo else None,
             'resolvida': ({'quem': o.quem_resolveu.name, 'hora': _hora(o.resolvida_em, '%H:%M'),
                            'resolucao': o.resolucao or ''} if o.status == 'resolvida' else None),
+            # O aviso antigo tirado da fila no saneamento (teste de estresse
+            # 2): não se atende por aqui — reabre-se nas Demandas.
+            'legado': o.status == 'legado',
             # Teste 360-2: o andamento (recebido → em atendimento → concluído).
             'historico': [f"{_hora(h['quando'], '%H:%M')} — {h['texto']}"
                           for h in ocorrencias_do_publico.historico(o)],

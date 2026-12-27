@@ -87,6 +87,15 @@ def _turno(itens):
     return saida
 
 
+def _aberto_as(criada_em):
+    """Quando o aviso chegou, por extenso: "aberto às 10:15" (hoje) ou
+    "aberto em 20/12 às 10:15" — o aviso antigo não parece de hoje."""
+    quando = tempo.local(criada_em)
+    if quando.date() == tempo.hoje():
+        return f'aberto às {quando:%H:%M}'
+    return f'aberto em {quando:%d/%m} às {quando:%H:%M}'
+
+
 @api.get('/campo/inicio')
 @login_required
 def campo_inicio():
@@ -100,7 +109,10 @@ def campo_inicio():
         'tem_locais': bool(c['locais']),
         'turno': _turno(c['turno_por_local']),
         'material': _nova('app/materiais') if c['usa_material'] else None,
-        'equipe': _nova('app/equipe') if c['lanca_presenca'] else None,
+        'equipe': _nova('app/equipe') if c['ve_a_equipe'] else None,
+        # Quem só vê a equipe (o encarregado) lê "Equipe de hoje"; quem lança
+        # a presença lê o botão de sempre.
+        'equipe_so_ver': bool(c['ve_a_equipe'] and not c['lanca_presenca']),
         'visitas': ({'url': _nova('app/visitas'), 'abertas': c['visitas_abertas']}
                     if c['lanca_presenca'] else None),
         'ocorrencias': [{
@@ -110,6 +122,9 @@ def campo_inicio():
             'titulo': o.titulo,
             'ponto': o.ponto.nome,
             'hora': _hora(o.criada_em, '%H:%M'),
+            # O horário dito por extenso (teste de estresse 2: "Porta · 10:15"
+            # não dizia o que era o 10:15 — nem de que dia).
+            'aberto': _aberto_as(o.criada_em),
             'texto': o.texto or '',
             'sua': o.responsavel_id == u.id,
             'url': _nova('app/turno', ponto=o.ponto.codigo_qr),

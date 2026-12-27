@@ -91,6 +91,22 @@ describe('seus locais', () => {
     expect(screen.getByTestId('sem-nota-detalhe')).toHaveTextContent(detalhe);
   });
 
+  it('base pequena: o portal segue a régua do painel e não mostra nota enganosa (teste de estresse 2)', () => {
+    const detalhe = 'Só 1 item apurado no período (aderência à rota: 0 de 1). A nota aparece com pelo menos 5 itens apurados ou quando o período fechar: com tão pouco, um item só decidiria a nota.';
+    const pequena = { situacao: 'base_insuficiente' as const, texto: 'sem nota ainda: base pequena', detalhe };
+    const { unmount } = abrir(<InicioDoPortal dados={inicio({ linhas: [
+      { id: 5, nome: 'CD novo', nota: null, sem_nota: pequena, abertos: 1, avisos_qr: 2, url: '/novo/cliente/locais/5' }] })} />);
+    expect(screen.getByTestId('nota-base-pequena')).toHaveTextContent('sem nota ainda: base pequena');
+    expect(screen.getByTestId('nota-base-pequena')).toHaveAttribute('title', detalhe);
+    expect(screen.queryByText(/Crítica/)).toBeNull();
+    // O que está em aberto no local: os chamados e os avisos do QR, cada um com o seu nome.
+    expect(screen.getByTestId('em-aberto-do-local')).toHaveTextContent('1 chamado(s) em aberto · 2 aviso(s) do QR em aberto');
+    unmount();
+    abrir(<LocalDoPortal dados={local({ nota: null, sem_nota: pequena })} />);
+    expect(screen.getByTestId('nota-base-pequena')).toBeInTheDocument();
+    expect(screen.getByTestId('sem-nota-detalhe')).toHaveTextContent(detalhe);
+  });
+
   it('sem local nem cobrança', () => {
     abrir(<InicioDoPortal dados={inicio({ linhas: [], cobrancas: [] })} />);
     expect(screen.getByText('Nenhum local ligado à sua conta ainda. Fale com o seu gerente na Trino.')).toBeInTheDocument();

@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from conftest import MANIFESTO, abrir, abrir_contexto, entrar
+from conftest import MANIFESTO, abrir, abrir_contexto, entrar, saudacao
 
 
 @pytest.fixture(autouse=True)
@@ -54,7 +54,7 @@ def test_so_o_administrador_abre(servidor, navegador):
         r = pg.goto(servidor['base'] + '/novo/admin/armazenamento')
         assert r.status == 403
         pg.goto(servidor['base'] + '/novo/')
-        pg.get_by_role('heading', name='Olá, Sueli').wait_for()
+        pg.get_by_role('heading', name=saudacao('Sueli')).wait_for()
         assert pg.locator('.fc-lat-item', has_text='Armazenamento de fotos').count() == 0
     finally:
         b.close()

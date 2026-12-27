@@ -89,15 +89,26 @@ def test_nota_media_dos_indicadores_com_dado(app_module, cena):
         assert x['indicadores']['chamados'] == {'bom': 1, 'base': 2, 'pct': 50.0}
         assert x['indicadores']['visitas']['pct'] is None
         assert x['indicadores']['ocorrencias']['pct'] is None
-        assert x['nota'] == 50.0 and x['faixa'] == 'critica'
+        # Teste de estresse 2: 4 itens apurados num período ainda aberto não
+        # dão nota (a base mínima é 5) — a conta fica em ``nota_parcial``.
+        assert x['nota'] is None and x['faixa'] is None
+        assert (x['situacao'], x['base'], x['nota_parcial']) == ('base_insuficiente', 4, 50.0)
         vazio = servico.nota_do_local(fabrica.local(CONTRATOS_SEMEADOS[1]),
                                       hoje - timedelta(days=7), hoje)
         assert vazio['nota'] is None and vazio['faixa'] is None
 
 
 def test_painel_por_perfil(app_module, cena):
-    linha = {'local': 'Shopping Centro', 'local_id': cena['local'], 'nota': '50,0 · Crítica',
-             'faixa': 'critica', 'sem_nota': None, 'atrasadas': 0, 'elogios': None,
+    # Teste de estresse 2: a base do período em aberto é pequena (4 itens),
+    # então o painel não classifica o local — diz o que há.
+    linha = {'local': 'Shopping Centro', 'local_id': cena['local'], 'nota': None,
+             'faixa': None, 'atrasadas': 0, 'elogios': None,
+             'sem_nota': {
+                 'situacao': 'base_insuficiente', 'texto': 'sem nota ainda: base pequena',
+                 'detalhe': 'Só 4 itens apurados no período (aderência à rota: 1 de 2; '
+                            'chamados no prazo: 1 de 2). A nota aparece com pelo menos 5 '
+                            'itens apurados ou quando o período fechar: com tão pouco, um '
+                            'item só decidiria a nota.'},
              'atrasadas_url': f"/novo/demandas/?local={cena['local']}&situacao=atrasada",
              # aderência à rota, ocorrências, visitas, chamados no prazo
              'indicadores': [{'pct': '50,0%', 'base': '1 de 2'}, None, None,
@@ -106,7 +117,7 @@ def test_painel_por_perfil(app_module, cena):
     d = fabrica.ler(coord, '/api/v1/painel')
     assert d['linhas'] == [linha]
     # A gestão vê agrupado por cliente, com a nota média de cada um.
-    assert d['grupos'] == [{'cliente': 'Grupo GL', 'media': '50,0', 'linhas': [linha]}]
+    assert d['grupos'] == [{'cliente': 'Grupo GL', 'media': '—', 'linhas': [linha]}]
     assert d['indicadores'] == ['Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes',
                                 'Chamados no prazo']
     sup = fabrica.entrar(app_module, 'sup.pn@trino.com')

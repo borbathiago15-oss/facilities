@@ -14,7 +14,7 @@ export type Atalho = { nome: string; icone: string; url: string; texto: string }
 export type DadosDoInicio = {
   /** O recado de quem foi trazido de volta ao Início (o flash da antiga). */
   recados?: { tipo: string; texto: string }[];
-  primeiro_nome: string; data: string; perfil: string; locais_na_carteira: number | null;
+  primeiro_nome: string; saudacao?: string; data: string; perfil: string; locais_na_carteira: number | null;
   abrir_chamado: string | null; numeros: Numero[]; primeiro: ItemDaFila[]; fila: string;
   atalhos: Atalho[];
   administrador: { empresas: string; clientes: string; estados: string; locais: string; pessoas: string } | null;

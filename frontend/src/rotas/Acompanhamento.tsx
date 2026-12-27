@@ -93,6 +93,7 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
         <label className="visually-hidden" htmlFor="fdata">Dia</label>
         <input className="form-control w-auto" id="fdata" type="date" name="data" defaultValue={dados.data} />
         <button className="btn btn-outline-primary" type="submit">Ver o dia</button>
+        <Ir className="btn btn-outline-secondary ms-auto" href={`/novo/rotas/ao-vivo?local=${loc.id}`}><i className="bi bi-broadcast" aria-hidden="true"></i> Rotas ao vivo deste local</Ir>
       </form>
       <div className="fc-cartao mb-3 d-flex flex-wrap gap-4">
         <div><div className="small text-muted">Aderência à rota</div><div className="fs-3 fw-bold">{pct(a.pct)}</div></div>
@@ -139,9 +140,10 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
               </span>
             )}
             {o.atrasada ? <span className="badge text-bg-danger">fora do prazo ({o.prazo})</span>
-              : (o.prazo && o.status !== 'resolvida' && <span className="small text-muted">prazo {o.prazo}</span>)}
+              : (o.prazo && o.status !== 'resolvida' && o.status !== 'legado' && <span className="small text-muted">prazo até {o.prazo}</span>)}
             <span className="ms-auto small">
               {o.resolvida ? <>{o.resolvida.quem} · {o.resolvida.hora}{o.resolvida.resolucao && `: ${o.resolvida.resolucao}`}</>
+                : o.legado ? <span className="text-muted">encerrado como legado (reabre nas Demandas)</span>
                 : dados.pode_atender && (
                   <form method="post" className="d-inline-flex gap-1 m-0" onSubmit={submeter(`${API}/ocorrencias/${o.id}/resolver`)}>
                     <input type="hidden" name="data" value={dados.data} />

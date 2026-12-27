@@ -44,6 +44,27 @@ def hoje():
     return agora().date()
 
 
+def saudacao(quando=None):
+    """A saudação da hora, no fuso da operação: "Bom dia" (das 5h ao
+    meio-dia), "Boa tarde" (até as 18h), "Boa noite" (teste de estresse 2:
+    o "Olá" igual a qualquer hora, inclusive para o turno da noite)."""
+    hora = (local(quando) if quando is not None else agora()).hour
+    if 5 <= hora < 12:
+        return 'Bom dia'
+    return 'Boa tarde' if 12 <= hora < 18 else 'Boa noite'
+
+
+def primeiro_nome(nome):
+    """O primeiro nome para a saudação ("Ana" de "  ana  maria souza"): sem
+    espaço sobrando e com a inicial maiúscula quando o cadastro veio todo em
+    minúsculas. Nome vazio → ''."""
+    partes = (nome or '').split()
+    if not partes:
+        return ''
+    primeiro = partes[0]
+    return primeiro.capitalize() if primeiro.islower() else primeiro
+
+
 def local(dt):
     """Datetime gravado em UTC → *aware* no fuso da operação. None → None.
 

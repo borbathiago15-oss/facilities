@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from conftest import abrir_contexto, entrar
+from conftest import abrir_contexto, entrar, saudacao
 
 MANIFESTO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          'facilities', 'static', 'app', '.vite', 'manifest.json')
@@ -36,7 +36,7 @@ def test_casca_react_no_celular_e_no_pc(servidor, navegador, perfil):
         pg = ctx.new_page()
         entrar(pg, servidor['base'], 'admin@e2e.test')
         pg.goto(servidor['base'] + '/novo/')
-        pg.get_by_role('heading', name='Olá, Administrador').wait_for()
+        pg.get_by_role('heading', name=saudacao('Administrador')).wait_for()
         dentro = "document.getElementById('fc-lateral').getBoundingClientRect().right > 0"
         assert pg.locator('.fc-lat-item', has_text='Pessoas e acessos').count() == 1
         assert pg.evaluate('document.documentElement.scrollWidth') <= pg.viewport_size['width']
@@ -70,7 +70,7 @@ def test_inicio_do_campo_em_react(servidor, navegador, perfil):
         pg = ctx.new_page()
         entrar(pg, servidor['base'], 'ana@e2e.test')
         pg.goto(servidor['base'] + '/novo/app')
-        pg.get_by_role('heading', name='Olá, Ana').wait_for()
+        pg.get_by_role('heading', name=saudacao('Ana')).wait_for()
         # A moldura do aplicativo: navegação embaixo, sem o menu lateral do site.
         nav = pg.get_by_role('navigation', name='Aplicativo de campo')
         assert nav.is_visible() and pg.locator('#fc-lateral').count() == 0

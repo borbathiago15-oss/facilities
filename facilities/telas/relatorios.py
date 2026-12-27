@@ -381,7 +381,9 @@ def api_painel():
         'resumo': {'media': media(resumo),
                    'faixas': [[v, resumo['faixas'][k]] for k, v in faixas.items()],
                    'sem_dado': resumo['sem_dado'],
-                   'em_andamento': resumo.get('em_andamento', 0)},
+                   'em_andamento': resumo.get('em_andamento', 0),
+                   'base_insuficiente': resumo.get('base_insuficiente', 0)},
+        'base_minima': pns.BASE_MINIMA,
         'linhas': [linha(x) for x in c['linhas']],
         'grupos': ([{'cliente': g['cliente'], 'media': media(g['resumo']),
                      'linhas': [linha(x) for x in g['linhas']]} for g in c['grupos']]

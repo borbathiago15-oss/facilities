@@ -73,9 +73,17 @@ def contexto_inicio():
     abertos = dict(db.session.query(Chamado.client_id, db.func.count(Chamado.id))
                    .filter(Chamado.client_id.in_(ids), Chamado.status.in_(STATUS_EM_ABERTO))
                    .group_by(Chamado.client_id).all())
+    # Teste de estresse 2: o aviso do público pelo QR em aberto também é
+    # coisa esperando a equipe — a linha do local dizia só "chamado(s)".
+    from facilities.rotas.models import OCORRENCIAS_EM_ABERTO, OcorrenciaPublica
+    avisos = dict(db.session.query(OcorrenciaPublica.client_id,
+                                   db.func.count(OcorrenciaPublica.id))
+                  .filter(OcorrenciaPublica.client_id.in_(ids),
+                          OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO))
+                  .group_by(OcorrenciaPublica.client_id).all())
     cobrancas = [c for c in servico.cobrancas_do_cliente(current_user) if c.status != FECHADA]
     return dict(linhas=notas(locais, de, ate), de=de, ate=ate, faixas=FAIXAS, abertos=abertos,
-                cobrancas=cobrancas, agora=datetime.utcnow())
+                avisos=avisos, cobrancas=cobrancas, agora=datetime.utcnow())
 
 
 def contexto_local(cid):

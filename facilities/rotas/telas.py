@@ -31,7 +31,7 @@ from facilities.rotas.models import (MOTIVOS_NAO_REALIZADA, SITUACOES, TIPOS_DE_
 from facilities.rotas.servico import RegraDaRota
 from facilities.rotas import chegadas, ocorrencias, presenca
 from facilities.rotas.models import (MOTIVOS_ATRASO, MOTIVOS_NAO_FEITO, MOTIVOS_TROCA,
-                                     SITUACOES_OCORRENCIA,
+                                     OCORRENCIAS_EM_ABERTO, SITUACOES_OCORRENCIA,
                                      TIPOS_OCORRENCIA_PUBLICA, ElogioPublico,
                                      OcorrenciaPublica)
 
@@ -140,6 +140,59 @@ def contexto_inicio():
     if not _pode_acompanhar():
         raise Forbidden('As rotas são acompanhadas pela gestão.')
     return dict(locais=clientes_visiveis(), pode_montar=_pode_montar())
+
+
+ATUALIZA_A_CADA_S = 60      # as Rotas ao vivo se atualizam sozinhas
+
+
+def contexto_ao_vivo(args, agora=None):
+    """Rotas ao vivo (pedido do dono, 27/12/2026): as rotas de HOJE, agora,
+    por cliente, local e turno — quem está em rota, as paradas feitas, as
+    pendentes, as atrasadas, o desvio em aberto, o percentual do turno e o que
+    já terminou (a conta é de ``rotas.ao_vivo``).
+
+    Quem abre é quem já acompanha as rotas (a gestão, o supervisor e o
+    visualizador), nos locais da carteira dele. Os filtros: ``cliente`` (a
+    contratante; 0 = locais sem cliente ligado), ``local`` e ``turno`` (o
+    nome). Um cliente não se mistura com outro: com o cliente escolhido só
+    entram os locais dele, e o local de outro cliente (ou de fora da
+    carteira) é ignorado — nunca mostrado. Sem cliente e com local, o cliente
+    é o do local.
+
+    ``atualizando`` (a tela se atualizando sozinha) só lê: a rede de segurança
+    que gera as tarefas de hoje roda quando a tela é aberta."""
+    from facilities.equipes.telas import _clientes_dos_locais
+    from facilities.rotas import ao_vivo
+    if not _pode_acompanhar():
+        raise Forbidden('As rotas são acompanhadas pela gestão.')
+
+    def inteiro(nome):
+        bruto = str(args.get(nome) or '').strip()
+        return int(bruto) if bruto.isdigit() and len(bruto) <= 9 else None
+
+    todos = clientes_visiveis()
+    grupos = _clientes_dos_locais(todos)
+    cliente, local = inteiro('cliente'), inteiro('local')
+    if cliente is not None and cliente not in {cid for cid, _, _ in grupos}:
+        cliente = None
+    do_cliente = [c for cid, _, ls in grupos for c in ls if cliente in (None, cid)]
+    if local is not None and local not in {c.id for c in do_cliente}:
+        local = None
+    if local is not None and cliente is None:
+        cliente = next(cid for cid, _, ls in grupos if any(c.id == local for c in ls))
+        do_cliente = [c for cid, _, ls in grupos for c in ls if cid == cliente]
+    locais = [c for c in do_cliente if local in (None, c.id)]
+    if not args.get('atualizando'):
+        servico.garantir_hoje_e_gravar(locais)
+    painel = ao_vivo.painel(locais, agora, str(args.get('turno') or ''))
+    visiveis = {c.id for c in locais}
+    return dict(
+        painel=painel, cliente=cliente, local=local,
+        clientes=[(cid, nome) for cid, nome, _ in grupos],
+        locais_do_filtro=do_cliente,
+        grupos=[(cid, nome, [c for c in ls if c.id in visiveis]) for cid, nome, ls in grupos
+                if cliente in (None, cid) and any(c.id in visiveis for c in ls)],
+        atualiza_a_cada_s=ATUALIZA_A_CADA_S)
 
 
 def contexto_local(cid):
@@ -662,7 +715,7 @@ def contexto_dia(cid, bruto):
     extras = [e for e in extras if tempo.local(e.concluida_em).date() == d]
     ocors = (OcorrenciaPublica.query.filter(OcorrenciaPublica.client_id == loc.id)
              .order_by(OcorrenciaPublica.criada_em.desc()).limit(200).all())
-    ocors = [o for o in ocors if o.status != 'resolvida'
+    ocors = [o for o in ocors if o.status in OCORRENCIAS_EM_ABERTO
              or tempo.local(o.criada_em).date() == d]
     inicio_do_dia = tempo.para_utc(d, datetime.min.time())
     elogios = (ElogioPublico.query.filter(ElogioPublico.client_id == loc.id,

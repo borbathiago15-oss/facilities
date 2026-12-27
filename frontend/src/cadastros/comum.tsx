@@ -116,6 +116,18 @@ export async function enviar(url: string, corpo: FormData | Record<string, unkno
   return { ok: r.ok, dados };
 }
 
+/** O endereço de volta é a tela em que a pessoa já está? (Só o caminho: a
+ *  busca — ``?aba=rotas`` — e a âncora não mudam de tela.) */
+export function naMesmaTela(destino: string): boolean {
+  try {
+    const alvo = new URL(destino, window.location.origin);
+    return alvo.origin === window.location.origin
+      && alvo.pathname.replace(/\/+$/, '') === window.location.pathname.replace(/\/+$/, '');
+  } catch {
+    return false;
+  }
+}
+
 /** O envio de formulário das telas dos cadastros: manda, e vai ao endereço
  * de volta com o recado (o mesmo caminho da tela antiga depois do POST).
  * Sem endereço (falta de sinal, erro de servidor), o recado aparece aqui. */
@@ -130,6 +142,15 @@ export function useFormulario() {
     setErro(null);
     enviar(url, corpo).then(({ dados }) => {
       setOcupado(false);
+      // Teste de estresse 2: a recusa que volta à MESMA tela (centro de custo
+      // repetido, horário inválido…) não navega — navegar recarregava a
+      // página e apagava tudo o que a pessoa tinha digitado. O recado
+      // aparece aqui e o formulário fica como está, para corrigir e reenviar.
+      if (dados.error && dados.destino && naMesmaTela(dados.destino)) {
+        setErro(dados.error);
+        window.scrollTo(0, 0);
+        return;
+      }
       if (dados.destino) { ir(dados.destino, dados.recados); return; }
       setErro(dados.error || 'Algo deu errado. Tente de novo.');
       window.scrollTo(0, 0);

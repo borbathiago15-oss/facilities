@@ -320,11 +320,19 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
     c = _cliente(app_module)
     a = mais['local']
     padrao = (_data(-29), _data(0))                      # os últimos 30 dias, até hoje
-    boa = {'faixa': 'boa', 'texto': '100,0 · Boa'}       # 1 chamado, resolvido no prazo
-    for busca, (de, ate), nota in (
-            ('', padrao, boa),
-            ('?de=2026-01-01&ate=2026-01-31', ('2026-01-01', '2026-01-31'), None),
-            ('?de=xpto', padrao, boa)):
+    # Teste de estresse 2: 1 chamado e 1 aviso do QR resolvidos no prazo, num
+    # período ainda aberto, não dão nota (nem "100,0 · Boa", nem "0,0 ·
+    # Crítica"): o portal diz que a base é pequena, com o que há.
+    pequena = {'situacao': 'base_insuficiente', 'texto': 'sem nota ainda: base pequena',
+               'detalhe': 'Só 2 itens apurados no período (ocorrências no prazo: 1 de 1; '
+                          'chamados no prazo: 1 de 1). A nota aparece com pelo menos 5 '
+                          'itens apurados ou quando o período fechar: com tão pouco, um '
+                          'item só decidiria a nota.'}
+    nada = {'situacao': 'sem_movimento', 'texto': 'sem movimento no período', 'detalhe': ''}
+    for busca, (de, ate), sem_nota in (
+            ('', padrao, pequena),
+            ('?de=2026-01-01&ate=2026-01-31', ('2026-01-01', '2026-01-31'), nada),
+            ('?de=xpto', padrao, pequena)):
         r = c.get('/api/v1/cliente/' + busca)
         _sem_nada_da_equipe(_corpo(r))
         assert r.get_json() == {
@@ -332,11 +340,11 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
             # Só as cobranças em andamento, cada uma com a situação e o prazo.
             'cobrancas': [_vidros(mais)],
             # Só os locais do cliente; sem movimento no período, sem nota.
-            'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': nota, 'abertos': 0,
+            'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': None, 'abertos': 0,
+                        # Os avisos do público pelo QR em aberto no local.
+                        'avisos_qr': 0,
                         # Sem nota em janeiro: não houve nada (não é "em andamento").
-                        'sem_nota': None if nota else {
-                            'situacao': 'sem_movimento', 'texto': 'sem movimento no período',
-                            'detalhe': ''},
+                        'sem_nota': sem_nota,
                         'url': f'/novo/cliente/locais/{a}?de={de}&ate={ate}'}],
             'links': {'cobrancas': '/novo/cliente/cobrancas'},
         }, busca
@@ -367,7 +375,8 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     d = r.get_json()
     assert d['local'] == {'id': a, 'nome': 'Shopping Centro'}
     assert (d['de'], d['ate']) == (_data(-29), _data(0))
-    assert d['nota'] == {'faixa': 'boa', 'texto': '100,0 · Boa'}
+    # Teste de estresse 2: com 2 itens apurados e o período em aberto, sem nota.
+    assert d['nota'] is None and d['sem_nota']['situacao'] == 'base_insuficiente'
     assert [(i['chave'], i['rotulo'], i['pct'], i['base']) for i in d['indicadores']] == [
         ('aderencia', 'Aderência à rota', '—', 'sem movimento'),
         # O aviso do público do período: o cliente não definiu prazo, vale o SLA
@@ -508,7 +517,7 @@ def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
              'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida', 'quando': quando,
              'resolvido': resolvido, 'resolucao': 'Desentupida'}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
-                 ('resolvida', 'Resolvida'))
+                 ('resolvida', 'Resolvida'), ('legado', 'Legado (encerrado sem atendimento)'))
     for busca, situacao, avisos in (
             ('?aba=qr', '', [aviso]),
             ('?aba=qr&situacao=resolvida', 'resolvida', [aviso]),
@@ -734,7 +743,7 @@ def test_a_lista_da_equipe_traz_as_cobrancas_e_os_avisos(app_module, mais):
              'responsavel': dono,
              'url': f"/novo/rotas/locais/{a}/dia?data={tempo.fmt(criada, '%Y-%m-%d')}"}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
-                 ('resolvida', 'Resolvida'))
+                 ('resolvida', 'Resolvida'), ('legado', 'Legado (encerrado sem atendimento)'))
     for busca, situacao, avisos in (('?aba=qr', '', [aviso]),
                                     ('?aba=qr&situacao=resolvida', 'resolvida', [aviso]),
                                     ('?aba=qr&situacao=aberta', 'aberta', [])):

@@ -86,7 +86,7 @@ def contexto_inicio():
     ``/api/v1/campo/inicio``)."""
     from facilities.rotas import ocorrencias
     from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
-    from facilities.equipes.servico import PERFIS_QUE_LANCAM
+    from facilities.equipes.servico import PERFIS_QUE_LANCAM, PERFIS_QUE_VEEM_A_EQUIPE
     from facilities.materiais.servico import PERFIS_QUE_CONSOMEM
     from facilities.visitas import servico as visitas
     locais = clientes_visiveis()
@@ -94,6 +94,9 @@ def contexto_inicio():
     return dict(locais=locais, **_hoje_do_posto(locais),
                 turno_por_local=_turno_por_local(locais),
                 lanca_presenca=lanca,
+                # O encarregado vê a equipe do dia, sem lançar a presença
+                # (teste de estresse 2).
+                ve_a_equipe=current_user._effective_role() in PERFIS_QUE_VEEM_A_EQUIPE,
                 usa_material=current_user._effective_role() in PERFIS_QUE_CONSOMEM,
                 visitas_abertas=len(visitas.abertas([c.id for c in locais],
                                                     current_user)) if lanca else 0,

@@ -509,7 +509,7 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
                    {'cliente': 'Sem cliente', 'media': '—', 'linhas': [sul, norte]}]
         if gestao else None,
         'resumo': {'media': '75,0', 'faixas': [['Crítica', 0], ['Atenção', 1], ['Boa', 0]],
-                   'sem_dado': 2 if gestao else 0, 'em_andamento': 0}}
+                   'sem_dado': 2 if gestao else 0, 'em_andamento': 0, 'base_insuficiente': 0}}
     hoje = tempo.hoje()
     # Nos últimos 30 dias o Shopping Centro não tem nada vencido nem encerrado,
     # mas tem um chamado em aberto (o da não conformidade do checklist): está
@@ -528,7 +528,7 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
                    {'cliente': 'Sem cliente', 'media': '—', 'linhas': [sul, norte]}]
         if gestao else None,
         'resumo': {'media': '—', 'faixas': [['Crítica', 0], ['Atenção', 0], ['Boa', 0]],
-                   'sem_dado': 3 if gestao else 1, 'em_andamento': 1}}
+                   'sem_dado': 3 if gestao else 1, 'em_andamento': 1, 'base_insuficiente': 0}}
     # Mais de 366 dias: o período é cortado para um ano até o fim pedido.
     cortado = dict(setembro, de='2025-09-30', de_br='30/09/2025')
     for busca, esperado in (('?de=2026-09-01&ate=2026-09-30', setembro),
@@ -538,7 +538,8 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
         d = fabrica.ler(c, '/api/v1/painel' + busca)
         if gestao:
             d = so_os_semeados(d)
-        assert d == dict(esperado, faixa_critica=70, faixa_boa=85, indicadores=INDICADORES), busca
+        assert d == dict(esperado, faixa_critica=70, faixa_boa=85, base_minima=5,
+                         indicadores=INDICADORES), busca
         _leva_a_nova(c, '/painel' + busca)
     assert (date.fromisoformat(cortado['ate']) - date.fromisoformat(cortado['de'])).days == 365
 

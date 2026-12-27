@@ -18,7 +18,7 @@ export type Foto = { ref: string; legenda: string; url: string };
 
 /** Por que o local está sem nota (teste de estresse): ``em_andamento`` (há
  *  movimento, nada venceu nem foi encerrado ainda) ou ``sem_movimento``. */
-export type SemNota = { situacao: 'em_andamento' | 'sem_movimento'; texto: string; detalhe: string };
+export type SemNota = { situacao: 'em_andamento' | 'sem_movimento' | 'base_insuficiente'; texto: string; detalhe: string };
 
 export type CorpoDoRelatorio = {
   nota: { texto: string; faixa: string } | null;
@@ -36,7 +36,14 @@ export type CorpoDoRelatorio = {
    *  fechamento, nas mesmas frases do PDF. Ausente/nulo no mês fechado. */
   andamento?: {
     apurado_ate: string; dias_restantes: number;
-    tarefas: { apuradas: number; no_prazo: number; vencidas: number; a_vencer: number; programadas: number; faltam: number };
+    /** ``a_vencer`` = ``a_vencer_hoje`` + ``a_vencer_depois`` (as que o
+     *  agendador já gerou para os próximos dias); ``programadas`` são só as
+     *  ainda não geradas; ``total_do_mes`` = apuradas + a_vencer + programadas
+     *  (teste de estresse 2: cada tarefa contada uma vez). */
+    tarefas: {
+      apuradas: number; no_prazo: number; vencidas: number; a_vencer: number; programadas: number; faltam: number;
+      a_vencer_hoje?: number; a_vencer_depois?: number; previstas?: number; total_do_mes?: number;
+    };
     aderencia: { no_ritmo: string; melhor: string }; nota: { no_ritmo: string; melhor: string };
     frases: string[];
   } | null;

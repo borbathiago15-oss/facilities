@@ -532,10 +532,19 @@ TIPOS_OCORRENCIA_PUBLICA = {
 OCORRENCIA_ABERTA = 'aberta'
 OCORRENCIA_EM_ATENDIMENTO = 'em_atendimento'
 OCORRENCIA_RESOLVIDA = 'resolvida'
+# Teste de estresse 2 (27/12/2026): o aviso antigo, sem prazo e sem
+# responsável, que a gestão tira da fila no saneamento (``rotas/saneamento``).
+# Não é "resolvido": fica gravado, fora das contas de prazo, e pode ser
+# reaberto. É só um valor a mais desta coluna — o schema não muda.
+OCORRENCIA_LEGADO = 'legado'
+# "Em aberto" é isto, e não "tudo o que não foi resolvido": o legado não
+# espera ninguém.
+OCORRENCIAS_EM_ABERTO = (OCORRENCIA_ABERTA, OCORRENCIA_EM_ATENDIMENTO)
 SITUACOES_OCORRENCIA = {
     OCORRENCIA_ABERTA: 'Recebida',
     OCORRENCIA_EM_ATENDIMENTO: 'Em atendimento',
     OCORRENCIA_RESOLVIDA: 'Resolvida',
+    OCORRENCIA_LEGADO: 'Legado (encerrado sem atendimento)',
 }
 
 

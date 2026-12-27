@@ -7,7 +7,7 @@ import re
 import sqlite3
 from datetime import datetime
 
-from conftest import abrir, abrir_contexto, entrar, esperar, tela_pronta
+from conftest import abrir, abrir_contexto, entrar, esperar, saudacao, tela_pronta
 from servidor import SENHA
 
 
@@ -52,7 +52,7 @@ def test_o_inicio_e_os_avisos(servidor, navegador, perfil, conta):
         pg = ctx.new_page()
         entrar(pg, base, 'admin@e2e.test')
         abrir(pg, base + conta + '/', 'inicio')
-        assert pg.get_by_role('heading', name='Olá, Administrador').is_visible()
+        assert pg.get_by_role('heading', name=saudacao('Administrador')).is_visible()
         assert pg.get_by_role('heading', name='O que espera você hoje').is_visible()
         assert pg.locator('text=Primeiros passos do administrador').is_visible()
         _sem_rolagem(pg, 'o início')
@@ -236,7 +236,7 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
         pg.locator('summary', has_text='Sueli Supervisora').click()
         pg.get_by_role('button', name='Ver como Sueli Supervisora, só para ver').click()
         pg.wait_for_url('**/novo/app')
-        pg.get_by_role('heading', name='Olá, Sueli').wait_for()
+        pg.get_by_role('heading', name=saudacao('Sueli')).wait_for()
         faixa = pg.get_by_test_id('faixa-ver-como')
         faixa.wait_for()
         assert 'está vendo o sistema como Sueli Supervisora (Supervisor)' in faixa.inner_text()
@@ -248,7 +248,7 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
                            ".getBoundingClientRect().bottom - 1")
         # O site é o da Sueli: o menu dela (sem Pessoas), o nome dela, a faixa.
         abrir(pg, base + conta + '/', 'inicio')
-        assert pg.get_by_role('heading', name='Olá, Sueli').is_visible()
+        assert pg.get_by_role('heading', name=saudacao('Sueli')).is_visible()
         assert pg.get_by_test_id('faixa-ver-como').is_visible()
         assert pg.locator('#fc-lateral a', has_text='Pessoas e acessos').count() == 0
         _sem_rolagem(pg, 'o início no Ver como')
@@ -288,7 +288,7 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
         pg.once('dialog', lambda d: (avisos.append(d.message), d.accept()))
         pg.get_by_role('button', name='Ver como Sueli Supervisora e testar envios').click()
         pg.wait_for_url('**/novo/app')
-        pg.get_by_role('heading', name='Olá, Sueli').wait_for()
+        pg.get_by_role('heading', name=saudacao('Sueli')).wait_for()
         assert 'fica gravado em nome de Sueli Supervisora' in avisos[0]
         pg.get_by_test_id('faixa-ver-como').wait_for()
         assert 'Os envios valem' in pg.get_by_test_id('faixa-ver-como').inner_text()

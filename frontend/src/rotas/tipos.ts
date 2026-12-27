@@ -139,6 +139,8 @@ export type DadosDoDia = {
     id: number; hora: string; ambiente: string; ponto: string; titulo: string; responsavel: string | null;
     texto: string; foto: string | null; status: string; situacao: string; atrasada: boolean;
     prazo: string | null; resolvida: { quem: string; hora: string; resolucao: string } | null;
+    /** Aviso antigo encerrado como legado no saneamento (não se atende aqui). */
+    legado?: boolean;
     // O andamento, passo a passo ("10:02 — Recebido pelo QR do local").
     historico?: string[];
   }[];
@@ -164,3 +166,39 @@ export type DadosDaExecucao = {
   correcoes: { quando: string; autor: string; motivo: string }[];
   pode_corrigir: boolean;
 };
+
+// ── Rotas ao vivo (27/12/2026) ────────────────────────────────────────────
+/** A conta das paradas — a mesma para a rota, o turno, o local e o resumo. */
+export interface ContaAoVivo {
+  total: number; feitas: number; pendentes: number; atrasadas: number; nao_feitas: number;
+  desvios: number; pct: number | null;
+}
+export interface DesvioAoVivo {
+  tipo: 'nao_realizada' | 'nao_conforme'; onde: string; hora: string; texto: string;
+  chamado: { numero: string; situacao: string; url: string } | null;
+}
+export interface RotaAoVivo extends ContaAoVivo {
+  id: number; nome: string; horario: string; auxiliar: string | null; tambem: string[];
+  estado: 'em_rota' | 'nao_comecou' | 'aguardando' | 'concluida' | 'encerrada'; estado_rotulo: string;
+  ultima: { onde: string; hora: string } | null;
+  proxima: { onde: string; hora: string; atrasada: boolean } | null;
+  terminou: string | null;
+  atrasadas_lista: { onde: string; hora: string }[]; atrasadas_mais: number;
+  desvios_lista: DesvioAoVivo[];
+}
+export interface TurnoAoVivo extends ContaAoVivo {
+  nome: string; horario: string; de_ontem: boolean;
+  estado: 'em_andamento' | 'nao_comecou' | 'encerrado'; estado_rotulo: string;
+  tempo_pct: number | null; em_rota: number; rotas_concluidas: number; rotas: RotaAoVivo[];
+}
+export interface LocalAoVivo extends ContaAoVivo {
+  id: number; nome: string; url_dia: string; turnos: TurnoAoVivo[];
+}
+export interface DadosAoVivo {
+  agora: string; data_br: string; atualiza_a_cada_s: number;
+  clientes: { id: number; nome: string }[]; cliente: number | null;
+  locais: { id: number; nome: string }[]; local: number | null;
+  turnos: string[]; turno: string;
+  resumo: ContaAoVivo & { em_rota: number; rotas: number; rotas_concluidas: number };
+  grupos: { cliente: { id: number; nome: string }; locais: LocalAoVivo[]; sem_rota: { id: number; nome: string }[] }[];
+}

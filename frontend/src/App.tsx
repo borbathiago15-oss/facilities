@@ -60,6 +60,7 @@ const PaginaEstrutura = pedaco(cadastros, 'PaginaEstrutura');
 const PaginaEquipe = pedaco(cadastros, 'PaginaEquipe');
 const PaginaConvites = pedaco(cadastros, 'PaginaConvites');
 const RotasInicio = pedaco(rotas, 'PaginaInicio');
+const RotasAoVivo = pedaco(rotas, 'PaginaAoVivo');
 const RotasLocal = pedaco(rotas, 'PaginaLocal');
 const RotasBiblioteca = pedaco(rotas, 'PaginaBiblioteca');
 const RotasRotaPronta = pedaco(rotas, 'PaginaRotaPronta');
@@ -213,6 +214,7 @@ export function App() {
               <Route path="/novo-contrato/:id/equipe" element={<PaginaEquipe />} />
               <Route path="/convites" element={<PaginaConvites />} />
               <Route path="/rotas" element={<RotasInicio />} />
+              <Route path="/rotas/ao-vivo" element={<RotasAoVivo />} />
               <Route path="/rotas/biblioteca" element={<RotasBiblioteca />} />
               <Route path="/rotas/biblioteca/rotas/nova" element={<RotasRotaPronta />} />
               <Route path="/rotas/biblioteca/rotas/:id" element={<RotasRotaPronta />} />

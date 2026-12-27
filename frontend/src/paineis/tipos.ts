@@ -16,7 +16,9 @@ export type DadosDoPainel = {
   de: string; ate: string; de_br: string; ate_br: string;
   faixa_critica: number; faixa_boa: number;
   indicadores: string[];
-  resumo: { media: string; faixas: [string, number][]; sem_dado: number; em_andamento?: number };
+  resumo: { media: string; faixas: [string, number][]; sem_dado: number; em_andamento?: number; base_insuficiente?: number };
+  /** Quantos itens apurados o período aberto precisa para a nota aparecer. */
+  base_minima?: number;
   linhas: LinhaDoPainel[];
   grupos: { cliente: string; media: string; linhas: LinhaDoPainel[] }[] | null;
 };

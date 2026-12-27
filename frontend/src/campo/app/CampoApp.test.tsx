@@ -131,7 +131,8 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     // Quem saiu da rota vem marcado; o resumo da rota e os avisos, no cartão do local.
     expect(screen.getAllByText('Pela rota')).toHaveLength(2);
     const rotas = screen.getByTestId('rotas-1');
-    expect(rotas).toHaveTextContent('Manhã · 06:00 às 14:00 · Ana da Rota');
+    // Teste de estresse 2: o horário e o nome vêm com rótulo.
+    expect(rotas).toHaveTextContent('Manhã · das 06:00 às 14:00 · quem faz: Ana da Rota');
     expect(rotas).toHaveTextContent('5 de 8 tarefas feitas');
     expect(rotas).toHaveTextContent('1 atrasada');
     expect(screen.getByRole('link', { name: 'Ver as tarefas do dia no site' })).toHaveAttribute('href', '/novo/rotas/locais/1/dia?data=2026-11-04');
@@ -317,5 +318,35 @@ describe('as visitas', () => {
     expect(aceitavel(item({ minimo: '2' }))).toBe('Aceitável: de 2');
     expect(aceitavel(item({ maximo: '9' }))).toBe('Aceitável:  até 9');
     expect(aceitavel(item({}))).toBeNull();
+  });
+});
+
+describe('o encarregado vê a equipe de hoje (teste de estresse 2)', () => {
+  it('quem só vê não tem os botões de presença; o encarregado sem rota e o contato do cliente aparecem no local', () => {
+    const base = equipe();
+    const loc = { ...base.locais[0], tambem: [
+      { nome: 'Enzo Encarregado', papel: 'Encarregado', tipo: 'encarregado' as const, detalhe: 'sem rota nem posto neste dia' },
+      { nome: 'Glória Gestora', papel: 'Contato do cliente', tipo: 'contato' as const, detalhe: 'entra pelo portal do cliente' }] };
+    abrir(<Equipe dados={{ ...base, locais: [loc], pode_lancar: false }} />);
+    // A escala aparece, com a presença que a supervisão lançou — sem os botões.
+    expect(screen.getByText('Ana Souza', { selector: 'b' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Veio' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Faltou' })).toBeNull();
+    expect(screen.queryByText('Alguém cobriu esta falta?')).toBeNull();
+    const tambem = screen.getByTestId('tambem-1');
+    expect(tambem).toHaveTextContent('Também neste local');
+    expect(tambem).toHaveTextContent('Enzo Encarregado');
+    expect(tambem).toHaveTextContent('sem rota nem posto neste dia');
+    expect(tambem).toHaveTextContent('Glória Gestora');
+    expect(tambem).toHaveTextContent('Contato do cliente');
+  });
+
+  it('quem lança (supervisor) continua com os botões, e também vê quem é do local', () => {
+    const base = equipe();
+    const loc = { ...base.locais[0], tambem: [
+      { nome: 'Enzo Encarregado', papel: 'Encarregado', tipo: 'encarregado' as const, detalhe: 'sem rota nem posto neste dia' }] };
+    abrir(<Equipe dados={{ ...base, locais: [loc], pode_lancar: true }} />);
+    expect(screen.getAllByRole('button', { name: 'Veio' }).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('tambem-1')).toHaveTextContent('Enzo Encarregado');
   });
 });

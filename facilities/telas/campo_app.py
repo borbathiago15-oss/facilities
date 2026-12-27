@@ -49,7 +49,7 @@ def _hm(t):
 @bp.get('/novo/app/equipe')
 @login_required
 def equipes_app():
-    eqt._pode_lancar()
+    eqt._pode_ver_a_equipe()
     return _casca()
 
 
@@ -78,7 +78,8 @@ def visitas_app_ver(vid):
 
 def _linha_da_equipe(linha):
     e, p = linha['escala'], linha['presenca']
-    detalhe = f"{linha['posto_nome']} · {_hm(linha['inicio'])} às {_hm(linha['fim'])}"
+    # O horário com rótulo (teste de estresse 2): "das 06:00 às 14:00".
+    detalhe = f"{linha['posto_nome']} · das {_hm(linha['inicio'])} às {_hm(linha['fim'])}"
     if linha['funcao']:
         detalhe += f" · {linha['funcao']}"
     presenca = None
@@ -112,6 +113,9 @@ def _local_da_equipe(loc, c):
             'cobridores': [{'id': chave, 'nome': nome}
                            for chave, nome in c['cobridores'].get(loc.id, [])],
             'rotas': [_rota_do_dia(r) for r in c['rotas'].get(loc.id, [])],
+            # Quem é do local e não está na escala do dia: o encarregado sem
+            # rota e o contato do cliente (teste de estresse 2).
+            'tambem': c['tambem'].get(loc.id, []),
             'avisos': c['avisos'].get(loc.id),
             'url_rotas': (nova(url_for('rotas.dia', cid=loc.id, data=c['dia'].isoformat()))
                           if c['acompanha_rotas'] else None)}
@@ -132,6 +136,9 @@ def api_equipes_app():
     return _sem_cache({
         'dia': c['dia'].strftime('%d/%m/%Y'), 'data': c['dia'].isoformat(),
         'e_hoje': c['dia'] == c['hoje'],
+        # O encarregado vê a equipe; quem lança a presença é o supervisor ou
+        # a gestão (teste de estresse 2).
+        'pode_lancar': c['pode_lancar'],
         'ontem': do_dia(c['ontem']),
         'amanha': do_dia(c['amanha']) if c['amanha'] else None,
         'situacoes': [[k, v] for k, v in c['situacoes'].items()],

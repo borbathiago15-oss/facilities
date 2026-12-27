@@ -119,7 +119,7 @@ def test_trocar_o_checklist_da_area(app_module, montado):
     j = fabrica.enviar(c, f'{API}/{cid}/areas/{sala}/checklist', {'checklist_id': str(banheiro)})
     assert fabrica.frases(j) == [
         'Sala de reunião: checklist "Limpeza de banheiro — padrão Trino". Vale para as '
-        'linhas de rota que você incluir daqui em diante.']
+        'linhas de rota desta área daqui em diante.']
     assert _areas(app_module, cid)['Sala de reunião'][1] == 'Limpeza de banheiro — padrão Trino'
     [area] = [p for p in fabrica.ler(c, f'{API}/{cid}')['areas'] if p['id'] == sala]
     assert area['checklist_id'] == banheiro

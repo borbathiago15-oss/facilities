@@ -102,10 +102,21 @@ def acao_criar_centro(ctid, dados):
 def contexto_centro(cid, aba):
     from facilities.rotas.models import Rota
     loc = _centro(cid)
+    # Os modelos da biblioteca que a área pode usar (teste de estresse 2). Se
+    # a biblioteca ainda não estava instalada, ela é semeada aqui — e gravada,
+    # para o modelo escolhido existir quando a troca chegar.
+    if centros.instalar_biblioteca(current_user):
+        db.session.commit()
+        loc = _centro(cid)
+    biblioteca = centros.modelos_da_biblioteca(loc)
+    areas = centros.areas(loc)
     return dict(local=loc, aba=aba,
-                areas=centros.areas(loc),
+                areas=areas,
                 numeros=montagem.numeros_dos_pontos(loc.id),
                 checklists=centros.checklists_do_centro(loc),
+                biblioteca=biblioteca,
+                situacoes={p.id: centros.situacao_do_checklist(p) for p in areas},
+                sla=_sla_do_cliente(loc),
                 raio=_raio(loc),
                 rotas=Rota.query.filter_by(client_id=loc.id)
                 .order_by(Rota.is_active.desc(), Rota.hora_inicio, Rota.nome).all())
@@ -127,12 +138,16 @@ def acao_trocar_checklist(cid, pid, dados):
     loc = _centro(cid)
     ponto = db.get_or_404(PontoInspecao, pid)
     try:
-        m = centros.trocar_checklist(loc, ponto, dados.get('checklist_id'))
+        m, mudadas = centros.trocar_checklist(loc, ponto, dados.get('checklist_id'),
+                                              current_user)
         db.session.commit()
-    except CadastroInvalido as erro:
+    except _regras() as erro:
         return _erro(erro, url_for('centros.centro', cid=loc.id))
-    flash(f'{ponto.nome}: checklist "{m.nome}". Vale para as linhas de rota que você incluir '
-          'daqui em diante.', 'success')
+    # Teste de estresse 2: a troca também acerta a rota já montada.
+    nas_rotas = (f'{mudadas} linha(s) de rota desta área passaram para ele; as tarefas que '
+                 'ainda não começaram já saem com o checklist novo.' if mudadas else
+                 'Vale para as linhas de rota desta área daqui em diante.')
+    flash(f'{ponto.nome}: checklist "{m.nome}". {nas_rotas}', 'success')
     return url_for('centros.centro', cid=loc.id)
 
 
@@ -177,6 +192,16 @@ def contexto_rota(cid, rid):
 def _raio(loc):
     from facilities.rotas import gps
     return gps.raio_do_local(loc)
+
+
+def _sla_do_cliente(loc):
+    """O prazo (SLA) dos avisos do público pelo QR neste cliente, por
+    categoria — é o que vale para as áreas da rota. A criação simples da rota
+    mostra a tolerância e este prazo (teste de estresse 2)."""
+    from facilities.rotas import sla
+    return [{'tipo': x['tipo'], 'rotulo': x['rotulo'], 'prazo': sla.em_palavras(x['minutos']),
+             'origem': sla.ROTULO_DA_ORIGEM[x['origem']]}
+            for x in sla.tabela_do_cliente(loc.contratante)]
 
 
 def _replanejar(r):

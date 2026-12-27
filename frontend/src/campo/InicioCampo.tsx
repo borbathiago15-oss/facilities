@@ -1,7 +1,7 @@
 // O início do aplicativo de campo ("Meu posto"): o turno de hoje por local,
 // os avisos do público, o que a gestão pediu, o que ficou pendente e os
 // chamados. Mesmos dados e regras da tela antiga (campo.rotas.contexto_inicio).
-import type { Eu } from '../api';
+import { saudar, type Eu } from '../api';
 import { AvisosCelular } from './AvisosCelular';
 import { Destino } from './CascaCampo';
 import type { InicioDoCampo, LocalDoTurno } from './tipos';
@@ -60,7 +60,7 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
   const d = dados;
   return (
     <>
-      <h1 className="fc-titulo">Olá, {eu.primeiro_nome}</h1>
+      <h1 className="fc-titulo">{saudar(eu.saudacao, eu.primeiro_nome)}</h1>
       <p className="fc-sub">{d.hoje} · {eu.perfil}</p>
 
       <Destino className="btn btn-primary btn-lg w-100 fc-app-acao mb-3" href={d.links.ler_qr}>
@@ -81,7 +81,7 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
       )}
       {d.equipe && (
         <Destino className="btn btn-outline-primary w-100 fc-app-acao mb-2" href={d.equipe}>
-          <i className="bi bi-people" aria-hidden="true"></i> Equipe de hoje, por cliente (presença, rotas e avisos)
+          <i className="bi bi-people" aria-hidden="true"></i> {d.equipe_so_ver ? 'Equipe de hoje nos meus locais (quem está escalado, rotas e avisos)' : 'Equipe de hoje, por cliente (presença, rotas e avisos)'}
         </Destino>
       )}
       {d.visitas && (
@@ -98,7 +98,7 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
               <span><span className="badge text-bg-warning">Checar aviso</span>{o.sua && <> <span className="badge text-bg-light">Sua</span></>}</span>
               {/* Local primeiro: dois locais podem ter ambientes de mesmo nome. */}
               <span className="fw-semibold">{o.local} · {o.ambiente} · {o.titulo}</span>
-              <span className="small text-muted">{o.ponto} · {o.hora}{o.texto && ` · "${o.texto}"`}</span>
+              <span className="small text-muted">{o.ponto} · {o.aberto ?? `aberto às ${o.hora}`}{o.texto && ` · "${o.texto}"`}</span>
             </Destino>
           ))}
         </section>
@@ -109,7 +109,7 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
       ) : (
         <>
           <Lista titulo="Para hoje" icone="bi-calendar-check" id="tit-hoje" itens={d.tarefas}
-            vazio="Nenhuma tarefa da gestão esperando você." linha={(t) => [t.titulo, `${t.turno} · ${t.data}`]} />
+            vazio="Nenhuma tarefa da gestão esperando você." linha={(t) => [t.titulo, `turno ${t.turno} · dia ${t.data}`]} />
           <Lista titulo="Ficou pendente" icone="bi-hourglass-split" id="tit-pend" itens={d.pendencias}
             vazio="Nada pendente nos seus locais." linha={(p) => [p.titulo, `desde ${p.desde}`]} />
           {d.chamados && (

@@ -37,6 +37,9 @@ export type LocalDaEquipe = {
    * do campo ainda sem cadastro de funcionário). */
   cobridores: { id: number | string; nome: string }[];
   rotas?: RotaDoDia[];
+  /** Quem é do local e não está na escala do dia (teste de estresse 2): o
+   *  encarregado sem rota e o contato do cliente (o gestor do portal). */
+  tambem?: { nome: string; papel: string; detalhe: string; tipo: 'encarregado' | 'contato' }[];
   avisos?: { abertos: number; atrasados: number } | null;
   url_rotas?: string | null;
 };
@@ -45,6 +48,9 @@ export type DadosDaEquipe = {
   dia: string;
   data: string;
   e_hoje?: boolean;
+  /** ``false`` para o encarregado: ele vê a equipe do dia, sem lançar a
+   *  presença (teste de estresse 2). Ausente = lança (resposta antiga). */
+  pode_lancar?: boolean;
   ontem: string;
   amanha: string | null;
   situacoes: [string, string][];

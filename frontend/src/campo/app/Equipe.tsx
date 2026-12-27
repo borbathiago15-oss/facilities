@@ -22,10 +22,12 @@ function ancora(l: LinhaDaEquipe) {
   return l.da_rota ? `rota-${l.da_rota.rota_id}-${l.da_rota.user_id}` : `escala-${l.escala_id}`;
 }
 
-function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado }: {
+function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca }: {
   l: LinhaDaEquipe; dia: string; cliente: number | null; situacoes: [string, string][];
   cobridores: { id: number | string; nome: string }[];
   mandar: (url: string, corpo: FormData) => void; ocupado: boolean;
+  /** Quem só vê a equipe (o encarregado) não tem os botões da presença. */
+  lanca: boolean;
 }) {
   const p = l.presenca;
   const marcar = (situacao: string) => {
@@ -62,19 +64,22 @@ function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado }: {
         {p && <span className={`badge fc-pres-badge fc-pres-${p.situacao}`}>{p.rotulo}</span>}
       </div>
       <span className="small text-muted">{l.detalhe}</span>
-      <div className="d-flex gap-2 mt-2">
-        {situacoes.map(([k, v]) => {
-          const marcada = p?.situacao === k;
-          return (
-            <button className={`btn ${marcada ? 'btn-primary' : 'btn-outline-primary'} flex-fill fc-app-acao`}
-              type="button" key={k} aria-pressed={marcada || undefined} disabled={ocupado}
-              onClick={() => marcar(k)}>{v}</button>
-          );
-        })}
-      </div>
+      {lanca && (
+        <div className="d-flex gap-2 mt-2">
+          {situacoes.map(([k, v]) => {
+            const marcada = p?.situacao === k;
+            return (
+              <button className={`btn ${marcada ? 'btn-primary' : 'btn-outline-primary'} flex-fill fc-app-acao`}
+                type="button" key={k} aria-pressed={marcada || undefined} disabled={ocupado}
+                onClick={() => marcar(k)}>{v}</button>
+            );
+          })}
+        </div>
+      )}
+      {!lanca && !p && <span className="small text-muted">Presença ainda não lançada.</span>}
       {p && p.situacao === 'faltou' && (p.cobertura ? (
         <p className="small mt-2 mb-0"><i className="bi bi-arrow-left-right" aria-hidden="true"></i> Coberto por <b>{p.cobertura.funcionario}</b> — {p.cobertura.motivo}</p>
-      ) : (
+      ) : lanca && (
         <details className="mt-2">
           <summary className="fw-semibold small">Alguém cobriu esta falta?</summary>
           <form method="post" className="mt-2" onSubmit={cobrir}>
@@ -98,6 +103,8 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
 }) {
   const rotas = loc.rotas || [];
   const avisos = loc.avisos;
+  const tambem = loc.tambem || [];
+  const lanca = dados.pode_lancar !== false;
   return (
     <section className="fc-cartao mb-3" aria-labelledby={`tit-l${loc.id}`} data-local={loc.id}>
       <h3 className="h6 fw-bold" id={`tit-l${loc.id}`}><i className="bi bi-geo-alt" aria-hidden="true"></i> {loc.nome}</h3>
@@ -114,7 +121,7 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
           <div className="small fw-semibold"><i className="bi bi-list-check" aria-hidden="true"></i> Rotas do dia</div>
           {rotas.map((r) => (
             <div className="small d-flex flex-wrap align-items-center gap-2 py-1" key={r.id}>
-              <span>{r.nome} · {r.horario}{r.quem ? ` · ${r.quem}` : ' · sem escalado'}</span>
+              <span>{r.nome} · das {r.horario}{r.quem ? ` · quem faz: ${r.quem}` : ' · ninguém escalado'}</span>
               <span className="badge text-bg-light">{r.feitas} de {plural(r.total, 'tarefa feita', 'tarefas feitas')}</span>
               {r.atrasadas > 0 && <span className="badge text-bg-danger">{plural(r.atrasadas, 'atrasada', 'atrasadas')}</span>}
               {r.nao_feitas > 0 && <span className="badge text-bg-secondary">{plural(r.nao_feitas, 'não feita', 'não feitas')}</span>}
@@ -125,9 +132,22 @@ function LocalDoDia({ loc, dados, mandar, ocupado }: {
       )}
       {loc.linhas.length > 0 ? loc.linhas.map((l) => (
         <Linha l={l} dia={dados.data} cliente={dados.cliente ?? null} situacoes={dados.situacoes}
-          cobridores={loc.cobridores} mandar={mandar} ocupado={ocupado} key={ancora(l)} />
+          cobridores={loc.cobridores} mandar={mandar} ocupado={ocupado} lanca={lanca} key={ancora(l)} />
       )) : (
         <p className="small text-muted mb-0">Ninguém escalado neste local neste dia. Escale alguém na rota ("Quem faz") ou lance a escala de posto, no site.</p>
+      )}
+      {/* Teste de estresse 2: quem é do local e não está na escala do dia —
+          o encarregado sem rota e o contato do cliente (gestor do portal). */}
+      {tambem.length > 0 && (
+        <div className="mt-2 pt-2 border-top" data-testid={`tambem-${loc.id}`}>
+          <div className="small fw-semibold"><i className="bi bi-person-badge" aria-hidden="true"></i> Também neste local</div>
+          {tambem.map((t, n) => (
+            <div className="small py-1" key={n} data-tipo={t.tipo}>
+              <span className="fw-semibold">{t.nome}</span> <span className={`badge ${t.tipo === 'contato' ? 'text-bg-info' : 'text-bg-light'}`}>{t.papel}</span>{' '}
+              <span className="text-muted">{t.detalhe}</span>
+            </div>
+          ))}
+        </div>
       )}
     </section>
   );
@@ -148,7 +168,9 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
     <div data-tela-pronta="campo-equipe">
       {aviso}
       <h1 className="fc-titulo">Equipe · {dados.dia}</h1>
-      <p className="fc-sub">O dia de cada cliente num lugar só: quem está escalado (pela escala de posto ou pela rota), como andam as rotas e os avisos do público em aberto. Marque quem veio, quem faltou e quem atrasou. Se alguém cobriu a falta, registre quem foi e o motivo.</p>
+      <p className="fc-sub">O dia de cada cliente num lugar só: quem está escalado (pela escala de posto ou pela rota), como andam as rotas e os avisos do público em aberto. {dados.pode_lancar === false
+        ? 'Você vê a equipe dos seus locais; a presença (veio, faltou, atrasou) é lançada pelo supervisor ou pela gestão.'
+        : 'Marque quem veio, quem faltou e quem atrasou. Se alguém cobriu a falta, registre quem foi e o motivo.'}</p>
       <div className="d-flex gap-2 mb-3">
         <Destino className="btn btn-outline-secondary flex-fill" href={dados.ontem}><i className="bi bi-chevron-left" aria-hidden="true"></i> Dia anterior</Destino>
         {dados.amanha && <Destino className="btn btn-outline-secondary flex-fill" href={dados.amanha}>Dia seguinte <i className="bi bi-chevron-right" aria-hidden="true"></i></Destino>}

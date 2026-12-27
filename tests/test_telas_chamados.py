@@ -116,8 +116,9 @@ def _rotas_novas(app_module):
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
     # Com o "Abrir agora" da preventiva e o "quem será avisado" do chamado
-    # (teste 360, 26/12/2026) e o "Rodar a rotina agora" (teste 360-2).
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 8
+    # (teste 360, 26/12/2026), o "Rodar a rotina agora" (teste 360-2) e a
+    # ação em massa dos avisos antigos do QR (teste de estresse 2).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 9
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 6
     assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 5
     for metodo, url in rotas:
@@ -315,6 +316,11 @@ def test_a_lista_traz_os_dados(app_module, cena, auth_client):
         assert d['visao'] == visao and d['cortada'] is False and d['pode_abrir'] is True, busca
         # Os números do topo valem para a carteira (ou o local escolhido),
         # qualquer que seja a aba.
+        # Teste de estresse 2: os avisos do QR em aberto têm o cartão deles
+        # (o número depende do que os outros testes da rodada deixaram).
+        avisos_qr, fora_do_prazo = (d['numeros'].pop(k) for k in ('avisos_qr',
+                                                                  'avisos_qr_atrasados'))
+        assert 0 <= fora_do_prazo <= avisos_qr, busca
         assert d['numeros'] == {'em_aberto': em_aberto, 'atrasados': 0, 'aguardando_confirmacao': 0,
                                 'dias': 30, 'pct_no_prazo': '—', 'tempo_medio': '—'}, busca
         assert d['visoes'] == [['abertos', 'Em aberto'], ['atrasados', 'Atrasados'],

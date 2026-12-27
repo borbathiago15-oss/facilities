@@ -486,7 +486,8 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
             None, 'Limpeza de banheiro — padrão Trino', 'Limpeza de copa e cozinha — padrão Trino']
         # "2. Rotas (1)": "1º Turno · 06:00 às 14:00", "1 área(s)".
         assert d['rotas'] == [{'id': cena['rota'], 'nome': f'Rota {SEGREDO}', 'turno': '1º Turno',
-                               'inicio': '06:00', 'fim': '14:00', 'ativa': True, 'areas': 1}]
+                               'inicio': '06:00', 'fim': '14:00', 'ativa': True, 'areas': 1,
+                               'tolerancia_min': 15}]
         assert d['links'] == {'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf',
                               'etiquetas_previa': f'/novo/cadastros/locais/{a}/etiquetas'}
 
@@ -494,7 +495,8 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
     assert d['local'] == {'id': a, 'nome': LOCAL_A}
     # "06:00 às 14:00 · seg, ter, qua".
     assert d['rota'] == {'id': cena['rota'], 'nome': f'Rota {SEGREDO}', 'turno': '1º Turno',
-                         'inicio': '06:00', 'fim': '14:00', 'dias': ['seg', 'ter', 'qua']}
+                         'inicio': '06:00', 'fim': '14:00', 'dias': ['seg', 'ter', 'qua'],
+                         'tolerancia_min': 15}
     assert [(x['hora'], x['area'], x['checklist']) for x in d['linhas']] == [
         ('06:00', f'Banheiro {SEGREDO}', 'Limpeza de banheiro — padrão Trino'),
         ('07:30', f'Banheiro {SEGREDO}', 'Limpeza de banheiro — padrão Trino')]
@@ -533,7 +535,8 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     [loc] = cli['locais']
     # "3 QR · N pessoa(s) · 1 convite(s) aberto(s)".
     assert loc == {'id': a, 'nome': LOCAL_A, 'andamento': {
-        'pontos': 3, 'entrada': False, 'rotas': 1, 'equipe': len(equipe), 'convites': 1}}
+        'pontos': 3, 'entrada': False, 'rotas': 1, 'equipe': len(equipe), 'convites': 1,
+        'contatos': 0}}
     assert d['passos'] == {'atual': 1, 'local': None, 'cliente': None}
     assert d['pode_criar'] is True
     assert d['empresas'] == [{'id': cena['empresa'], 'nome': 'Trino Serviços'}]
@@ -799,7 +802,8 @@ def test_cadastro_simplificado_grava_e_recusa(app_module, cena):
     # Trocar o checklist: a recusa com um checklist que não é do centro.
     j = fabrica.enviar(c, f'{api}/{c2}/areas/{p2}/checklist', {'checklist_id': '999999'},
                        status=400)
-    assert j == _recusa('Escolha um checklist publicado deste centro de custo.',
+    assert j == _recusa('Escolha um checklist publicado deste centro de custo ou um modelo '
+                        'da biblioteca.',
                         f'/novo/centros/{c2}')
     # A área de outro centro (a de A) também não troca por aqui.
     j = fabrica.enviar(c, f"{api}/{c2}/areas/{cena['area']}/checklist",

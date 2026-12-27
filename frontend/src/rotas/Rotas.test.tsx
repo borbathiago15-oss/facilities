@@ -274,6 +274,8 @@ describe('a tela abre pelo seu pedaço do build', () => {
       </QueryClientProvider>);
     expect(await screen.findByRole('heading', { name: 'Rotina dos locais' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Hoje' })).toHaveAttribute('href', '/rotas/locais/3/dia');
+    // O atalho do painel das rotas de hoje, de todos os locais.
+    expect(screen.getByRole('link', { name: /Rotas ao vivo/ })).toHaveAttribute('href', '/rotas/ao-vivo');
     expect(screen.getByRole('link', { name: 'Preventivas' })).toHaveAttribute('href', '/preventiva/locais/3');
     // Fase 4b: a equipe e as visitas do local também ficam nas telas novas.
     expect(screen.getByRole('link', { name: 'Equipe' })).toHaveAttribute('href', '/equipes/locais/3');
