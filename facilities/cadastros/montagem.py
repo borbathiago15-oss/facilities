@@ -265,6 +265,54 @@ def _locais_permitidos(autor):
     return q.order_by(Client.name).all()
 
 
+# ── O cadastro de equipe é do CLIENTE do local (teste de estresse) ────────
+# A tela de equipe de um local oferecia as pessoas e os locais da carteira
+# INTEIRA de quem convida: no local da PepsiCo apareciam os supervisores e
+# os armazéns do Novo Atacarejo. Agora as listas são as do cliente do local,
+# pela mesma régua de "quem faz" da rota (``rotas.servico.pessoas_escalaveis``
+# → ``hierarquia.quem_ve_o_local``): quem cuida de algum local do cliente.
+# Os locais dos outros clientes continuam ao alcance (a pessoa que atende
+# dois clientes existe), mas separados, por cliente, e só para quem pedir.
+# O que o envio ACEITA não mudou: continua sendo a carteira de quem convida.
+
+def _locais_do_mesmo_cliente(local):
+    """Os ids dos locais (não excluídos) do cliente de ``local``; sem cliente
+    ligado, só ele."""
+    if local.contratante_id is None:
+        return {local.id}
+    return {cid for (cid,) in db.session.query(Client.id).filter(
+        Client.contratante_id == local.contratante_id, Client.is_deleted.is_(False))} | {local.id}
+
+
+def locais_do_cliente(autor, local):
+    """Os locais que o cadastro de equipe de ``local`` oferece para marcar:
+    os do mesmo cliente, dentro da carteira de quem convida."""
+    do_cliente = _locais_do_mesmo_cliente(local)
+    return [c for c in _locais_permitidos(autor) if c.id in do_cliente]
+
+
+def locais_de_outros_clientes(autor, local):
+    """Os locais da carteira de quem convida que são de OUTRO cliente, por
+    cliente: ``[(nome do cliente, [locais])]`` — para quem atende mais de um."""
+    do_cliente = _locais_do_mesmo_cliente(local)
+    grupos = {}
+    for c in _locais_permitidos(autor):
+        if c.id in do_cliente:
+            continue
+        nome = c.contratante.nome if c.contratante is not None else 'Sem cliente ligado'
+        grupos.setdefault(nome, []).append(c)
+    return sorted(grupos.items(), key=lambda par: (par[0] == 'Sem cliente ligado', par[0].lower()))
+
+
+def superiores_do_local(autor, local):
+    """Quem pode ser o "Responde a" de um convite DESTE local: da equipe de
+    quem convida (``superiores_para``), só quem cuida do cliente do local —
+    tem algum local dele na carteira — e o próprio autor."""
+    from facilities.core.hierarquia import quem_ve_os_locais
+    do_cliente = quem_ve_os_locais(_locais_do_mesmo_cliente(local)) | {autor.id}
+    return [u for u in superiores_para(autor) if u.id in do_cliente]
+
+
 def _email_valido(email):
     return bool(re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email or ''))
 

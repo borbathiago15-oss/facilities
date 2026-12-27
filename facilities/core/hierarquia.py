@@ -125,17 +125,28 @@ def quem_ve_o_local(client_id):
     tem a caixinha "todos os locais": aviso de todo local da casa a quem não
     cuida dele ensina a ignorar aviso. Quem chama filtra ativos e papéis.
     """
+    return quem_ve_os_locais([client_id])
+
+
+def quem_ve_os_locais(client_ids):
+    """``quem_ve_o_local`` para VÁRIOS locais de uma vez: os ids de quem tem
+    ao menos um deles na carteira. É a régua de "quem é do cliente" no
+    cadastro de equipe (teste de estresse): os locais do cliente entram
+    juntos, numa conta só."""
     from facilities.cadastros.models import Contratante
+    client_ids = [c for c in (client_ids or ()) if c]
+    if not client_ids:
+        return set()
     pessoas = {p.id: p for p in db.session.query(
         User.id, User.superior_id, User.role, User.is_active, User.is_deleted,
         User.all_clients)}
     diretos = {uid for (uid,) in db.session.query(user_clients.c.user_id).filter(
-        user_clients.c.client_id == client_id)}
-    gerente_id = (db.session.query(Contratante.gerente_id)
-                  .join(Client, Client.contratante_id == Contratante.id)
-                  .filter(Client.id == client_id).scalar())
-    if gerente_id in pessoas and pessoas[gerente_id].role == 'gerente':
-        diretos.add(gerente_id)
+        user_clients.c.client_id.in_(client_ids))}
+    for (gerente_id,) in (db.session.query(Contratante.gerente_id)
+                          .join(Client, Client.contratante_id == Contratante.id)
+                          .filter(Client.id.in_(client_ids)).distinct()):
+        if gerente_id in pessoas and pessoas[gerente_id].role == 'gerente':
+            diretos.add(gerente_id)
     veem = set()
     for uid in diretos:
         p = pessoas.get(uid)

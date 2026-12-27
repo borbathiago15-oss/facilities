@@ -230,6 +230,39 @@ describe('o convite', () => {
     expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10']);
   });
 
+  it('lista só os locais do cliente do local; os de outros clientes ficam à parte, por cliente (teste de estresse)', async () => {
+    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados.' }], destino: '/novo/novo-contrato/9/equipe' };
+    const d = equipe();
+    d.local.cliente = 'GL';
+    d.outros_locais = [{ cliente: 'Novo Atacarejo', locais: [{ id: 30, nome: 'NA Loja 1' }, { id: 31, nome: 'NA Loja 2' }] }];
+    d.equipe = [
+      { id: 7, nome: 'Rui', perfil: 'Supervisor', locais: [9, 31], locais_nomes: ['CD 9', 'NA Loja 2'], todos_os_locais: false, pode_alterar: true }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText(/As listas daqui mostram só as pessoas e os locais deste cliente/)).toBeInTheDocument();
+    expect(screen.getByText('Locais do cliente GL que a pessoa vai ver (marque um ou vários)')).toBeInTheDocument();
+    // No convite: os locais do cliente à vista; os do outro cliente recolhidos, com o nome do cliente.
+    const doConvite = screen.getByTestId('locoutros');
+    expect(doConvite).not.toHaveAttribute('open');
+    expect(doConvite).toHaveTextContent('Novo Atacarejo');
+    expect(document.getElementById('loc9')).toBeChecked();
+    expect(document.getElementById('loc30')).not.toBeChecked();
+    expect(document.getElementById('loc9')!.closest('details')).toBeNull();
+    expect(document.getElementById('loc30')!.closest('details')).toBe(doConvite);
+    // Em "alterar os locais": quem tem local de outro cliente já vê a parte aberta,
+    // e o envio leva esse local junto (salvar não o tira sem ninguém ver).
+    expect(screen.getByTestId('eq7locoutros')).toHaveAttribute('open');
+    expect(document.getElementById('eq7loc31')).toBeChecked();
+    await userEvent.click(document.getElementById('eq7loc10')!);
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar os locais' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10', '31']);
+  });
+
+  it('sem local de outro cliente na carteira, não há a parte dos outros clientes', () => {
+    abrir(<Equipe dados={equipe()} />);
+    expect(screen.queryByText(/também atende outro cliente/)).toBeNull();
+  });
+
   it('inclui no local quem já tem acesso, pelo e-mail', async () => {
     abrir(<Equipe dados={equipe()} />);
     await userEvent.type(screen.getByLabelText('E-mail com que a pessoa entra'), 'rui@x.com');

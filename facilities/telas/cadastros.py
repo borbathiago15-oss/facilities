@@ -700,7 +700,8 @@ def dados_da_equipe(c):
     loc = c['local']
     eu = current_user
     return {
-        'local': {'id': loc.id, 'nome': loc.name, 'cliente_id': loc.contratante_id},
+        'local': {'id': loc.id, 'nome': loc.name, 'cliente_id': loc.contratante_id,
+                  'cliente': loc.contratante.nome if loc.contratante else None},
         'perfis': [[v, r] for v, r in c['perfis']],
         # A primeira opção de "Responde a" e a lista sem a própria pessoa,
         # como a tela antiga escreve.
@@ -710,7 +711,12 @@ def dados_da_equipe(c):
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
                         'pendente': bool(s.convite_pendente)}
                        for s in c['superiores'] if s.id != eu.id],
+        # Os locais do cliente deste local; os dos outros clientes vão à
+        # parte, por cliente (teste de estresse: a lista vinha misturada).
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
+        'outros_locais': [{'cliente': nome, 'locais': [{'id': x.id, 'nome': x.name}
+                                                     for x in locais]}
+                          for nome, locais in c['outros_locais']],
         'clientes': [{'id': x.id, 'nome': x.nome} for x in c['clientes']],
         'convites': [{'id': x.id, 'nome': x.nome,
                       'perfil': c['perfis_nome'].get(x.role, x.role), 'situacao': x.situacao()}

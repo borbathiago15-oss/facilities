@@ -576,9 +576,13 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     [eu] = [x for x in d['equipe'] if x['nome'] == 'Gerente Cadastros']
     assert (eu['perfil'], eu['locais'], eu['locais_nomes'], eu['pode_alterar']) == (
         'Gerente', [a], [LOCAL_A], False)
-    assert d['locais'] == [{'id': a, 'nome': LOCAL_A}]          # a carteira dele
+    # Os locais do cliente deste local, dentro da carteira dele; os de outro
+    # cliente iriam à parte (teste de estresse) — aqui não há nenhum.
+    assert d['locais'] == [{'id': a, 'nome': LOCAL_A}]
+    assert d['outros_locais'] == []
     assert d['clientes'] == [{'id': cena['cliente'], 'nome': 'Grupo GL'}]
-    assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente_id': cena['cliente']}
+    assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente_id': cena['cliente'],
+                          'cliente': 'Grupo GL'}
     assert d['passos']['atual'] == 4
     assert d['links'] == {'concluir': f'/novo/rotas/locais/{a}'}
 

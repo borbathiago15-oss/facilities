@@ -144,12 +144,15 @@ export type DadosDaEstrutura = {
 };
 
 export type DadosDaEquipe = {
-  local: { id: number; nome: string; cliente_id: number | null };
+  local: { id: number; nome: string; cliente_id: number | null; cliente?: string | null };
   perfis: [string, string][];
   eu: { nome: string; e_admin: boolean };
   // ``pendente``: convidada que ainda não aceitou o convite (teste 360-3).
+  // Só quem cuida do cliente deste local (teste de estresse).
   superiores: { id: number; nome: string; perfil: string; pendente?: boolean }[];
+  // Os locais do cliente deste local; os dos outros clientes, à parte.
   locais: Id[];
+  outros_locais?: { cliente: string; locais: Id[] }[];
   clientes: Id[];
   convites: { id: number; nome: string; perfil: string; situacao: string }[];
   equipe: {

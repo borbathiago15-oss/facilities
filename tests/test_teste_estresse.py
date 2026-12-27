@@ -147,3 +147,106 @@ def test_centro_de_custo_em_cadastros_clientes(app_module, auth_client, base):  
     with app_module.app.app_context():
         assert db.session.get(Contratante, alfa).nome == 'Cliente Alfa Renomeado'
         assert db.session.get(Contratante, beta).centro_custo == codigo + 'B'
+
+
+# ── 5. O cadastro de equipe é do cliente do local ─────────────────────────
+
+def _id_do_local(j):
+    return int(re.fullmatch(r'/novo/novo-contrato/(\d+)/estrutura', j['destino']).group(1))
+
+
+@pytest.fixture()
+def dois_clientes(app_module, base):  # noqa: F811
+    """O gerente com dois clientes: o Alfa (dois locais) e o Beta (um local).
+    Cada cliente tem o seu supervisor; a coordenadora cuida só do 2º local do
+    Alfa. Todos respondem ao gerente."""
+    from app import User, db
+    c = fabrica.entrar(app_module, 'gerente.nc@trino.com')
+    sufixo = uuid.uuid4().hex[:6]
+    alfa = _novo_cliente(c, base, nome=f'Alfa {sufixo}')
+    beta = _novo_cliente(c, base, nome=f'Beta {sufixo}')
+    a1 = _id_do_local(_novo_local(c, base, alfa, '', nome=f'Alfa Armazém 1 {sufixo}'))
+    a2 = _id_do_local(_novo_local(c, base, alfa, '', nome=f'Alfa Armazém 2 {sufixo}'))
+    b1 = _id_do_local(_novo_local(c, base, beta, '', nome=f'Beta Loja 1 {sufixo}'))
+    with app_module.app.app_context():
+        sup_a = fabrica.pessoa(app_module, 'sup.alfa@trino.com', 'supervisor', locais=[a1],
+                               nome='Supervisor Alfa')
+        sup_b = fabrica.pessoa(app_module, 'sup.beta@trino.com', 'supervisor', locais=[b1],
+                               nome='Supervisor Beta')
+        coord_a = fabrica.pessoa(app_module, 'coord.alfa@trino.com', 'pleno', locais=[a2],
+                                 nome='Coordenadora Alfa')
+        for uid in (sup_a, sup_b, coord_a):
+            db.session.get(User, uid).superior_id = base['gerente']
+        # O coordenador da base não cuida de nenhum destes locais.
+        db.session.commit()
+    return {'c': c, 'alfa': alfa, 'beta': beta, 'a1': a1, 'a2': a2, 'b1': b1, 'sufixo': sufixo,
+            'sup_a': sup_a, 'sup_b': sup_b, 'coord_a': coord_a, **base}
+
+
+def test_equipe_do_local_lista_so_o_cliente_dele(app_module, dois_clientes):
+    """O defeito: a tela de equipe de um local do Alfa oferecia, em "Responde
+    a" e nos locais, as pessoas e os locais do Beta (a carteira inteira de
+    quem convida). Agora vêm os do cliente do local — pela mesma régua de
+    "quem faz" da rota — e os locais do outro cliente ficam à parte."""
+    d, s = dois_clientes, dois_clientes['sufixo']
+    tela = ler(d['c'], f"{CADASTROS}/novo-contrato/{d['a1']}/equipe")
+    assert tela['local']['cliente'] == f'Alfa {s}'
+    # "Responde a": quem cuida de algum local do Alfa (o supervisor do 1º
+    # armazém e a coordenadora do 2º). O supervisor do Beta e o coordenador
+    # que não cuida de local nenhum do cliente ficam de fora.
+    assert sorted(x['nome'] for x in tela['superiores']) == ['Coordenadora Alfa',
+                                                              'Supervisor Alfa']
+    # Os locais para marcar: os dois do Alfa. O do Beta, à parte, com o nome do cliente.
+    assert [x['nome'] for x in tela['locais']] == [f'Alfa Armazém 1 {s}', f'Alfa Armazém 2 {s}']
+    assert tela['outros_locais'] == [{'cliente': f'Beta {s}',
+                                      'locais': [{'id': d['b1'], 'nome': f'Beta Loja 1 {s}'}]}]
+    # Do outro lado é o espelho.
+    tela = ler(d['c'], f"{CADASTROS}/novo-contrato/{d['b1']}/equipe")
+    assert [x['nome'] for x in tela['superiores']] == ['Supervisor Beta']
+    assert [x['id'] for x in tela['locais']] == [d['b1']]
+    assert [g['cliente'] for g in tela['outros_locais']] == [f'Alfa {s}']
+    assert sorted(x['id'] for x in tela['outros_locais'][0]['locais']) == sorted([d['a1'], d['a2']])
+
+
+def test_quem_escala_na_rota_e_quem_responde_no_convite_sao_a_mesma_regua(app_module,
+                                                                           dois_clientes):
+    """A lista de "quem faz" da rota já era só a do local; o cadastro de
+    equipe passa a usar a mesma conta (``hierarquia.quem_ve_os_locais``)."""
+    from facilities.cadastros import montagem
+    from facilities.core.hierarquia import quem_ve_o_local, quem_ve_os_locais
+    from facilities.core.models import Client, User
+    from facilities.rotas.servico import pessoas_escalaveis
+    from app import db
+    d = dois_clientes
+    with app_module.app.app_context():
+        assert [u.name for u in pessoas_escalaveis(d['a1'])] == ['Supervisor Alfa']
+        assert [u.name for u in pessoas_escalaveis(d['b1'])] == ['Supervisor Beta']
+        # Vários locais de uma vez = a união de um por um.
+        juntos = quem_ve_os_locais([d['a1'], d['a2']])
+        assert juntos == quem_ve_o_local(d['a1']) | quem_ve_o_local(d['a2'])
+        assert {d['sup_a'], d['coord_a'], d['gerente']} <= juntos and d['sup_b'] not in juntos
+        assert quem_ve_os_locais([]) == set()
+        gerente = db.session.get(User, d['gerente'])
+        a1 = db.session.get(Client, d['a1'])
+        assert {u.id for u in montagem.superiores_do_local(gerente, a1)} == {
+            d['gerente'], d['sup_a'], d['coord_a']}
+
+
+def test_convite_e_locais_de_outro_cliente_continuam_ao_alcance(app_module, dois_clientes):
+    """A lista mudou; o que o envio aceita, não: quem atende dois clientes
+    ainda recebe os locais dos dois (a parte "outros clientes" da tela)."""
+    from app import User, db
+    d = dois_clientes
+    j = enviar(d['c'], f"{CADASTROS}/novo-contrato/{d['a1']}/equipe/{d['sup_a']}/locais",
+               {'locais': [str(d['a1']), str(d['b1'])]})
+    assert frases(j)[0].startswith('Locais de Supervisor Alfa atualizados: ')
+    with app_module.app.app_context():
+        assert {c.id for c in db.session.get(User, d['sup_a']).clients} == {d['a1'], d['b1']}
+    # Agora ele cuida também do Beta: entra no "Responde a" do local do Beta,
+    # e a tela do Alfa mostra o local do Beta dele (marcado) na parte dos outros.
+    tela = ler(d['c'], f"{CADASTROS}/novo-contrato/{d['b1']}/equipe")
+    assert sorted(x['nome'] for x in tela['superiores']) == ['Supervisor Alfa', 'Supervisor Beta']
+    tela = ler(d['c'], f"{CADASTROS}/novo-contrato/{d['a1']}/equipe")
+    [rui] = [u for u in tela['equipe'] if u['id'] == d['sup_a']]
+    assert sorted(rui['locais']) == sorted([d['a1'], d['b1']])
+    assert d['b1'] in {x['id'] for g in tela['outros_locais'] for x in g['locais']}
