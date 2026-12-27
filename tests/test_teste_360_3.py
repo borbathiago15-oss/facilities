@@ -14,6 +14,10 @@
 5. "Abrir chamado": a caixa "Área" oferece também as áreas do local que têm
    QR (o local sem Passagem ficava com a caixa desligada); o chamado guarda
    o nome da área em "Onde?".
+6. A Passagem sem contrato no endereço (o menu, o atalho, um aviso) abre o
+   contrato EM USO — o último escolhido —, e não o primeiro da lista.
+10. A Passagem aberta pelo aplicativo abre o local onde a pessoa registrou a
+    chegada hoje (a tela do app leva o local no link: ``CascaCampo.test.tsx``).
 """
 from datetime import date, datetime, time, timedelta
 
@@ -539,3 +543,98 @@ def test_area_com_qr_de_outro_local_nao_entra_no_chamado(app_module, montado):  
         assert j['error'] == 'A área escolhida não é deste contrato.', (area, j)
     with app_module.app.app_context():
         assert Chamado.query.filter_by(client_id=cid, titulo='Área de fora').count() == 0
+
+
+# ── 6 e 10. O contrato da Passagem ────────────────────────────────────────
+
+PASSAGEM = '/api/v1/passagem'
+
+
+def test_passagem_sem_contrato_no_endereco_abre_o_contrato_em_uso(app_module, auth_client):
+    """O administrador vê todos os contratos. Antes, qualquer tela da Passagem
+    aberta sem ``client_id`` (o menu, o atalho do início) caía no primeiro da
+    ordem alfabética, mesmo com outro contrato escolhido um toque antes."""
+    c = auth_client
+    d = ler(c, f'{PASSAGEM}/painel')
+    ids = [x['id'] for x in d['clients']]
+    assert len(ids) >= 2
+    primeiro, escolhido = ids[0], ids[-1]
+    # Sessão nova, nada escolhido: continua sendo o primeiro da lista.
+    assert d['client_id'] == primeiro
+    assert ler(c, f'{PASSAGEM}/turno')['client_id'] == primeiro
+
+    # A pessoa escolhe o contrato no painel…
+    assert ler(c, f'{PASSAGEM}/painel?client_id={escolhido}')['client_id'] == escolhido
+    # …e as telas abertas sem contrato no endereço ficam NELE.
+    assert ler(c, f'{PASSAGEM}/turno')['client_id'] == escolhido
+    assert ler(c, f'{PASSAGEM}/painel')['client_id'] == escolhido
+    assert ler(c, f'{PASSAGEM}/configuracao')['client_id'] == escolhido
+    # O contrato que não existe no endereço não joga a pessoa para o primeiro.
+    assert ler(c, f'{PASSAGEM}/painel?client_id=999999')['client_id'] == escolhido
+    assert ler(c, f'{PASSAGEM}/configuracao?client_id=999999')['client_id'] == escolhido
+    # Na tela de lançar, o contrato pedido que a pessoa não vê não vira outro.
+    assert ler(c, f'{PASSAGEM}/turno?client_id=999999')['client_id'] is None
+    # Trocar pelo seletor da tela de lançar também vale para as outras.
+    assert ler(c, f'{PASSAGEM}/turno?client_id={primeiro}')['client_id'] == primeiro
+    assert ler(c, f'{PASSAGEM}/painel')['client_id'] == primeiro
+
+    # A escolha é da sessão: outra entrada da mesma pessoa começa do zero.
+    assert ler(c, f'{PASSAGEM}/painel?client_id={escolhido}')['client_id'] == escolhido
+    outra = app_module.app.test_client()
+    from tests.conftest import ADMIN_EMAIL, TEST_ADMIN_PASSWORD
+    outra.post('/login', data={'email': ADMIN_EMAIL, 'password': TEST_ADMIN_PASSWORD})
+    assert ler(outra, f'{PASSAGEM}/painel')['client_id'] == primeiro
+
+
+def test_contrato_em_uso_que_saiu_da_carteira_nao_vale(app_module):
+    """O contrato lembrado só vale enquanto a pessoa o vê."""
+    from app import Client, User, db
+    from tests.conftest import CONTRATOS_SEMEADOS
+    with app_module.app.app_context():
+        uid = fabrica.pessoa(app_module, 'passagem.360@trino.com', 'pleno',
+                             locais=list(CONTRATOS_SEMEADOS[:2]), nome='Coord Passagem')
+        dois = sorted(CONTRATOS_SEMEADOS[:2])
+        a, b = (fabrica.local(n).id for n in dois)
+    c = fabrica.entrar(app_module, 'passagem.360@trino.com')
+    assert ler(c, f'{PASSAGEM}/painel')['client_id'] == a
+    assert ler(c, f'{PASSAGEM}/painel?client_id={b}')['client_id'] == b
+    assert ler(c, f'{PASSAGEM}/turno')['client_id'] == b
+    with app_module.app.app_context():
+        u = db.session.get(User, uid)
+        u.clients = [db.session.get(Client, a)]
+        db.session.commit()
+    d = ler(c, f'{PASSAGEM}/turno')
+    assert d['client_id'] == a and [x['id'] for x in d['clients']] == [a]
+
+
+def test_passagem_pelo_app_abre_o_local_da_chegada_de_hoje(app_module):
+    """A auxiliar atende dois locais e hoje leu o QR da entrada do segundo. O
+    botão "Passagem" do aplicativo não leva contrato: abria o primeiro local
+    da lista, e não aquele em que ela está."""
+    from datetime import datetime as dt
+    from app import db
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import chegadas
+    from tests.conftest import CONTRATOS_SEMEADOS
+    dois = sorted(CONTRATOS_SEMEADOS[:2])
+    with app_module.app.app_context():
+        ids = fabrica.estrutura(app_module, nome_local=dois[1])
+        a, b = fabrica.local(dois[0]).id, ids['local']
+        uid = fabrica.pessoa(app_module, 'app.360@trino.com', 'encarregado', locais=dois,
+                             nome='Bia do App')
+    c = fabrica.entrar(app_module, 'app.360@trino.com')
+    # O link do aplicativo continua sem contrato: quem decide é o servidor.
+    assert ler(c, '/api/v1/campo/links')['passagem'] == '/novo/passagem-de-turno/turno'
+    # Sem chegada hoje: o primeiro da lista, como sempre.
+    assert ler(c, f'{PASSAGEM}/turno')['client_id'] == a
+
+    with app_module.app.app_context():
+        ponto = db.session.get(PontoInspecao, ids['ponto'])
+        chegadas._gravar(uid, ponto, tempo.hoje(), dt.utcnow() - timedelta(minutes=5), True)
+        db.session.commit()
+    d = ler(c, f'{PASSAGEM}/turno')
+    assert d['client_id'] == b                      # o local onde ela chegou
+    # O local que o app leva no link (``?client_id=``) vale, e fica valendo —
+    # é uma escolha mais nova do que a chegada.
+    assert ler(c, f'{PASSAGEM}/turno?client_id={a}')['client_id'] == a
+    assert ler(c, f'{PASSAGEM}/turno')['client_id'] == a
