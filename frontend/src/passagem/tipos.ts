@@ -74,7 +74,10 @@ export type DadosDaPassagem = {
   anterior_inicial: string;
   anteriores: Anterior[];
   pendencias: Pendencia[];
-  links: { painel: string; trocar_contrato: string; ver_turno: string };
+  /** Quem pode configurar a passagem ganha, na tela bloqueada, o botão do
+   * modelo padrão e o link de Configurar (teste de estresse). */
+  pode_configurar?: boolean;
+  links: { painel: string; trocar_contrato: string; ver_turno: string; configurar?: string };
 };
 
 /** A passagem em aberto que a pessoa salvou: a tela devolve as respostas e a

@@ -250,3 +250,97 @@ def test_convite_e_locais_de_outro_cliente_continuam_ao_alcance(app_module, dois
     [rui] = [u for u in tela['equipe'] if u['id'] == d['sup_a']]
     assert sorted(rui['locais']) == sorted([d['a1'], d['b1']])
     assert d['b1'] in {x['id'] for g in tela['outros_locais'] for x in g['locais']}
+
+
+# ── 4. A passagem de turno não nasce bloqueada no cliente novo ────────────
+
+PASSAGEM = '/api/v1/passagem/turno'
+MODELO_PADRAO = '/passagem-de-turno/api/modelo-padrao'
+NOME_DO_PADRAO = 'Limpeza e conservação — rotina do turno'
+
+
+def test_local_novo_ja_nasce_com_o_modelo_padrao_de_passagem(app_module, base):  # noqa: F811
+    """O defeito: no cliente novo a passagem abria bloqueada ("não tem um
+    modelo de passagem... peça ao gestor"). Agora o local criado pelo
+    assistente já tem o modelo de limpeza — e a passagem salva de primeira."""
+    from facilities.passagem.models import DiarioArea, DiarioConfiguracao, DiarioTurno
+    c = fabrica.entrar(app_module, 'gerente.nc@trino.com')
+    ctid = _novo_cliente(c, base)
+    cid = _id_do_local(_novo_local(c, base, ctid, ''))
+    with app_module.app.app_context():
+        [cfg] = DiarioConfiguracao.query.filter_by(client_id=cid).all()
+        assert (cfg.nome, cfg.ativo) == (NOME_DO_PADRAO, True)
+        assert DiarioArea.query.get(cfg.area_id).nome == 'Limpeza e conservação'
+        cfg_id = cfg.id
+    tela = ler(c, f'{PASSAGEM}?client_id={cid}')
+    assert [m['nome'] for m in tela['configs']] == [NOME_DO_PADRAO]
+    assert [a['nome'] for a in tela['areas']] == ['Limpeza e conservação']
+    assert [t['nome'] for t in tela['configs'][0]['turnos']] == ['1º Turno', '2º Turno', '3º Turno']
+    assert tela['pode_configurar'] is True
+    assert tela['links']['configurar'] == f'/novo/passagem-de-turno/configuracao?client_id={cid}'
+    # O primeiro turno do cliente novo salva (antes: 400, "não tem um modelo").
+    r = c.post('/passagem-de-turno/api/turnos', json={
+        'client_id': cid, 'configuracao_id': cfg_id, 'data_turno': tela['hoje'],
+        'turno': '1º Turno', 'dados': {}, 'finalizar': False})
+    assert r.status_code in (200, 201), r.get_data(as_text=True)[:300]
+    with app_module.app.app_context():
+        assert DiarioTurno.query.filter_by(client_id=cid).count() == 1
+
+
+def test_local_criado_pelo_administrador_tambem_nasce_com_o_modelo(app_module, auth_client):
+    from app import Client
+    from facilities.passagem.models import DiarioConfiguracao
+    nome = f'Local Passagem {uuid.uuid4().hex[:6]}'
+    enviar(auth_client, '/api/v1/admin/contratos', {'name': nome})
+    with app_module.app.app_context():
+        cid = Client.query.filter_by(name=nome).one().id
+        assert [m.nome for m in DiarioConfiguracao.query.filter_by(client_id=cid)] == [
+            NOME_DO_PADRAO]
+
+
+def test_local_antigo_sem_modelo_ganha_o_botao_do_modelo_padrao(app_module):
+    """O local que já existia sem modelo continua bloqueado para quem está no
+    posto, mas quem pode configurar cria o modelo padrão com um toque — sem
+    duplicar, sem reativar nada sozinho."""
+    from app import db
+    from facilities.passagem.models import DiarioConfiguracao
+    with app_module.app.app_context():
+        loc = fabrica.local().id
+        fabrica.pessoa(app_module, 'gestora.passagem@trino.com', 'pleno', locais=[loc],
+                       nome='Gestora Passagem')
+        fabrica.pessoa(app_module, 'asg.passagem@trino.com', 'encarregado', locais=[loc],
+                       nome='ASG Passagem')
+        assert DiarioConfiguracao.query.filter_by(client_id=loc).count() == 0
+    gestora = fabrica.entrar(app_module, 'gestora.passagem@trino.com')
+    asg = fabrica.entrar(app_module, 'asg.passagem@trino.com')
+    # Quem está no posto: sem botão (e o envio dele é recusado).
+    tela = ler(asg, f'{PASSAGEM}?client_id={loc}')
+    assert tela['configs'] == [] and tela['pode_configurar'] is False
+    assert asg.post(MODELO_PADRAO, json={'client_id': loc}).status_code == 403
+    # A gestão: vê o botão e cria.
+    tela = ler(gestora, f'{PASSAGEM}?client_id={loc}')
+    assert tela['configs'] == [] and tela['pode_configurar'] is True
+    r = gestora.post(MODELO_PADRAO, json={'client_id': loc})
+    assert r.status_code == 200 and r.get_json()['criados'] == [NOME_DO_PADRAO]
+    assert r.get_json()['mensagem'] == (f'Modelo padrão criado: {NOME_DO_PADRAO}. Ajuste o que '
+                                        'precisar em Configurar.')
+    assert [m['nome'] for m in ler(asg, f'{PASSAGEM}?client_id={loc}')['configs']] == [
+        NOME_DO_PADRAO]
+    # De novo: nada duplica.
+    r = gestora.post(MODELO_PADRAO, json={'client_id': loc})
+    assert r.status_code == 200 and r.get_json()['criados'] == []
+    with app_module.app.app_context():
+        [cfg] = DiarioConfiguracao.query.filter_by(client_id=loc).all()
+        # O gestor desativou o padrão: o botão não o reativa sozinho — diz onde resolver.
+        cfg.ativo = False
+        db.session.commit()
+    r = gestora.post(MODELO_PADRAO, json={'client_id': loc})
+    assert r.status_code == 409 and 'está desativado' in r.get_json()['error']
+    # Sem o local no envio: 400 com a frase, não 500.
+    assert gestora.post(MODELO_PADRAO, json={}).status_code == 400
+    # Local que não é da carteira dela: recusado.
+    with app_module.app.app_context():
+        outro = fabrica.local(fabrica.CONTRATOS_SEMEADOS[1]).id
+    assert gestora.post(MODELO_PADRAO, json={'client_id': outro}).status_code in (403, 404)
+    with app_module.app.app_context():
+        assert DiarioConfiguracao.query.filter_by(client_id=outro).count() == 0

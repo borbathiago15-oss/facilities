@@ -202,6 +202,10 @@ def criar_local(contratante, dados, autor):
         # O coordenador passa a ver o local que montou (a carteira dele).
         autor.clients.append(local)
     registrar_local(local, None, autor, nova=True)
+    # A passagem de turno do local novo não nasce bloqueada (teste de
+    # estresse): ele já vem com o modelo padrão, que o gestor ajusta depois.
+    from facilities.passagem.modelos_prontos import semear_padrao
+    semear_padrao(local.id, criado_por=autor.id)
     return local
 
 

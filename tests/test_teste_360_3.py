@@ -450,11 +450,20 @@ def test_editar_pessoa_para_o_email_de_um_convidado_pendente_diz_o_recado(app_mo
 # ── 3. Tarefa para um turno sem modelo de passagem ────────────────────────
 
 def test_tarefa_para_um_turno_sem_modelo_diz_o_que_falta(app_module, auth_client, base):
-    """O contrato acabou de nascer: não tem modelo de passagem. O painel não
-    oferece modelo nenhum (é o que desliga o botão na tela), e o servidor, se
-    o pedido chegar assim mesmo, responde o que falta — nada é gravado."""
-    from facilities.passagem.models import DiarioTarefaTurno
+    """O contrato não tem modelo de passagem ativo. O painel não oferece
+    modelo nenhum (é o que desliga o botão na tela), e o servidor, se o
+    pedido chegar assim mesmo, responde o que falta — nada é gravado.
+
+    Desde o teste de estresse o local novo já nasce com o modelo padrão; o
+    contrato sem modelo continua existindo (o local antigo, o gestor que
+    desativou o padrão) — é o que este teste monta."""
+    from app import db
+    from facilities.passagem.models import DiarioConfiguracao, DiarioTarefaTurno
     _c, _ctid, cid = _cliente_e_local(app_module, base)
+    with app_module.app.app_context():
+        for cfg in DiarioConfiguracao.query.filter_by(client_id=cid):
+            cfg.ativo = False
+        db.session.commit()
 
     painel = ler(auth_client, f'/api/v1/passagem/painel?client_id={cid}')
     assert painel['client_id'] == cid and painel['e_gestao'] is True
@@ -512,17 +521,23 @@ def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado
 # ── 5. A área no novo chamado ─────────────────────────────────────────────
 
 def test_abrir_chamado_oferece_as_areas_com_qr_do_local(app_module, montado):  # noqa: F811
-    """O local montado pelo cadastro de áreas e rotas não tem Passagem de
-    Turno: a lista de áreas vinha vazia e a caixa ficava desligada."""
+    """O local montado pelo cadastro de áreas e rotas não tinha Passagem de
+    Turno: a lista de áreas vinha vazia e a caixa ficava desligada. (Desde o
+    teste de estresse o local novo nasce com a área do modelo padrão de
+    passagem; as áreas com QR continuam vindo junto.)"""
     from app import db
     from facilities.chamados.models import Chamado
     from facilities.passagem.models import DiarioArea
     c, cid = montado['c'], montado['cid']
     enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {'areas': 'Banheiro 01\nRecepção'})
     pontos = {nome: v[0] for nome, v in _areas(app_module, cid).items()}
+    with app_module.app.app_context():
+        padrao = [{'id': a.id, 'nome': a.nome}
+                  for a in DiarioArea.query.filter_by(client_id=cid, ativo=True)]
+    assert [a['nome'] for a in padrao] == ['Limpeza e conservação']
 
     d = ler(c, f'/api/v1/chamados/novo?client_id={cid}')
-    assert d['areas'][str(cid)] == [
+    assert d['areas'][str(cid)] == padrao + [
         {'id': f"ponto:{pontos['Banheiro 01']}", 'nome': 'Banheiro 01'},
         {'id': f"ponto:{pontos['Recepção']}", 'nome': 'Recepção'}]
 
@@ -533,7 +548,7 @@ def test_abrir_chamado_oferece_as_areas_com_qr_do_local(app_module, montado):  #
         db.session.commit()
         area_id = area.id
     d = ler(c, f'/api/v1/chamados/novo?client_id={cid}')
-    assert d['areas'][str(cid)] == [
+    assert d['areas'][str(cid)] == padrao + [
         {'id': area_id, 'nome': 'recepção'},
         {'id': f"ponto:{pontos['Banheiro 01']}", 'nome': 'Banheiro 01'}]
 

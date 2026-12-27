@@ -501,6 +501,31 @@ def usar_modelos_prontos():
         flash('Esses modelos já existiam neste contrato — nada foi duplicado.', 'info')
     return redirect(destino)
 
+@bp.post('/api/modelo-padrao')
+@login_required
+@permissao_requerida('diario_config')
+@module_required(MODULO)
+def criar_modelo_padrao():
+    """O botão da passagem bloqueada (teste de estresse): o local sem modelo
+    ganha o modelo padrão de limpeza com um toque, sem sair da tela. Só cria
+    quando não há modelo ativo nenhum; nunca duplica nem reativa nada."""
+    from facilities.passagem import modelos_prontos
+    data = request.get_json(silent=True) or {}
+    client_id = _id_do_corpo(data, 'client_id')
+    _client_allowed(client_id)
+    criados = modelos_prontos.semear_padrao(client_id, criado_por=current_user.id)
+    db.session.commit()
+    if criados:
+        return jsonify({'ok': True, 'criados': criados,
+                        'mensagem': 'Modelo padrão criado: ' + ', '.join(criados)
+                                    + '. Ajuste o que precisar em Configurar.'})
+    if DiarioConfiguracao.query.filter_by(client_id=client_id, ativo=True).first() is not None:
+        return jsonify({'ok': True, 'criados': [],
+                        'mensagem': 'Este local já tem modelo de passagem.'})
+    return jsonify({'error': 'O modelo padrão já existe neste local, mas está desativado. '
+                             'Reative o modelo (e a área dele) em Configurar.'}), 409
+
+
 @bp.post('/api/areas')
 @login_required
 @permissao_requerida('diario_config')

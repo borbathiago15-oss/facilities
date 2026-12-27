@@ -340,6 +340,11 @@ def acao_criar_contrato(dados):
         return url_for('admin.contratos')
     db.session.add(c)
     registrar_local(c, None, current_user, nova=True)
+    # O local novo já nasce com o modelo padrão de passagem (teste de
+    # estresse): a passagem de turno não começa bloqueada.
+    from facilities.passagem.modelos_prontos import semear_padrao
+    db.session.flush()
+    semear_padrao(c.id, criado_por=current_user.id)
     db.session.commit()
     flash(f'Local {c.name} cadastrado. Agora cadastre a estrutura dele (setores, '
           f'ambientes e pontos) e configure a passagem de turno.', 'success')
