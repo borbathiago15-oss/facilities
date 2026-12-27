@@ -24,6 +24,15 @@ movimento no mês", ao lado do que realmente não teve nada. Agora cada linha
 traz o ``movimento`` do período e a ``situacao``: ``com_nota``,
 ``em_andamento`` (há movimento, nada apurado ainda) ou ``sem_movimento``.
 
+Nota sem base não é nota (teste de estresse 2, 27/12/2026). Com o período
+ainda aberto e quase nada apurado, um item só decidia tudo: UMA tarefa
+vencida dava aderência 0% e o local aparecia com "0,0 · Crítica". A nota só
+é mostrada e classificada com o período FECHADO (aí é o resultado final,
+qualquer que seja a base) ou com pelo menos ``BASE_MINIMA`` itens apurados,
+somados os indicadores. Sem isso a linha fica ``base_insuficiente``: sem
+nota e sem faixa, com o que já foi apurado escrito ao lado
+(``nota_parcial`` guarda a conta, só para quem quer conferir).
+
 Estas MESMAS funções alimentam a tela e a API: o número é um só.
 """
 from datetime import datetime, time, timedelta
@@ -34,6 +43,10 @@ from facilities import tempo
 FAIXA_CRITICA = 70
 FAIXA_BOA = 85
 FAIXAS = {'critica': 'Crítica', 'atencao': 'Atenção', 'boa': 'Boa'}
+# Quantos itens apurados (somados os indicadores) o período AINDA ABERTO
+# precisa ter para a nota aparecer. Abaixo disso um item sozinho move a nota
+# em 20 pontos ou mais — e muda a faixa. Período fechado não depende disto.
+BASE_MINIMA = 5
 INDICADORES = {'aderencia': 'Aderência à rota', 'ocorrencias': 'Ocorrências no prazo',
                'visitas': 'Visitas conformes', 'chamados': 'Chamados no prazo'}
 
@@ -98,7 +111,8 @@ def _aderencia(ids, de, ate, agora, mov=None):
 
 def _ocorrencias(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
-    from facilities.rotas.models import OCORRENCIA_RESOLVIDA, OcorrenciaPublica as O
+    from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, OCORRENCIAS_EM_ABERTO,
+                                         OcorrenciaPublica as O)
     contas = {}
     for cid, status, prazo, resolvida in db.session.query(
             O.client_id, O.status, O.prazo, O.resolvida_em).filter(
@@ -109,7 +123,8 @@ def _ocorrencias(ids, de, ate, agora, mov=None):
             m['avisos'] += 1
         if prazo is None:
             # Sem prazo não há o que cobrar: fica fora da conta (como sempre).
-            if m is not None and status != OCORRENCIA_RESOLVIDA:
+            # (O legado — aviso antigo tirado da fila — não espera ninguém.)
+            if m is not None and status in OCORRENCIAS_EM_ABERTO:
                 m['avisos_sem_prazo'] += 1
             continue
         if status == OCORRENCIA_RESOLVIDA or agora > prazo:
@@ -171,6 +186,7 @@ CALCULO = {'aderencia': _aderencia, 'ocorrencias': _ocorrencias, 'visitas': _vis
            'chamados': _chamados}
 
 COM_NOTA, EM_ANDAMENTO, SEM_MOVIMENTO = 'com_nota', 'em_andamento', 'sem_movimento'
+BASE_INSUFICIENTE = 'base_insuficiente'
 
 
 def tem_movimento(mov):
@@ -216,6 +232,18 @@ def sem_nota(linha, periodo='no período'):
     antes disto (relatório congelado, sem ``movimento``): o texto de antes."""
     if linha.get('nota') is not None:
         return None
+    if linha.get('situacao') == BASE_INSUFICIENTE:
+        # Teste de estresse 2: há item apurado, mas tão pouco que a nota
+        # enganaria (1 tarefa vencida = "0,0 · Crítica"). Diz o que há.
+        base = linha.get('base') or 0
+        apurado = [f"{INDICADORES[k].lower()}: {i['bom']} de {i['base']}"
+                   for k, i in (linha.get('indicadores') or {}).items() if i.get('base')]
+        return {'situacao': BASE_INSUFICIENTE, 'texto': 'sem nota ainda: base pequena',
+                'detalhe': (f"Só {_n(base, 'item apurado', 'itens apurados')} {periodo}"
+                            + (f" ({'; '.join(apurado)})" if apurado else '')
+                            + f". A nota aparece com pelo menos {BASE_MINIMA} itens apurados "
+                              'ou quando o período fechar: com tão pouco, um item só '
+                              'decidiria a nota.')}
     mov = linha.get('movimento')
     if not tem_movimento(mov):
         return {'situacao': SEM_MOVIMENTO, 'texto': f'sem movimento {periodo}', 'detalhe': ''}
@@ -249,18 +277,26 @@ def base_do_indicador(chave, indicador, mov=None):
     return 'sem movimento'
 
 
-def _linha(local, contas, mov=None):
+def _linha(local, contas, mov=None, fechado=True):
+    """A linha do local. ``fechado``: o período já acabou (a nota é o
+    resultado final); aberto, a nota só aparece com ``BASE_MINIMA`` itens."""
     indicadores = {}
     for chave in CALCULO:
         bom, base = contas[chave].get(local.id, (0, 0))
         indicadores[chave] = {'bom': bom, 'base': base, 'pct': _pct(bom, base)}
     validos = [i['pct'] for i in indicadores.values() if i['pct'] is not None]
-    nota = round(sum(validos) / len(validos), 1) if validos else None
+    parcial = round(sum(validos) / len(validos), 1) if validos else None
+    base = sum(i['base'] for i in indicadores.values())
+    nota = parcial if fechado or base >= BASE_MINIMA else None
     movimento = dict((mov or {}).get(local.id) or MOVIMENTO_VAZIO)
     situacao = (COM_NOTA if nota is not None
+                else BASE_INSUFICIENTE if parcial is not None
                 else EM_ANDAMENTO if tem_movimento(movimento) else SEM_MOVIMENTO)
     return {'local': local, 'indicadores': indicadores, 'nota': nota, 'faixa': faixa(nota),
-            'movimento': movimento, 'situacao': situacao}
+            'movimento': movimento, 'situacao': situacao,
+            # Quantos itens entraram na conta e a conta sem a régua da base
+            # (igual a ``nota`` quando ela aparece).
+            'base': base, 'nota_parcial': parcial}
 
 
 def nota_do_local(local, de, ate, agora=None):
@@ -274,7 +310,9 @@ def notas(locais, de, ate, agora=None):
     ids = [loc.id for loc in locais]
     mov = {}
     contas = {chave: conta(ids, de, ate, agora, mov) for chave, conta in CALCULO.items()}
-    linhas = [_linha(loc, contas, mov) for loc in locais]
+    # Período fechado: o último dia já passou (em Brasília).
+    fechado = ate < tempo.local(agora).date()
+    linhas = [_linha(loc, contas, mov, fechado) for loc in locais]
     return sorted(linhas, key=lambda x: (x['nota'] is None, x['nota'] if x['nota'] is not None
                                          else 0, x['local'].name))
 
@@ -284,8 +322,11 @@ def resumo(linhas):
     return {'media': round(sum(com_nota) / len(com_nota), 1) if com_nota else None,
             'faixas': {k: sum(1 for x in linhas if x['faixa'] == k) for k in FAIXAS},
             'sem_dado': sum(1 for x in linhas if x['nota'] is None),
-            # Dos sem nota: os que têm movimento em andamento (não é "sem dado").
-            'em_andamento': sum(1 for x in linhas if x.get('situacao') == EM_ANDAMENTO)}
+            # Dos sem nota: os que têm movimento em andamento (não é "sem dado")
+            # e os que já têm item apurado, mas pouco para dar nota.
+            'em_andamento': sum(1 for x in linhas if x.get('situacao') == EM_ANDAMENTO),
+            'base_insuficiente': sum(1 for x in linhas
+                                     if x.get('situacao') == BASE_INSUFICIENTE)}
 
 
 def por_cliente(linhas):

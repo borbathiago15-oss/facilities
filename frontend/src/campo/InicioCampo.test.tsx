@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Eu } from '../api';
+import { saudar, type Eu } from '../api';
 import { InicioCampo } from './InicioCampo';
 import { Presenca } from './Presenca';
 import type { InicioDoCampo } from './tipos';
@@ -53,6 +53,38 @@ describe('Início do campo', () => {
     expect(screen.getByText('Avisos do público (1)')).toBeInTheDocument();
     expect(screen.getByText('GL 1 · Banheiro 1 · Sem papel')).toBeInTheDocument();
     expect(screen.getByText('Sua')).toBeInTheDocument();
+  });
+});
+
+describe('Início do campo (teste de estresse 2)', () => {
+  it('saúda pela hora e pelo primeiro nome; sem nome, sem vírgula solta', () => {
+    const { unmount } = render(<MemoryRouter><InicioCampo eu={{ ...EU, saudacao: 'Boa noite' } as Eu} dados={BASE} /></MemoryRouter>);
+    expect(screen.getByRole('heading', { level: 1, name: 'Boa noite, Ana' })).toBeInTheDocument();
+    unmount();
+    render(<MemoryRouter><InicioCampo eu={{ ...EU, saudacao: 'Bom dia', primeiro_nome: '' } as Eu} dados={BASE} /></MemoryRouter>);
+    expect(screen.getByRole('heading', { level: 1, name: 'Bom dia' })).toBeInTheDocument();
+    expect(saudar(undefined, 'Ana')).toBe('Olá, Ana');            // servidor antigo: o "Olá" de sempre
+    expect(saudar('Boa tarde', '  ')).toBe('Boa tarde');
+  });
+
+  it('o encarregado lê "Equipe de hoje nos meus locais"; quem lança lê o botão de sempre', () => {
+    const { unmount } = montar({ equipe: '/novo/app/equipe', equipe_so_ver: true });
+    expect(screen.getByRole('link', { name: /Equipe de hoje nos meus locais/ })).toHaveAttribute('href', '/app/equipe');
+    unmount();
+    montar({ equipe: '/novo/app/equipe', equipe_so_ver: false });
+    expect(screen.getByRole('link', { name: /Equipe de hoje, por cliente \(presença, rotas e avisos\)/ })).toBeInTheDocument();
+  });
+
+  it('o horário do aviso e o da tarefa dizem o que são', () => {
+    montar({
+      ocorrencias: [{ id: 9, local: 'GL 1', ambiente: 'Banheiro 1', titulo: 'Sem papel', ponto: 'Porta',
+        hora: '10:15', aberto: 'aberto em 20/12 às 10:15', texto: 'acabou', sua: false, url: '/app/turno?ponto=X' },
+      { id: 10, local: 'GL 1', ambiente: 'Copa', titulo: 'Local sujo', ponto: 'Pia',
+        hora: '08:00', texto: '', sua: false, url: '/app/turno?ponto=Y' }],
+      tarefas: [{ id: 1, titulo: 'Conferir a câmara fria', turno: '2º Turno', data: '27/12', url: '/p/1' }] });
+    expect(screen.getByText('Porta · aberto em 20/12 às 10:15 · "acabou"')).toBeInTheDocument();
+    expect(screen.getByText('Pia · aberto às 08:00')).toBeInTheDocument();        // resposta sem o texto pronto
+    expect(screen.getByText('turno 2º Turno · dia 27/12')).toBeInTheDocument();
   });
 });
 

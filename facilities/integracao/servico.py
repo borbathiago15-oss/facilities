@@ -226,6 +226,9 @@ def dados_visitas(locais, de, ate):
 
 def dados_nota(locais, de, ate, agora=None):
     from facilities.paineis.servico import notas
+    # ``nota`` vem vazia com base pequena em período aberto (teste de estresse
+    # 2); ``situacao`` diz por quê e ``base`` quantos itens foram apurados.
     return [{'local_id': x['local'].id, 'nota': x['nota'], 'faixa': x['faixa'],
+             'situacao': x['situacao'], 'base': x['base'],
              'indicadores': x['indicadores']}
             for x in sorted(notas(locais, de, ate, agora), key=lambda x: x['local'].id)]

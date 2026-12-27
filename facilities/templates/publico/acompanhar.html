@@ -11,7 +11,7 @@
   {% if oc.texto %}<p class="mb-1">"{{ oc.texto }}"</p>{% endif %}
   <p class="mb-1">Situação: <span class="badge fc-sit fc-ocor-{{ oc.status }}">{{ situacoes[oc.status] }}</span></p>
   <p class="small text-muted mb-0">Enviado às {{ oc.criada_em|hora_local('%H:%M') }} de {{ oc.criada_em|hora_local('%d/%m') }}.
-    {% if oc.resolvida_em %} Resolvido às {{ oc.resolvida_em|hora_local('%H:%M') }}.{% elif oc.atendida_em %} Em atendimento desde as {{ oc.atendida_em|hora_local('%H:%M') }}.{% endif %}</p>
+    {% if oc.status == 'resolvida' and oc.resolvida_em %} Resolvido às {{ oc.resolvida_em|hora_local('%H:%M') }}.{% elif oc.status == 'legado' %}{% elif oc.atendida_em %} Em atendimento desde as {{ oc.atendida_em|hora_local('%H:%M') }}.{% endif %}</p>
 </div>
 {# Teste 360-2: o andamento, passo a passo. O pedido fica aberto até a
    equipe concluir; o nome de quem atende não aparece aqui (página pública). #}
@@ -22,7 +22,11 @@
     <li class="mb-1"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i> <strong>{{ h.quando|hora_local('%d/%m às %H:%M') }}</strong> — {{ h.texto }}</li>
     {% endfor %}
   </ol>
-  {% if oc.status != 'resolvida' %}
+  {% if oc.status == 'legado' %}
+  {# Teste de estresse 2: o aviso antigo que a gestão tirou da fila sem
+     atendimento registrado. A página diz como é. #}
+  <p class="small mb-0"><strong>Este aviso é antigo e foi encerrado sem atendimento registrado.</strong> Se o problema continua, avise de novo pelo QR do local.</p>
+  {% elif oc.status != 'resolvida' %}
   <p class="small mb-0">{% if pedido_de_limpeza %}O pedido{% else %}O aviso{% endif %} <strong>fica aberto até a equipe concluir</strong>{% if atrasada %} — já passou do prazo combinado e a supervisão foi avisada{% endif %}.</p>
   {% else %}
   <p class="small mb-0"><strong>Concluído.</strong> Obrigado por avisar.</p>

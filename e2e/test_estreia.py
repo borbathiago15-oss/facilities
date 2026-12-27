@@ -18,7 +18,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import MANIFESTO, abrir_contexto, entrar, esperar
+from conftest import MANIFESTO, abrir_contexto, entrar, esperar, saudacao
 from servidor import SENHA
 
 
@@ -76,7 +76,7 @@ def test_o_login_cai_na_tela_nova_e_o_menu_o_sino_e_a_conta_ficam_nela(
         entrar(pg, base, 'admin@e2e.test')
         tela_pronta(pg, 'inicio')
         assert _caminho(pg, base) == '/novo/'
-        assert pg.get_by_role('heading', name='Olá, Administrador').is_visible()
+        assert pg.get_by_role('heading', name=saudacao('Administrador')).is_visible()
         _marcar(pg)
 
         def menu(rotulo):

@@ -17,7 +17,7 @@ export type CobrancaNaLista = {
 export type DadosDoInicio = {
   de: string; ate: string; de_br: string; ate_br: string;
   cobrancas: CobrancaNaLista[];
-  linhas: { id: number; nome: string; nota: Nota; sem_nota?: SemNota | null; abertos: number; url: string }[];
+  linhas: { id: number; nome: string; nota: Nota; sem_nota?: SemNota | null; abertos: number; avisos_qr?: number; url: string }[];
   links: { cobrancas: string };
 };
 

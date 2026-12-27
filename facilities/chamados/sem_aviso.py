@@ -55,12 +55,12 @@ def _locais_com_algo_aberto():
     consultas curtas. É o primeiro corte: o número do sino é calculado em
     toda tela do administrador, e na maioria dos locais há quem avisar."""
     from facilities.chamados.models import STATUS_EM_ABERTO, Chamado
-    from facilities.rotas.models import OCORRENCIA_RESOLVIDA, OcorrenciaPublica
+    from facilities.rotas.models import OCORRENCIAS_EM_ABERTO, OcorrenciaPublica
     from facilities.visitas.models import PREVISTA, Visita
     consultas = (
         db.session.query(Chamado.client_id).filter(Chamado.status.in_(STATUS_EM_ABERTO)),
         db.session.query(OcorrenciaPublica.client_id).filter(
-            OcorrenciaPublica.status != OCORRENCIA_RESOLVIDA),
+            OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO)),
         db.session.query(Visita.client_id).filter(Visita.status == PREVISTA),
     )
     return {cid for q in consultas for (cid,) in q.distinct() if cid}
@@ -71,7 +71,7 @@ def _abertos_sem_dono(client_ids):
     está aberto nos locais pedidos SEM responsável que possa atender."""
     from facilities.chamados.models import STATUS_EM_ABERTO, Chamado
     from facilities.chamados.servico import responsavel_ativo
-    from facilities.rotas.models import OCORRENCIA_RESOLVIDA, OcorrenciaPublica
+    from facilities.rotas.models import OCORRENCIAS_EM_ABERTO, OcorrenciaPublica
     from facilities.visitas.models import PREVISTA, Visita
     client_ids = list(client_ids)
     por_local = {}
@@ -95,7 +95,7 @@ def _abertos_sem_dono(client_ids):
         if not pode_atender(ch.responsavel_id, ch.client_id):
             do_local(ch.client_id)['chamados'].append(ch)
     for oc in OcorrenciaPublica.query.filter(
-            OcorrenciaPublica.status != OCORRENCIA_RESOLVIDA,
+            OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO),
             OcorrenciaPublica.client_id.in_(client_ids)).all():
         if not pode_atender(oc.atendida_por or oc.responsavel_id, oc.client_id):
             do_local(oc.client_id)['avisos'] += 1

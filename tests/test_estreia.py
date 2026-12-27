@@ -149,6 +149,8 @@ REDIRECIONAMENTOS = [
     ('/rotas/biblioteca/rotas/nova', '/novo/rotas/biblioteca/rotas/nova'),
     ('/rotas/biblioteca/rotas/2', '/novo/rotas/biblioteca/rotas/2'),
     ('/rotas/locais/3', '/novo/rotas/locais/3'),
+    ('/rotas/ao-vivo?cliente=1&local=3&turno=1%C2%BA+Turno',
+     '/novo/rotas/ao-vivo?cliente=1&local=3&turno=1%C2%BA+Turno'),
     ('/rotas/locais/3/dia?data=2026-11-03', '/novo/rotas/locais/3/dia?data=2026-11-03'),
     ('/rotas/locais/3/feriados?ano=2027', '/novo/rotas/locais/3/feriados?ano=2027'),
     ('/rotas/locais/3/importar-plano', '/novo/rotas/locais/3/importar-plano'),

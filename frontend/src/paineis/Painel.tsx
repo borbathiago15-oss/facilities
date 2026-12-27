@@ -16,7 +16,9 @@ function Tabela({ linhas, indicadores }: { linhas: LinhaDoPainel[]; indicadores:
             <th scope="row" className="small">{x.local}</th>
             <td className="text-center">{x.nota !== null ? <span className={`badge fc-nota fc-nota-${x.faixa}`}>{x.nota}</span>
               : x.sem_nota?.situacao === 'em_andamento' ? <span className="badge text-bg-light" title={x.sem_nota.detalhe}>em andamento</span>
-                : <span className="small text-muted">{x.sem_nota ? 'sem movimento' : 'sem dado'}</span>}</td>
+                // Teste de estresse 2: pouco apurado não vira "0,0 · Crítica".
+                : x.sem_nota?.situacao === 'base_insuficiente' ? <span className="badge text-bg-light" title={x.sem_nota.detalhe} data-testid="base-pequena">sem nota ainda<br /><span className="fw-normal">base pequena</span></span>
+                  : <span className="small text-muted">{x.sem_nota ? 'sem movimento' : 'sem dado'}</span>}</td>
             {x.indicadores.map((i, n) => (
               <td className="text-center small" key={n}>{i ? <>{i.pct}<br /><span className="text-muted">{i.base}</span></> : <span className="text-muted">—</span>}</td>
             ))}
@@ -32,11 +34,12 @@ function Tabela({ linhas, indicadores }: { linhas: LinhaDoPainel[]; indicadores:
 export function Painel({ dados }: { dados: DadosDoPainel }) {
   const navegar = useNavigate();
   const r = dados.resumo;
+  const semMovimento = r.sem_dado - (r.em_andamento ?? 0) - (r.base_insuficiente ?? 0);
   return (
     <div data-tela-pronta="painel">
       <RecadosDoEnvio />
       <h1 className="fc-titulo">Painel</h1>
-      <p className="fc-sub">A nota de cada local é a média, com pesos iguais, dos indicadores que já têm o que medir no período: só entra o que venceu ou foi encerrado — tarefa que ainda vai vencer e chamado em aberto não contam. Abaixo de {dados.faixa_critica}: crítica; de {dados.faixa_critica} a {dados.faixa_boa - 1}: atenção; {dados.faixa_boa} ou mais: boa.</p>
+      <p className="fc-sub">A nota de cada local é a média, com pesos iguais, dos indicadores que já têm o que medir no período: só entra o que venceu ou foi encerrado — tarefa que ainda vai vencer e chamado em aberto não contam.{dados.base_minima ? ` Com o período ainda aberto, a nota só aparece com pelo menos ${dados.base_minima} itens apurados: com menos, um item só decidiria a nota.` : ''} Abaixo de {dados.faixa_critica}: crítica; de {dados.faixa_critica} a {dados.faixa_boa - 1}: atenção; {dados.faixa_boa} ou mais: boa.</p>
       <form className="d-flex flex-wrap gap-2 mb-3" method="get"
         onSubmit={(ev) => { ev.preventDefault(); navegar('/painel?' + buscaDoFormulario(ev.currentTarget)); }}>
         <label className="visually-hidden" htmlFor="pde">De</label><input className="form-control w-auto" type="date" id="pde" name="de" defaultValue={dados.de} />
@@ -50,7 +53,8 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
         {/* Sem nota não é tudo a mesma coisa (teste de estresse): o local com
             tarefa a vencer ou chamado em aberto está "em andamento". */}
         {(r.em_andamento ?? 0) > 0 && <div className="fc-cartao py-2 px-3"><div className="small text-muted">Em andamento, sem nota ainda</div><div className="fs-4 fw-bold">{r.em_andamento}</div></div>}
-        {r.sem_dado - (r.em_andamento ?? 0) > 0 && <div className="fc-cartao py-2 px-3"><div className="small text-muted">Sem movimento</div><div className="fs-4 fw-bold">{r.sem_dado - (r.em_andamento ?? 0)}</div></div>}
+        {(r.base_insuficiente ?? 0) > 0 && <div className="fc-cartao py-2 px-3" data-testid="cartao-base-pequena"><div className="small text-muted">Base pequena, sem nota ainda</div><div className="fs-4 fw-bold">{r.base_insuficiente}</div></div>}
+        {semMovimento > 0 && <div className="fc-cartao py-2 px-3"><div className="small text-muted">Sem movimento</div><div className="fs-4 fw-bold">{semMovimento}</div></div>}
       </div>
       {!dados.linhas.length ? <div className="fc-cartao fc-vazio">Nenhum local na sua carteira.</div>
         : dados.grupos ? dados.grupos.map((g, n) => (

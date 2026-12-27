@@ -95,7 +95,9 @@ def eu():
     resp = jsonify({
         'id': u.id,
         'nome': nome,
-        'primeiro_nome': nome.split(' ')[0] if nome else '',
+        'primeiro_nome': tempo.primeiro_nome(nome),
+        # "Bom dia" / "Boa tarde" / "Boa noite", na hora de Brasília.
+        'saudacao': tempo.saudacao(),
         'perfil': u.perfil_rotulo,
         'papel': papel,
         'cliente': papel == 'cliente',

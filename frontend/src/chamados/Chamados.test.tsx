@@ -100,7 +100,8 @@ describe('a lista', () => {
     // As abas guardam o filtro; os números do topo só o contrato.
     expect(screen.getByRole('link', { name: 'Todos' })).toHaveAttribute('href', '/chamados/?client_id=3&visao=todos&prioridade=alta');
     expect(screen.getByRole('link', { name: 'Em aberto' })).toHaveClass('ativo');
-    expect(screen.getByText('em aberto').closest('a')).toHaveAttribute('href', '/chamados/?client_id=3&visao=abertos');
+    // Teste de estresse 2: o cartão diz o que conta — chamados.
+    expect(screen.getByText('chamados em aberto').closest('a')).toHaveAttribute('href', '/chamados/?client_id=3&visao=abertos');
     expect(screen.getByRole('link', { name: /Abrir chamado/ })).toHaveAttribute('href', '/chamados/novo?client_id=3');
   });
 
@@ -326,7 +327,7 @@ describe('as demandas', () => {
     abrir(<Demandas dados={dados} />);
     expect(screen.getByText('Torneira').closest('a')).toHaveAttribute('href', '/chamados/7');
     expect(screen.getByText('Papel').closest('a')).toHaveAttribute('href', '/materiais/pedidos');
-    expect(screen.getByText('prazo 01/11 08:00')).toBeInTheDocument();
+    expect(screen.getByText('prazo até 01/11 08:00')).toBeInTheDocument();
     expect(screen.getByText('CD 1 · Aberto · Caio')).toBeInTheDocument();
     expect(screen.getAllByText('Atrasada')[0].closest('a')).toHaveClass('border-primary');
   });
@@ -543,5 +544,112 @@ describe('as telas abrem pelo seu pedaço do build', () => {
       </QueryClientProvider>);
     expect(await screen.findByRole('heading', { name: 'Abrir chamado' })).toBeInTheDocument();
     expect(chamadas.map((c) => c.url)).toContain('/api/v1/chamados/novo?client_id=3');
+  });
+});
+
+// ── Teste de estresse 2 ───────────────────────────────────────────────────
+
+describe('o cartão dos avisos do QR em Chamados (teste de estresse 2)', () => {
+  const numeros = { em_aberto: 1, atrasados: 0, aguardando_confirmacao: 0, dias: 30, pct_no_prazo: '—', tempo_medio: '—' };
+  const aviso = { id: 31, titulo: 'Local sujo', onde: 'CD 1 · Banheiro · Porta', situacao: 'Recebida', quando: '27/12 08:00',
+    prazo: '27/12 08:30', atrasada: true, responsavel: 'Sueli', url: '/novo/rotas/locais/3/dia' };
+
+  it('"em aberto" conta chamados; os avisos do QR têm o cartão deles, que desce à lista', () => {
+    abrir(<Lista dados={lista({ numeros: { ...numeros, avisos_qr: 2, avisos_qr_atrasados: 1 }, avisos_do_qr: [aviso] })} />, '/chamados/');
+    expect(screen.getByText('chamado em aberto')).toBeInTheDocument();          // 1 chamado: singular
+    const cartao = screen.getByTestId('cartao-avisos-qr');
+    expect(cartao).toHaveTextContent('2avisos do QR em aberto (1 fora do prazo)');
+    expect(cartao).toHaveClass('ch-num', 'alerta');
+    expect(cartao).toHaveAttribute('href', '#tit-avisos-qr');
+    expect(document.getElementById('tit-avisos-qr')).not.toBeNull();
+  });
+
+  it('com a lista escondida pela visão, o cartão leva à visão que a mostra; sem aviso, é só o número', () => {
+    const { unmount } = abrir(<Lista dados={lista({ numeros: { ...numeros, avisos_qr: 1, avisos_qr_atrasados: 0 }, avisos_do_qr: [] })} />, '/chamados/');
+    const cartao = screen.getByTestId('cartao-avisos-qr');
+    expect(cartao).toHaveTextContent('1aviso do QR em aberto');
+    expect(cartao).not.toHaveClass('alerta');
+    expect(cartao).toHaveAttribute('href', '/chamados/?client_id=3&visao=abertos');
+    unmount();
+    abrir(<Lista dados={lista({ numeros: { ...numeros, avisos_qr: 0, avisos_qr_atrasados: 0 }, avisos_do_qr: [] })} />, '/chamados/');
+    expect(screen.getByTestId('cartao-avisos-qr').tagName).toBe('DIV');
+    expect(screen.getByTestId('cartao-avisos-qr')).toHaveTextContent('0avisos do QR em aberto');
+  });
+
+  it('resposta antiga, sem a conta dos avisos: o cartão não aparece', () => {
+    abrir(<Lista dados={lista({ numeros })} />, '/chamados/');
+    expect(screen.queryByTestId('cartao-avisos-qr')).toBeNull();
+  });
+});
+
+describe('o saneamento dos avisos antigos do QR nas Demandas (teste de estresse 2)', () => {
+  const base: DadosDasDemandas = {
+    itens: [], locais: [{ id: 3, nome: 'CD 1' }], local: 3, tipo: 'publico', situacao: '',
+    tipos: [['publico', 'Aviso do público']], situacoes: [['sem_prazo', 'Sem prazo']], contagem: { sem_prazo: 4 },
+    links: { cobrancas: '/cobrancas/' } };
+  const saneamento = { total: 4, antigos: 3, legados: 0, mais_antigo: '10/11/2026', dias_para_legado: 7,
+    prazo_padrao_dias: 3, prazo_maximo_dias: 30 };
+  const SANEAR = '/api/v1/demandas/avisos-antigos';
+  const enviado = () => JSON.parse(String(chamadas.find((c) => c.url === SANEAR)!.init!.body));
+
+  it('conta os avisos sem prazo e sem responsável e dá prazo e dono a todos de uma vez', async () => {
+    respostas[SANEAR] = { status: 200, corpo: { recados: [{ tipo: 'success', texto: '4 aviso(s) do QR agora têm responsável.' }],
+      destino: '/novo/demandas/?tipo=publico&local=3' } };
+    abrir(<Demandas dados={{ ...base, saneamento }} />, '/demandas/?tipo=publico&local=3');
+    const bloco = screen.getByTestId('saneamento');
+    expect(screen.getByTestId('saneamento-resumo')).toHaveTextContent(
+      '4 aviso(s) do público em CD 1 estão em aberto sem prazo e sem ninguém responsável — o mais antigo espera desde 10/11/2026.');
+    expect(bloco).toHaveTextContent('nada é apagado');
+    expect(screen.getByLabelText('Prazo para tratar (dias)')).toHaveValue(3);
+    await userEvent.clear(screen.getByLabelText('Prazo para tratar (dias)'));
+    await userEvent.type(screen.getByLabelText('Prazo para tratar (dias)'), '5');
+    await userEvent.click(screen.getByRole('button', { name: 'Dar responsável e prazo aos 4' }));
+    await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('/demandas/?tipo=publico&local=3'));
+    expect(enviado()).toEqual({ acao: 'prazo', local: '3', dias: '5' });
+  });
+
+  it('marcar como legado pergunta antes, na própria tela, e só então envia', async () => {
+    respostas[SANEAR] = { status: 200, corpo: { recados: [], destino: '/novo/demandas/?tipo=publico' } };
+    abrir(<Demandas dados={{ ...base, local: null, saneamento }} />, '/demandas/?tipo=publico');
+    expect(screen.getByTestId('saneamento-resumo')).toHaveTextContent('em todos os seus locais');
+    await userEvent.click(screen.getByRole('button', { name: 'Marcar como legado os 3 com mais de 7 dias' }));
+    const pergunta = screen.getByTestId('confirmacao');
+    expect(pergunta).toHaveTextContent('Eles saem da fila, continuam gravados e podem ser reabertos aqui.');
+    expect(chamadas.filter((c) => c.url === SANEAR)).toHaveLength(0);
+    // Cancelar não envia nada.
+    await userEvent.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByTestId('confirmacao')).toBeNull();
+    expect(chamadas.filter((c) => c.url === SANEAR)).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Marcar como legado os 3 com mais de 7 dias' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Marcar 3 como legado' }));
+    await waitFor(() => expect(chamadas.filter((c) => c.url === SANEAR)).toHaveLength(1));
+    expect(enviado()).toEqual({ acao: 'legado' });               // sem filtro de local: toda a carteira
+  });
+
+  it('aviso recente não vira legado; os legados podem ser reabertos', async () => {
+    respostas[SANEAR] = { status: 200, corpo: { recados: [], destino: '/novo/demandas/?tipo=publico&local=3' } };
+    abrir(<Demandas dados={{ ...base, saneamento: { ...saneamento, total: 1, antigos: 0, legados: 2 } }} />, '/demandas/');
+    expect(screen.queryByRole('button', { name: /Marcar como legado/ })).toBeNull();
+    expect(screen.getByText('Nenhum deles tem mais de 7 dias: são recentes demais para virar legado.')).toBeInTheDocument();
+    expect(screen.getByTestId('saneamento-legados')).toHaveTextContent('2 aviso(s) marcados como legado em CD 1.');
+    await userEvent.click(screen.getByRole('button', { name: 'Reabrir (voltam à fila)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reabrir 2' }));
+    await waitFor(() => expect(chamadas.filter((c) => c.url === SANEAR)).toHaveLength(1));
+    expect(enviado()).toEqual({ acao: 'reabrir', local: '3' });
+  });
+
+  it('a recusa do servidor aparece no bloco', async () => {
+    respostas[SANEAR] = { status: 400, corpo: { error: 'O prazo do saneamento vai de 1 a 30 dias.' } };
+    abrir(<Demandas dados={{ ...base, saneamento }} />, '/demandas/');
+    await userEvent.click(screen.getByRole('button', { name: 'Dar responsável e prazo aos 4' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('O prazo do saneamento vai de 1 a 30 dias.');
+  });
+
+  it('sem nada para sanear, ou para quem não faz o saneamento, o bloco não aparece', () => {
+    const { unmount } = abrir(<Demandas dados={{ ...base, saneamento: { ...saneamento, total: 0, antigos: 0, legados: 0 } }} />);
+    expect(screen.queryByTestId('saneamento')).toBeNull();
+    unmount();
+    abrir(<Demandas dados={{ ...base, saneamento: null }} />);
+    expect(screen.queryByTestId('saneamento')).toBeNull();
   });
 });

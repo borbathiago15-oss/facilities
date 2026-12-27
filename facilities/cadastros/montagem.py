@@ -25,6 +25,7 @@ import secrets
 from datetime import datetime, timedelta
 from urllib.parse import quote
 
+from facilities import tempo
 from facilities.core import senhas
 from facilities.extensions import db
 from facilities.core.models import NIVEL_NA_CADEIA, PERFIS, Client, Notification, User
@@ -235,13 +236,20 @@ def andamento(local):
     from facilities.cadastros.models import PontoInspecao
     from facilities.cadastros.servico import ponto_de_entrada
     pontos = PontoInspecao.query.filter_by(client_id=local.id, is_active=True).count()
+    # Quem trabalha no local (local marcado) e o contato do cliente — o gestor
+    # do portal ligado ao local. Teste de estresse 2: o contato aparecia na
+    # lista da equipe e ficava fora da conta ("0 pessoa(s)" com uma pessoa
+    # na lista).
     equipe = User.query.filter(User.clients.any(Client.id == local.id),
+                               User.role != 'cliente',
                                User.is_active.is_(True), User.is_deleted.is_(False)).count()
+    contatos = len(contas_do_portal(local))
     pendentes = [c for c in convites_do_local(local) if c.situacao() == 'pendente']
     from facilities.rotas.models import Rota
     rotas = Rota.query.filter_by(client_id=local.id).count()
     return {'pontos': pontos, 'entrada': ponto_de_entrada(local.id) is not None,
-            'rotas': rotas, 'equipe': equipe, 'convites': len(pendentes)}
+            'rotas': rotas, 'equipe': equipe + contatos, 'contatos': contatos,
+            'convites': len(pendentes)}
 
 
 def numeros_dos_pontos(local_id):
@@ -385,7 +393,16 @@ def criar_convite(autor, dados, agora=None):
         bruto = str(dados.get('cliente_id') or '').strip()
         cliente = _cliente_permitido(autor, int(bruto) if bruto.isdigit() else None)
         cliente_id = cliente.id
-        locais = []
+        # O gestor do portal fica LIGADO aos locais marcados no convite — os
+        # do cliente dele (teste de estresse 2: o convite jogava os locais
+        # fora, e a pessoa não era de local nenhum: fora da equipe, da conta e
+        # da equipe do supervisor). O vínculo diz de quais locais ela é o
+        # contato; o que ela VÊ no portal não muda (todos os locais ativos do
+        # cliente, ``portal.servico.locais_do_cliente``). Sem local marcado, é
+        # o contato de todos os locais do cliente.
+        do_cliente = {cid for (cid,) in db.session.query(Client.id).filter(
+            Client.contratante_id == cliente.id, Client.is_deleted.is_(False))}
+        locais = [cid for cid in locais if cid in do_cliente]
     elif role == 'visualizador':
         locais = []
     else:
@@ -562,12 +579,32 @@ def aceitar(token, senha, confirma, agora=None):
     db.session.flush()
     c.aceito_em = agora
     c.usuario_id = u.id
-    db.session.add(Notification(
-        user_id=c.criado_por_id, notification_type='convite',
-        title=f'{c.nome} aceitou o convite',
-        message=f'{c.nome} criou a conta como {PERFIS.get(c.role, c.role)}.',
-        link='/convites'))
+    _avisar_do_aceite(c, agora)
     return u
+
+
+LINK_DOS_CONVITES = '/convites'
+
+
+def _avisar_do_aceite(c, agora):
+    """O aviso no sino de quem convidou. Teste de estresse 2: convidar a
+    equipe inteira enchia o sino com um aviso por pessoa. Enquanto o aviso de
+    aceite ainda não foi lido, o próximo aceite ENTRA NELE ("3 pessoas
+    aceitaram o convite", com os nomes); lido, o seguinte começa outro."""
+    linha = f'{c.nome} criou a conta como {PERFIS.get(c.role, c.role)}.'
+    aberto = (Notification.query
+              .filter_by(user_id=c.criado_por_id, notification_type='convite',
+                         link=LINK_DOS_CONVITES, status='unread')
+              .order_by(Notification.id.desc()).first())
+    if aberto is None:
+        db.session.add(Notification(
+            user_id=c.criado_por_id, notification_type='convite',
+            title=f'{c.nome} aceitou o convite'[:150], message=linha, link=LINK_DOS_CONVITES))
+        return
+    linhas = [x for x in (aberto.message or '').split('\n') if x.strip()] + [linha]
+    aberto.title = f'{len(linhas)} pessoas aceitaram o convite'
+    aberto.message = '\n'.join(linhas)
+    aberto.created_at = agora          # sobe no sino: há novidade nele
 
 
 # ── "Configurar a passagem": a gestão autoriza o encarregado (R10) ─────────
@@ -654,16 +691,47 @@ def autorizar_passagem(autor, pessoa, autorizar):
 PERFIS_SEM_LOCAL = ('cliente', 'visualizador')   # não veem por local marcado
 
 
+ROTULO_DO_CONTATO = 'Contato do cliente'
+
+
 def contas_do_portal(local):
-    """Quem entra no PORTAL DO CLIENTE deste local (o gestor do contrato do
-    lado do cliente): a conta é do cliente, não de um local marcado — por
-    isso não aparecia em "Quem já trabalha aqui" (teste de estresse)."""
-    if local.contratante_id is None:
-        return []
-    return (User.query.filter(User.role == 'cliente',
-                              User.cliente_id == local.contratante_id,
-                              User.is_active.is_(True), User.is_deleted.is_(False))
-            .order_by(User.name).all())
+    """Os CONTATOS DO CLIENTE deste local: quem entra no portal do cliente (o
+    gestor do contrato do lado do cliente) e está ligado ao local.
+
+    O vínculo (teste de estresse 2): a conta com locais marcados é o contato
+    DESSES locais; a conta sem local marcado — as de antes do vínculo, ou a
+    que cuida do cliente inteiro — é o contato de todos os locais do cliente.
+    É só "de quem é o contato": o portal continua mostrando à conta todos os
+    locais ativos do cliente."""
+    return contatos_dos_locais([local]).get(local.id, [])
+
+
+def contatos_dos_locais(locais):
+    """``{local_id: [contas do portal que são o contato do local]}``, em
+    ordem de nome — a mesma régua de ``contas_do_portal``, para vários locais
+    numa consulta (a "Equipe de hoje" do supervisor)."""
+    locais = [c for c in locais if c.contratante_id is not None]
+    if not locais:
+        return {}
+    contas = (User.query.filter(User.role == 'cliente',
+                                User.cliente_id.in_({c.contratante_id for c in locais}),
+                                User.is_active.is_(True), User.is_deleted.is_(False))
+              .order_by(User.name).all())
+    saida = {}
+    for u in contas:
+        marcados = {c.id for c in u.clients if not c.is_deleted}
+        for loc in locais:
+            if loc.contratante_id == u.cliente_id and (not marcados or loc.id in marcados):
+                saida.setdefault(loc.id, []).append(u)
+    return saida
+
+
+def locais_do_contato(conta):
+    """Os locais (não excluídos, do cliente dela) de que a conta do portal é
+    o contato; lista vazia = todos os locais do cliente."""
+    return sorted((c for c in conta.clients
+                   if not c.is_deleted and c.contratante_id == conta.cliente_id),
+                  key=lambda c: c.name)
 
 
 def pode_alterar_locais(autor, pessoa):
@@ -743,10 +811,17 @@ def incluir_no_local(autor, email, local):
 # ── Texto do convite (WhatsApp e e-mail) ──────────────────────────────────
 
 def texto_do_convite(convite, link):
-    locais = ', '.join(loc.name for loc in locais_do_convite(convite)) \
-        or (convite.cliente.nome if convite.cliente else '')
-    onde = f' em {locais}' if locais else ''
-    return (f'Olá, {convite.nome}! {convite.criado_por.name} convidou você para o Trino '
+    locais = ', '.join(loc.name for loc in locais_do_convite(convite))
+    if convite.role == 'cliente' and convite.cliente:
+        # O contato do cliente entra no portal do CLIENTE (vê todos os locais
+        # dele); os locais marcados dizem só de quais ele é o contato.
+        onde = f' do cliente {convite.cliente.nome}' + (f' (contato de {locais})' if locais else '')
+    else:
+        locais = locais or (convite.cliente.nome if convite.cliente else '')
+        onde = f' em {locais}' if locais else ''
+    # Pelo primeiro nome, como se fala (teste de estresse 2).
+    ola = f'Olá, {tempo.primeiro_nome(convite.nome)}!' if (convite.nome or '').strip() else 'Olá!'
+    return (f'{ola} {convite.criado_por.name} convidou você para o Trino '
             f'Facilities como {PERFIS.get(convite.role, convite.role)}{onde}.\n\n'
             f'Abra o link para criar a sua senha (vale {DIAS_DO_CONVITE} dias e só funciona '
             f'uma vez):\n{link}\n\nDepois, entre com o e-mail {convite.email}.')

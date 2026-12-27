@@ -142,7 +142,7 @@ function Posicao({ dados, enviar }: { dados: DadosDoCentro; enviar: (form: HTMLF
 }
 
 export function Centro({ dados }: { dados: DadosDoCentro }) {
-  const { submeter, enviarFormulario, ocupado, aviso } = useFormulario();
+  const { submeter, enviarFormulario, mandar, ocupado, aviso } = useFormulario();
   const loc = dados.local;
   const rotasAtivas = dados.rotas.filter((r) => r.ativa).length;
   const naRota = dados.aba === 'rotas';
@@ -167,27 +167,53 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
           <Posicao dados={dados} enviar={enviarPosicao} />
           <div className="fc-cartao p-0 mb-3">
             {dados.areas.length ? dados.areas.map((p) => (
-              <div className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2" key={p.id}>
+              <div className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2" key={p.id} data-area={p.id}>
                 <span className="badge text-bg-light">QR {tresDigitos(p.numero)}</span>
                 <span className="fw-semibold">{p.nome}</span>
                 {p.entrada && <span className="badge text-bg-info">Entrada</span>}
                 <Ir className="btn btn-outline-primary btn-sm" href={p.etiqueta_previa} aria-label={`Etiqueta de ${p.nome}`}>Etiqueta</Ir>
                 <CodigoDoQr codigo={p.codigo} link={p.link_publico} nome={p.nome} />
+                {/* Teste de estresse 2: a lista traz os checklists do centro E os
+                    modelos da biblioteca da Trino que ele ainda não copiou —
+                    antes, com uma cópia só, não havia para o que trocar. */}
                 <form method="post" className="d-flex gap-1 ms-auto m-0" onSubmit={submeter(`${API}/${loc.id}/areas/${p.id}/checklist`)}>
                   <label className="visually-hidden" htmlFor={`ck${p.id}`}>Checklist de {p.nome}</label>
                   <select className="form-select form-select-sm" id={`ck${p.id}`} name="checklist_id" defaultValue={p.checklist_id ? String(p.checklist_id) : ''}>
                     {!p.checklist_id && <option value="">Sem checklist</option>}
-                    {dados.checklists.map((m) => <option value={m.id} key={m.id}>{m.nome}</option>)}
+                    <optgroup label="Deste centro de custo">
+                      {dados.checklists.map((m) => <option value={m.id} key={m.id}>{m.nome}</option>)}
+                    </optgroup>
+                    {!!dados.biblioteca?.length && (
+                      <optgroup label="Biblioteca da Trino (copia para este centro)">
+                        {dados.biblioteca.map((m) => <option value={m.id} key={m.id}>{m.nome}</option>)}
+                      </optgroup>
+                    )}
                   </select>
                   <button className="btn btn-sm btn-outline-primary" type="submit" disabled={ocupado}>Trocar</button>
                 </form>
+                {p.alerta && (
+                  <div className={`alert ${p.alerta.tipo === 'sem_palavra' ? 'alert-info' : 'alert-warning'} small py-1 px-2 mb-0 w-100 d-flex flex-wrap align-items-center gap-2`}
+                    role="status" data-testid={`alerta-checklist-${p.id}`} data-alerta={p.alerta.tipo}>
+                    <span><i className="bi bi-exclamation-triangle" aria-hidden="true"></i> {p.alerta.texto}</span>
+                    {p.trocar_para && p.sugerido && (
+                      <button className="btn btn-sm btn-warning fw-semibold" type="button" disabled={ocupado}
+                        aria-label={`Usar o checklist sugerido em ${p.nome}: ${p.sugerido}`}
+                        onClick={() => mandar(`${API}/${loc.id}/areas/${p.id}/checklist`, { checklist_id: String(p.trocar_para) })}>
+                        Usar o sugerido
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )) : <div className="fc-vazio">Nenhuma área ainda. Escreva abaixo, uma por linha.</div>}
           </div>
+          {dados.areas.length > 0 && (
+            <p className="small text-muted" data-testid="como-sai-o-checklist">O checklist de cada área sai do tipo dela: a palavra do nome (banheiro, copa, vestiário, doca, recepção…); sem palavra no nome, a do ambiente e a do setor. Na lista de cada área estão os checklists deste centro e os modelos da biblioteca da Trino. Trocar acerta também as linhas de rota da área que ainda não começaram.</p>
+          )}
           <section className="fc-cartao mb-3" aria-labelledby="tit-novas">
             <h2 className="h6 fw-bold" id="tit-novas">Novas áreas</h2>
             <form method="post" onSubmit={submeter(`${API}/${loc.id}/areas`)}>
-              <label className="form-label small" htmlFor="areas">Uma área por linha — ou separadas por vírgula ou ponto e vírgula. Cada uma ganha um QR e o checklist que combina com o nome (banheiro, copa, vestiário, recepção…), que você troca na lista acima.</label>
+              <label className="form-label small" htmlFor="areas">Uma área por linha — ou separadas por vírgula ou ponto e vírgula. Cada uma ganha um QR e o checklist que combina com o nome (banheiro, copa, vestiário, doca, recepção…). Nome sem palavra que diga o tipo fica com o de recepção e escritório, com um aviso para você conferir; você troca na lista acima.</label>
               <textarea className="form-control mb-2" id="areas" name="areas" rows={6} placeholder={'Banheiro 01\nBanheiro 02\nRecepção\nCopa'}></textarea>
               <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}>Cadastrar as áreas</button>
             </form>
@@ -205,7 +231,7 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
               <Ir className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2 text-reset text-decoration-none"
                 href={`/novo/centros/${loc.id}/rotas/${r.id}`} key={r.id}>
                 <span className="fw-semibold">{r.nome}</span>
-                <span className="small text-muted">{r.turno} · {r.inicio} às {r.fim}</span>
+                <span className="small text-muted">{r.turno} · das {r.inicio} às {r.fim}{r.tolerancia_min !== undefined && ` · tolerância de ${r.tolerancia_min} min`}</span>
                 {!r.ativa && <span className="badge text-bg-secondary">Desativada</span>}
                 <span className="small ms-auto">{r.areas} área(s)</span>
               </Ir>
@@ -224,7 +250,20 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
                   <input className="form-control" id="rini" name="hora_inicio" type="time" required defaultValue="06:00" /></div>
                 <div className="col-6 col-md-2"><label className="form-label small fw-semibold" htmlFor="rfim">Termina</label>
                   <input className="form-control" id="rfim" name="hora_fim" type="time" required defaultValue="14:00" /></div>
+                {/* Teste de estresse 2: a tolerância e o prazo dos avisos já na
+                    criação simples (antes, só no modo avançado). */}
+                <div className="col-md-5"><label className="form-label small fw-semibold" htmlFor="rtol">Tolerância (minutos)</label>
+                  <input className="form-control" id="rtol" name="tolerancia_min" type="number" min={0} max={240} step={1} required
+                    defaultValue={dados.tolerancia_padrao ?? 15} aria-describedby="rtol-ajuda" />
+                  <div className="form-text" id="rtol-ajuda">Quanto tempo depois do horário a tarefa ainda conta como feita no prazo. De 0 a 240.</div></div>
               </div>
+              {!!dados.sla?.length && (
+                <div className="small mt-2" data-testid="sla-dos-avisos">
+                  <span className="fw-semibold">Prazo (SLA) dos avisos do público pelo QR nas áreas desta rota:</span>{' '}
+                  {dados.sla.map((x) => `${x.rotulo}: ${x.prazo}`).join(' · ')}.{' '}
+                  <span className="text-muted">É o prazo deste cliente, por tipo de aviso{dados.sla_onde ? <>; para mudar, <Ir href={dados.sla_onde}>Cadastros › Clientes</Ir></> : '; quem muda é o administrador, em Cadastros › Clientes'}.</span>
+                </div>
+              )}
               <fieldset className="mt-2"><legend className="form-label small fw-semibold">Dias</legend>
                 <div className="d-flex flex-wrap gap-2">
                   {DIAS.map(([d, nome]) => (
@@ -264,7 +303,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
       <Migalhas itens={[['Clientes', '/novo/clientes'], [loc.nome, `/novo/centros/${loc.id}?aba=rotas`], [rota.nome, null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">{rota.nome}</h1>
-      <p className="fc-sub">{rota.turno} · {rota.inicio} às {rota.fim} · {rota.dias.join(', ')}</p>
+      <p className="fc-sub">{rota.turno} · das {rota.inicio} às {rota.fim} · {rota.dias.join(', ')}{rota.tolerancia_min !== undefined && ` · tolerância de ${rota.tolerancia_min} min`}</p>
 
       <section className="fc-cartao p-0 mb-3" aria-labelledby="tit-linhas">
         <h2 className="h6 fw-bold px-3 pt-3" id="tit-linhas">O roteiro</h2>

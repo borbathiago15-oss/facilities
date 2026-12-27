@@ -11,7 +11,7 @@
 // Ativar, sair da tela ou qualquer navegação o esquece.
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { enviarBruto } from '../api';
+import { enviarBruto, saudar } from '../api';
 import { Ir, RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
 import { Recados } from '../passagem/Recados';
 import type {
@@ -30,7 +30,7 @@ export function InicioDaGestao({ dados }: { dados: DadosDoInicio }) {
       {dados.recados && dados.recados.length > 0 && <Recados servidor={dados.recados} />}
       <div className="fc-ola">
         <div>
-          <h1 className="fc-titulo">Olá, {dados.primeiro_nome}</h1>
+          <h1 className="fc-titulo">{saudar(dados.saudacao, dados.primeiro_nome)}</h1>
           <p className="fc-sub mb-0">{dados.data} · {dados.perfil}{dados.locais_na_carteira !== null && ` · ${dados.locais_na_carteira} local(is) na sua carteira`}</p>
         </div>
         {dados.abrir_chamado && <Ir className="btn btn-primary fw-bold" href={dados.abrir_chamado}><i className="bi bi-plus-lg" aria-hidden="true"></i> Abrir chamado</Ir>}

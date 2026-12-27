@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -338,6 +338,26 @@ describe('o painel', () => {
     expect(screen.getByText('Em andamento, sem nota ainda').nextElementSibling).toHaveTextContent('1');
     expect(screen.getByText('Sem movimento').nextElementSibling).toHaveTextContent('1');
     expect(screen.getByText(/só entra o que venceu ou foi encerrado/)).toBeInTheDocument();
+  });
+
+  it('base pequena: o local não ganha nota nem faixa, e o painel diz o porquê (teste de estresse 2)', () => {
+    const detalhe = 'Só 1 item apurado no período (aderência à rota: 0 de 1). A nota aparece com pelo menos 5 itens apurados ou quando o período fechar: com tão pouco, um item só decidiria a nota.';
+    abrir(<Painel dados={painel({
+      base_minima: 5,
+      resumo: { media: '—', faixas: [['Crítica', 0], ['Atenção', 0], ['Boa', 0]], sem_dado: 1, em_andamento: 0, base_insuficiente: 1 },
+      linhas: [linha({ local_id: 5, local: 'CD novo', nota: null, faixa: null, elogios: null, atrasadas: 1,
+        indicadores: [{ pct: '0,0%', base: '0 de 1' }, null],
+        sem_nota: { situacao: 'base_insuficiente', texto: 'sem nota ainda: base pequena', detalhe } })] })} />);
+    const novo = screen.getByRole('rowheader', { name: 'CD novo' }).closest('tr')!;
+    // Nada de "0,0 · Crítica": o selo diz que a base é pequena, com a conta no título.
+    expect(novo).not.toHaveTextContent('Crítica');
+    expect(within(novo).getByTestId('base-pequena')).toHaveTextContent('sem nota aindabase pequena');
+    expect(within(novo).getByTestId('base-pequena')).toHaveAttribute('title', detalhe);
+    // O indicador continua à mostra (0 de 1): o dado não some, só não vira nota.
+    expect(novo).toHaveTextContent('0 de 1');
+    expect(screen.getByTestId('cartao-base-pequena')).toHaveTextContent('Base pequena, sem nota ainda1');
+    expect(screen.queryByText('Sem movimento')).toBeNull();
+    expect(screen.getByText('Crítica', { selector: '.small' }).nextElementSibling).toHaveTextContent('0');
   });
 });
 

@@ -31,7 +31,8 @@ from datetime import datetime, timedelta
 from facilities import tempo
 from facilities.extensions import db
 from facilities.rotas.models import (OCORRENCIA_ABERTA, OCORRENCIA_EM_ATENDIMENTO,
-                                     OCORRENCIA_RESOLVIDA, PREVISTA, TIPOS_OCORRENCIA_PUBLICA,
+                                     OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
+                                     OCORRENCIAS_EM_ABERTO, PREVISTA, TIPOS_OCORRENCIA_PUBLICA,
                                      TIPO_ITENS_DO_CHECKLIST, TIPO_PEDIDO_DE_LIMPEZA,
                                      ElogioPublico, OcorrenciaPublica, Rota, RotaItem, TarefaDia)
 
@@ -248,10 +249,20 @@ def _sem_prefixo(rotulo):
     return rotulo[len('Problema: '):] if rotulo.startswith('Problema: ') else rotulo
 
 
+def _recusar_legado(oc):
+    """O aviso tirado da fila como legado (``rotas/saneamento``) não é
+    atendido nem resolvido por engano: primeiro volta à fila."""
+    from facilities.rotas.servico import RegraDaRota
+    if oc.status == OCORRENCIA_LEGADO:
+        raise RegraDaRota('Este aviso foi encerrado como legado no saneamento. Para atender, '
+                          'reabra os legados na tela de Demandas.', 409)
+
+
 def atender(oc, user, agora_utc=None):
     from facilities.rotas.servico import RegraDaRota
     if oc.status == OCORRENCIA_RESOLVIDA:
         raise RegraDaRota('Esta ocorrência já foi resolvida.', 409)
+    _recusar_legado(oc)
     if oc.status == OCORRENCIA_ABERTA:
         oc.status = OCORRENCIA_EM_ATENDIMENTO
         oc.atendida_por = user.id
@@ -263,6 +274,7 @@ def resolver(oc, user, resolucao='', agora_utc=None):
     from facilities.rotas.servico import RegraDaRota
     if oc.status == OCORRENCIA_RESOLVIDA:
         raise RegraDaRota('Esta ocorrência já foi resolvida.', 409)
+    _recusar_legado(oc)
     agora_utc = agora_utc or datetime.utcnow()
     if oc.status == OCORRENCIA_ABERTA:
         oc.atendida_por, oc.atendida_em = user.id, agora_utc
@@ -286,7 +298,7 @@ def abertas(client_ids):
                      joinedload(OcorrenciaPublica.responsavel),
                      joinedload(OcorrenciaPublica.quem_atendeu))
             .filter(OcorrenciaPublica.client_id.in_(list(client_ids) or [-1]),
-                    OcorrenciaPublica.status != OCORRENCIA_RESOLVIDA)
+                    OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO))
             .order_by(OcorrenciaPublica.criada_em).all())
 
 
@@ -311,11 +323,17 @@ def historico(oc, com_nomes=True):
         anotacao = f': {oc.resolucao}' if (com_nomes and oc.resolucao) else ''
         passos.append({'quando': oc.resolvida_em, 'passo': 'resolvida',
                        'texto': f'Concluído {por(oc.quem_resolveu)}{anotacao}'})
+    if oc.status == OCORRENCIA_LEGADO and oc.resolvida_em:
+        # O aviso antigo tirado da fila no saneamento (teste de estresse 2):
+        # o passo fica no histórico, dito como é — não foi atendido.
+        passos.append({'quando': oc.resolvida_em, 'passo': 'legado',
+                       'texto': 'Encerrado como legado, sem atendimento (aviso antigo, sem '
+                                f'prazo e sem responsável) {por(oc.quem_resolveu)}'})
     return passos
 
 
 def atrasada(oc, agora_utc=None):
-    return bool(oc.prazo and oc.status != OCORRENCIA_RESOLVIDA
+    return bool(oc.prazo and oc.status in OCORRENCIAS_EM_ABERTO
                 and (agora_utc or datetime.utcnow()) > oc.prazo)
 
 
@@ -381,5 +399,5 @@ def do_periodo(client_ids, situacao=None, limite=300):
          .filter(OcorrenciaPublica.client_id.in_(list(client_ids) or [-1])))
     if situacao:
         q = q.filter(OcorrenciaPublica.status == situacao)
-    return (q.order_by(OcorrenciaPublica.status == OCORRENCIA_RESOLVIDA,
+    return (q.order_by(OcorrenciaPublica.status.notin_(OCORRENCIAS_EM_ABERTO),
                        OcorrenciaPublica.criada_em.desc()).limit(limite).all())

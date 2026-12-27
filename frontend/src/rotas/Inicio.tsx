@@ -15,7 +15,10 @@ export function Inicio({ dados }: { dados: DadosDoInicio }) {
           <h1 className="fc-titulo">Rotina dos locais</h1>
           <p className="fc-sub mb-0">Tudo o que se repete em cada local: as rotas e os checklists do dia, as preventivas, a equipe do posto e as visitas de supervisão. O pessoal do posto executa pelo aplicativo, lendo o QR.</p>
         </div>
-        <Ir className="btn btn-outline-primary" href="/novo/rotas/biblioteca"><i className="bi bi-book" aria-hidden="true"></i> Biblioteca de checklists da Trino</Ir>
+        <div className="d-flex flex-wrap gap-2">
+          <Ir className="btn btn-primary" href="/novo/rotas/ao-vivo"><i className="bi bi-broadcast" aria-hidden="true"></i> Rotas ao vivo</Ir>
+          <Ir className="btn btn-outline-primary" href="/novo/rotas/biblioteca"><i className="bi bi-book" aria-hidden="true"></i> Biblioteca de checklists da Trino</Ir>
+        </div>
       </div>
       <div className="fc-locais">
         {dados.locais.length ? dados.locais.map((l) => (

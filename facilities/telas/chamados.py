@@ -251,11 +251,26 @@ def api_chamados_lista():
         'client_id': c['client_id'], 'visao': c['visao'], 'visoes': _pares(c['visoes']),
         'prioridade': c['prioridade'], 'categoria': c['categoria'],
         'prioridades': _pares(c['prioridades']), 'categorias': _pares(c['categorias']),
-        'numeros': numeros_escritos(c['numeros']),
+        # Teste de estresse 2: o cartão "em aberto" conta só CHAMADOS; os
+        # avisos do público pelo QR em aberto ganham o cartão deles (o número
+        # não depende da visão nem dos filtros da lista, como os outros).
+        'numeros': {**numeros_escritos(c['numeros']),
+                    **avisos_do_qr_em_numeros(c['contratos'], c['client_id'], agora)},
         'pode_abrir': c['pode_abrir'],
         'avisos_do_qr': ([] if c['prioridade'] or c['categoria'] else
                          avisos_do_qr(c['contratos'], c['client_id'], agora, c['visao'])),
     })
+
+
+def avisos_do_qr_em_numeros(contratos, client_id, agora):
+    """Quantos avisos do público pelo QR estão em aberto nos locais de quem
+    olha (ou no local do filtro) e quantos passaram do prazo — o cartão do
+    topo de Chamados."""
+    from facilities.rotas import ocorrencias
+    ids = [client_id] if client_id else [x.id for x in contratos]
+    abertos = ocorrencias.abertas(ids)
+    return {'avisos_qr': len(abertos),
+            'avisos_qr_atrasados': sum(1 for o in abertos if ocorrencias.atrasada(o, agora))}
 
 
 def avisos_do_qr(contratos, client_id, agora, visao='abertos'):
@@ -420,6 +435,24 @@ def api_materiais_consumo(cid):
 
 # ── Demandas: os dados ────────────────────────────────────────────────────
 
+def _saneamento_das_demandas(s):
+    if s is None:
+        return None
+    return {'total': s['total'], 'antigos': s['antigos'], 'legados': s['legados'],
+            'mais_antigo': _hora(s['mais_antigo'], '%d/%m/%Y') if s['mais_antigo'] else None,
+            'dias_para_legado': s['dias_para_legado'],
+            'prazo_padrao_dias': s['prazo_padrao_dias'],
+            'prazo_maximo_dias': s['prazo_maximo_dias']}
+
+
+@api.post('/demandas/avisos-antigos')
+@login_required
+def api_demandas_sanear():
+    """A ação em massa sobre os avisos do QR sem prazo e sem responsável:
+    dar prazo e responsável, marcar como legado ou reabrir os legados."""
+    return _feito(dem.acao_sanear(_dados()))
+
+
 @api.get('/demandas/')
 @login_required
 def api_demandas_painel():
@@ -445,6 +478,9 @@ def api_demandas_painel():
         'local': c['cid'], 'tipo': c['tipo'], 'situacao': c['situacao'],
         'tipos': _pares(tipos), 'situacoes': _pares(situacoes),
         'contagem': c['contagem'],
+        # Teste de estresse 2: os avisos do QR sem prazo e sem responsável, e
+        # a ação em massa sobre eles (``None`` = este perfil não faz).
+        'saneamento': _saneamento_das_demandas(c['saneamento']),
         'links': {
             'cobrancas': url_nova('cobrancas.lista'),
             # "Nova demanda" (teste 360, 26/12/2026): a demanda que se cria à

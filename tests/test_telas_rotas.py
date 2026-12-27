@@ -140,7 +140,7 @@ def _rotas_novas(app_module):
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) >= 25
-    assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 12
+    assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 13
     for metodo, url in rotas:
         r = client.open(url, method=metodo)
         if url.startswith('/api/v1/'):
@@ -160,6 +160,8 @@ TELAS = (
     # (a tela — a página é ela abaixo de /novo —, a API, quem entra, se é de
     #  um local: aí só abre para quem tem o local)
     ('/rotas/', f'{API}/inicio', ACOMPANHA, False),
+    # Rotas ao vivo (27/12/2026): de todos os locais da carteira de quem abre.
+    ('/rotas/ao-vivo', f'{API}/ao-vivo', ACOMPANHA, False),
     ('/rotas/locais/{local}', f'{API}/locais/{{local}}', ACOMPANHA, True),
     ('/rotas/biblioteca', f'{API}/biblioteca', ACOMPANHA, False),
     ('/rotas/biblioteca/rotas/nova', f'{API}/biblioteca/rotas/nova', SO_O_ADMINISTRADOR, False),

@@ -66,18 +66,55 @@ def _sem_acento(texto):
                    if unicodedata.category(c) != 'Mn')
 
 
-def nome_sugerido(nome_area):
-    """O modelo da biblioteca para uma área com este nome (ver ``SUGESTOES``)."""
+def _modelo_do_texto(texto):
+    """O modelo da biblioteca que a primeira palavra-chave do texto pede, ou
+    ``None`` quando o texto não tem nenhuma (ver ``SUGESTOES``)."""
     def combina(palavra, chave):
         # "copa " (com o espaço) = a palavra inteira; sem espaço, o começo dela.
         if chave.endswith(' '):
             return palavra == chave[:-1]
         return palavra.startswith(chave)
-    for palavra in re.findall(r'[a-z0-9]+', _sem_acento(nome_area or '')):
+    for palavra in re.findall(r'[a-z0-9]+', _sem_acento(texto or '')):
         for chaves, modelo in SUGESTOES:
             if any(combina(palavra, chave) for chave in chaves):
                 return modelo
-    return SUGESTAO_PADRAO
+    return None
+
+
+# De onde saiu o tipo da área, na ordem em que se procura: o nome da área
+# diz mais do que o ambiente, e o ambiente mais do que o setor.
+ORIGEM_NOME, ORIGEM_AMBIENTE, ORIGEM_SETOR = 'nome', 'ambiente', 'setor'
+ROTULO_DA_ORIGEM = {ORIGEM_NOME: 'pelo nome da área', ORIGEM_AMBIENTE: 'pelo ambiente',
+                    ORIGEM_SETOR: 'pelo setor'}
+
+
+def inferir_modelo(nome_area, ambiente=None, setor=None):
+    """``(modelo da biblioteca, origem)`` para uma área: a palavra-chave do
+    NOME; sem ela, a do AMBIENTE; sem ela, a do SETOR. ``(None, None)`` quando
+    nenhum dos três diz o tipo.
+
+    Teste de estresse 2 (27/12/2026): só o nome era lido. "Porta lateral" no
+    ambiente "Doca 3" do setor "Operação" caía no checklist de recepção, sem
+    aviso e sem ter como trocar."""
+    for texto, origem in ((nome_area, ORIGEM_NOME), (ambiente, ORIGEM_AMBIENTE),
+                          (setor, ORIGEM_SETOR)):
+        modelo = _modelo_do_texto(texto)
+        if modelo is not None:
+            return modelo, origem
+    return None, None
+
+
+def nome_sugerido(nome_area, ambiente=None, setor=None):
+    """O modelo da biblioteca para uma área com este nome (ver ``SUGESTOES``),
+    olhando também o ambiente e o setor; sem palavra-chave em nenhum, o de
+    recepção e escritório (``SUGESTAO_PADRAO``)."""
+    return inferir_modelo(nome_area, ambiente, setor)[0] or SUGESTAO_PADRAO
+
+
+def _onde_da_area(ponto):
+    """``(nome do ambiente, nome do setor)`` da área, para a inferência."""
+    amb = ponto.ambiente
+    return (amb.nome if amb else None, amb.setor.nome if amb and amb.setor else None)
 
 
 # ── Centros de custo do cliente ───────────────────────────────────────────
@@ -125,12 +162,13 @@ def _modelo_da_biblioteca(nome, autor):
     return modelo
 
 
-def checklist_sugerido(local, nome_area, autor):
-    """O checklist do centro de custo para uma área com este nome: a cópia
-    que o centro já tem do modelo da biblioteca, ou uma cópia nova."""
+def checklist_sugerido(local, nome_area, autor, ambiente=None, setor=None):
+    """O checklist do centro de custo para uma área com este nome (e, sem
+    palavra-chave no nome, com este ambiente e setor): a cópia que o centro
+    já tem do modelo da biblioteca, ou uma cópia nova."""
     from facilities.rotas import servico as rotas
     from facilities.rotas.models import ChecklistModelo
-    origem = _modelo_da_biblioteca(nome_sugerido(nome_area), autor)
+    origem = _modelo_da_biblioteca(nome_sugerido(nome_area, ambiente, setor), autor)
     if origem is None or origem.versao_atual is None:
         return None
     copia = ChecklistModelo.query.filter_by(client_id=local.id, origem_id=origem.id).first()
@@ -189,7 +227,7 @@ def criar_areas(local, texto, autor):
             db.session.flush()
         ponto = cadastros.salvar_ponto(local, None, {'nome': nome, 'ambiente_id': amb.id},
                                        autor)
-        modelo = checklist_sugerido(local, nome, autor)
+        modelo = checklist_sugerido(local, nome, autor, amb.nome, setor.nome)
         ponto.checklist_id = modelo.id if modelo else None
         criadas.append(ponto)
     db.session.flush()
@@ -202,15 +240,149 @@ def checklists_do_centro(local):
             .order_by(ChecklistModelo.nome) if m.versao_atual is not None]
 
 
-def trocar_checklist(local, ponto, modelo_id):
+def _publicados_da_biblioteca():
+    from facilities.rotas.biblioteca_pronta import MODELOS
     from facilities.rotas.models import ChecklistModelo
+    nomes = [m['nome'] for m in MODELOS]
+    achados = [m for m in ChecklistModelo.query.filter(
+        ChecklistModelo.client_id.is_(None), ChecklistModelo.is_active.is_(True),
+        ChecklistModelo.nome.in_(nomes)) if m.versao_atual is not None]
+    return nomes, sorted(achados, key=lambda m: nomes.index(m.nome))
+
+
+def instalar_biblioteca(autor=None):
+    """Garante os modelos prontos da biblioteca da Trino. Devolve ``True`` se
+    precisou instalar — quem chama grava (a tela de áreas, antes de oferecer
+    os modelos: o escolhido precisa existir quando a troca chegar)."""
+    from facilities.rotas.biblioteca_pronta import semear
+    nomes, achados = _publicados_da_biblioteca()
+    if len(achados) >= len(nomes):
+        return False
+    semear(autor)
+    db.session.flush()
+    return True
+
+
+def modelos_da_biblioteca(local):
+    """Os modelos prontos da biblioteca da Trino que a área pode usar e o
+    centro de custo AINDA NÃO copiou (os copiados já estão em
+    ``checklists_do_centro``). Escolher um deles na área copia o modelo para
+    o centro (``trocar_checklist``).
+
+    Teste de estresse 2: a lista da área só tinha as cópias que o centro já
+    possuía — com uma só (a de recepção, a que toda área sem palavra-chave
+    recebia), não havia para o que trocar."""
+    from facilities.rotas.models import ChecklistModelo
+    _nomes, achados = _publicados_da_biblioteca()
+    copiados = {m.origem_id for m in ChecklistModelo.query.filter(
+        ChecklistModelo.client_id == local.id, ChecklistModelo.origem_id.isnot(None),
+        ChecklistModelo.is_active.is_(True)) if m.versao_atual is not None}
+    return [m for m in achados if m.id not in copiados]
+
+
+def trocar_checklist(local, ponto, modelo_id, autor=None):
+    """Troca o checklist da área. ``modelo_id`` é um checklist publicado do
+    centro de custo OU um modelo da biblioteca da Trino — este é copiado para
+    o centro (ou reaproveita a cópia que o centro já tem).
+
+    As linhas de rota que usavam o checklist ANTERIOR da área passam para o
+    novo, e as tarefas que ainda não começaram são refeitas (teste de estresse
+    2: a troca só valia para as linhas incluídas depois, e a rota já montada
+    continuava com o checklist errado). O que já foi feito não muda.
+    Devolve ``(checklist, quantas linhas de rota mudaram)``."""
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import ChecklistModelo, RotaItem
     if ponto.client_id != local.id:
         raise CadastroInvalido('Esta área não é deste centro de custo.')
-    m = db.session.get(ChecklistModelo, int(modelo_id)) if str(modelo_id).isdigit() else None
+    # (Id que não cabe na coluna não vai ao banco: é "não existe".)
+    bruto = str(modelo_id or '').strip()
+    m = (db.session.get(ChecklistModelo, int(bruto))
+         if bruto.isdigit() and len(bruto) <= 9 else None)
+    if m is not None and m.client_id is None:
+        # Da biblioteca: a cópia do centro (a ativa; senão, uma nova).
+        if not m.is_active or m.versao_atual is None:
+            raise CadastroInvalido('Este modelo da biblioteca não está publicado.')
+        copia = next((x for x in ChecklistModelo.query.filter_by(
+            client_id=local.id, origem_id=m.id).order_by(ChecklistModelo.id)
+            if x.is_active and x.versao_atual is not None), None)
+        if copia is None:
+            if ChecklistModelo.query.filter_by(client_id=local.id, origem_id=m.id).first():
+                raise CadastroInvalido(
+                    f'A cópia de "{m.nome}" deste centro de custo foi desativada. Reative-a '
+                    'em Rotas › Checklists, ou escolha outro modelo.')
+            copia = rotas.copiar_da_biblioteca(m, local.id, autor)
+        m = copia
     if m is None or m.client_id != local.id or not m.is_active or m.versao_atual is None:
-        raise CadastroInvalido('Escolha um checklist publicado deste centro de custo.')
+        raise CadastroInvalido('Escolha um checklist publicado deste centro de custo ou um '
+                               'modelo da biblioteca.')
+    anterior = ponto.checklist_id
     ponto.checklist_id = m.id
-    return m
+    mudadas = 0
+    if anterior and anterior != m.id:
+        afetadas = {}
+        for item in RotaItem.query.filter_by(ponto_id=ponto.id, modelo_id=anterior,
+                                             is_active=True):
+            # A rota que já tem esta área com o checklist novo fica como está
+            # (seriam duas linhas iguais); a gestão acerta na própria rota.
+            if RotaItem.query.filter_by(rota_id=item.rota_id, ponto_id=ponto.id,
+                                        modelo_id=m.id, is_active=True).first():
+                continue
+            item.modelo_id = m.id
+            afetadas[item.rota_id] = item.rota
+            mudadas += 1
+        db.session.flush()
+        for rota in afetadas.values():
+            rotas.replanejar(rota)
+    return m, mudadas
+
+
+def situacao_do_checklist(ponto):
+    """O que a tela de áreas diz sobre o checklist da área (teste de estresse
+    2): o modelo que o nome, o ambiente ou o setor pedem e, se o checklist
+    atual não combina, o alerta.
+
+    Devolve ``{'sugerido': nome do modelo ou None, 'origem': de onde saiu,
+    'alerta': None ou {'tipo', 'texto'}}``. Tipos do alerta:
+
+    * ``sem_checklist`` — a área não tem checklist (ou ele foi desativado);
+    * ``incompativel`` — o checklist veio de um modelo da biblioteca que não é
+      o que a área pede ("Doca 3" com o de recepção e escritório);
+    * ``sem_palavra`` — nada no nome, no ambiente ou no setor diz o tipo, e a
+      área ficou com o de recepção e escritório por falta de pista.
+
+    Checklist montado pela gestão (sem modelo de origem) não alerta: foi
+    escolha de quem conhece o local."""
+    ambiente, setor = _onde_da_area(ponto)
+    sugerido, origem = inferir_modelo(ponto.nome, ambiente, setor)
+    m = ponto.checklist
+    saida = {'sugerido': sugerido, 'origem': origem, 'alerta': None}
+    if m is None or not m.is_active or m.versao_atual is None:
+        saida['alerta'] = {'tipo': 'sem_checklist',
+                           'texto': 'Esta área está sem checklist. Escolha um na lista.'}
+        return saida
+    from facilities.rotas.models import ChecklistModelo
+    origem_do_checklist = db.session.get(ChecklistModelo, m.origem_id) if m.origem_id else None
+    de_origem = origem_do_checklist.nome if origem_do_checklist is not None else None
+    if de_origem is None:
+        return saida
+    if sugerido is not None and de_origem != sugerido:
+        saida['alerta'] = {
+            'tipo': 'incompativel',
+            'texto': (f'O checklist atual é o de "{_curto(de_origem)}", mas '
+                      f'{ROTULO_DA_ORIGEM[origem]} esta área pede o de "{_curto(sugerido)}". '
+                      'Confira e troque se for o caso.')}
+    elif sugerido is None and de_origem == SUGESTAO_PADRAO:
+        saida['alerta'] = {
+            'tipo': 'sem_palavra',
+            'texto': ('O nome, o ambiente e o setor não dizem o tipo desta área; ela ficou '
+                      f'com o checklist de "{_curto(SUGESTAO_PADRAO)}". Se a área é de outro '
+                      'tipo, escolha o modelo certo na lista.')}
+    return saida
+
+
+def _curto(nome_do_modelo):
+    """"Limpeza de banheiro — padrão Trino" → "Limpeza de banheiro"."""
+    return nome_do_modelo.split(' — ')[0]
 
 
 def checklist_da_area(ponto, autor):
@@ -219,7 +391,8 @@ def checklist_da_area(ponto, autor):
     if m is not None and m.is_active and m.versao_atual is not None:
         return m
     local = ponto.ambiente.setor.local if ponto.ambiente else None
-    m = checklist_sugerido(local, ponto.nome, autor) if local is not None else None
+    m = (checklist_sugerido(local, ponto.nome, autor, *_onde_da_area(ponto))
+         if local is not None else None)
     if m is None:
         raise CadastroInvalido(f'A área "{ponto.nome}" está sem checklist. Escolha um na aba '
                                'Áreas.')

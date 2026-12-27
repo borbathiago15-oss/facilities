@@ -249,7 +249,9 @@ def test_a_porta_perfil_a_perfil(app_module, cena, papel):
     lanca = gestao or base == 'supervisor'          # a presença e as visitas
     ve_a_visita = (lanca or base == 'visualizador') and de_a
     esperado = {
-        '/app/equipe': 200 if lanca else 403,
+        # O encarregado também abre a equipe de hoje, só para ver (teste de
+        # estresse 2).
+        '/app/equipe': 200 if (lanca or base == 'encarregado') else 403,
         '/app/materiais': 403 if base == 'visualizador' else 200,
         '/app/visitas': 200 if lanca else 403,
         f"/app/visitas/{cena['visita']}": 200 if ve_a_visita else 403,
@@ -298,8 +300,8 @@ def test_a_equipe_traz_os_escalados_do_dia(app_module, cena):
     # Na ordem do horário do posto, sem presença lançada ainda.
     assert [(x['escala_id'], x['funcionario'], x['detalhe'], x['presenca'])
             for x in loc['linhas']] == [
-        (cena['escala2'], 'Mariana Lima', 'Portaria · 06:00 às 18:00', None),
-        (cena['escala'], f'Ana {SEGREDO}', 'Limpeza manhã · 07:00 às 15:00 · ASG', None)]
+        (cena['escala2'], 'Mariana Lima', 'Portaria · das 06:00 às 18:00', None),
+        (cena['escala'], f'Ana {SEGREDO}', 'Limpeza manhã · das 07:00 às 15:00 · ASG', None)]
     assert d['situacoes'] == [['veio', 'Veio'], ['faltou', 'Faltou'], ['atrasou', 'Atrasou']]
     # Quem pode cobrir: os funcionários do posto e — desde o teste de estresse —
     # quem tem login de campo neste local (o banco dos testes é um só: outros

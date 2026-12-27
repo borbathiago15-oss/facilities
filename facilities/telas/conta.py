@@ -80,7 +80,8 @@ def api_inicio():
         # O recado de quem foi trazido de volta ao Início ("Acesso restrito
         # ao administrador."): a tela antiga o mostra pelo ``base.html``.
         'recados': _recados(),
-        'primeiro_nome': (u.name or '').split(' ')[0],
+        'primeiro_nome': tempo.primeiro_nome(u.name),
+        'saudacao': tempo.saudacao(),
         'data': tempo.agora().strftime('%d/%m/%Y'),
         'perfil': u.perfil_rotulo,
         'locais_na_carteira': (len(u.clients) if papel not in ('master', 'visualizador')

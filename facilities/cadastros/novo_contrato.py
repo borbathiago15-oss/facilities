@@ -215,7 +215,10 @@ def contexto_equipe(loc, erro_dados=None):
                 outros_locais=montagem.locais_de_outros_clientes(current_user, loc),
                 clientes=montagem.clientes_da_montagem(current_user),
                 convites=montagem.convites_do_local(loc),
-                equipe=sorted((u for u in loc.linked_users if u.is_active and not u.is_deleted),
+                # O gestor do portal ligado ao local vai em ``do_portal``,
+                # como contato do cliente (teste de estresse 2).
+                equipe=sorted((u for u in loc.linked_users
+                               if u.is_active and not u.is_deleted and u.role != 'cliente'),
                               key=lambda u: u.name),
                 # O gestor do portal do cliente deste local (teste de estresse).
                 do_portal=montagem.contas_do_portal(loc),

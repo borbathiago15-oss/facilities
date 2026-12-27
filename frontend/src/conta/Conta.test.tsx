@@ -61,10 +61,20 @@ function comRotas(inicial: string, elemento: React.ReactNode) {
     </QueryClientProvider>);
 }
 
+describe('a saudação do Início (teste de estresse 2)', () => {
+  it('saúda pela hora, com o primeiro nome; sem nome, sem vírgula solta', () => {
+    const { unmount } = render(<MemoryRouter><InicioDaGestao dados={inicio({ saudacao: 'Boa tarde' })} /></MemoryRouter>);
+    expect(screen.getByRole('heading', { level: 1, name: 'Boa tarde, Gustavo' })).toBeInTheDocument();
+    unmount();
+    render(<MemoryRouter><InicioDaGestao dados={inicio({ saudacao: 'Bom dia', primeiro_nome: '' })} /></MemoryRouter>);
+    expect(screen.getByRole('heading', { level: 1, name: 'Bom dia' })).toBeInTheDocument();
+  });
+});
+
 describe('o Início da gestão', () => {
   it('mostra os números, a fila e os atalhos como a antiga', () => {
     render(<MemoryRouter><InicioDaGestao dados={inicio()} /></MemoryRouter>);
-    expect(screen.getByRole('heading', { name: 'Olá, Gustavo' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Olá, Gustavo' })).toBeInTheDocument();     // resposta sem a saudação
     expect(screen.getByText('02/11/2026 · Gerente · 3 local(is) na sua carteira')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Abrir chamado/ })).toHaveAttribute('href', '/chamados/novo');
     expect(screen.getByRole('link', { name: /Atrasadas/ })).toHaveClass('fc-numero', 'fc-numero-perigo');

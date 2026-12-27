@@ -24,6 +24,10 @@ function NotaDoLocal({ nota, semNota }: { nota: Nota; semNota?: SemNota | null }
   if (semNota?.situacao === 'em_andamento') {
     return <span className="badge text-bg-light" title={semNota.detalhe} data-testid="nota-em-andamento">em andamento, sem nota ainda</span>;
   }
+  if (semNota?.situacao === 'base_insuficiente') {
+    // Teste de estresse 2: a mesma régua do painel — pouco apurado não é nota.
+    return <span className="badge text-bg-light" title={semNota.detalhe} data-testid="nota-base-pequena">sem nota ainda: base pequena</span>;
+  }
   return <span className="small text-muted">{semNota ? semNota.texto : 'sem dado no período'}</span>;
 }
 
@@ -83,13 +87,13 @@ export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
             <Ir className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-3 text-reset text-decoration-none" href={x.url} key={x.id}>
               <span className="fw-semibold">{x.nome}</span>
               <NotaDoLocal nota={x.nota} semNota={x.sem_nota} />
-              <span className="small text-muted ms-auto">{x.abertos} chamado(s) em aberto</span>
+              <span className="small text-muted ms-auto" data-testid="em-aberto-do-local">{x.abertos} chamado(s) em aberto{(x.avisos_qr ?? 0) > 0 && ` · ${x.avisos_qr} aviso(s) do QR em aberto`}</span>
               <i className="bi bi-chevron-right" aria-hidden="true"></i>
             </Ir>
           ))}
         </div>
       )}
-      <p className="small text-muted mt-2">Período de {dados.de_br} a {dados.ate_br}. A nota é a média dos indicadores que tiveram movimento no período.</p>
+      <p className="small text-muted mt-2">Período de {dados.de_br} a {dados.ate_br}. A nota é a média dos indicadores que tiveram movimento no período; com o período ainda aberto e poucos itens apurados, ela espera a base para não enganar.</p>
     </div>
   );
 }

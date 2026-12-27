@@ -69,7 +69,19 @@ export function Lista({ dados }: { dados: DadosDaLista }) {
       </div>
 
       <div className="ch-numeros">
-        <Ir className="ch-num" href={urlDaLista([['client_id', cid], ['visao', 'abertos']])}><b>{n.em_aberto}</b><span>em aberto</span></Ir>
+        <Ir className="ch-num" href={urlDaLista([['client_id', cid], ['visao', 'abertos']])}><b>{n.em_aberto}</b><span>{n.em_aberto === 1 ? 'chamado em aberto' : 'chamados em aberto'}</span></Ir>
+        {/* Teste de estresse 2: o cartão acima conta só chamados. Os avisos
+            do público pelo QR em aberto têm o cartão deles, que desce à lista. */}
+        {n.avisos_qr !== undefined && (() => {
+          const classe = n.avisos_qr_atrasados ? 'ch-num alerta' : 'ch-num';
+          const miolo = <><b>{n.avisos_qr}</b><span>{n.avisos_qr === 1 ? 'aviso do QR em aberto' : 'avisos do QR em aberto'}{!!n.avisos_qr_atrasados && ` (${n.avisos_qr_atrasados} fora do prazo)`}</span></>;
+          // Com a lista dos avisos na página, o cartão desce a ela; se a
+          // visão ou o filtro a esconderam, leva à visão que a mostra; sem
+          // aviso nenhum, é só o número.
+          if (dados.avisos_do_qr?.length) return <a className={classe} href="#tit-avisos-qr" data-testid="cartao-avisos-qr">{miolo}</a>;
+          if (n.avisos_qr > 0) return <Ir className={classe} href={urlDaLista([['client_id', cid], ['visao', 'abertos']])} data-testid="cartao-avisos-qr">{miolo}</Ir>;
+          return <div className={classe} data-testid="cartao-avisos-qr">{miolo}</div>;
+        })()}
         <Ir className={n.atrasados ? 'ch-num alerta' : 'ch-num'} href={urlDaLista([['client_id', cid], ['visao', 'atrasados']])}><b>{n.atrasados}</b><span>{n.atrasados === 1 ? 'atrasado' : 'atrasados'}</span></Ir>
         <Ir className="ch-num" href={urlDaLista([['client_id', cid], ['visao', 'confirmar']])}><b>{n.aguardando_confirmacao}</b><span>aguardando confirmação</span></Ir>
         <div className="ch-num"><b>{n.pct_no_prazo}</b><span>resolvidos no prazo ({n.dias} dias)</span></div>

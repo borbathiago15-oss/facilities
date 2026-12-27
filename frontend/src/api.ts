@@ -22,10 +22,19 @@ export type GrupoDoMenu = {
   itens: ItemDoMenu[];
 };
 
+/** A saudação do topo: "Bom dia, Ana". Sem nome no cadastro, só a saudação
+ *  (nada de vírgula solta); sem a saudação do servidor, o "Olá" de sempre. */
+export function saudar(saudacao: string | undefined | null, primeiroNome: string | undefined | null): string {
+  const nome = (primeiroNome || '').trim();
+  return `${saudacao || 'Olá'}${nome ? `, ${nome}` : ''}`;
+}
+
 export type Eu = {
   id: number;
   nome: string;
   primeiro_nome: string;
+  /** "Bom dia" / "Boa tarde" / "Boa noite", na hora de Brasília. */
+  saudacao?: string;
   perfil: string;
   papel: string;
   cliente: boolean;

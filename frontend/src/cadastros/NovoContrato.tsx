@@ -80,7 +80,7 @@ export function NovoContrato({ dados }: { dados: DadosDoNovoContrato }) {
                       return (
                         <li className="d-flex flex-wrap gap-2 align-items-center py-1 border-top" key={l.id}>
                           <span>{l.nome}</span>
-                          <span className="text-muted">{a.pontos} QR · {a.equipe} pessoa(s){a.convites > 0 && ` · ${a.convites} convite(s) aberto(s)`}</span>
+                          <span className="text-muted">{a.pontos} QR · {a.equipe} pessoa(s){!!a.contatos && ` (${a.contatos} contato(s) do cliente)`}{a.convites > 0 && ` · ${a.convites} convite(s) aberto(s)`}</span>
                           <Ir className="ms-auto" href={seguir.url}>{seguir.rotulo}</Ir>
                         </li>
                       );
@@ -404,9 +404,13 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                   {dados.clientes.map((c) => <option value={c.id} key={c.id}>{c.nome}</option>)}
                 </select></div>
             )}
-            <div className="col-12" data-so-equipe hidden={!campos.equipe}>
+            {/* Teste de estresse 2: o gestor do portal também fica ligado aos
+                locais marcados — é o contato do cliente neles. */}
+            <div className="col-12" data-so-equipe hidden={!campos.equipe && !campos.cliente}>
               <fieldset>
-                <legend className="form-label small fw-semibold">Locais {loc.cliente ? `do cliente ${loc.cliente} ` : ''}que a pessoa vai ver (marque um ou vários)</legend>
+                <legend className="form-label small fw-semibold">{campos.cliente
+                  ? 'Locais de que a pessoa é o contato do cliente (marque um ou vários; no portal ela vê todos os locais do cliente)'
+                  : `Locais ${loc.cliente ? `do cliente ${loc.cliente} ` : ''}que a pessoa vai ver (marque um ou vários)`}</legend>
                 <CaixasDeLocais dados={dados} prefixo="loc" marcados={[loc.id]} />
               </fieldset>
             </div>
@@ -418,13 +422,13 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       <div className="row g-3">
         <div className="col-lg-6">
           <div className="fc-cartao p-0 h-100">
-            <h2 className="h6 fw-bold px-3 pt-3">Quem já trabalha aqui</h2>
+            <h2 className="h6 fw-bold px-3 pt-3">Quem já trabalha aqui{dados.andamento ? ` (${dados.andamento.equipe})` : ''}</h2>
             <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos dos locais marcados para ela. Uma pessoa pode ter vários locais, e dá para mudar depois.</p>
             {dados.equipe.length ? dados.equipe.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>
                 <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span>{u.pendente && <span className="badge text-bg-warning">convite pendente</span>}</div>
                 {u.portal
-                  ? <div className="small text-muted" data-testid="conta-do-portal">Entra só no portal do cliente e vê os locais de {u.portal}.</div>
+                  ? <div className="small text-muted" data-testid="conta-do-portal">Contato do cliente {u.portal}: entra só no portal do cliente. É o contato {u.locais_nomes.length ? `de ${u.locais_nomes.join(', ')}` : 'de todos os locais do cliente'}.</div>
                   : <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>}
                 {u.pode_alterar && (
                   <details className="mt-1"><summary className="small">Alterar os locais de {u.nome}</summary>

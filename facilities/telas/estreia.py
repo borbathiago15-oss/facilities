@@ -67,6 +67,9 @@ ANTIGAS = (
     ('montagem.convites', '/convites'),
     # A rotina dos locais (3b).
     ('rotas.inicio', '/rotas/'),
+    # Rotas ao vivo (27/12/2026) nasceu nas telas novas; entra aqui para ter
+    # nome (o item "Rotina dos locais" acende nela) e o endereço curto.
+    ('rotas.ao_vivo', '/rotas/ao-vivo'),
     ('rotas.local', '/rotas/locais/<int:cid>'),
     ('rotas.dia', '/rotas/locais/<int:cid>/dia'),
     ('rotas.feriados', '/rotas/locais/<int:cid>/feriados'),

@@ -385,7 +385,7 @@ def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
     assert loc['nome'] == 'Shopping Centro' and d['data'] == hoje
     assert loc['linhas'] == [{'escala_id': cena['escala'], 'funcionario_id': cena['ana'],
                               'funcionario': 'Ana',
-                              'detalhe': 'Limpeza 2º andar — manhã · 07:00 às 15:00 · ASG',
+                              'detalhe': 'Limpeza 2º andar — manhã · das 07:00 às 15:00 · ASG',
                               'presenca': None}]
     corpo = fabrica.enviar(sup, '/api/v1/campo/equipe/presenca',
                            {'escala_id': cena['escala'], 'situacao': 'faltou'})
@@ -406,11 +406,12 @@ def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
     [loc] = fabrica.ler(sup, '/api/v1/campo/equipe')['locais']
     assert loc['linhas'][0]['presenca']['cobertura'] == {'funcionario': 'Mariana',
                                                         'motivo': 'atestado'}
-    # A encarregada não lança presença: nem a página, nem a API.
+    # A encarregada VÊ a equipe de hoje dos locais dela (teste de estresse 2),
+    # mas não lança presença: a tela vem sem os botões e a API recusa o envio.
     ana = fabrica.entrar(app_module, 'ana.eq@trino.com')
-    assert ana.get('/novo/app/equipe').status_code == 403
+    assert ana.get('/novo/app/equipe').status_code == 200
     r = ana.get('/api/v1/campo/equipe')
-    assert r.status_code == 403 and r.is_json and 'Mariana' not in r.get_data(as_text=True)
+    assert r.status_code == 200 and r.get_json()['pode_lancar'] is False
     r = ana.post('/api/v1/campo/equipe/presenca', data={'escala_id': cena['escala'],
                                                         'situacao': 'veio'})
     assert r.status_code == 403 and r.is_json

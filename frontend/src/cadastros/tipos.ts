@@ -97,16 +97,30 @@ export type DadosDoCentro = {
   areas: {
     id: number; nome: string; numero: number; entrada: boolean; checklist_id: number | null;
     codigo: string; link_publico: string; etiqueta: string; etiqueta_previa: string;
+    /** Teste de estresse 2: o nome do checklist atual, o modelo que a área
+     *  pede (pelo nome, pelo ambiente ou pelo setor), o alerta quando os dois
+     *  não combinam e o que o "Usar o sugerido" manda. */
+    checklist?: string | null; sugerido?: string | null; sugerido_por?: string | null;
+    alerta?: { tipo: 'incompativel' | 'sem_palavra' | 'sem_checklist'; texto: string } | null;
+    trocar_para?: number | null;
   }[];
   checklists: Id[];
+  /** Os modelos da biblioteca da Trino que o centro ainda não copiou:
+   *  escolher um na área copia o modelo para o centro. */
+  biblioteca?: Id[];
   raio: number;
-  rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; ativa: boolean; areas: number }[];
+  rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; ativa: boolean; areas: number; tolerancia_min?: number }[];
+  /** A criação simples da rota: a tolerância que vem preenchida e o prazo
+   *  (SLA) dos avisos do público pelo QR do cliente, por categoria. */
+  tolerancia_padrao?: number;
+  sla?: { tipo: string; rotulo: string; prazo: string; origem: string }[];
+  sla_onde?: string | null;
   links: { etiquetas: string; etiquetas_previa: string };
 };
 
 export type DadosDaRota = {
   local: Id;
-  rota: { id: number; nome: string; turno: string; inicio: string; fim: string; dias: string[] };
+  rota: { id: number; nome: string; turno: string; inicio: string; fim: string; dias: string[]; tolerancia_min?: number };
   linhas: { hora: string; item_id: number; area: string; checklist: string }[];
   areas: Id[];
   pessoas: Id[];
@@ -119,7 +133,9 @@ export type DadosDaRota = {
 // ── Novo contrato e convites ─────────────────────────────────────────────
 
 export type Passos = { atual: number; local: Id | null; cliente: Id | null };
-export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number };
+/** ``equipe`` conta quem trabalha no local E os contatos do cliente (o
+ *  gestor do portal ligado ao local); ``contatos`` é só a parte deles. */
+export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number; contatos?: number };
 
 export type DadosDoNovoContrato = {
   clientes: {
@@ -163,10 +179,12 @@ export type DadosDaEquipe = {
   equipe: {
     id: number; nome: string; perfil: string; locais: number[]; locais_nomes: string[];
     todos_os_locais: boolean; pode_alterar: boolean; pendente?: boolean;
-    /** Conta do PORTAL DO CLIENTE (o gestor do lado do cliente): o nome do
-     *  cliente cujos locais ela vê — não tem local marcado. */
+    /** Conta do PORTAL DO CLIENTE (o gestor do lado do cliente), mostrada
+     *  como "Contato do cliente": o nome do cliente cujos locais ela vê.
+     *  ``locais_nomes`` são os locais de que ela é o contato (vazio = todos). */
     portal?: string;
   }[];
+  andamento?: Andamento;
   passos: Passos;
   links: { concluir: string };
 };

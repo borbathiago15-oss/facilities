@@ -3,7 +3,8 @@
 // itens levam à tela de cada um — a nova onde já existe (chamados, o dia do
 // local), a de sempre nas outras (visitas, insumos, cobranças).
 import { useNavigate } from 'react-router';
-import { Ir, RecadosDoEnvio } from '../cadastros/comum';
+import { useState } from 'react';
+import { Confirmacao, Ir, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { buscaDoFormulario } from './Chamados';
 import type { DadosDasDemandas } from './tipos';
 
@@ -41,6 +42,78 @@ function DeOndeVem({ links }: { links: DadosDasDemandas['links'] }) {
   );
 }
 
+/** Teste de estresse 2: os avisos do QR que ficaram em aberto SEM PRAZO e SEM
+ * RESPONSÁVEL (abertos antes de o aviso ganhar prazo e dono, ou em local sem
+ * equipe na hora) e a ação em massa sobre eles — dar responsável e prazo,
+ * ou marcar como legado. Age no local do filtro; sem filtro, em todos os
+ * locais de quem olha. Nada é apagado. */
+function Saneamento({ dados }: { dados: DadosDasDemandas }) {
+  const { mandar, ocupado, aviso } = useFormulario();
+  // A pergunta antes de marcar ou reabrir fica na própria tela (o
+  // ``window.confirm`` não aparece no aplicativo instalado).
+  const [perguntando, setPerguntando] = useState<'legado' | 'reabrir' | null>(null);
+  const s = dados.saneamento;
+  if (!s || (s.total === 0 && s.legados === 0)) return null;
+  const local = dados.locais.find((l) => l.id === dados.local);
+  const onde = local ? `em ${local.nome}` : 'em todos os seus locais';
+  const agir = (acao: string, extra: Record<string, string> = {}) => mandar('/api/v1/demandas/avisos-antigos', {
+    acao, ...(dados.local ? { local: String(dados.local) } : {}), ...extra,
+  });
+  return (
+    <section className="fc-cartao mb-3 border-warning" aria-labelledby="tit-saneamento" data-testid="saneamento">
+      {aviso}
+      <h2 className="h6 fw-bold" id="tit-saneamento"><i className="bi bi-broom" aria-hidden="true"></i> Avisos do QR sem prazo e sem responsável</h2>
+      {s.total > 0 ? (
+        <>
+          <p className="small mb-2" data-testid="saneamento-resumo">
+            <strong>{s.total}</strong> aviso(s) do público {onde} estão em aberto sem prazo e sem ninguém responsável{s.mais_antigo && <> — o mais antigo espera desde <strong>{s.mais_antigo}</strong></>}. Ninguém é cobrado por eles. Trate todos de uma vez; nada é apagado.
+          </p>
+          <form className="d-flex flex-wrap align-items-end gap-2 mb-2" method="post"
+            onSubmit={(ev) => { ev.preventDefault(); agir('prazo', { dias: String(new FormData(ev.currentTarget).get('dias') || '') }); }}>
+            <div>
+              <label className="form-label small fw-semibold mb-1" htmlFor="san-dias">Prazo para tratar (dias)</label>
+              <input className="form-control form-control-sm" id="san-dias" name="dias" type="number" min={1} max={s.prazo_maximo_dias}
+                defaultValue={s.prazo_padrao_dias} required style={{ width: '7rem' }} />
+            </div>
+            <button className="btn btn-primary btn-sm fw-bold" type="submit" disabled={ocupado}>
+              Dar responsável e prazo aos {s.total}
+            </button>
+          </form>
+          <p className="small text-muted mb-2">O responsável é quem assume o local: o supervisor; sem ele, o coordenador; sem ele, o gerente. Cada um recebe um aviso só no sino, com a quantidade.</p>
+          {s.antigos > 0 ? (
+            <div className="d-flex flex-wrap align-items-center gap-2">
+              <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
+                onClick={() => setPerguntando('legado')}>
+                Marcar como legado os {s.antigos} com mais de {s.dias_para_legado} dias
+              </button>
+              <span className="small text-muted">Legado = aviso antigo encerrado sem atendimento: sai da fila, não conta como resolvido nem como atrasado.</span>
+              {perguntando === 'legado' && (
+                <Confirmacao ocupado={ocupado} sim={`Marcar ${s.antigos} como legado`}
+                  pergunta={`Marcar como legado ${s.antigos} aviso(s) com mais de ${s.dias_para_legado} dias? Eles saem da fila, continuam gravados e podem ser reabertos aqui.`}
+                  aoConfirmar={() => { setPerguntando(null); agir('legado'); }} aoCancelar={() => setPerguntando(null)} />
+              )}
+            </div>
+          ) : <p className="small text-muted mb-0">Nenhum deles tem mais de {s.dias_para_legado} dias: são recentes demais para virar legado.</p>}
+        </>
+      ) : <p className="small mb-2">Nenhum aviso do público sem prazo e sem responsável {onde}.</p>}
+      {s.legados > 0 && (
+        <p className="small mt-2 mb-0" data-testid="saneamento-legados">
+          {s.legados} aviso(s) marcados como legado {onde}.{' '}
+          <button className="btn btn-link btn-sm p-0 align-baseline" type="button" disabled={ocupado}
+            onClick={() => setPerguntando('reabrir')}>
+            Reabrir (voltam à fila)
+          </button>
+        </p>
+      )}
+      {perguntando === 'reabrir' && (
+        <Confirmacao ocupado={ocupado} sim={`Reabrir ${s.legados}`}
+          pergunta={`Reabrir ${s.legados} aviso(s) legado(s)? Eles voltam à fila, sem prazo e sem responsável.`}
+          aoConfirmar={() => { setPerguntando(null); agir('reabrir'); }} aoCancelar={() => setPerguntando(null)} />
+      )}
+    </section>
+  );
+}
+
 export function Demandas({ dados }: { dados: DadosDasDemandas }) {
   const navegar = useNavigate();
   const rotuloSituacao = Object.fromEntries(dados.situacoes);
@@ -57,6 +130,7 @@ export function Demandas({ dados }: { dados: DadosDasDemandas }) {
       </div>
       <p className="fc-sub mt-2">Tudo que espera alguém, numa fila só: chamados, preventivas, avisos do público pelo QR, visitas, pedidos de insumo e cobranças do cliente. O atrasado vem primeiro.</p>
       <DeOndeVem links={dados.links} />
+      <Saneamento dados={dados} />
       <p className="small"><a href={dados.links.cobrancas}><i className="bi bi-megaphone" aria-hidden="true"></i> Todas as cobranças do cliente, inclusive as respondidas e encerradas</a></p>
       <div className="d-flex flex-wrap gap-2 mb-3">
         {dados.situacoes.map(([k, v]) => (
@@ -92,7 +166,7 @@ export function Demandas({ dados }: { dados: DadosDasDemandas }) {
             {i.numero && <span className="small fw-semibold">{i.numero}</span>}
             <span className="fw-semibold">{i.titulo}</span>
             <span className="small text-muted">{i.local} · {i.estado}{i.responsavel && ` · ${i.responsavel}`}</span>
-            <span className="small ms-auto">{i.prazo && `prazo ${i.prazo}`}</span>
+            <span className="small ms-auto">{i.prazo && `prazo até ${i.prazo}`}</span>
             {/* O andamento do aviso do público: fica aberto até a equipe concluir. */}
             {i.historico && i.historico.length > 0 && (
               <span className="small text-muted w-100" data-testid="historico-da-demanda">

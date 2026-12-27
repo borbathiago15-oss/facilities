@@ -104,7 +104,9 @@ def cobrancas_ver(cobid):
 
 def _sem_nota(x):
     """Por que o local está sem nota no período (teste de estresse): em
-    andamento (há movimento, nada venceu ainda) ou sem movimento."""
+    andamento (há movimento, nada venceu ainda), sem movimento ou — teste de
+    estresse 2 — com base pequena demais para dar nota (a mesma régua do
+    painel e do relatório: ``paineis.servico.BASE_MINIMA``)."""
     from facilities.paineis.servico import sem_nota
     return sem_nota(x, 'no período')
 
@@ -157,7 +159,10 @@ def _avisos(c, rota, interno):
         else:
             # O cliente vê quando foi resolvido e o que a equipe escreveu; não
             # vê quem ficou com a tarefa (o nome é da equipe).
-            x.update(resolvido=_hora(o.resolvida_em, '%d/%m %H:%M') if o.resolvida_em else None,
+            # (O aviso encerrado como legado não foi "resolvido": a situação
+            # e a anotação dizem o que houve — teste de estresse 2.)
+            x.update(resolvido=(_hora(o.resolvida_em, '%d/%m %H:%M')
+                                if o.resolvida_em and o.status == 'resolvida' else None),
                      resolucao=o.resolucao or None)
         return x
     return {
@@ -193,6 +198,7 @@ def api_portal_inicio():
                     'nota': _nota(x, c['faixas']),
                     'sem_nota': _sem_nota(x),
                     'abertos': c['abertos'].get(x['local'].id, 0),
+                    'avisos_qr': c['avisos'].get(x['local'].id, 0),
                     'url': nova(url_for('portal.local', cid=x['local'].id, de=de.isoformat(),
                                         ate=ate.isoformat()))} for x in c['linhas']],
         'links': {'cobrancas': nova(url_for('portal.cobrancas'))},

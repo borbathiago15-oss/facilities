@@ -211,6 +211,13 @@ def conta():
     return _prefixo()
 
 
+def saudacao(nome):
+    """O título do Início: a saudação segue a hora de Brasília ("Bom dia",
+    "Boa tarde", "Boa noite" — teste de estresse 2), com o primeiro nome."""
+    import re
+    return re.compile(rf'^(Bom dia|Boa tarde|Boa noite), {re.escape(nome)}$')
+
+
 def tela_pronta(pagina, nome='turno', timeout=15000):
     """A tela (React) busca os dados e desenha depois: espera ela marcar
     ``data-tela-pronta``. Nas telas do servidor (login, QR público), que já

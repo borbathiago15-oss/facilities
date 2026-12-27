@@ -606,6 +606,31 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .ch-num span { color: var(--gray-500); font-size: 13px; }
 .ch-num.alerta { border-color: var(--perigo-borda); background: var(--perigo-fundo); }
 .ch-num.alerta b { color: var(--perigo); }
+/* ── Rotas ao vivo (27/12/2026): cliente › local › turno › rota ──────── */
+/* Sete números: no computador cabem numa linha só. */
+.ch-numeros.rv-numeros { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.rv-cliente { margin-top: 18px; }
+.rv-cliente-nome { font-size: 18px; font-weight: 800; margin: 0 0 8px; }
+.rv-cliente-nome small { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
+  color: var(--gray-500); margin-right: 4px; }
+.rv-turno { border-top: 1px solid var(--linha); padding-top: 10px; margin-top: 10px; }
+.rv-turno-nome { font-size: 15px; font-weight: 800; margin: 0 0 4px; }
+.rv-turno-nome small { font-weight: 500; color: var(--gray-500); }
+.rv-conta { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0; margin: 4px 0; font-size: 13px; }
+.rv-conta li b { font-weight: 800; }
+.rv-alerta, .rv-conta li.rv-alerta b { color: var(--perigo); }
+.rv-conta li.rv-aviso b { color: var(--aviso); }
+.rv-barra { position: relative; height: 8px; border-radius: 4px; background: var(--linha); overflow: hidden; margin: 4px 0 8px; }
+.rv-barra-feito { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ok-forte); }
+/* O risco: quanto do horário do turno já passou. */
+.rv-barra-tempo { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--gray-900); }
+.rv-rotas { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.rv-rota { border: 1px solid var(--linha); border-radius: var(--radius-sm); padding: 8px 10px; }
+.rv-rota-topo { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.rv-rota-pct { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--gray-600); }
+.rv-desvios { list-style: none; padding: 0; margin: 4px 0 0; font-size: 13px; color: var(--perigo); }
+.rv-desvios a { color: inherit; text-decoration: underline; }
+
 .ch-filtros { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .ch-filtros .form-select { width: auto; max-width: 100%; }
 .ch-abas { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--linha); margin-bottom: 12px; scrollbar-width: none; }
@@ -731,6 +756,7 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-ocor-aberta { background: var(--aviso); color: #fff; }
 .fc-ocor-em_atendimento { background: var(--info); color: #fff; }
 .fc-ocor-resolvida { background: var(--ok); color: #fff; }
+.fc-ocor-legado { background: #6c757d; color: #fff; }
 /* Elogio pelo QR (27/10/2026): cinco estrelas grandes, sem JavaScript. A
    fila está virada (5 → 1 no HTML): a escolhida acende ela e as de antes.
    Teste 360-3: a estrela por escolher é um CONTORNO escuro (era cinza-claro

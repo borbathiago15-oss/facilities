@@ -17,6 +17,8 @@ export type LocalDoTurno = {
 export type Ocorrencia = {
   id: number; local: string; ambiente: string; titulo: string; ponto: string;
   hora: string | null; texto: string; sua: boolean; url: string;
+  /** O horário por extenso: "aberto às 10:15" ou "aberto em 20/12 às 10:15". */
+  aberto?: string;
 };
 
 export type InicioDoCampo = {
@@ -25,6 +27,8 @@ export type InicioDoCampo = {
   turno: LocalDoTurno[];
   material: string | null;
   equipe: string | null;
+  /** O encarregado só vê a equipe do dia (não lança a presença). */
+  equipe_so_ver?: boolean;
   visitas: { url: string; abertas: number } | null;
   ocorrencias: Ocorrencia[];
   tarefas: { id: number; titulo: string; turno: string; data: string; url: string }[];

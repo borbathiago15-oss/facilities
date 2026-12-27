@@ -134,4 +134,97 @@ def contexto_painel(args):
     if situacao in SITUACOES:
         itens = [i for i in itens if i['situacao'] == situacao]
     return dict(itens=itens, locais=locais, cid=cid, tipo=tipo, situacao=situacao,
-                tipos=TIPOS, situacoes=SITUACOES, contagem=contagem)
+                tipos=TIPOS, situacoes=SITUACOES, contagem=contagem,
+                saneamento=_saneamento(_locais_do_saneamento(locais, cid)))
+
+
+# ── Saneamento dos avisos antigos do QR (teste de estresse 2) ─────────────
+
+def _locais_do_saneamento(locais, cid):
+    """Onde a ação em massa age: o local do filtro; sem filtro, todos os da
+    carteira de quem olha."""
+    return [cid] if cid and cid in {c.id for c in locais} else [c.id for c in locais]
+
+
+def _saneamento(ids):
+    """O bloco de saneamento da tela: quantos avisos do QR estão sem prazo e
+    sem responsável (e quantos legados há para reabrir). ``None`` para quem
+    não faz o saneamento."""
+    from facilities.rotas import saneamento
+    if not saneamento.pode_sanear(current_user):
+        return None
+    return saneamento.resumo(ids)
+
+
+def acao_sanear(dados):
+    """A ação em massa das Demandas sobre os avisos do QR sem prazo e sem
+    responsável, no local do filtro (ou em todos os da carteira):
+
+    * ``acao=prazo`` — dá responsável e o prazo do saneamento (``dias``);
+    * ``acao=legado`` — marca como legado os de mais de 7 dias;
+    * ``acao=reabrir`` — devolve os legados à fila.
+
+    Nada é apagado. Devolve o endereço de volta (o recado vai pelo flash)."""
+    from flask import flash
+    from facilities.extensions import db
+    from facilities.rotas import saneamento
+    exigir_acesso()
+    if not saneamento.pode_sanear(current_user):
+        raise Forbidden('O saneamento dos avisos é feito pelo supervisor ou pela gestão.')
+    locais = clientes_visiveis()
+    bruto = str(dados.get('local') or '').strip()
+    cid = None
+    if bruto:
+        # O local do filtro tem de ser da carteira: pedir um de fora não vira
+        # "todos os meus" em silêncio.
+        cid = int(bruto) if bruto.isdigit() and len(bruto) <= 9 else None
+        if cid is None or cid not in {c.id for c in locais}:
+            flash('Este local não está entre os seus.', 'danger')
+            return '/demandas/?tipo=publico'
+    ids = _locais_do_saneamento(locais, cid)
+    destino = '/demandas/?tipo=publico' + (f'&local={cid}' if cid else '')
+    acao = dados.get('acao') or ''
+    try:
+        if acao == 'prazo':
+            r = saneamento.dar_prazo_e_dono(current_user, ids, dados.get('dias'))
+            db.session.commit()
+            if not r['tratados'] and not r['sem_quem_assuma']:
+                flash('Nenhum aviso do QR sem prazo e sem responsável por aqui.', 'info')
+                return destino
+            partes = []
+            if r['tratados']:
+                com_prazo = r['tratados'] - r['sem_prazo_por_decisao']
+                partes.append(
+                    f"{r['tratados']} aviso(s) do QR agora têm responsável"
+                    + (f" e prazo até {tempo.fmt(r['prazo'], '%d/%m às %H:%M')}" if com_prazo
+                       else '')
+                    + f" ({r['responsaveis']} pessoa(s) avisada(s) no sino).")
+            if r['sem_prazo_por_decisao']:
+                partes.append(f"{r['sem_prazo_por_decisao']} ficaram só com responsável: o "
+                              'cliente definiu que essa categoria não tem prazo.')
+            if r['sem_quem_assuma']:
+                partes.append(
+                    f"{r['sem_quem_assuma']} ficaram como estavam: "
+                    f"{', '.join(r['locais_sem_equipe'])} não tem supervisor, coordenador nem "
+                    'gerente para assumir. Ligue alguém ao local e repita.')
+            flash(' '.join(partes), 'success' if r['tratados'] else 'warning')
+        elif acao == 'legado':
+            n = saneamento.marcar_legado(current_user, ids)
+            db.session.commit()
+            flash(f'{n} aviso(s) do QR com mais de {saneamento.DIAS_PARA_LEGADO} dias, sem prazo '
+                  'e sem responsável, marcados como legado: saíram da fila, continuam '
+                  'gravados e podem ser reabertos aqui.' if n else
+                  f'Nenhum aviso do QR sem prazo e sem responsável com mais de '
+                  f'{saneamento.DIAS_PARA_LEGADO} dias por aqui.', 'success' if n else 'info')
+        elif acao == 'reabrir':
+            n = saneamento.reabrir_legados(current_user, ids)
+            db.session.commit()
+            flash(f'{n} aviso(s) legado(s) voltaram à fila, sem prazo e sem responsável.'
+                  if n else 'Nenhum aviso legado por aqui.', 'success' if n else 'info')
+        else:
+            flash('Escolha o que fazer com os avisos: dar prazo e responsável, marcar como '
+                  'legado ou reabrir os legados.', 'danger')
+    except saneamento.RegraDoSaneamento as erro:
+        db.session.rollback()
+        flash(erro.mensagem, 'danger')
+    return destino

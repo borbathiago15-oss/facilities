@@ -29,6 +29,11 @@ from facilities.equipes.models import (FALTOU, SITUACOES_PRESENCA, Cobertura, Es
                                        Funcionario, Posto, Presenca)
 
 PERFIS_QUE_LANCAM = ('supervisor',) + tuple(PERFIS_DE_GESTAO) + ('master',)
+# Quem ABRE a equipe do dia. O encarregado vê a mesma tela do supervisor, nos
+# locais da carteira dele (os dele e os de quem responde a ele) — teste de
+# estresse 2: ele não tinha visão da equipe. Lançar a presença continua com
+# o supervisor e a gestão (``PERFIS_QUE_LANCAM``).
+PERFIS_QUE_VEEM_A_EQUIPE = PERFIS_QUE_LANCAM + ('encarregado',)
 DIAS_PARA_TRAS = 7
 DISPENSADA = 'dispensada'     # pedido de presença de quem faltou (status da Fase 4B)
 
@@ -309,6 +314,49 @@ def escalados_do_dia(client_ids, dia):
             linhas.append(_linha_da_rota(rota, pessoa, func, posto, presenca))
     linhas.sort(key=lambda x: (x['local'].name, x['inicio'], x['posto_nome'], x['nome']))
     return linhas
+
+
+def tambem_do_local(locais, linhas):
+    """Quem é do local e NÃO está na escala do dia — ``{local_id: [{'nome',
+    'papel', 'detalhe', 'tipo'}]}`` (teste de estresse 2):
+
+    * o ENCARREGADO ligado ao local, mesmo sem rota e sem posto: a equipe do
+      dia saía só das escalas, e quem lidera o local sem estar numa rota não
+      aparecia;
+    * o CONTATO DO CLIENTE (o gestor do portal ligado ao local): não é
+      escalado, mas é de quem o supervisor precisa saber o nome.
+
+    Ninguém aqui tem presença para lançar: é só quem é."""
+    from facilities.cadastros.montagem import ROTULO_DO_CONTATO, contatos_dos_locais
+    from facilities.core.models import User, user_clients
+    ids = [c.id for c in locais]
+    if not ids:
+        return {}
+    na_escala = {}
+    for linha in linhas:
+        pessoa, func = linha.get('pessoa'), linha.get('funcionario')
+        uid = pessoa.id if pessoa is not None else (func.user_id if func is not None else None)
+        if uid:
+            na_escala.setdefault(linha['client_id'], set()).add(uid)
+    saida = {}
+    encarregados = (db.session.query(user_clients.c.client_id, User)
+                    .join(User, User.id == user_clients.c.user_id)
+                    .filter(user_clients.c.client_id.in_(ids), User.role == 'encarregado',
+                            User.is_active.is_(True), User.is_deleted.is_(False))
+                    .order_by(User.name).all())
+    for cid, u in encarregados:
+        if u.id in na_escala.get(cid, ()):
+            continue
+        saida.setdefault(cid, []).append({
+            'nome': u.name, 'papel': u.perfil_rotulo, 'tipo': 'encarregado',
+            'detalhe': 'sem rota nem posto neste dia'})
+    for cid, contas in contatos_dos_locais(locais).items():
+        for u in contas:
+            saida.setdefault(cid, []).append({
+                'nome': u.name, 'papel': ROTULO_DO_CONTATO, 'tipo': 'contato',
+                'detalhe': 'entra pelo portal do cliente'
+                           + (' (convite ainda não aceito)' if u.convite_pendente else '')})
+    return saida
 
 
 # ── Presença e cobertura ──────────────────────────────────────────────────

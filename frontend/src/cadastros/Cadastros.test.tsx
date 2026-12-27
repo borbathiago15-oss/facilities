@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Estados } from './Cadastros';
+import { Centro } from './Centros';
 import { DesenhoDoQr, Etiquetas } from './Etiquetas';
 import { Local } from './Local';
 import { Convites, Equipe } from './NovoContrato';
-import type { DadosDaEquipe, DadosDasEtiquetas, DadosDoLocal } from './tipos';
+import type { DadosDaEquipe, DadosDasEtiquetas, DadosDoCentro, DadosDoLocal } from './tipos';
 
 let chamadas: { url: string; init?: RequestInit }[] = [];
 let resposta: { status: number; corpo: unknown };
@@ -262,7 +263,8 @@ describe('o convite', () => {
       { id: 12, nome: 'Paula do Cliente', perfil: 'Cliente (portal do cliente)', locais: [], locais_nomes: [], todos_os_locais: false, pode_alterar: false, portal: 'Grupo GL' }];
     abrir(<Equipe dados={d} />);
     expect(screen.getByText('Paula do Cliente')).toBeInTheDocument();
-    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Entra só no portal do cliente e vê os locais de Grupo GL.');
+    // Teste de estresse 2: é o contato do cliente; sem local marcado, de todos.
+    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Contato do cliente Grupo GL: entra só no portal do cliente. É o contato de todos os locais do cliente.');
     // Não é "Locais: nenhum", nem ganha o "Alterar os locais".
     expect(screen.queryByText('Locais: nenhum')).toBeNull();
     expect(screen.queryByText('Alterar os locais de Paula do Cliente')).toBeNull();
@@ -352,5 +354,127 @@ describe('quem configura a passagem (R10)', () => {
     abrir(<Convites dados={{ convites: [], encarregados: [] }} />);
     expect(screen.getByText('Nenhum encarregado nos seus locais ainda.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retirar a autorização' })).not.toBeInTheDocument();
+  });
+});
+
+// ── Teste de estresse 2 ───────────────────────────────────────────────────
+
+function centro(extra: Partial<DadosDoCentro> = {}): DadosDoCentro {
+  const area = (id: number, nome: string, com: Partial<DadosDoCentro['areas'][number]> = {}) => ({
+    id, nome, numero: id, entrada: false, checklist_id: 31, codigo: `qr${id}`, link_publico: `/q/qr${id}`,
+    etiqueta: `/e/${id}`, etiqueta_previa: `/novo/e/${id}`, checklist: 'Recepção e escritório', ...com });
+  return {
+    local: { id: 9, nome: 'CD 9', centro_custo: 'CC-9', cliente: { id: 5, nome: 'GL' }, marcada: true, marcada_em: null },
+    aba: 'areas',
+    areas: [
+      area(1, 'Recepção', { sugerido: 'Recepção e escritório', sugerido_por: 'pelo nome da área', alerta: null }),
+      area(2, 'Banheiro 01', { sugerido: 'Limpeza de banheiro', sugerido_por: 'pelo nome da área', trocar_para: 77,
+        alerta: { tipo: 'incompativel', texto: 'O nome pede "Limpeza de banheiro", mas a área está com "Recepção e escritório".' } }),
+      area(3, 'Sala 3', { sugerido: null, trocar_para: null,
+        alerta: { tipo: 'sem_palavra', texto: 'O nome não diz o tipo da área: ficou com "Recepção e escritório". Confira.' } })],
+    checklists: [{ id: 31, nome: 'Recepção e escritório' }],
+    biblioteca: [{ id: 77, nome: 'Limpeza de banheiro' }, { id: 78, nome: 'Limpeza de copa e cozinha' }],
+    raio: 150,
+    rotas: [{ id: 4, nome: 'Banheiros — manhã', turno: '1º Turno', inicio: '06:00', fim: '14:00', ativa: true, areas: 2, tolerancia_min: 0 }],
+    tolerancia_padrao: 15,
+    sla: [{ tipo: 'sujo', rotulo: 'Local sujo', prazo: '30 minutos', origem: 'padrão' },
+      { tipo: 'quebrado', rotulo: 'Algo quebrado', prazo: '4 horas', origem: 'padrão' }],
+    sla_onde: null,
+    links: { etiquetas: '/e', etiquetas_previa: '/novo/e' }, ...extra };
+}
+
+describe('o checklist da área (teste de estresse 2)', () => {
+  it('a lista traz os checklists do centro e os modelos da biblioteca; o alerta troca com um toque', async () => {
+    resposta = { status: 200, corpo: { recados: [], destino: '/novo/centros/9' } };
+    abrir(<Centro dados={centro()} />, '/centros/9');
+    // Os dois grupos da lista de cada área: o que o centro já tem e a biblioteca.
+    const lista = screen.getByLabelText('Checklist de Banheiro 01');
+    expect([...lista.querySelectorAll('optgroup')].map((g) => g.label)).toEqual([
+      'Deste centro de custo', 'Biblioteca da Trino (copia para este centro)']);
+    expect(within(lista).getByRole('option', { name: 'Limpeza de copa e cozinha' })).toHaveValue('78');
+    // Área que combina não tem alerta; a incompatível avisa e oferece o sugerido;
+    // a sem palavra-chave avisa sem botão (não há o que sugerir).
+    expect(screen.queryByTestId('alerta-checklist-1')).toBeNull();
+    const alerta = screen.getByTestId('alerta-checklist-2');
+    expect(alerta).toHaveAttribute('data-alerta', 'incompativel');
+    expect(alerta).toHaveTextContent('O nome pede "Limpeza de banheiro"');
+    expect(screen.getByTestId('alerta-checklist-3')).toHaveAttribute('data-alerta', 'sem_palavra');
+    expect(within(screen.getByTestId('alerta-checklist-3')).queryByRole('button')).toBeNull();
+    expect(screen.getByTestId('como-sai-o-checklist')).toHaveTextContent('a do ambiente e a do setor');
+    await userEvent.click(within(alerta).getByRole('button', { name: 'Usar o checklist sugerido em Banheiro 01: Limpeza de banheiro' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/cadastros/centros/9/areas/2/checklist');
+    expect(JSON.parse(String(chamadas[0].init!.body))).toEqual({ checklist_id: '77' });
+  });
+
+  it('escolher um modelo da biblioteca na lista manda o id dele', async () => {
+    resposta = { status: 200, corpo: { recados: [], destino: '/novo/centros/9' } };
+    abrir(<Centro dados={centro()} />, '/centros/9');
+    await userEvent.selectOptions(screen.getByLabelText('Checklist de Sala 3'), '78');
+    const linha = screen.getByLabelText('Checklist de Sala 3').closest('form')!;
+    await userEvent.click(within(linha).getByRole('button', { name: 'Trocar' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/cadastros/centros/9/areas/3/checklist');
+    expect((chamadas[0].init!.body as FormData).get('checklist_id')).toBe('78');
+  });
+});
+
+describe('a criação simples da rota (teste de estresse 2)', () => {
+  afterEach(() => window.history.replaceState({}, '', '/'));
+
+  it('tem a tolerância (com a padrão), o SLA dos avisos e a tolerância de cada rota', async () => {
+    resposta = { status: 200, corpo: { recados: [], destino: '/novo/centros/9/rotas/4' } };
+    abrir(<Centro dados={centro({ aba: 'rotas' })} />, '/centros/9?aba=rotas');
+    expect(screen.getByText('1º Turno · das 06:00 às 14:00 · tolerância de 0 min')).toBeInTheDocument();
+    const tolerancia = screen.getByLabelText('Tolerância (minutos)');
+    expect(tolerancia).toHaveValue(15);
+    expect(screen.getByTestId('sla-dos-avisos')).toHaveTextContent('Local sujo: 30 minutos · Algo quebrado: 4 horas.');
+    expect(screen.getByTestId('sla-dos-avisos')).toHaveTextContent('quem muda é o administrador, em Cadastros › Clientes');
+    await userEvent.type(screen.getByLabelText('Nome da rota'), 'Copa — tarde');
+    await userEvent.clear(tolerancia);
+    await userEvent.type(tolerancia, '0');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar e digitar os horários' }));
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    const corpo = chamadas[0].init!.body as FormData;
+    expect([corpo.get('nome'), corpo.get('tolerancia_min')]).toEqual(['Copa — tarde', '0']);
+  });
+
+  it('a recusa que volta à mesma tela NÃO apaga o que foi digitado', async () => {
+    // O navegador está na tela do centro; a recusa devolve o endereço dela.
+    window.history.replaceState({}, '', '/novo/centros/9?aba=rotas');
+    resposta = { status: 400, corpo: {
+      error: 'Já existe uma rota com este nome neste local.', destino: '/novo/centros/9?aba=rotas',
+      recados: [{ tipo: 'danger', texto: 'Já existe uma rota com este nome neste local.' }] } };
+    abrir(<Centro dados={centro({ aba: 'rotas' })} />, '/centros/9?aba=rotas');
+    await userEvent.type(screen.getByLabelText('Nome da rota'), 'Banheiros — manhã');
+    await userEvent.clear(screen.getByLabelText('Tolerância (minutos)'));
+    await userEvent.type(screen.getByLabelText('Tolerância (minutos)'), '25');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar e digitar os horários' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Já existe uma rota com este nome neste local.');
+    // O formulário é o mesmo (não foi remontado): o digitado continua lá.
+    expect(screen.getByLabelText('Nome da rota')).toHaveValue('Banheiros — manhã');
+    expect(screen.getByLabelText('Tolerância (minutos)')).toHaveValue(25);
+    expect(screen.getByRole('button', { name: 'Criar e digitar os horários' })).toBeEnabled();
+  });
+
+  it('a recusa que manda a OUTRA tela continua levando lá, com o recado', async () => {
+    window.history.replaceState({}, '', '/novo/centros/9?aba=rotas');
+    resposta = { status: 400, corpo: { error: 'Este centro foi desativado.', destino: '/novo/clientes/5',
+      recados: [{ tipo: 'danger', texto: 'Este centro foi desativado.' }] } };
+    abrir(<Centro dados={centro({ aba: 'rotas' })} />, '/centros/9?aba=rotas');
+    await userEvent.type(screen.getByLabelText('Nome da rota'), 'Copa');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar e digitar os horários' }));
+    await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('/clientes/5'));
+  });
+});
+
+describe('o contato do cliente na equipe (teste de estresse 2)', () => {
+  it('com locais marcados, diz de quais é o contato', () => {
+    const d = equipe();
+    d.equipe = [{ id: 12, nome: 'Paula do Cliente', perfil: 'Contato do cliente', locais: [9], locais_nomes: ['CD 9'],
+      todos_os_locais: false, pode_alterar: false, portal: 'Grupo GL' }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Contato do cliente Grupo GL: entra só no portal do cliente. É o contato de CD 9.');
+    expect(screen.getByText('Contato do cliente', { selector: 'span' })).toBeInTheDocument();
   });
 });

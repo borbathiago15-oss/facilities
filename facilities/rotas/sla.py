@@ -30,7 +30,8 @@ from datetime import datetime, timedelta
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, TIPOS_OCORRENCIA_PUBLICA,
+from facilities.rotas.models import (OCORRENCIA_RESOLVIDA, OCORRENCIAS_EM_ABERTO,
+                                     TIPOS_OCORRENCIA_PUBLICA,
                                      OcorrenciaPublica)
 
 # O SLA padrão de cada categoria, em minutos, para o cliente que não definiu
@@ -168,7 +169,8 @@ def avisar_estouros(agora_utc=None):
     from facilities.rotas.ocorrencias import _destinatarios
     agora_utc = agora_utc or datetime.utcnow()
     estourados = (OcorrenciaPublica.query.filter(
-        OcorrenciaPublica.status != OCORRENCIA_RESOLVIDA, OcorrenciaPublica.prazo.isnot(None),
+        OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO),
+        OcorrenciaPublica.prazo.isnot(None),
         OcorrenciaPublica.prazo < agora_utc,
         OcorrenciaPublica.prazo >= agora_utc - JANELA_DO_ALERTA)
         .order_by(OcorrenciaPublica.prazo).all())

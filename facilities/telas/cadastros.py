@@ -41,6 +41,7 @@ from facilities.cadastros import rotas as cad
 from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required, id_do_caminho
 from facilities.extensions import db, limiter
+from facilities.rotas.models import TOLERANCIA_PADRAO_MIN
 from facilities.rotas.sla import PRAZO_PADRAO_MIN
 from facilities.telas import _casca, api, bp
 from facilities.telas.estreia import url_nova
@@ -638,6 +639,33 @@ def api_centros_cliente(ctid):
     })
 
 
+def _checklist_da_area(p, c):
+    """O que a tela de áreas diz do checklist da área (teste de estresse 2): o
+    nome dele, o modelo que a área pede (pelo nome, pelo ambiente ou pelo
+    setor), o alerta quando os dois não combinam e o que mandar no "Usar o
+    sugerido" — a cópia do centro, se já existe; senão, o modelo da biblioteca
+    (a troca copia)."""
+    from facilities.cadastros.centros import ROTULO_DA_ORIGEM
+    sit = c['situacoes'][p.id]
+    nomes = {m.id: m.nome for m in c['checklists']}
+    sugerido, trocar_para = sit['sugerido'], None
+    if sit['alerta'] and sit['alerta']['tipo'] in ('incompativel', 'sem_checklist') and sugerido:
+        copia = next((m for m in c['checklists']
+                      if m.origem_id and _nome_da_origem(m) == sugerido), None)
+        da_biblioteca = next((m for m in c['biblioteca'] if m.nome == sugerido), None)
+        trocar_para = copia.id if copia else da_biblioteca.id if da_biblioteca else None
+    return {'checklist': nomes.get(p.checklist_id),
+            'sugerido': sugerido,
+            'sugerido_por': ROTULO_DA_ORIGEM.get(sit['origem']),
+            'alerta': sit['alerta'], 'trocar_para': trocar_para}
+
+
+def _nome_da_origem(modelo):
+    from facilities.rotas.models import ChecklistModelo
+    origem = db.session.get(ChecklistModelo, modelo.origem_id)
+    return origem.nome if origem is not None else None
+
+
 def dados_do_centro(c):
     loc = c['local']
     return {
@@ -650,13 +678,24 @@ def dados_do_centro(c):
         'aba': c['aba'],
         'areas': [{'id': p.id, 'nome': p.nome, 'numero': c['numeros'].get(p.id, 0),
                    'entrada': bool(p.entrada_do_local), 'checklist_id': p.checklist_id,
+                   **_checklist_da_area(p, c),
                    **_do_qr(p)}
                   for p in c['areas']],
         'checklists': [{'id': m.id, 'nome': m.nome} for m in c['checklists']],
+        # Teste de estresse 2: os modelos da biblioteca da Trino que o centro
+        # ainda não copiou — escolher um na área copia para o centro.
+        'biblioteca': [{'id': m.id, 'nome': m.nome} for m in c['biblioteca']],
         'raio': c['raio'],
         'rotas': [{'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
                    'fim': _hm(r.hora_fim), 'ativa': bool(r.is_active),
+                   'tolerancia_min': r.tolerancia_min,
                    'areas': len([i for i in r.itens if i.is_active])} for r in c['rotas']],
+        # A criação simples da rota: a tolerância que vem preenchida e o prazo
+        # (SLA) dos avisos do público pelo QR do cliente, por categoria.
+        'tolerancia_padrao': TOLERANCIA_PADRAO_MIN,
+        'sla': c['sla'],
+        'sla_onde': (nova('/cadastros/clientes')
+                     if current_user._effective_role() == 'master' else None),
         'links': {'etiquetas': url_for('cadastros.etiquetas', cid=loc.id),
                   'etiquetas_previa': previa_das_etiquetas(loc.id)},
     }
@@ -675,7 +714,8 @@ def dados_da_rota(c):
         'local': {'id': loc.id, 'nome': loc.name},
         'rota': {'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
                  'fim': _hm(r.hora_fim), 'dias': [c['dias'][d] for d in (r.dias_semana or '')
-                                                  if d in c['dias']]},
+                                                  if d in c['dias']],
+                 'tolerancia_min': r.tolerancia_min},
         'linhas': [{'hora': x['hora'], 'item_id': x['item'].id, 'area': x['ponto'].nome,
                     'checklist': x['checklist'].nome if x['checklist'] else ''}
                    for x in c['linhas']],
@@ -843,13 +883,18 @@ def dados_da_equipe(c):
                     'pendente': bool(u.convite_pendente),
                     'pode_alterar': nc.montagem.pode_alterar_locais(eu, u)}
                    for u in c['equipe']]
-        # O gestor do portal do cliente: entra pelo portal e vê os locais do
-        # cliente (não tem local marcado) — aparece na equipe, marcado.
-        + [{'id': u.id, 'nome': u.name, 'perfil': u.perfil_rotulo, 'locais': [],
-            'locais_nomes': [], 'todos_os_locais': False,
+        # O gestor do portal do cliente, como CONTATO DO CLIENTE (teste de
+        # estresse 2): entra pelo portal, vê os locais do cliente e é o
+        # contato dos locais marcados para ele — sem local marcado, de todos.
+        + [{'id': u.id, 'nome': u.name, 'perfil': nc.montagem.ROTULO_DO_CONTATO,
+            'locais': [x.id for x in nc.montagem.locais_do_contato(u)],
+            'locais_nomes': [x.name for x in nc.montagem.locais_do_contato(u)],
+            'todos_os_locais': False,
             'pendente': bool(u.convite_pendente), 'pode_alterar': False,
             'portal': loc.contratante.nome}
            for u in c.get('do_portal', ()) if u.id not in {x.id for x in c['equipe']}],
+        # A conta de pessoas do local: a equipe e os contatos do cliente.
+        'andamento': c['andamento'],
         'passos': _passos(c['passos']),
         'links': {'concluir': nova(url_for('rotas.local', cid=loc.id))},
     }
@@ -861,6 +906,15 @@ def api_montagem_equipe(cid):
     return _sem_cache(dados_da_equipe(nc.contexto_equipe(nc._local(cid))))
 
 
+def _onde_do_convite(convite, locais):
+    """Onde o convite vale. O do gestor do portal diz o cliente e, se houver,
+    os locais de que ele é o contato (teste de estresse 2)."""
+    nomes = ', '.join(loc.name for loc in locais)
+    if convite.role == 'cliente' and convite.cliente is not None:
+        return f'{convite.cliente.nome} (contato de {nomes})' if nomes else convite.cliente.nome
+    return nomes or (convite.cliente.nome if convite.cliente else '')
+
+
 @api.get('/cadastros/convites')
 @login_required
 def api_montagem_convites():
@@ -868,8 +922,7 @@ def api_montagem_convites():
     return _sem_cache({'convites': [{
         'id': x.id, 'nome': x.nome, 'email': x.email,
         'perfil': c['perfis_nome'].get(x.role, x.role), 'situacao': x.situacao(),
-        'onde': ', '.join(loc.name for loc in c['locais_do'](x))
-        or (x.cliente.nome if x.cliente else ''),
+        'onde': _onde_do_convite(x, c['locais_do'](x)),
         'criado_por': x.criado_por.name, 'criado_em': _hora(x.criado_em),
     } for x in c['convites']], 'encarregados': [{
         'id': u.id, 'nome': u.name, 'locais': ', '.join(sorted(x.name for x in u.clients)),

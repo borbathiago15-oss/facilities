@@ -159,6 +159,14 @@ def _pode_lancar():
         raise Forbidden('A presença é lançada pelo supervisor ou pela gestão.')
 
 
+def _pode_ver_a_equipe():
+    """A porta da "Equipe de hoje": quem lança a presença e o encarregado,
+    que só vê (teste de estresse 2)."""
+    if current_user._effective_role() not in servico.PERFIS_QUE_VEEM_A_EQUIPE:
+        raise Forbidden('A equipe do dia é vista pelo encarregado, pelo supervisor ou pela '
+                        'gestão.')
+
+
 def _dia_pedido(bruto):
     hoje = tempo.hoje()
     try:
@@ -213,7 +221,9 @@ def contexto_app_equipe(data, cliente=None):
     aberto. ``cliente`` (id da contratante; 0 = sem cliente) mostra um só."""
     from facilities.rotas import ocorrencias
     from facilities.rotas import servico as rotas
-    _pode_lancar()
+    # O encarregado abre a mesma tela, só para ver, nos locais da carteira
+    # dele — os dele e os de quem responde a ele (teste de estresse 2).
+    _pode_ver_a_equipe()
     dia = _dia_pedido(data)
     todos = clientes_visiveis()
     if dia == tempo.hoje():
@@ -245,7 +255,10 @@ def contexto_app_equipe(data, cliente=None):
             if ocorrencias.atrasada(o, agora):
                 a['atrasados'] += 1
     cobridores = {c.id: servico.cobridores(c.id) for c in locais if c.id in por_local}
-    com_algo = set(por_local) | set(rotas_por_local) | set(avisos)
+    # Quem é do local e não está na escala do dia: o encarregado sem rota e
+    # o contato do cliente (teste de estresse 2).
+    tambem = servico.tambem_do_local(locais, linhas)
+    com_algo = set(por_local) | set(rotas_por_local) | set(avisos) | set(tambem)
     return dict(dia=dia, hoje=hoje,
                 ontem=(dia - timedelta(days=1)).isoformat(),
                 amanha=(dia + timedelta(days=1)).isoformat() if dia < hoje else None,
@@ -256,6 +269,8 @@ def contexto_app_equipe(data, cliente=None):
                 cliente=escolhido,
                 locais=[c for c in locais if c.id in por_local],
                 por_local=por_local, rotas=rotas_por_local, avisos=avisos,
+                tambem=tambem,
+                pode_lancar=current_user._effective_role() in servico.PERFIS_QUE_LANCAM,
                 acompanha_rotas=_acompanha_rotas(),
                 cobridores=cobridores, situacoes=SITUACOES_PRESENCA)
 

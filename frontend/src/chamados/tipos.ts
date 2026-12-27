@@ -20,6 +20,9 @@ export type ResumoDoChamado = {
 export type Numeros = {
   em_aberto: number; atrasados: number; aguardando_confirmacao: number; dias: number;
   pct_no_prazo: string; tempo_medio: string;
+  /** Os avisos do público pelo QR em aberto nos mesmos locais (teste de
+   *  estresse 2): o cartão "em aberto" conta só chamados. */
+  avisos_qr?: number; avisos_qr_atrasados?: number;
 };
 
 export type DadosDaLista = {
@@ -84,6 +87,13 @@ export type DadosDasDemandas = {
   itens: ItemDaDemanda[]; locais: { id: number; nome: string }[];
   local: number | null; tipo: string; situacao: string;
   tipos: Pares; situacoes: Pares; contagem: Record<string, number>;
+  /** Teste de estresse 2: os avisos do QR sem prazo e sem responsável (no
+   *  local do filtro) e os já marcados como legado. Ausente/``null`` = este
+   *  perfil não faz o saneamento. */
+  saneamento?: {
+    total: number; antigos: number; legados: number; mais_antigo: string | null;
+    dias_para_legado: number; prazo_padrao_dias: number; prazo_maximo_dias: number;
+  } | null;
   // ``novo_chamado``: o "Nova demanda" (só para quem abre chamado). Os outros
   // são os atalhos para onde cada demanda nasce, quando o perfil abre a tela.
   links: {
