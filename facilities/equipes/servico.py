@@ -11,6 +11,13 @@
 * Cobertura: só para falta, sempre com motivo. Se o posto tem rota, as
   tarefas do dia de quem faltou passam para quem cobriu; os pedidos de
   presença aleatória (D48) de quem faltou ficam dispensados.
+* A equipe do dia sai TAMBÉM das rotas (teste de estresse, 27/12/2026): quem
+  está escalado numa rota que trabalha no dia é da equipe do dia, mesmo sem
+  escala de posto lançada. Antes a tela do supervisor lia só a escala de
+  posto e ficava vazia com o ASG escalado na rota. A escala de posto, quando
+  existe, vale no lugar da linha da rota (não aparece a mesma pessoa duas
+  vezes). A presença de uma linha da rota cria, na hora de lançar, o
+  funcionário (do login) e o posto (da rota) — nenhuma escala paralela.
 """
 import calendar
 from datetime import date, datetime, timedelta
@@ -228,9 +235,59 @@ def vale_no_dia(escala, dia):
             and escala.funcionario.is_active and escala.posto.is_active)
 
 
+def _linha_da_escala(e, presenca):
+    return {'escala': e, 'rota': None, 'pessoa': None, 'funcionario': e.funcionario,
+            'posto': e.posto, 'presenca': presenca, 'client_id': e.client_id,
+            'local': e.posto.local, 'nome': e.funcionario.nome,
+            'funcao': e.funcionario.funcao, 'posto_nome': e.posto.nome,
+            'inicio': e.posto.hora_inicio, 'fim': e.posto.hora_fim}
+
+
+def _linha_da_rota(rota, pessoa, funcionario, posto, presenca):
+    """A linha de quem está escalado NA ROTA (sem escala de posto): o posto é
+    a própria rota, com o horário dela."""
+    return {'escala': None, 'rota': rota, 'pessoa': pessoa, 'funcionario': funcionario,
+            'posto': posto, 'presenca': presenca, 'client_id': rota.client_id,
+            'local': rota.local, 'nome': pessoa.name,
+            'funcao': (funcionario.funcao if funcionario is not None else None)
+            or pessoa.perfil_rotulo,
+            'posto_nome': f'Rota {rota.nome}',
+            'inicio': rota.hora_inicio, 'fim': rota.hora_fim}
+
+
+def _postos_das_rotas(rota_ids):
+    """{rota_id: o posto ativo ligado à rota} — o mais antigo, se houver mais
+    de um. É onde a presença da linha da rota fica guardada."""
+    saida = {}
+    if rota_ids:
+        for p in (Posto.query.filter(Posto.rota_id.in_(list(rota_ids)),
+                                     Posto.is_active.is_(True)).order_by(Posto.id)):
+            saida.setdefault(p.rota_id, p)
+    return saida
+
+
+def escalados_pelas_rotas(client_ids, dia, validas=()):
+    """[(rota, pessoa)]: quem está escalado nas rotas que trabalham em ``dia``
+    (a mesma conta do agendador: dia da semana, feriado, escala da rota),
+    menos o que a escala de posto já mostra — a rota que tem posto com escala
+    no dia, e a pessoa que já tem escala de posto no local."""
+    from facilities.rotas import servico as rotas
+    com_posto = {e.posto.rota_id for e in validas if e.posto.rota_id}
+    com_escala = {(e.client_id, e.funcionario.user_id) for e in validas
+                  if e.funcionario.user_id}
+    saida = []
+    for rota in rotas._rotas_do_dia(dia, client_ids):
+        uid = rotas.escalado(rota, dia)
+        if not uid or rota.id in com_posto or (rota.client_id, uid) in com_escala:
+            continue
+        saida.append((rota, next(e.pessoa for e in rota.escalas if e.user_id == uid)))
+    return saida
+
+
 def escalados_do_dia(client_ids, dia):
-    """As escalas que valem em ``dia`` nos locais pedidos, com a presença já
-    lançada (se houver)."""
+    """A equipe de ``dia`` nos locais pedidos, com a presença já lançada (se
+    houver): as escalas de posto que valem no dia e quem está escalado nas
+    rotas do dia (teste de estresse: a escala do dia sai das rotas)."""
     escalas = (EscalaTrabalho.query
                .filter(EscalaTrabalho.client_id.in_(list(client_ids) or [-1]),
                        EscalaTrabalho.is_active.is_(True))
@@ -238,10 +295,19 @@ def escalados_do_dia(client_ids, dia):
     validas = [e for e in escalas if vale_no_dia(e, dia)]
     presencas = {(p.funcionario_id, p.posto_id): p for p in Presenca.query.filter(
         Presenca.client_id.in_(list(client_ids) or [-1]), Presenca.data == dia)}
-    linhas = [{'escala': e, 'presenca': presencas.get((e.funcionario_id, e.posto_id))}
+    linhas = [_linha_da_escala(e, presencas.get((e.funcionario_id, e.posto_id)))
               for e in validas]
-    linhas.sort(key=lambda x: (x['escala'].posto.local.name, x['escala'].posto.hora_inicio,
-                               x['escala'].posto.nome, x['escala'].funcionario.nome))
+    pares = escalados_pelas_rotas(client_ids, dia, validas)
+    if pares:
+        funcs = {f.user_id: f for f in Funcionario.query.filter(
+            Funcionario.user_id.in_([pessoa.id for _, pessoa in pares]))}
+        postos = _postos_das_rotas({rota.id for rota, _ in pares})
+        for rota, pessoa in pares:
+            func, posto = funcs.get(pessoa.id), postos.get(rota.id)
+            presenca = (presencas.get((func.id, posto.id))
+                        if func is not None and posto is not None else None)
+            linhas.append(_linha_da_rota(rota, pessoa, func, posto, presenca))
+    linhas.sort(key=lambda x: (x['local'].name, x['inicio'], x['posto_nome'], x['nome']))
     return linhas
 
 
@@ -273,14 +339,20 @@ def registrar_presenca(user, escala, dia, situacao, observacao='', agora_utc=Non
                             f'em {dia.strftime("%d/%m")}.')
     if situacao not in SITUACOES_PRESENCA:
         raise RegraDaEquipe('Escolha: veio, faltou ou atrasou.')
-    p = Presenca.query.filter_by(funcionario_id=escala.funcionario_id,
-                                 posto_id=escala.posto_id, data=dia).first()
+    return _gravar_presenca(user, escala.client_id, escala.funcionario_id, escala.posto_id,
+                            dia, situacao, observacao, agora_utc)
+
+
+def _gravar_presenca(user, client_id, funcionario_id, posto_id, dia, situacao, observacao,
+                     agora_utc):
+    p = Presenca.query.filter_by(funcionario_id=funcionario_id, posto_id=posto_id,
+                                 data=dia).first()
     if p is not None and p.cobertura is not None and situacao != FALTOU:
         raise RegraDaEquipe(f'A falta já tem cobertura ({p.cobertura.funcionario.nome}). '
                             'Peça à gestão para corrigir.', 409)
     if p is None:
-        p = Presenca(client_id=escala.client_id, funcionario_id=escala.funcionario_id,
-                     posto_id=escala.posto_id, data=dia, situacao=situacao,
+        p = Presenca(client_id=client_id, funcionario_id=funcionario_id,
+                     posto_id=posto_id, data=dia, situacao=situacao,
                      registrada_por=user.id, registrada_em=agora_utc)
         db.session.add(p)
     p.situacao = situacao
@@ -290,6 +362,55 @@ def registrar_presenca(user, escala, dia, situacao, observacao='', agora_utc=Non
     if situacao == FALTOU:
         _dispensar_pedidos_de_presenca(p)
     return p
+
+
+def funcionario_da_pessoa(pessoa, local_id, autor):
+    """O funcionário do login — criado na hora se a pessoa só existia como
+    usuário escalado na rota (um usuário é, no máximo, um funcionário)."""
+    f = Funcionario.query.filter_by(user_id=pessoa.id).first()
+    if f is None:
+        f = Funcionario(client_id=local_id, nome=(pessoa.name or pessoa.email)[:120],
+                        funcao=pessoa.perfil_rotulo[:80], user_id=pessoa.id,
+                        criado_por=autor.id if autor else None)
+        db.session.add(f)
+        db.session.flush()
+    return f
+
+
+def posto_da_rota(rota):
+    """O posto onde a presença da rota fica guardada: o que já está ligado a
+    ela ou, se não há, um posto novo com o nome e o horário da rota."""
+    posto = _postos_das_rotas([rota.id]).get(rota.id)
+    if posto is None:
+        nome = rota.nome[:120]
+        if Posto.query.filter(Posto.client_id == rota.client_id,
+                              db.func.lower(Posto.nome) == nome.lower()).first() is not None:
+            nome = f'{rota.nome[:100]} (rota {rota.id})'
+        posto = Posto(client_id=rota.client_id, nome=nome, hora_inicio=rota.hora_inicio,
+                      hora_fim=rota.hora_fim, rota_id=rota.id)
+        db.session.add(posto)
+        db.session.flush()
+    return posto
+
+
+def registrar_presenca_da_rota(user, rota, pessoa, dia, situacao, observacao='',
+                               agora_utc=None):
+    """A presença de quem está escalado NA ROTA no dia, sem escala de posto
+    (teste de estresse). Mesmas regras da presença do posto; o funcionário e
+    o posto que a guardam nascem aqui, se ainda não existem."""
+    from facilities.rotas import servico as rotas
+    agora_utc = agora_utc or datetime.utcnow()
+    _pode_lancar(user, rota.client_id)
+    _dia_permitido(dia)
+    if not rotas._rotas_do_dia(dia, rota_ids=[rota.id]) or rotas.escalado(rota, dia) != pessoa.id:
+        raise RegraDaEquipe(f'{pessoa.name} não está escalado(a) na rota {rota.nome} '
+                            f'em {dia.strftime("%d/%m")}.')
+    if situacao not in SITUACOES_PRESENCA:
+        raise RegraDaEquipe('Escolha: veio, faltou ou atrasou.')
+    func = funcionario_da_pessoa(pessoa, rota.client_id, user)
+    posto = posto_da_rota(rota)
+    return _gravar_presenca(user, rota.client_id, func.id, posto.id, dia, situacao,
+                            observacao, agora_utc)
 
 
 def _dispensar_pedidos_de_presenca(presenca):
@@ -308,6 +429,50 @@ def _dispensar_pedidos_de_presenca(presenca):
     return n
 
 
+def _e_do_local(funcionario, local_id):
+    """O funcionário é deste local — pelo cadastro ou, quando o cadastro dele
+    nasceu de outra rota, porque o login dele atende o local."""
+    if funcionario.client_id == local_id:
+        return True
+    return bool(funcionario.user_id) and funcionario.user_id in {
+        u.id for u in logins_possiveis(local_id)}
+
+
+# Quem cobre uma falta pelo login, sem cadastro de funcionário: o pessoal do
+# posto. O supervisor lança a presença — não entra na lista de quem cobre.
+PERFIS_QUE_COBREM = ('encarregado', 'tecnico')
+
+
+def _logins_que_cobrem(local_id):
+    return [u for u in logins_possiveis(local_id)
+            if u._effective_role() in PERFIS_QUE_COBREM]
+
+
+def cobridores(local_id):
+    """Quem pode cobrir uma falta no local: os funcionários ativos e, sem
+    cadastro de funcionário ainda, o pessoal do posto que atende o local (os
+    mesmos que a rota escala). → ``[(chave, nome)]``; a chave é o id do
+    funcionário ou ``"u<id do login>"``."""
+    com_cadastro = {uid for (uid,) in db.session.query(Funcionario.user_id).filter(
+        Funcionario.user_id.isnot(None))}
+    saida = [(f.id, f.nome) for f in funcionarios_ativos(local_id)]
+    saida += [(f'u{u.id}', u.name) for u in _logins_que_cobrem(local_id)
+              if u.id not in com_cadastro]
+    return sorted(saida, key=lambda x: x[1].lower())
+
+
+def funcionario_que_cobre(dados, local_id, autor):
+    """O ``funcionario_id`` do envio da cobertura; quando veio ``user_id``
+    (pessoa do campo sem cadastro de funcionário), cria o cadastro dela."""
+    uid = _id(dados, 'user_id')
+    if uid and not _id(dados, 'funcionario_id'):
+        pessoa = next((u for u in _logins_que_cobrem(local_id) if u.id == uid), None)
+        if pessoa is None:
+            raise RegraDaEquipe('Escolha um funcionário ativo deste local para cobrir.')
+        return funcionario_da_pessoa(pessoa, local_id, autor).id
+    return _id(dados, 'funcionario_id')
+
+
 def registrar_cobertura(user, presenca, dados, agora_utc=None):
     agora_utc = agora_utc or datetime.utcnow()
     _pode_lancar(user, presenca.client_id)
@@ -321,7 +486,7 @@ def registrar_cobertura(user, presenca, dados, agora_utc=None):
     if len(motivo) < 3:
         raise RegraDaEquipe('Diga o motivo da cobertura (ex.: atestado, folga trocada).')
     quem = db.session.get(Funcionario, _id(dados, 'funcionario_id'))
-    if quem is None or quem.client_id != presenca.client_id or not quem.is_active:
+    if quem is None or not quem.is_active or not _e_do_local(quem, presenca.client_id):
         raise RegraDaEquipe('Escolha um funcionário ativo deste local para cobrir.')
     if quem.id == presenca.funcionario_id:
         raise RegraDaEquipe('Quem faltou não cobre a própria falta.')
@@ -401,7 +566,8 @@ def substituto(rota, dia, user_id):
 
 def mes(local_id, ano, mes_):
     """A grade do mês: uma linha por escala, uma coluna por dia, com o que
-    estava previsto e o que foi lançado."""
+    estava previsto e o que foi lançado. Quem está escalado só na rota (sem
+    escala de posto) também tem linha — a mesma conta da equipe do dia."""
     dias = [date(ano, mes_, d) for d in range(1, calendar.monthrange(ano, mes_)[1] + 1)]
     escalas = (EscalaTrabalho.query.filter_by(client_id=local_id)
                .filter(EscalaTrabalho.data_inicio <= dias[-1])
@@ -411,24 +577,75 @@ def mes(local_id, ano, mes_):
         Presenca.client_id == local_id, Presenca.data >= dias[0], Presenca.data <= dias[-1])}
     linhas, totais = [], {'previstos': 0, 'lancados': 0, 'faltas': 0, 'cobertas': 0}
     hoje = tempo.hoje()
+
+    def celula(d, previsto, p):
+        if previsto and d <= hoje:
+            totais['previstos'] += 1
+            if p is not None:
+                totais['lancados'] += 1
+        if p is not None and p.situacao == FALTOU:
+            totais['faltas'] += 1
+            if p.cobertura is not None:
+                totais['cobertas'] += 1
+        return {'dia': d, 'previsto': previsto, 'presenca': p,
+                'pendente': previsto and p is None and d <= hoje}
+
     for e in sorted(escalas, key=lambda x: (x.funcionario.nome, x.posto.nome)):
         celulas = []
         for d in dias:
             previsto = (str(d.isoweekday()) in e.dias_semana and e.data_inicio <= d
                         and (e.data_fim is None or d <= e.data_fim) and e.is_active)
-            p = presencas.get((e.funcionario_id, e.posto_id, d))
-            if previsto and d <= hoje:
-                totais['previstos'] += 1
-                if p is not None:
-                    totais['lancados'] += 1
-            if p is not None and p.situacao == FALTOU:
-                totais['faltas'] += 1
-                if p.cobertura is not None:
-                    totais['cobertas'] += 1
-            celulas.append({'dia': d, 'previsto': previsto, 'presenca': p,
-                            'pendente': previsto and p is None and d <= hoje})
-        linhas.append({'escala': e, 'celulas': celulas})
+            celulas.append(celula(d, previsto, presencas.get((e.funcionario_id, e.posto_id, d))))
+        linhas.append({'escala': e, 'rota': None, 'nome': e.funcionario.nome,
+                       'posto_nome': e.posto.nome, 'celulas': celulas})
+    linhas += _linhas_das_rotas_no_mes(local_id, dias, escalas, presencas, celula)
     return {'dias': dias, 'linhas': linhas, 'totais': totais}
+
+
+def _linhas_das_rotas_no_mes(local_id, dias, escalas, presencas, celula):
+    """As linhas de quem está escalado só na rota, dia a dia do mês, pela
+    mesma régua de ``escalados_pelas_rotas`` (a escala de posto do dia vale
+    no lugar da rota)."""
+    from sqlalchemy.orm import selectinload
+    from facilities.rotas import feriados, servico as rotas
+    from facilities.rotas.models import Rota, RotaEscala
+    do_local = (Rota.query.filter_by(client_id=local_id, is_active=True)
+                .options(selectinload(Rota.escalas).selectinload(RotaEscala.pessoa))
+                .order_by(Rota.hora_inicio, Rota.nome).all())
+    if not do_local:
+        return []
+    feriados_do_mes = {d for d in dias if feriados.locais_em_feriado([local_id], d)}
+    previstos = {}       # (rota, pessoa) → os dias em que a rota escala a pessoa
+    for d in dias:
+        validas = [e for e in escalas if vale_no_dia(e, d)]
+        com_posto = {e.posto.rota_id for e in validas if e.posto.rota_id}
+        com_escala = {e.funcionario.user_id for e in validas if e.funcionario.user_id}
+        for rota in do_local:
+            if str(d.isoweekday()) not in rota.dias_semana or rota.id in com_posto:
+                continue
+            if d in feriados_do_mes and not rota.funciona_em_feriado:
+                continue
+            uid = rotas.escalado(rota, d)
+            if uid and uid not in com_escala:
+                previstos.setdefault((rota.id, uid), set()).add(d)
+    if not previstos:
+        return []
+    por_id = {r.id: r for r in do_local}
+    funcs = {f.user_id: f for f in Funcionario.query.filter(
+        Funcionario.user_id.in_({uid for _, uid in previstos}))}
+    postos = _postos_das_rotas({rid for rid, _ in previstos})
+    linhas = []
+    for (rid, uid), dias_previstos in previstos.items():
+        rota = por_id[rid]
+        pessoa = next(e.pessoa for e in rota.escalas if e.user_id == uid)
+        func, posto = funcs.get(uid), postos.get(rid)
+        celulas = [celula(d, d in dias_previstos,
+                          presencas.get((func.id, posto.id, d))
+                          if func is not None and posto is not None else None)
+                   for d in dias]
+        linhas.append({'escala': None, 'rota': rota, 'nome': pessoa.name,
+                       'posto_nome': f'Rota {rota.nome}', 'celulas': celulas})
+    return sorted(linhas, key=lambda x: (x['nome'], x['posto_nome']))
 
 
 def funcionarios_ativos(local_id):

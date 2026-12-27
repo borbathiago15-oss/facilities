@@ -36,6 +36,7 @@ from facilities.materiais import telas as mtt
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
 from facilities.telas.campo import _links
+from facilities.telas.estreia import url_nova
 from facilities.visitas import telas as vst
 
 
@@ -77,31 +78,76 @@ def visitas_app_ver(vid):
 
 def _linha_da_equipe(linha):
     e, p = linha['escala'], linha['presenca']
-    detalhe = f'{e.posto.nome} · {_hm(e.posto.hora_inicio)} às {_hm(e.posto.hora_fim)}'
-    if e.funcionario.funcao:
-        detalhe += f' · {e.funcionario.funcao}'
+    detalhe = f"{linha['posto_nome']} · {_hm(linha['inicio'])} às {_hm(linha['fim'])}"
+    if linha['funcao']:
+        detalhe += f" · {linha['funcao']}"
     presenca = None
     if p is not None:
         presenca = {'id': p.id, 'situacao': p.situacao, 'rotulo': p.situacao_rotulo,
                     'cobertura': ({'funcionario': p.cobertura.funcionario.nome,
                                    'motivo': p.cobertura.motivo} if p.cobertura else None)}
-    return {'escala_id': e.id, 'funcionario_id': e.funcionario_id,
-            'funcionario': e.funcionario.nome, 'detalhe': detalhe, 'presenca': presenca}
+    func = linha['funcionario']
+    saida = {'escala_id': e.id if e is not None else None,
+             'funcionario_id': func.id if func is not None else None,
+             'funcionario': linha['nome'], 'detalhe': detalhe, 'presenca': presenca}
+    if e is None:
+        # A linha que saiu da rota (teste de estresse): a presença vai pela
+        # rota e pelo login de quem está escalado nela.
+        saida['da_rota'] = {'rota_id': linha['rota'].id, 'user_id': linha['pessoa'].id}
+    return saida
+
+
+def _rota_do_dia(r):
+    rota = r['rota']
+    return {'id': rota.id, 'nome': rota.nome,
+            'horario': f'{_hm(rota.hora_inicio)} às {_hm(rota.hora_fim)}',
+            'quem': ', '.join(r['pessoas']) or None,
+            'total': r['total'], 'feitas': r['feitas'], 'atrasadas': r['atrasadas'],
+            'nao_feitas': r['nao_feitas']}
+
+
+def _local_da_equipe(loc, c):
+    return {'id': loc.id, 'nome': loc.name,
+            'linhas': [_linha_da_equipe(x) for x in c['por_local'].get(loc.id, [])],
+            'cobridores': [{'id': chave, 'nome': nome}
+                           for chave, nome in c['cobridores'].get(loc.id, [])],
+            'rotas': [_rota_do_dia(r) for r in c['rotas'].get(loc.id, [])],
+            'avisos': c['avisos'].get(loc.id),
+            'url_rotas': (nova(url_for('rotas.dia', cid=loc.id, data=c['dia'].isoformat()))
+                          if c['acompanha_rotas'] else None)}
 
 
 @api.get('/campo/equipe')
 @login_required
 def api_equipes_app():
-    c = eqt.contexto_app_equipe(request.args.get('data'))
+    c = eqt.contexto_app_equipe(request.args.get('data'), request.args.get('cliente'))
+    cliente = c['cliente']
+
+    def do_dia(data):
+        return nova(url_for('equipes.app_equipe', data=data, cliente=cliente))
+    clientes = [{'id': cid, 'nome': nome,
+                 'locais': [_local_da_equipe(loc, c) for loc in com_algo],
+                 'sem_nada': [loc.name for loc in sem_nada]}
+                for cid, nome, com_algo, sem_nada in c['clientes']]
     return _sem_cache({
         'dia': c['dia'].strftime('%d/%m/%Y'), 'data': c['dia'].isoformat(),
-        'ontem': nova(url_for('equipes.app_equipe', data=c['ontem'])),
-        'amanha': nova(url_for('equipes.app_equipe', data=c['amanha'])) if c['amanha'] else None,
+        'e_hoje': c['dia'] == c['hoje'],
+        'ontem': do_dia(c['ontem']),
+        'amanha': do_dia(c['amanha']) if c['amanha'] else None,
         'situacoes': [[k, v] for k, v in c['situacoes'].items()],
-        'locais': [{'id': loc.id, 'nome': loc.name,
-                    'linhas': [_linha_da_equipe(x) for x in c['por_local'][loc.id]],
-                    'cobridores': [{'id': f.id, 'nome': f.nome} for f in c['cobridores'][loc.id]]}
-                   for loc in c['locais']],
+        # A tela única do supervisor, por cliente (teste de estresse).
+        'cliente': cliente,
+        'filtro': ([{'id': None, 'nome': 'Todos os clientes',
+                     'url': nova(url_for('equipes.app_equipe', data=c['dia'].isoformat()))}]
+                   + [{'id': cid, 'nome': nome,
+                       'url': nova(url_for('equipes.app_equipe', data=c['dia'].isoformat(),
+                                           cliente=cid))}
+                      for cid, nome in c['todos_os_clientes']]
+                   if len(c['todos_os_clientes']) > 1 else []),
+        'clientes': clientes,
+        'url_avisos': url_nova('campo.inicio'),
+        # A lista de antes (só os locais com equipe no dia), para quem já lia.
+        'locais': [_local_da_equipe(loc, c) for loc in c['locais']],
         'links': _links(),
     })
 

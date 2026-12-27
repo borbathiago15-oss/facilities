@@ -11,21 +11,49 @@ export type PresencaDoDia = {
 };
 
 export type LinhaDaEquipe = {
-  escala_id: number;
-  funcionario_id: number;
+  /** A escala de posto; ``null`` na linha que saiu da rota (``da_rota``). */
+  escala_id: number | null;
+  funcionario_id: number | null;
   funcionario: string;
   /** "Posto · 07:00 às 15:00 · Função", como a antiga escreve. */
   detalhe: string;
   presenca: PresencaDoDia | null;
+  /** Quem está escalado na rota, sem escala de posto (teste de estresse):
+   * a presença vai pela rota e pelo login da pessoa. */
+  da_rota?: { rota_id: number; user_id: number };
+};
+
+/** O andamento de uma rota no dia. */
+export type RotaDoDia = {
+  id: number; nome: string; horario: string; quem: string | null;
+  total: number; feitas: number; atrasadas: number; nao_feitas: number;
+};
+
+export type LocalDaEquipe = {
+  id: number;
+  nome: string;
+  linhas: LinhaDaEquipe[];
+  /** Quem pode cobrir: o id do funcionário ou ``"u<id do login>"`` (pessoa
+   * do campo ainda sem cadastro de funcionário). */
+  cobridores: { id: number | string; nome: string }[];
+  rotas?: RotaDoDia[];
+  avisos?: { abertos: number; atrasados: number } | null;
+  url_rotas?: string | null;
 };
 
 export type DadosDaEquipe = {
   dia: string;
   data: string;
+  e_hoje?: boolean;
   ontem: string;
   amanha: string | null;
   situacoes: [string, string][];
-  locais: { id: number; nome: string; linhas: LinhaDaEquipe[]; cobridores: { id: number; nome: string }[] }[];
+  /** A tela única do supervisor, por cliente (teste de estresse). */
+  cliente?: number | null;
+  filtro?: { id: number | null; nome: string; url: string }[];
+  clientes?: { id: number; nome: string; locais: LocalDaEquipe[]; sem_nada: string[] }[];
+  url_avisos?: string;
+  locais: LocalDaEquipe[];
   links: LinksDoCampo;
 };
 

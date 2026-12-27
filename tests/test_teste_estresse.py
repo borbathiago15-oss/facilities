@@ -344,3 +344,209 @@ def test_local_antigo_sem_modelo_ganha_o_botao_do_modelo_padrao(app_module):
     assert gestora.post(MODELO_PADRAO, json={'client_id': outro}).status_code in (403, 404)
     with app_module.app.app_context():
         assert DiarioConfiguracao.query.filter_by(client_id=outro).count() == 0
+
+
+# ── 1. A equipe de hoje sai das rotas; a tela do supervisor é por cliente ──
+
+EQUIPE = '/api/v1/campo/equipe'
+
+
+@pytest.fixture()
+def supervisao(app_module, dois_clientes):
+    """A supervisora cuida de três locais de dois clientes. Em cada cliente há
+    uma rota com um ASG escalado — e NENHUMA escala de posto lançada (o caso
+    do teste de estresse: "equipe de hoje vazia com ASG escalado na rota")."""
+    from datetime import timedelta
+    from app import Client, User, db
+    from facilities import tempo
+    from facilities.cadastros import servico as cad
+    from facilities.rotas import servico as rotas
+    d, ids = dois_clientes, {}
+    with app_module.app.app_context():
+        ids['sup'] = fabrica.pessoa(app_module, 'sup.dia@trino.com', 'supervisor',
+                                    locais=[d['a1'], d['a2'], d['b1']], nome='Sueli Supervisora')
+        ids['ana'] = fabrica.pessoa(app_module, 'ana.rota@trino.com', 'encarregado',
+                                    locais=[d['a1']], nome='Ana da Rota')
+        ids['bruno'] = fabrica.pessoa(app_module, 'bruno.rota@trino.com', 'encarregado',
+                                      locais=[d['b1']], nome='Bruno da Rota')
+        ids['carla'] = fabrica.pessoa(app_module, 'carla.rota@trino.com', 'encarregado',
+                                      locais=[d['a1']], nome='Carla Reserva')
+        db.session.get(User, ids['sup']).superior_id = d['gerente']
+        for chave, quem in (('a1', 'ana'), ('b1', 'bruno')):
+            loc = db.session.get(Client, d[chave])
+            setor = cad.salvar_setor(loc, None, {'nome': 'Geral'}, None)
+            amb = cad.salvar_ambiente(loc, None, {'nome': 'Banheiro', 'setor_id': setor.id}, None)
+            ponto = cad.salvar_ponto(loc, None, {'nome': 'Porta', 'ambiente_id': amb.id}, None)
+            m = rotas.criar_modelo(loc.id, {'nome': 'Banheiro'}, None)
+            rotas.publicar(m, rotas.normalizar_itens([{'texto': 'Limpo?', 'tipo': 'sim_nao'}]),
+                           {}, None)
+            rota = rotas.salvar_rota(loc, None, {
+                'nome': 'Manhã', 'turno': '1º Turno', 'hora_inicio': '00:00',
+                'hora_fim': '23:59', 'tolerancia_min': '60', 'dias_semana': '1234567'})
+            rotas.salvar_item(rota, None, {'ponto_id': ponto.id, 'modelo_id': m.id,
+                                           'horarios': '08:00, 12:00'})
+            rotas.salvar_escala(rota, {
+                'user_id': ids[quem], 'dias_semana': '1234567',
+                'data_inicio': (tempo.hoje() - timedelta(days=3)).isoformat()})
+            ids[f'rota_{chave}'] = rota.id
+        db.session.commit()
+        ids['hoje'] = tempo.hoje().isoformat()
+    return {**d, **ids, 'cs': fabrica.entrar(app_module, 'sup.dia@trino.com')}
+
+
+def _local_da_tela(tela, local_id):
+    [loc] = [x for c in tela['clientes'] for x in c['locais'] if x['id'] == local_id]
+    return loc
+
+
+def test_equipe_de_hoje_sai_das_rotas_e_a_tela_e_por_cliente(app_module, supervisao):
+    """O defeito: a tela lia só a escala de posto — com o ASG escalado na
+    rota, vinha "Ninguém escalado neste dia nos seus locais"."""
+    d, s = supervisao, supervisao['sufixo']
+    tela = ler(d['cs'], EQUIPE)
+    assert tela['e_hoje'] is True and tela['cliente'] is None
+    # Por cliente, em ordem de nome; o local sem rota nem escala vai à parte.
+    assert [c['nome'] for c in tela['clientes']] == [f'Alfa {s}', f'Beta {s}']
+    alfa, beta = tela['clientes']
+    assert [x['id'] for x in alfa['locais']] == [d['a1']]
+    assert alfa['sem_nada'] == [f'Alfa Armazém 2 {s}']
+    assert [x['id'] for x in beta['locais']] == [d['b1']] and beta['sem_nada'] == []
+    # O filtro: todos + um botão por cliente, cada um com o seu endereço.
+    assert [(f['id'], f['nome']) for f in tela['filtro']] == [
+        (None, 'Todos os clientes'), (d['alfa'], f'Alfa {s}'), (d['beta'], f'Beta {s}')]
+    assert tela['filtro'][1]['url'].endswith(f"/app/equipe?data={d['hoje']}&cliente={d['alfa']}")
+    # A equipe do dia: quem a ROTA escala, com o horário da rota.
+    a1 = _local_da_tela(tela, d['a1'])
+    assert a1['linhas'] == [{
+        'escala_id': None, 'funcionario_id': None, 'funcionario': 'Ana da Rota',
+        'detalhe': 'Rota Manhã · 00:00 às 23:59 · Encarregado / ASG', 'presenca': None,
+        'da_rota': {'rota_id': d['rota_a1'], 'user_id': d['ana']}}]
+    assert [x['funcionario'] for x in _local_da_tela(tela, d['b1'])['linhas']] == [
+        'Bruno da Rota']
+    # O andamento das rotas do dia, no mesmo cartão (as tarefas nascem aqui
+    # se o agendador ainda não rodou).
+    [rota] = a1['rotas']
+    assert (rota['nome'], rota['horario'], rota['quem'], rota['total'], rota['feitas']) == (
+        'Manhã', '00:00 às 23:59', 'Ana da Rota', 2, 0)
+    assert 0 <= rota['atrasadas'] <= 2 and rota['nao_feitas'] == 0
+    assert a1['url_rotas'] == f"/novo/rotas/locais/{d['a1']}/dia?data={d['hoje']}"
+    # Quem ainda não tem cadastro de funcionário pode cobrir (vai pelo login).
+    assert {'id': f"u{d['carla']}", 'nome': 'Carla Reserva'} in a1['cobridores']
+    # A lista de antes (os locais com equipe no dia) continua vindo.
+    assert sorted(x['id'] for x in tela['locais']) == sorted([d['a1'], d['b1']])
+
+    # Um cliente só: a tela do supervisor por cliente.
+    tela = ler(d['cs'], f"{EQUIPE}?cliente={d['beta']}")
+    assert tela['cliente'] == d['beta']
+    assert [c['nome'] for c in tela['clientes']] == [f'Beta {s}']
+    assert [x['id'] for x in tela['locais']] == [d['b1']]
+    assert f"cliente={d['beta']}" in tela['ontem']
+    # Cliente que não é dela (ou lixo no endereço): volta a mostrar todos.
+    assert ler(d['cs'], f'{EQUIPE}?cliente=999999')['cliente'] is None
+    assert ler(d['cs'], f'{EQUIPE}?cliente=abc')['cliente'] is None
+
+
+def test_presenca_e_cobertura_de_quem_esta_escalado_na_rota(app_module, supervisao):
+    from app import db
+    from facilities.equipes.models import (Cobertura, EscalaTrabalho, Funcionario, Posto,
+                                           Presenca)
+    from facilities.rotas.models import TarefaDia
+    d = supervisao
+    ler(d['cs'], EQUIPE)                       # as tarefas de hoje nascem aqui
+    envio = {'rota_id': str(d['rota_a1']), 'user_id': str(d['ana']), 'data': d['hoje']}
+    j = enviar(d['cs'], f'{EQUIPE}/presenca', {**envio, 'situacao': 'veio',
+                                               'cliente': str(d['alfa'])})
+    assert frases(j) == ['Ana da Rota: veio.']
+    assert j['destino'].endswith(f"cliente={d['alfa']}#rota-{d['rota_a1']}-{d['ana']}")
+    with app_module.app.app_context():
+        # O funcionário (do login) e o posto (da rota) nasceram com a presença;
+        # escala de posto, nenhuma — a escala do dia continua saindo da rota.
+        ana = Funcionario.query.filter_by(user_id=d['ana']).one()
+        assert (ana.client_id, ana.nome, ana.funcao) == (d['a1'], 'Ana da Rota',
+                                                         'Encarregado / ASG')
+        posto = Posto.query.filter_by(rota_id=d['rota_a1']).one()
+        assert (posto.nome, posto.hora_inicio.strftime('%H:%M'),
+                posto.hora_fim.strftime('%H:%M')) == ('Manhã', '00:00', '23:59')
+        [p] = Presenca.query.filter_by(client_id=d['a1']).all()
+        assert (p.funcionario_id, p.posto_id, p.situacao, p.registrada_por) == (
+            ana.id, posto.id, 'veio', d['sup'])
+        assert EscalaTrabalho.query.filter_by(client_id=d['a1']).count() == 0
+        ana_id, presenca_id = ana.id, p.id
+    linha = _local_da_tela(ler(d['cs'], EQUIPE), d['a1'])['linhas'][0]
+    assert linha['presenca']['situacao'] == 'veio' and linha['funcionario_id'] == ana_id
+    assert linha['da_rota'] == {'rota_id': d['rota_a1'], 'user_id': d['ana']}
+
+    # Corrigir para falta e registrar quem cobriu: a Carla ainda não tinha
+    # cadastro de funcionário — vai pelo login, e as tarefas da rota passam a ela.
+    assert frases(enviar(d['cs'], f'{EQUIPE}/presenca', {**envio, 'situacao': 'faltou'})) == [
+        'Ana da Rota: faltou. Registre quem cobriu, se alguém cobriu.']
+    j = enviar(d['cs'], f'{EQUIPE}/presencas/{presenca_id}/cobertura',
+               {'user_id': str(d['carla']), 'motivo': 'atestado médico'})
+    assert frases(j) == ['Cobertura registrada: Carla Reserva. 2 tarefa(s) da rota passaram '
+                         'para Carla Reserva.']
+    with app_module.app.app_context():
+        carla = Funcionario.query.filter_by(user_id=d['carla']).one()
+        assert Cobertura.query.filter_by(presenca_id=presenca_id).one().funcionario_id == carla.id
+        assert {t.user_id for t in TarefaDia.query.filter_by(rota_id=d['rota_a1'])
+                .filter(TarefaDia.data == db.func.date(d['hoje']))} == {d['carla']}
+    linha = _local_da_tela(ler(d['cs'], EQUIPE), d['a1'])['linhas'][0]
+    assert linha['presenca']['cobertura'] == {'funcionario': 'Carla Reserva',
+                                              'motivo': 'atestado médico'}
+
+    # Quem não está escalado naquela rota não ganha presença por ela.
+    enviar(d['cs'], f'{EQUIPE}/presenca', {'rota_id': str(d['rota_a1']),
+                                           'user_id': str(d['bruno']), 'data': d['hoje'],
+                                           'situacao': 'veio'}, status=400)
+    # O supervisor do outro cliente não lança no local que não é dele.
+    assert fabrica.entrar(app_module, 'sup.beta@trino.com').post(
+        f'{EQUIPE}/presenca', data={**envio, 'situacao': 'veio'}).status_code in (403, 404)
+    with app_module.app.app_context():
+        assert Presenca.query.filter_by(client_id=d['a1']).count() == 1
+
+
+def test_escala_de_posto_vale_no_lugar_da_linha_da_rota(app_module, supervisao):
+    """Com a escala de posto lançada (o posto ligado à rota), a pessoa aparece
+    uma vez só — pela escala, como sempre foi."""
+    from datetime import timedelta
+    from app import Client, User, db
+    from facilities import tempo
+    from facilities.equipes import servico as eq
+    d = supervisao
+    with app_module.app.app_context():
+        loc = db.session.get(Client, d['a1'])
+        gerente = db.session.get(User, d['gerente'])
+        ana = eq.salvar_funcionario(loc, None, {'nome': 'Ana da Rota', 'funcao': 'ASG',
+                                                'user_id': str(d['ana'])}, gerente)
+        posto = eq.salvar_posto(loc, None, {'nome': 'Limpeza — manhã', 'hora_inicio': '07:00',
+                                            'hora_fim': '15:00', 'rota_id': str(d['rota_a1'])})
+        esc = eq.salvar_escala(loc, {
+            'funcionario_id': ana.id, 'posto_id': posto.id, 'dias_semana': '1234567',
+            'data_inicio': (tempo.hoje() - timedelta(days=3)).isoformat()}, gerente)
+        db.session.commit()
+        escala_id, ana_id = esc.id, ana.id
+    [linha] = _local_da_tela(ler(d['cs'], EQUIPE), d['a1'])['linhas']
+    assert linha == {'escala_id': escala_id, 'funcionario_id': ana_id,
+                     'funcionario': 'Ana da Rota',
+                     'detalhe': 'Limpeza — manhã · 07:00 às 15:00 · ASG', 'presenca': None}
+
+
+def test_grade_do_mes_mostra_quem_esta_escalado_so_na_rota(app_module, supervisao):
+    from datetime import date, timedelta
+    d = supervisao
+    hoje = date.fromisoformat(d['hoje'])
+    # Os dias deste mês em que a rota escala a Ana (a escala começou há 3 dias).
+    previstos = sum(1 for n in range(4) if (hoje - timedelta(days=n)).month == hoje.month)
+    c = fabrica.entrar(app_module, 'gerente.nc@trino.com')
+    grade = ler(c, f"/api/v1/equipes/locais/{d['a1']}/mes")
+    [linha] = grade['linhas']
+    assert (linha['funcionario'], linha['posto']) == ('Ana da Rota', 'Rota Manhã')
+    assert grade['totais'] == {'previstos': previstos, 'lancados': 0, 'faltas': 0,
+                               'cobertas': 0}
+    assert linha['celulas'][hoje.day - 1]['tipo'] == 'pendente'
+    ler(d['cs'], EQUIPE)
+    enviar(d['cs'], f'{EQUIPE}/presenca', {'rota_id': str(d['rota_a1']),
+                                           'user_id': str(d['ana']), 'data': d['hoje'],
+                                           'situacao': 'veio'})
+    grade = ler(c, f"/api/v1/equipes/locais/{d['a1']}/mes")
+    assert grade['totais']['lancados'] == 1
+    assert grade['linhas'][0]['celulas'][hoje.day - 1]['tipo'] == 'veio'

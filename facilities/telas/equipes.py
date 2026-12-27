@@ -121,7 +121,7 @@ def api_equipes_mes(cid):
         'anterior': c['anterior'], 'seguinte': c['seguinte'],
         'totais': grade['totais'],
         'dias': [d.day for d in grade['dias']],
-        'linhas': [{'funcionario': x['escala'].funcionario.nome, 'posto': x['escala'].posto.nome,
+        'linhas': [{'funcionario': x['nome'], 'posto': x['posto_nome'],
                     'celulas': [celula_do_mes(cel) for cel in x['celulas']]}
                    for x in grade['linhas']],
         'links': {'equipe': nova(url_for('equipes.local', cid=loc.id))},

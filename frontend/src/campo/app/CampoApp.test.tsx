@@ -101,6 +101,79 @@ describe('a equipe do dia', () => {
   });
 });
 
+describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
+  function porCliente(): DadosDaEquipe {
+    const base = equipe();
+    const a1 = { id: 1, nome: 'Alfa Armazém 1', cobridores: [{ id: 10, nome: 'Ana da Rota' }, { id: 'u44', nome: 'Carla Reserva' }],
+      url_rotas: '/novo/rotas/locais/1/dia?data=2026-11-04', avisos: { abertos: 2, atrasados: 1 },
+      rotas: [{ id: 3, nome: 'Manhã', horario: '06:00 às 14:00', quem: 'Ana da Rota', total: 8, feitas: 5, atrasadas: 1, nao_feitas: 0 }],
+      linhas: [{ escala_id: null, funcionario_id: 10, funcionario: 'Ana da Rota', detalhe: 'Rota Manhã · 06:00 às 14:00 · Encarregado / ASG',
+        presenca: { id: 9, situacao: 'faltou', rotulo: 'Faltou', cobertura: null }, da_rota: { rota_id: 3, user_id: 40 } }] };
+    const b1 = { id: 2, nome: 'Beta Loja 1', cobridores: [], rotas: [], avisos: null, url_rotas: null,
+      linhas: [{ escala_id: null, funcionario_id: null, funcionario: 'Bruno da Rota', detalhe: 'Rota Tarde · 14:00 às 22:00 · Encarregado / ASG',
+        presenca: null, da_rota: { rota_id: 4, user_id: 41 } }] };
+    return { ...base, e_hoje: true, cliente: null, url_avisos: '/novo/app/',
+      filtro: [{ id: null, nome: 'Todos os clientes', url: '/novo/app/equipe?data=2026-11-04' },
+        { id: 7, nome: 'Alfa', url: '/novo/app/equipe?data=2026-11-04&cliente=7' },
+        { id: 8, nome: 'Beta', url: '/novo/app/equipe?data=2026-11-04&cliente=8' }],
+      clientes: [{ id: 7, nome: 'Alfa', locais: [a1], sem_nada: ['Alfa Armazém 2'] }, { id: 8, nome: 'Beta', locais: [b1], sem_nada: [] }],
+      locais: [a1, b1] };
+  }
+
+  it('agrupa por cliente, com o filtro, as rotas do dia e os avisos em aberto de cada local', () => {
+    abrir(<Equipe dados={porCliente()} />);
+    expect(screen.getByRole('heading', { name: 'Alfa' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Beta' })).toBeInTheDocument();
+    expect(screen.getByText('Sem escala nem rota neste dia: Alfa Armazém 2.')).toBeInTheDocument();
+    const filtro = screen.getByRole('navigation', { name: 'Escolher o cliente' });
+    expect(filtro.querySelector('[aria-current="page"]')).toHaveTextContent('Todos os clientes');
+    expect(screen.getByRole('link', { name: 'Beta' })).toHaveAttribute('href', '/app/equipe?data=2026-11-04&cliente=8');
+    // Quem saiu da rota vem marcado; o resumo da rota e os avisos, no cartão do local.
+    expect(screen.getAllByText('Pela rota')).toHaveLength(2);
+    const rotas = screen.getByTestId('rotas-1');
+    expect(rotas).toHaveTextContent('Manhã · 06:00 às 14:00 · Ana da Rota');
+    expect(rotas).toHaveTextContent('5 de 8 tarefas feitas');
+    expect(rotas).toHaveTextContent('1 atrasada');
+    expect(screen.getByRole('link', { name: 'Ver as tarefas do dia no site' })).toHaveAttribute('href', '/novo/rotas/locais/1/dia?data=2026-11-04');
+    const avisos = screen.getByTestId('avisos-1');
+    expect(avisos).toHaveTextContent('2 avisos do público em aberto');
+    expect(avisos).toHaveTextContent('1 fora do prazo');
+    expect(screen.queryByTestId('rotas-2')).toBeNull();
+    expect(screen.queryByTestId('avisos-2')).toBeNull();
+  });
+
+  it('a presença de quem saiu da rota vai pela rota e pelo login; a cobertura aceita quem ainda não tem cadastro', async () => {
+    respostas['/api/v1/campo/equipe/presenca'] = { status: 200, corpo: {
+      recados: [{ tipo: 'success', texto: 'Bruno da Rota: veio.' }], destino: '/novo/app/equipe?data=2026-11-04&cliente=8#rota-4-41' } };
+    respostas['/api/v1/campo/equipe/presencas/9/cobertura'] = { status: 200, corpo: {
+      recados: [{ tipo: 'success', texto: 'Cobertura registrada: Carla Reserva.' }], destino: '/novo/app/equipe?data=2026-11-04&cliente=8' } };
+    abrir(<Equipe dados={{ ...porCliente(), cliente: 8 }} />);
+    expect(document.getElementById('rota-4-41')).not.toBeNull();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Veio' })[1]);
+    await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('#rota-4-41'));
+    const fd = corpo('/api/v1/campo/equipe/presenca');
+    expect([fd.get('rota_id'), fd.get('user_id'), fd.get('escala_id'), fd.get('situacao'), fd.get('cliente')])
+      .toEqual(['4', '41', null, 'veio', '8']);
+    // Quem cobre: a própria pessoa fica de fora; "u44" vira o login no envio.
+    const opcoes = [...document.getElementById('cq9')!.querySelectorAll('option')].map((o) => o.textContent);
+    expect(opcoes).toEqual(['Carla Reserva']);
+    await userEvent.click(screen.getByText('Alguém cobriu esta falta?'));
+    await userEvent.type(screen.getByLabelText('Motivo'), 'atestado');
+    await userEvent.click(screen.getByRole('button', { name: 'Registrar cobertura' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/campo/equipe/presencas/9/cobertura')).toBe(true));
+    const cob = corpo('/api/v1/campo/equipe/presencas/9/cobertura');
+    expect([cob.get('funcionario_id'), cob.get('user_id'), cob.get('motivo'), cob.get('cliente')])
+      .toEqual([null, '44', 'atestado', '8']);
+  });
+
+  it('local com rota mas sem ninguém escalado diz o que fazer', () => {
+    const d = porCliente();
+    d.clientes![1].locais[0].linhas = [];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText(/Ninguém escalado neste local neste dia/)).toBeInTheDocument();
+  });
+});
+
 // ── Materiais ─────────────────────────────────────────────────────────────
 
 function materiais(extra: Partial<DadosDosMateriais> = {}): DadosDosMateriais {
