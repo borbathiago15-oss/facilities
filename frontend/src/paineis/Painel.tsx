@@ -23,7 +23,15 @@ function Tabela({ linhas, indicadores }: { linhas: LinhaDoPainel[]; indicadores:
               <td className="text-center small" key={n}>{i ? <>{i.pct}<br /><span className="text-muted">{i.base}</span></> : <span className="text-muted">—</span>}</td>
             ))}
             <td className="text-center small">{x.elogios ? <><span className="fc-nota-estrelas"><i className="bi bi-star-fill" aria-hidden="true"></i> {x.elogios.media}</span><br /><span className="text-muted">{x.elogios.total} avaliação(ões)</span></> : <span className="text-muted">—</span>}</td>
-            <td className="text-center">{x.atrasadas ? <Ir className="badge fc-dem fc-dem-atrasada text-decoration-none" href={x.atrasadas_url}>{x.atrasadas}</Ir> : <span className="small text-muted">0</span>}</td>
+            {/* Teste de estresse 3: o número é o da conta única — as demandas
+                com o prazo vencido E as paradas da rota atrasadas —, com as
+                partes escritas embaixo. Só com paradas, o número leva ao
+                Rotas ao vivo; com demandas, à fila de Demandas. */}
+            <td className="text-center" data-testid={`atrasado-${x.local_id}`}>{x.atrasadas ? <>
+              <Ir className="badge fc-dem fc-dem-atrasada text-decoration-none" href={x.atraso?.url_demandas || x.atraso?.url_paradas || x.atrasadas_url}>{x.atrasadas}</Ir>
+              {x.atraso && <><br /><span className="small text-muted">{x.atraso.texto}</span></>}
+              {x.atraso?.url_demandas && x.atraso?.url_paradas && <><br /><Ir className="small" href={x.atraso.url_paradas}>ver as rotas ao vivo</Ir></>}
+            </> : <span className="small text-muted">0</span>}</td>
           </tr>
         ))}</tbody>
       </table>

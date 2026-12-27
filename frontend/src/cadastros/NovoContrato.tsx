@@ -80,7 +80,10 @@ export function NovoContrato({ dados }: { dados: DadosDoNovoContrato }) {
                       return (
                         <li className="d-flex flex-wrap gap-2 align-items-center py-1 border-top" key={l.id}>
                           <span>{l.nome}</span>
-                          <span className="text-muted">{a.pontos} QR · {a.equipe} pessoa(s){!!a.contatos && ` (${a.contatos} contato(s) do cliente)`}{a.convites > 0 && ` · ${a.convites} convite(s) aberto(s)`}</span>
+                          {/* Cada pessoa uma vez (teste de estresse 3): o total e,
+                              dele, quantas ainda não aceitaram o convite — antes
+                              a convidada era somada como pessoa E como convite. */}
+                          <span className="text-muted" data-testid={`conta-do-local-${l.id}`}>{a.pontos} QR · {a.pessoas ?? a.equipe} pessoa(s){!!a.contatos && ` (${a.contatos} contato(s) do cliente)`}{a.convites > 0 && `, ${a.convites} com convite pendente`}</span>
                           <Ir className="ms-auto" href={seguir.url}>{seguir.rotulo}</Ir>
                         </li>
                       );
@@ -350,6 +353,13 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const loc = dados.local;
   const valores = dados.perfis.map(([v]) => v);
   const [papel, setPapel] = useState(valores.includes('encarregado') ? 'encarregado' : (valores[0] || ''));
+  // "Responde a" (teste de estresse 3): o ASG já vem com o encarregado do
+  // local escolhido — aceito ou com o convite ainda pendente —, e dá para
+  // trocar. Nas outras funções, volta para a primeira opção (quem convida).
+  const encarregado = dados.encarregado_do_local ?? null;
+  const superiorDaFuncao = (funcao: string) => (funcao === 'asg' && encarregado !== null ? String(encarregado) : '');
+  const [superior, setSuperior] = useState(superiorDaFuncao(papel));
+  const trocarFuncao = (funcao: string) => { setPapel(funcao); setSuperior(superiorDaFuncao(funcao)); };
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [criado, setCriado] = useState<DadosDoConviteCriado | null>(null);
@@ -389,15 +399,18 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="telefone">Celular com DDD (para o WhatsApp)</label>
               <input className="form-control" id="telefone" name="telefone" inputMode="tel" maxLength={20} placeholder="71 99999-0000" /></div>
             <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="role">Função</label>
-              <select className="form-select" id="role" name="role" required value={papel} onChange={(ev) => setPapel(ev.target.value)}>
+              <select className="form-select" id="role" name="role" required value={papel} onChange={(ev) => trocarFuncao(ev.target.value)}>
                 {dados.perfis.map(([valor, rotulo]) => <option value={valor} key={valor}>{rotulo}</option>)}
               </select></div>
             <div className="col-md-4" data-so-equipe hidden={!campos.equipe}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
-              <select className="form-select" id="superior_id" name="superior_id" defaultValue="">
+              <select className="form-select" id="superior_id" name="superior_id" value={superior} onChange={(ev) => setSuperior(ev.target.value)}>
                 <option value="">{dados.eu.e_admin ? 'Ninguém (fora da cadeia)' : `Você (${dados.eu.nome})`}</option>
                 {/* O encarregado só pode ser superior de um ASG (teste de estresse). */}
                 {dados.superiores.filter((s) => s.papel !== 'encarregado' || papel === 'asg').map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
-              </select></div>
+              </select>
+              {papel === 'asg' && encarregado !== null && superior === String(encarregado) && (
+                <div className="form-text" data-testid="responde-ao-encarregado">O auxiliar responde ao encarregado deste local, que já veio escolhido{dados.superiores.find((s) => s.id === encarregado)?.pendente ? ' (mesmo com o convite dele ainda pendente)' : ''}. Troque se for outra pessoa.</div>)}
+            </div>
             {valores.includes('cliente') && dados.clientes.length > 0 && (
               <div className="col-md-4" data-so-cliente hidden={!campos.cliente}><label className="form-label small fw-semibold" htmlFor="cliente_id">De qual cliente</label>
                 <select className="form-select" id="cliente_id" name="cliente_id" defaultValue={loc.cliente_id ? String(loc.cliente_id) : undefined}>
@@ -422,7 +435,10 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       <div className="row g-3">
         <div className="col-lg-6">
           <div className="fc-cartao p-0 h-100">
-            <h2 className="h6 fw-bold px-3 pt-3">Quem já trabalha aqui{dados.andamento ? ` (${dados.andamento.equipe})` : ''}</h2>
+            {/* A conta é de pessoas, cada uma uma vez (teste de estresse 3):
+                quem tem convite pendente está nesta lista, com a marca — e
+                não conta de novo como "convite". */}
+            <h2 className="h6 fw-bold px-3 pt-3" data-testid="conta-da-equipe">Quem já trabalha aqui{dados.andamento ? ` (${dados.andamento.pessoas ?? dados.andamento.equipe}${dados.andamento.convites > 0 ? `, ${dados.andamento.convites} com convite pendente` : ''})` : ''}</h2>
             <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos dos locais marcados para ela. Uma pessoa pode ter vários locais, e dá para mudar depois.</p>
             {dados.equipe.length ? dados.equipe.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>

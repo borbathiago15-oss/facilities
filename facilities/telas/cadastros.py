@@ -716,8 +716,11 @@ def dados_da_rota(c):
                  'fim': _hm(r.hora_fim), 'dias': [c['dias'][d] for d in (r.dias_semana or '')
                                                   if d in c['dias']],
                  'tolerancia_min': r.tolerancia_min},
+        # ``dia_seguinte`` (teste de estresse 3): no turno noturno, o horário
+        # da madrugada é do dia seguinte ao começo do turno — a tela diz.
         'linhas': [{'hora': x['hora'], 'item_id': x['item'].id, 'area': x['ponto'].nome,
-                    'checklist': x['checklist'].nome if x['checklist'] else ''}
+                    'checklist': x['checklist'].nome if x['checklist'] else '',
+                    'dia_seguinte': bool(x.get('dia_seguinte'))}
                    for x in c['linhas']],
         'areas': [{'id': p.id, 'nome': p.nome} for p in c['areas']],
         'pessoas': [{'id': p.id, 'nome': p.name} for p in c['pessoas']],
@@ -849,6 +852,15 @@ def api_montagem_estrutura(cid):
     })
 
 
+def _encarregado_do_local(loc, superiores, eu):
+    """O id do único encarregado ligado ao local que quem convida pode
+    escolher em "Responde a" — ou None (nenhum, ou mais de um)."""
+    do_local = [s.id for s in superiores
+                if s.role == 'encarregado' and s.id != eu.id
+                and any(x.id == loc.id for x in s.clients)]
+    return do_local[0] if len(do_local) == 1 else None
+
+
 def dados_da_equipe(c):
     loc = c['local']
     eu = current_user
@@ -864,6 +876,11 @@ def dados_da_equipe(c):
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
                         'papel': s.role, 'pendente': bool(s.convite_pendente)}
                        for s in c['superiores'] if s.id != eu.id],
+        # Teste de estresse 3: o ENCARREGADO deste local — com o convite
+        # aceito ou ainda pendente — já vem escolhido em "Responde a" quando
+        # a função é ASG (o auxiliar responde a quem lidera o local). Com
+        # mais de um encarregado no local, ninguém vem escolhido.
+        'encarregado_do_local': _encarregado_do_local(loc, c['superiores'], eu),
         # Os locais do cliente deste local; os dos outros clientes vão à
         # parte, por cliente (teste de estresse: a lista vinha misturada).
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],

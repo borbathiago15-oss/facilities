@@ -144,7 +144,8 @@ def test_rota_digitada_em_linhas(app_module, montado):
     rid = _rota(c, cid)
     j = fabrica.enviar(c, f'{API}/{cid}/rotas/{rid}/linhas', {
         'hora': ['06:00', '06:30', '10:00', '', ''], 'area': [b1, b2, b1, '', '']})
-    assert fabrica.frases(j)[0] == 'Horários incluídos na rota.'
+    # O recado conta o que entrou (teste de estresse 3).
+    assert fabrica.frases(j)[0] == '3 horários incluídos na rota.'
     assert j['destino'] == f'/novo/centros/{cid}/rotas/{rid}'
     with app_module.app.app_context():
         itens = {i.ponto_id: i.horarios for i in RotaItem.query.filter_by(rota_id=rid)}

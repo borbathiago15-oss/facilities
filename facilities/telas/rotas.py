@@ -162,9 +162,22 @@ def api_rotas_ao_vivo():
     def rota(r):
         return dict(r, desvios_lista=[desvio(d) for d in r['desvios_lista']])
 
+    def atraso(loc):
+        """O que está atrasado agora no local (``facilities.atrasos``): as
+        paradas da rota e as demandas com o prazo vencido."""
+        from facilities import atrasos
+        conta = c['atraso'].get(loc.id)
+        if not conta:
+            return None
+        return dict(atrasos.resumo(conta),
+                    url_demandas=(nova(url_for('demandas.painel', local=loc.id,
+                                               situacao='atrasada'))
+                                  if conta['demandas'] else None))
+
     def local(loc):
         x = p['locais'][loc.id]
         return dict({k: v for k, v in x.items() if k != 'turnos'}, id=loc.id, nome=loc.name,
+                    atraso=atraso(loc),
                     url_dia=nova(url_for('rotas.dia', cid=loc.id)),
                     turnos=[dict(t, rotas=[rota(r) for r in t['rotas']]) for t in x['turnos']])
     return _sem_cache({
@@ -180,7 +193,7 @@ def api_rotas_ao_vivo():
                     'locais': [local(x) for x in ls if x.id in p['locais']],
                     # Os locais do filtro sem rota hoje: ficam citados, para
                     # ninguém achar que foram esquecidos.
-                    'sem_rota': [{'id': x.id, 'nome': x.name} for x in ls
+                    'sem_rota': [{'id': x.id, 'nome': x.name, 'atraso': atraso(x)} for x in ls
                                  if x.id not in p['locais']]}
                    for cid, nome, ls in c['grupos']],
     })
@@ -384,6 +397,17 @@ def api_rotas_feriados(cid):
 
 # ── A rota: os dados ──────────────────────────────────────────────────────
 
+def _checklist_do_ponto(x):
+    m = x['checklist']
+    return {'checklist': {'id': m.id, 'nome': m.nome} if m is not None else None,
+            'pede': x['pede'], 'pede_origem': x['origem']}
+
+
+def _origem(c, modelo):
+    nome = c['origem_do_modelo'](modelo)
+    return c['curto'](nome) if nome else None
+
+
 @api.get('/rotas/<int:rid>')
 @login_required
 def api_rotas_rota(rid):
@@ -408,9 +432,14 @@ def api_rotas_rota(rid):
             'horarios_por_dia': [[dias.get(d, d), hs] for d, hs in it.horarios_por_dia_dict.items()],
             'hoje': [h.strftime('%H:%M') for h in c['horarios'](it)],
         } for it in r.itens],
+        # ``checklist``: o que o ponto já tem; ``pede``: o modelo que o nome,
+        # o ambiente ou o setor dele pedem (teste de estresse 3).
         'pontos': [{'id': p.id, 'setor': p.ambiente.setor.nome, 'ambiente': p.ambiente.nome,
-                    'nome': p.nome} for p in c['pontos']],
-        'modelos': [{'id': m.id, 'nome': m.nome} for m in c['modelos']],
+                    'nome': p.nome, **_checklist_do_ponto(c['do_ponto'][p.id])}
+                   for p in c['pontos']],
+        # ``origem``: o modelo da biblioteca de que o checklist é cópia.
+        'modelos': [{'id': m.id, 'nome': m.nome, 'origem': _origem(c, m)} for m in c['modelos']],
+        'checklist_automatico': c['automatico'],
         'pessoas': [{'id': p.id, 'nome': p.name, 'perfil': p.perfil_rotulo} for p in c['pessoas']],
         'escalas': [{'id': e.id, 'nome': e.pessoa.name, 'dias_semana': e.dias_semana or '',
                      'desde': e.data_inicio.strftime('%d/%m/%Y'),

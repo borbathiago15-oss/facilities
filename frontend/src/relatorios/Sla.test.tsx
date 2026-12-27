@@ -56,10 +56,11 @@ describe('o cumprimento do SLA dos avisos pelo QR', () => {
     const alfa = screen.getByRole('region', { name: /Grupo Alfa/ });
     expect(within(alfa).getByRole('heading', { level: 2 })).toHaveTextContent('Grupo Alfa · cumprimento 60,0%');
     const sujo = within(alfa).getByRole('row', { name: /Local sujo/ });
-    // Categoria · SLA (e de onde vem) · recebidos · no prazo · fora · estourados · em aberto · % · tempo.
-    expect(sujo).toHaveTextContent('Local sujo30 minpadrão do sistema4211050,0%40 min');
+    // Categoria · SLA (e de onde vem) · recebidos · no prazo · fora · estourados · em aberto ·
+    // sem prazo · legado · % · tempo.
+    expect(sujo).toHaveTextContent('Local sujo30 minpadrão do sistema421100050,0%40 min');
     expect(within(alfa).getByRole('row', { name: /Algo quebrado/ })).toHaveTextContent('2 hdefinido para este cliente');
-    expect(within(alfa).getByRole('row', { name: /Total do cliente/ })).toHaveTextContent('5311060,0%45 min');
+    expect(within(alfa).getByRole('row', { name: /Total do cliente/ })).toHaveTextContent('531100060,0%45 min');
     expect(within(alfa).getByText('Outro:', { exact: false })).toHaveTextContent('Outro: sem prazo (sem prazo (decisão do cliente))');
 
     // Cliente sem aviso no período: diz isso, sem tabela vazia.
@@ -70,6 +71,27 @@ describe('o cumprimento do SLA dos avisos pelo QR', () => {
     expect(screen.getByRole('link', { name: /Baixar em Excel/ })).toHaveAttribute('href', DADOS.links.xlsx);
     // Link de tela nova: navega dentro da casca (sem o /novo).
     expect(screen.getByRole('link', { name: /Definir o SLA de cada cliente/ })).toHaveAttribute('href', '/cadastros/clientes');
+  });
+
+  it('a conta dos avisos antigos fecha: o legado e o sem prazo têm coluna, e a tela escreve a soma (teste de estresse 3)', () => {
+    const fechamento = '7 recebido(s) = 1 resolvido(s) no prazo + 1 resolvido(s) fora do prazo + 1 estourado(s) em aberto + 1 em aberto no prazo + 1 sem prazo + 2 legado(s)';
+    const total = conta({ recebidos: 7, resolvidos: 2, no_prazo: 1, fora_do_prazo: 1, estourados: 1, em_aberto_no_prazo: 1, sem_prazo: 1,
+      sem_prazo_em_aberto: 1, legado: 2, medidos: 3, fora_do_cumprimento: 4, fechamento, pct: '33,3%', faixa: 'critica', tempo_medio: '50 min' });
+    abrir({ ...DADOS, total,
+      clientes: [{ cliente_id: 1, cliente: 'Grupo Alfa', total, sla: [],
+        categorias: [{ ...total, tipo: 'sujo', rotulo: 'Local sujo', sla: '30 min', origem: 'padrão do sistema' }] }],
+      links: { ...DADOS.links, sanear: '/novo/demandas/?tipo=publico' } });
+    const alfa = screen.getByRole('region', { name: /Grupo Alfa/ });
+    expect(within(alfa).getByRole('columnheader', { name: 'Sem prazo' })).toBeInTheDocument();
+    expect(within(alfa).getByRole('columnheader', { name: 'Legado' })).toBeInTheDocument();
+    // Recebidos 7 = 1 + 1 + 1 + 1 + 1 + 2, coluna a coluna.
+    expect(within(alfa).getByRole('row', { name: /Local sujo/ })).toHaveTextContent('Local sujo30 minpadrão do sistema711111233,3%50 min');
+    expect(screen.getByTestId('sla-fechamento')).toHaveTextContent(`A conta fecha: ${fechamento}`);
+    expect(screen.getByTestId('sla-resumo')).toHaveTextContent('Fora do cumprimento4');
+    // O que ainda espera prazo e responsável leva ao saneamento, em Demandas.
+    const semPrazo = screen.getByTestId('sla-sem-prazo');
+    expect(semPrazo).toHaveTextContent('1 aviso');
+    expect(within(semPrazo).getByRole('link', { name: /Dar prazo e responsável em Demandas/ })).toHaveAttribute('href', '/demandas/?tipo=publico');
   });
 
   it('o período muda a busca da própria página; sem acesso aos cadastros, sem o link', async () => {

@@ -110,6 +110,8 @@ def test_painel_por_perfil(app_module, cena):
                             'itens apurados ou quando o período fechar: com tão pouco, um '
                             'item só decidiria a nota.'},
              'atrasadas_url': f"/novo/demandas/?local={cena['local']}&situacao=atrasada",
+             # Nada atrasado agora (a conta única, ``facilities.atrasos``).
+             'atraso': None,
              # aderência à rota, ocorrências, visitas, chamados no prazo
              'indicadores': [{'pct': '50,0%', 'base': '1 de 2'}, None, None,
                              {'pct': '50,0%', 'base': '1 de 2'}]}

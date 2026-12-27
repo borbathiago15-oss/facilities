@@ -187,8 +187,14 @@ def corpo_do_relatorio(d, fotos, url_da_foto, portal):
                      'no_prazo': r['no_prazo'], 'com_atraso': r['com_atraso'],
                      'nao_feitas': r['nao_feitas'],
                      'vencidas': r.get('vencidas') or 0, 'a_vencer': r.get('a_vencer') or 0,
+                     # Mês em andamento (teste de estresse 3): o mês inteiro
+                     # projetado; ausente (None) no mês fechado.
+                     'previstas_no_mes': r.get('previstas_no_mes'),
                      'pct': numero(r['pct'], 1, '%')}
                     for r in d['rotinas']],
+        # Como a tabela chama a contagem: "Previstas" no mês fechado; no mês
+        # em andamento, "Já na agenda" e, à parte, "Previstas no mês".
+        'rotinas_colunas': rel.colunas_das_rotinas(d),
         # As colunas das tarefas em aberto só aparecem quando há o que mostrar
         # (mês em andamento, ou tarefa que ficou em aberto).
         'rotinas_em_aberto': rel.tem_tarefa_em_aberto(d),
@@ -293,11 +299,23 @@ def api_relatorios_previa(cid, mes):
 
 # ── O cumprimento do SLA dos avisos pelo QR (teste de estresse) ───────────
 
+def _pode_sanear():
+    from facilities.rotas import saneamento
+    return saneamento.pode_sanear(current_user)
+
+
 def _conta_do_sla(x):
+    from facilities.rotas import sla
     return {'recebidos': x['recebidos'], 'resolvidos': x['resolvidos'],
             'no_prazo': x['no_prazo'], 'fora_do_prazo': x['fora_do_prazo'],
             'estourados': x['estourados'], 'em_aberto_no_prazo': x['em_aberto_no_prazo'],
             'sem_prazo': x['sem_prazo'], 'medidos': x['medidos'],
+            # Teste de estresse 3: as parcelas que faltavam na tela para a
+            # conta fechar — o legado e, dos sem prazo, quantos ainda esperam
+            # alguém — e a conta por extenso.
+            'sem_prazo_em_aberto': x['sem_prazo_em_aberto'], 'legado': x['legado'],
+            'fora_do_cumprimento': x['fora_do_cumprimento'],
+            'fechamento': sla.fechamento(x),
             'pct': numero(x['pct'], 1, '%'),
             'faixa': pns.faixa(x['pct']),
             'tempo_medio': numero(x['tempo_medio_min'], 0, ' min')}
@@ -329,6 +347,10 @@ def api_relatorios_sla():
         'links': {'xlsx': url_for('relatorios.baixar_sla', **busca),
                   'relatorios': nova(url_for('relatorios.inicio')),
                   'painel': url_for('telas.painel'),
+                  # Onde se dá prazo e responsável ao aviso que ficou sem (o
+                  # saneamento, em Demandas) — só para quem pode sanear.
+                  'sanear': (nova(url_for('demandas.painel', tipo='publico'))
+                             if _pode_sanear() else None),
                   # Onde o SLA de cada cliente é definido (tela do administrador).
                   'clientes': ('/novo/cadastros/clientes'
                                if current_user._effective_role() == 'master' else None)},
@@ -344,6 +366,20 @@ def api_relatorios_agir(cid, mes, acao):
 
 
 # ── Painel ────────────────────────────────────────────────────────────────
+
+def _atraso_do_local(conta, lid):
+    """As partes do "atrasado agora" de um local do Painel. O link para o
+    "Rotas ao vivo" só vai para quem pode abri-lo (quem acompanha as rotas)."""
+    from facilities.rotas.telas import _pode_acompanhar
+    from facilities import atrasos
+    if not conta:
+        return None
+    return dict(atrasos.resumo(conta),
+                url_demandas=(nova(url_for('demandas.painel', local=lid, situacao='atrasada'))
+                              if conta['demandas'] else None),
+                url_paradas=(nova(url_for('rotas.ao_vivo', local=lid))
+                             if conta['paradas'] and _pode_acompanhar() else None))
+
 
 @api.get('/painel')
 @login_required
@@ -366,8 +402,13 @@ def api_painel():
                              if i['pct'] is not None else None)
                             for i in (x['indicadores'][k] for k in c['indicadores'])],
             'elogios': {'media': _um(e[0]), 'total': e[1]} if e else None,
+            # O total atrasado agora (demandas e paradas da rota) e as partes
+            # dele, pela conta única (``facilities.atrasos``, teste de
+            # estresse 3): o número leva às demandas atrasadas; as paradas,
+            # ao "Rotas ao vivo" do local.
             'atrasadas': atrasadas.get(lid) or 0,
             'atrasadas_url': nova(url_for('demandas.painel', local=lid, situacao='atrasada')),
+            'atraso': _atraso_do_local(c.get('atraso', {}).get(lid), lid),
         }
 
     def media(resumo):

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Locais } from './Administracao';
+import { Locais, achaPessoa, semAcento } from './Administracao';
 import { PaginaPessoas } from './paginas';
 import type { DadosDasPessoas, DadosDosLocais } from './tipos';
 
@@ -85,6 +85,67 @@ describe('as pessoas', () => {
     expect(screen.getAllByRole('button', { name: /Desligar a segunda etapa/ })).toHaveLength(1);
     expect(screen.getAllByText('(inativo)', { exact: false }).length).toBeGreaterThan(0);
     expect(document.querySelector('[data-tela-pronta="pessoas"]')).not.toBeNull();
+  });
+
+  it('a busca acha por nome, e-mail, perfil ou local, sem ligar para acento e maiúscula (teste de estresse 3)', async () => {
+    abrirPessoas();
+    await screen.findByText('Ana');
+    const busca = screen.getByLabelText('Buscar pessoa');
+    const visiveis = () => [1, 2, 5].filter((id) => !screen.getByTestId(`pessoa-${id}`).hasAttribute('hidden'));
+    expect(visiveis()).toEqual([1, 2, 5]);
+    expect(screen.getByTestId('pessoas-achadas')).toHaveTextContent('3 pessoa(s)');
+    await userEvent.type(busca, 'BRUNO');
+    expect(visiveis()).toEqual([5]);
+    expect(screen.getByTestId('pessoas-achadas')).toHaveTextContent('1 de 3 pessoa(s)');
+    // Pelo local ("CD 2" é o local do Bruno) e pelo perfil.
+    await userEvent.clear(busca);
+    await userEvent.type(busca, 'cd 2');
+    expect(visiveis()).toEqual([5]);
+    await userEvent.clear(busca);
+    await userEvent.type(busca, 'supervisor');
+    expect(visiveis()).toEqual([5]);
+    // Duas palavras: as duas têm de aparecer na mesma pessoa. E o e-mail.
+    await userEvent.clear(busca);
+    await userEvent.type(busca, 'ana inativo');
+    expect(visiveis()).toEqual([2]);
+    await userEvent.clear(busca);
+    await userEvent.type(busca, 'admin@x');
+    expect(visiveis()).toEqual([1]);
+    // Nada encontrado: a tela diz, e o formulário aberto de ninguém se perde.
+    await userEvent.clear(busca);
+    await userEvent.type(busca, 'zzz');
+    expect(visiveis()).toEqual([]);
+    expect(screen.getByTestId('pessoas-sem-resultado')).toHaveTextContent('Nenhuma pessoa com “zzz”.');
+    await userEvent.clear(busca);
+    expect(visiveis()).toEqual([1, 2, 5]);
+    expect(screen.queryByTestId('pessoas-sem-resultado')).toBeNull();
+  });
+
+  it('a busca é da tela: sem acento, por todas as palavras, e acha o convite pendente', () => {
+    const ana = { ...pessoas().pessoas[1], nome: 'João Conceição', convite_pendente: true };
+    expect(semAcento('João CONCEIÇÃO')).toBe('joao conceicao');
+    expect(achaPessoa(ana, 'joao conceicao')).toBe(true);
+    expect(achaPessoa(ana, 'conceição cd')).toBe(true);
+    expect(achaPessoa(ana, 'convite pendente')).toBe(true);
+    expect(achaPessoa(ana, 'joao beta')).toBe(false);
+    expect(achaPessoa(ana, '   ')).toBe(true);
+  });
+
+  it('o superior com convite pendente vem marcado (teste de estresse 3)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
+      ...pessoas(), superiores: [{ id: 4, nome: 'Elias', perfil: 'Encarregado', papel: 'encarregado', pendente: true },
+        { id: 3, nome: 'Sueli', perfil: 'Supervisor', papel: 'supervisor', pendente: false }] }), { status: 200 }));
+    abrirPessoas();
+    await screen.findByText('Ana');
+    // Quem aceitou vem sem marca; o convidado que ainda não aceitou, com ela.
+    expect(screen.getAllByRole('option', { name: 'Sueli — Supervisor', hidden: true }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('option', { name: /Sueli.*convite pendente/, hidden: true })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('Elias — Encarregado<');
+    // O encarregado só entra na lista de quem é ASG: troca o perfil da Ana.
+    const ana = screen.getByTestId('pessoa-2');
+    await userEvent.click(within(ana).getByText('Ana'));
+    await userEvent.selectOptions(within(ana).getByLabelText('Perfil'), 'asg');
+    expect(within(ana).getByRole('option', { name: 'Elias — Encarregado (convite pendente)' })).toBeInTheDocument();
   });
 
   it('ASG é um perfil à parte, e só para ele o encarregado aparece como superior (teste de estresse)', async () => {

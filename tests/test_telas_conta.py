@@ -714,7 +714,7 @@ def test_a_lista_das_pessoas_traz_o_cadastro_o_alcance_e_a_cadeia(app_module, au
     # encarregado, que só vale para o ASG (a tela o mostra só nesse caso).
     assert [s['nome'] for s in d['superiores'] if s['papel'] != 'encarregado'] == superiores
     assert {'id': sup, 'nome': 'Sueli Supervisora', 'perfil': 'Supervisor',
-            'papel': 'supervisor'} in d['superiores']
+            'papel': 'supervisor', 'pendente': False} in d['superiores']
     assert all(s['perfil'] == 'Encarregado' for s in d['superiores']
                if s['papel'] == 'encarregado')
     assert [s['papel'] for s in d['superiores'] if s['id'] == enc] == ['encarregado']

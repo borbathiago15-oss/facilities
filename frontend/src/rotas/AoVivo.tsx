@@ -7,6 +7,7 @@
 import { useNavigate } from 'react-router';
 import { Ir, Migalhas } from '../cadastros/comum';
 import type { ContaAoVivo, DadosAoVivo, LocalAoVivo, RotaAoVivo, TurnoAoVivo } from './tipos';
+import { AtrasadoAgora } from '../atrasos';
 
 const BASE = '/rotas/ao-vivo';
 
@@ -139,7 +140,7 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
     <div data-tela-pronta="rotas-ao-vivo">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], ['Rotas ao vivo', null]]} />
       <h1 className="fc-titulo">Rotas ao vivo</h1>
-      <p className="fc-sub">As rotas de hoje ({dados.data_br}), agora: quem está em rota, o que já foi feito, o que falta, o que atrasou e o que saiu do combinado — por cliente, local e turno.</p>
+      <p className="fc-sub">As rotas de hoje ({dados.data_br}), agora: quem está em rota, o que já foi feito, o que falta, o que atrasou e o que saiu do combinado — por cliente, local e turno. O turno que começou ontem e virou a noite fica aqui até o fim do dia: a madrugada dele conta em hoje.</p>
       <div className="d-flex flex-wrap gap-2 align-items-center mb-3">
         <button className="btn btn-outline-primary btn-sm" type="button" onClick={aoAtualizar} disabled={atualizando || !aoAtualizar}>
           <i className="bi bi-arrow-clockwise" aria-hidden="true"></i> {atualizando ? 'Atualizando…' : 'Atualizar agora'}
@@ -209,6 +210,10 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
                 <h3 className="h5 fw-bold mb-1" id={`rv-loc-${l.id}`}>{l.nome}</h3>
                 <Ir className="small" href={l.url_dia}><i className="bi bi-calendar-check" aria-hidden="true"></i> Ver o dia deste local, parada por parada</Ir>
               </div>
+              {/* O que está atrasado agora no local, pela conta única: as
+                  paradas daqui e as demandas com o prazo vencido (teste de
+                  estresse 3 — o Painel e a Equipe de hoje dizem o mesmo). */}
+              <AtrasadoAgora atraso={l.atraso} id={`local-${l.id}`} />
               {l.turnos.length > 1 && <Conta c={l} id={`local-${l.id}`} />}
               {l.turnos.map((t) => <Turno t={t} local={l} key={`${t.nome}-${t.de_ontem}`} />)}
             </section>))}
@@ -216,6 +221,7 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
             <p className="small text-muted" data-testid={`sem-rota-${g.cliente.id}`}>
               Sem rota {dados.turno ? `do turno "${dados.turno}" ` : ''}hoje: {g.sem_rota.map((x) => x.nome).join(', ')}.
             </p>)}
+          {g.sem_rota.map((x) => <AtrasadoAgora atraso={x.atraso} id={`local-${x.id}`} nome={x.nome} key={x.id} />)}
         </section>))}
     </div>
   );

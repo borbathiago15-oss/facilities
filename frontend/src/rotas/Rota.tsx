@@ -1,9 +1,73 @@
 // A rota: as atividades (onde, o quê e quando), a escala (quem executa) e o
 // turno (Fase 3b; a tela antiga era templates/rotas/rota.html com
 // _campos_item.html e _campos_rota.html).
+import { useState } from 'react';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { API, CamposRota, nomesDosDias } from './comum';
 import type { DadosDaRota, ItemDaRota } from './tipos';
+
+type PontoDaRota = DadosDaRota['pontos'][number];
+
+/** O que o ponto recebe na inclusão e, se o checklist não combina, o alerta
+ * (teste de estresse 3). ``modelo`` = null: o checklist automático — o que o
+ * ponto já tem ou, sem nenhum, o que o nome, o ambiente ou o setor pedem. */
+function checklistDoPonto(p: PontoDaRota, modelo: DadosDaRota['modelos'][number] | null): { texto: string; alerta: string | null } {
+  if (modelo === null) {
+    if (p.checklist) return { texto: p.checklist.nome, alerta: null };
+    if (p.pede) return { texto: `${p.pede} (${p.pede_origem}; copiado da biblioteca)`, alerta: null };
+    return { texto: 'Limpeza de recepção e escritório (o nome, o ambiente e o setor não dizem o tipo)', alerta: 'Confira: nada no nome, no ambiente ou no setor diz o tipo deste ponto.' };
+  }
+  const naoCombina = !!modelo.origem && !!p.pede && modelo.origem !== p.pede;
+  return { texto: modelo.nome, alerta: naoCombina ? `${p.pede_origem}, este ponto pede o checklist de "${p.pede}".` : null };
+}
+
+/** Os pontos de "+ Incluir pontos na rota": cada um com o checklist que vai
+ * receber, e o alerta quando o escolhido à mão não combina com o ambiente. */
+function PontosEChecklist({ dados }: { dados: DadosDaRota }) {
+  const auto = dados.checklist_automatico ?? 'auto';
+  const [marcados, setMarcados] = useState<number[]>([]);
+  const [escolha, setEscolha] = useState<string>(auto);
+  const modelo = escolha === auto ? null : dados.modelos.find((m) => String(m.id) === escolha) ?? null;
+  const escolhidos = dados.pontos.filter((p) => marcados.includes(p.id));
+  const linhas = escolhidos.map((p) => ({ p, ...checklistDoPonto(p, modelo) }));
+  const alertas = linhas.filter((x) => x.alerta);
+  return (
+    <>
+      <fieldset className="col-12">
+        <legend className="form-label small fw-semibold mb-1">Pontos (com QR) — marque um ou vários: todos recebem os mesmos horários</legend>
+        <div className="fc-pontos-lote">
+          {dados.pontos.map((p) => (
+            <label className="fc-ponto-opcao" key={p.id}>
+              <input className="form-check-input" type="checkbox" name="ponto_id" value={p.id} checked={marcados.includes(p.id)}
+                onChange={(ev) => setMarcados((atuais) => (ev.target.checked ? [...atuais, p.id] : atuais.filter((x) => x !== p.id)))} />{' '}
+              <span>{p.ambiente} · {p.nome}<small>{p.setor}</small></span>
+            </label>))}
+        </div>
+      </fieldset>
+      <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="imnovo">Checklist</label>
+        <select className="form-select" id="imnovo" name="modelo_id" required value={escolha} onChange={(ev) => setEscolha(ev.target.value)}>
+          <option value={auto}>Automático: o checklist de cada ponto</option>
+          {dados.modelos.map((m) => <option value={m.id} key={m.id}>{m.nome}</option>)}
+        </select>
+        <div className="form-text">{modelo === null ? 'Cada ponto entra com o checklist dele: o da área ou, sem nenhum, o que o nome, o ambiente ou o setor pedem.' : 'Todos os pontos marcados entram com este checklist.'}</div></div>
+      {linhas.length > 0 && (
+        <div className="col-12" data-testid="checklist-dos-pontos">
+          <div className="small fw-semibold">O checklist de cada ponto marcado ({linhas.length})</div>
+          <ul className="small mb-1 ps-3">
+            {linhas.map(({ p, texto, alerta }) => (
+              <li key={p.id} data-testid={`checklist-do-ponto-${p.id}`}>
+                {p.ambiente} · {p.nome}: <b>{texto}</b>
+                {alerta && <> <span className="badge text-bg-warning">Confira</span> <span>{alerta}</span></>}
+              </li>))}
+          </ul>
+          {alertas.length > 0 && modelo !== null && (
+            <div className="alert alert-warning small py-2 mb-0" role="alert" data-testid="alerta-de-checklist">
+              O checklist escolhido não combina com {alertas.length === 1 ? '1 ponto marcado' : `${alertas.length} pontos marcados`}. Você pode incluir assim mesmo, ou escolher "Automático" para cada ponto entrar com o checklist dele.
+            </div>)}
+        </div>)}
+    </>
+  );
+}
 
 function CamposItem({ item, dados }: { item: ItemDaRota | null; dados: DadosDaRota }) {
   const sfx = item ? String(item.id) : 'novo';
@@ -11,18 +75,13 @@ function CamposItem({ item, dados }: { item: ItemDaRota | null; dados: DadosDaRo
   return (
     <div className="row g-2">
       {item ? (
-        <div className="col-md-5"><label className="form-label small fw-semibold" htmlFor={`ip${sfx}`}>Ponto (com QR)</label>
-          <select className="form-select" id={`ip${sfx}`} name="ponto_id" required defaultValue={String(item.ponto_id)}>{dados.pontos.map((p) => <option value={p.id} key={p.id}>{p.setor} · {p.ambiente} · {p.nome}</option>)}</select></div>
-      ) : (
-        <fieldset className="col-12">
-          <legend className="form-label small fw-semibold mb-1">Pontos (com QR) — marque um ou vários: todos recebem o mesmo checklist e os mesmos horários</legend>
-          <div className="fc-pontos-lote">
-            {dados.pontos.map((p) => <label className="fc-ponto-opcao" key={p.id}><input className="form-check-input" type="checkbox" name="ponto_id" value={p.id} /> <span>{p.ambiente} · {p.nome}<small>{p.setor}</small></span></label>)}
-          </div>
-        </fieldset>
-      )}
-      <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor={`im${sfx}`}>Checklist</label>
-        <select className="form-select" id={`im${sfx}`} name="modelo_id" required defaultValue={item ? String(item.modelo_id) : undefined}>{dados.modelos.map((m) => <option value={m.id} key={m.id}>{m.nome}</option>)}</select></div>
+        <>
+          <div className="col-md-5"><label className="form-label small fw-semibold" htmlFor={`ip${sfx}`}>Ponto (com QR)</label>
+            <select className="form-select" id={`ip${sfx}`} name="ponto_id" required defaultValue={String(item.ponto_id)}>{dados.pontos.map((p) => <option value={p.id} key={p.id}>{p.setor} · {p.ambiente} · {p.nome}</option>)}</select></div>
+          <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor={`im${sfx}`}>Checklist</label>
+            <select className="form-select" id={`im${sfx}`} name="modelo_id" required defaultValue={String(item.modelo_id)}>{dados.modelos.map((m) => <option value={m.id} key={m.id}>{m.nome}</option>)}</select></div>
+        </>
+      ) : <PontosEChecklist dados={dados} />}
       <div className="col-md-3"><label className="form-label small fw-semibold" htmlFor={`io${sfx}`}>Ordem{!item && ' (do primeiro)'}</label>
         <input className="form-control" id={`io${sfx}`} name="ordem" inputMode="numeric" defaultValue={item ? String(item.ordem) : ''} /></div>
       <div className="col-md-7"><label className="form-label small fw-semibold" htmlFor={`ih${sfx}`}>Horários fixos</label>
@@ -107,7 +166,8 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
           <div className="alert alert-warning small mt-2">Para incluir atividades, o local precisa de {!dados.pontos.length && <Ir href={dados.links.estrutura}>pontos com QR</Ir>}{!dados.pontos.length && !dados.modelos.length && ' e de '}{!dados.modelos.length && <Ir href={`/novo/rotas/locais/${r.local.id}`}>checklist publicado</Ir>}.</div>
         ) : (
           <details className="mt-2" open={!dados.itens.length}><summary className="fw-semibold">+ Incluir pontos na rota</summary>
-            <form method="post" className="mt-2" onSubmit={submeter(`${base}/itens`)}>
+            {/* (A chave: depois de incluir, os pontos marcados voltam a zero.) */}
+            <form method="post" className="mt-2" onSubmit={submeter(`${base}/itens`)} key={`novo-${dados.itens.length}`}>
               <CamposItem item={null} dados={dados} />
               <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={ocupado}>Incluir</button>
             </form>

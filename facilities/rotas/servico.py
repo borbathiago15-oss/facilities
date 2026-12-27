@@ -421,6 +421,17 @@ def _dentro_da_janela(hora, ini):
     return m
 
 
+def minutos_no_turno(rota, hora):
+    """Quantos minutos depois do INÍCIO do turno cai ``hora`` (um ``time`` ou
+    'HH:MM'). É a ordem dos horários de uma rota (teste de estresse 3): no
+    turno que vira a noite, a madrugada vem DEPOIS das horas da noite — das
+    22h às 6h, a 1h é depois das 23h, e não a primeira do dia."""
+    if isinstance(hora, str):
+        hora = datetime.strptime(hora.strip(), '%H:%M').time()
+    return ((hora.hour * 60 + hora.minute)
+            - (rota.hora_inicio.hour * 60 + rota.hora_inicio.minute)) % (24 * 60)
+
+
 def _janela(rota, dia):
     """Início e fim do turno que COMEÇA em ``dia`` (horas locais, sem fuso)."""
     ini = datetime.combine(dia, rota.hora_inicio)
@@ -516,12 +527,35 @@ def _tempo_previsto(bruto):
     return int(bruto)
 
 
-def salvar_item(rota, item, dados):
+# O valor do campo "Checklist" que pede o checklist de cada ponto (o que a
+# área já tem; sem ele, o que o nome, o ambiente ou o setor pedem).
+CHECKLIST_AUTOMATICO = 'auto'
+
+
+def _checklist_do_ponto(ponto, autor):
+    """O checklist do próprio ponto, pelo cadastro de áreas
+    (``centros.checklist_da_area``): o que a área tem ou, sem nenhum, o que o
+    nome, o ambiente ou o setor dela pedem."""
+    from facilities.cadastros import centros
+    from facilities.cadastros.servico import CadastroInvalido
+    try:
+        return centros.checklist_da_area(ponto, autor)
+    except CadastroInvalido as erro:
+        raise RegraDaRota(str(erro)) from erro
+
+
+def salvar_item(rota, item, dados, autor=None):
+    """``modelo_id`` = ``CHECKLIST_AUTOMATICO``: o checklist é o do ponto
+    (teste de estresse 3 — vários pontos de ambientes diferentes entravam
+    todos com o checklist escolhido para o primeiro)."""
     from facilities.cadastros.models import PontoInspecao
     ponto = db.session.get(PontoInspecao, int(dados.get('ponto_id') or 0))
     if ponto is None or ponto.client_id != rota.client_id or not ponto.is_active:
         raise RegraDaRota('Escolha um ponto ativo deste local.')
-    modelo = db.session.get(ChecklistModelo, int(dados.get('modelo_id') or 0))
+    if str(dados.get('modelo_id') or '').strip() == CHECKLIST_AUTOMATICO:
+        modelo = _checklist_do_ponto(ponto, autor)
+    else:
+        modelo = db.session.get(ChecklistModelo, int(dados.get('modelo_id') or 0))
     if modelo is None or modelo.client_id != rota.client_id or not modelo.is_active:
         raise RegraDaRota('Escolha um checklist deste local (copie da biblioteca, se precisar).')
     if modelo.versao_atual is None:
@@ -551,7 +585,9 @@ def salvar_item(rota, item, dados):
                               'nesse dia.')
     item = item or RotaItem(rota_id=rota.id)
     item.ponto_id, item.modelo_id = ponto.id, modelo.id
-    item.horarios = ', '.join(h.strftime('%H:%M') for h in fixos) or None
+    # Na ordem do turno, não a do relógio: no noturno, 23:00 antes de 01:00.
+    item.horarios = ', '.join(h.strftime('%H:%M') for h in sorted(
+        fixos, key=lambda h: minutos_no_turno(rota, h))) or None
     item.frequencia_min = freq
     item.tempo_previsto_min = tempo_previsto
     item.dias_semana = dias
@@ -568,9 +604,10 @@ def salvar_item(rota, item, dados):
     return item
 
 
-def salvar_itens_em_lote(rota, ponto_ids, dados):
-    """Vários pontos de uma vez, com o mesmo checklist e os mesmos horários
-    (ex.: os 10 banheiros da rota de limpeza). Tudo ou nada: um ponto inválido
+def salvar_itens_em_lote(rota, ponto_ids, dados, autor=None):
+    """Vários pontos de uma vez, com os mesmos horários e o mesmo checklist
+    (ex.: os 10 banheiros da rota de limpeza) — ou, com o checklist
+    "automático", cada ponto com o seu. Tudo ou nada: um ponto inválido
     recusa o lote inteiro, dizendo qual."""
     ids = []
     for bruto in ponto_ids:
@@ -589,8 +626,23 @@ def salvar_itens_em_lote(rota, ponto_ids, dados):
                                            'horarios_por_dia')}
         linha['ponto_id'] = pid
         linha['ordem'] = str(inicio + n)
-        itens.append(salvar_item(rota, None, linha))
+        itens.append(salvar_item(rota, None, linha, autor))
     return itens
+
+
+def recado_da_inclusao(itens, automatico=False):
+    """O recado de "+ Incluir pontos na rota", com a contagem do que ENTROU
+    (teste de estresse 3: contava os ids recebidos — o mesmo ponto marcado
+    duas vezes virava "2 pontos incluídos" com um só na rota)."""
+    n = len(itens)
+    checklists = sorted({i.modelo.nome for i in itens})
+    if n == 1:
+        return (f'Atividade incluída na rota, com o checklist "{checklists[0]}".'
+                if automatico else 'Atividade incluída na rota.')
+    if automatico or len(checklists) > 1:
+        return (f'{n} pontos incluídos na rota, com os mesmos horários e cada um com o '
+                f'checklist do seu ponto ({", ".join(checklists)}).')
+    return f'{n} pontos incluídos na rota, com o mesmo checklist e os mesmos horários.'
 
 
 def pessoas_escalaveis(local_id):
@@ -714,34 +766,45 @@ def ja_geradas(client_id, de, ate):
         TarefaDia.data <= ate).distinct()}
 
 
-def programadas_no_periodo(client_id, de, ate, fora=None):
-    """Quantas tarefas as rotas ativas do local pedem de ``de`` a ``ate``, pela
-    programação de HOJE (dias da semana, feriados, horários de cada
-    atividade) — a mesma conta do agendador, sem gravar nada. É a projeção do
-    relatório do mês em andamento (teste de estresse): estimativa, porque a
-    gestão pode mudar a rota até lá.
+def programadas_por_ambiente(client_id, de, ate, fora=None):
+    """``{nome do ambiente: quantas tarefas}`` que as rotas ativas do local
+    pedem de ``de`` a ``ate``, pela programação de HOJE (dias da semana,
+    feriados, horários de cada atividade) — a mesma conta do agendador, sem
+    gravar nada. É a projeção do relatório do mês em andamento (teste de
+    estresse): estimativa, porque a gestão pode mudar a rota até lá.
 
     ``fora``: os pares ``(rota, dia)`` que não entram — os que já têm tarefa
     gravada (``ja_geradas``). Sem isso, o dia de amanhã, que o agendador já
-    gerou, era contado duas vezes: nas tarefas do banco e na programação."""
+    gerou, era contado duas vezes: nas tarefas do banco e na programação.
+
+    Por ambiente (teste de estresse 3): a tabela "Rotinas por ambiente" do
+    relatório projeta o mês inteiro em cada linha, com a mesma conta do total."""
     from facilities.rotas import feriados
     if de > ate:
-        return 0
+        return {}
     rotas = _rotas_ativas([client_id])
     if not rotas:
-        return 0
+        return {}
     fora = fora or ()
     em_feriado = feriados.dias_de_feriado(client_id, de, ate)
-    total, dia = 0, de
+    conta, dia = {}, de
     while dia <= ate:
         dia_semana = str(dia.isoweekday())
         for r in rotas:
             if (r.id, dia) in fora:
                 continue
             if dia_semana in r.dias_semana and (r.funciona_em_feriado or dia not in em_feriado):
-                total += len(_previstas(r, dia))
+                for item, _versao, _previsto, _tolerancia in _previstas(r, dia):
+                    nome = item.ponto.ambiente.nome
+                    conta[nome] = conta.get(nome, 0) + 1
         dia += timedelta(days=1)
-    return total
+    return conta
+
+
+def programadas_no_periodo(client_id, de, ate, fora=None):
+    """Quantas tarefas as rotas ativas do local pedem de ``de`` a ``ate`` — o
+    total de ``programadas_por_ambiente`` (a mesma conta, uma fonte só)."""
+    return sum(programadas_por_ambiente(client_id, de, ate, fora).values())
 
 
 def _previstas(rota, dia):
@@ -781,7 +844,7 @@ def _previstas(rota, dia):
     return saida
 
 
-def gerar(dia, client_ids=None, agora_utc=None, erros=None):
+def gerar(dia, client_ids=None, agora_utc=None, erros=None, rota_ids=None):
     """Cria as tarefas do turno que começa em ``dia``. Devolve quantas criou.
 
     Roda no agendador E nas telas do turno (``garantir_hoje``), então carrega
@@ -793,7 +856,7 @@ def gerar(dia, client_ids=None, agora_utc=None, erros=None):
     ``erros`` (quando a lista é passada) e a geração segue."""
     from facilities.equipes.servico import substitutos_do_dia
     from facilities.rotas import presenca
-    rotas = _rotas_do_dia(dia, client_ids)
+    rotas = _rotas_do_dia(dia, client_ids, rota_ids)
     if not rotas:
         return 0
     ids = [r.id for r in rotas]
@@ -905,7 +968,21 @@ def replanejar(rota, agora_utc=None):
     db.session.flush()
     criadas = gerar(hoje, [rota.client_id], agora_utc) + \
         gerar(hoje + timedelta(days=1), [rota.client_id], agora_utc)
+    # Teste de estresse 3: a rota do noturno mexida na madrugada. O turno em
+    # curso começou ONTEM — sem isto, o que faltava dele só nascia quando
+    # alguém abria uma tela do dia (``garantir_hoje``), e a rota recém-criada
+    # ficava sem tarefa até a noite seguinte.
+    ontem = hoje - timedelta(days=1)
+    em_curso = _rotas_do_dia(ontem, rota_ids=[rota.id])
+    if em_curso and _fim_do_turno(em_curso[0], ontem) > agora_utc:
+        criadas += gerar(ontem, [rota.client_id], agora_utc, rota_ids=[rota.id])
     return removidas, atualizadas, criadas
+
+
+def _fim_do_turno(rota, dia):
+    """Quando acaba (UTC) o turno da rota que começa em ``dia``."""
+    _ini, fim = _janela(rota, dia)
+    return tempo.para_utc(fim.date(), fim.time())
 
 
 def agenda_de_hoje(rota, agora_utc=None):
@@ -916,21 +993,32 @@ def agenda_de_hoje(rota, agora_utc=None):
     → ``{'horas': ['08:00', …], 'pessoa': nome ou None, 'motivo': frase ou
     None, 'primeira': 'amanhã, 27/12, às 08:00' ou None, 'texto': a frase
     inteira}``."""
-    from facilities.rotas import feriados
+    from facilities.rotas import dia_operacional, feriados
     agora_utc = agora_utc or datetime.utcnow()
     hoje = tempo.local(agora_utc).date()
-    de_hoje = (TarefaDia.query.filter(TarefaDia.rota_id == rota.id, TarefaDia.data == hoje)
-               .order_by(TarefaDia.previsto_para).all())
+    do_dia = (TarefaDia.query.filter(TarefaDia.rota_id == rota.id,
+                                     dia_operacional.filtro(agora_utc, so_em_curso=True))
+              .order_by(TarefaDia.previsto_para).all())
+    de_hoje = [t for t in do_dia if t.data == hoje]
+    # Teste de estresse 3: o turno que começou ONTEM e ainda corre (o noturno
+    # na madrugada). As tarefas dele são do dia em que o turno começou — a
+    # tela dizia "hoje não há tarefa" com a equipe no meio da rota.
+    em_curso = [tempo.fmt(t.previsto_para, '%H:%M') for t in do_dia if t.data < hoje]
     horas = [tempo.fmt(t.previsto_para, '%H:%M') for t in de_hoje]
     pessoas = sorted({t.pessoa.name for t in de_hoje if t.pessoa is not None})
     saida = {'horas': horas, 'pessoa': ', '.join(pessoas) or None, 'motivo': None,
-             'primeira': None}
+             'primeira': None, 'em_curso': em_curso}
+    antes = ''
+    if em_curso:
+        n = len(em_curso)
+        antes = (f'Turno em curso, que começou ontem: {n} tarefa{"s" if n > 1 else ""} na '
+                 f'agenda — {", ".join(em_curso[:12])}{"…" if n > 12 else ""}. ')
     if horas:
         n = len(horas)
         para = f' para {saida["pessoa"]}' if pessoas else \
             ' para todo o pessoal do local (ninguém escalado hoje)'
-        saida['texto'] = (f'Hoje: {n} tarefa{"s" if n > 1 else ""} na agenda{para} — '
-                          f'{", ".join(horas[:12])}{"…" if n > 12 else ""}.')
+        saida['texto'] = antes + (f'Hoje: {n} tarefa{"s" if n > 1 else ""} na agenda{para} — '
+                                  f'{", ".join(horas[:12])}{"…" if n > 12 else ""}.')
         return saida
     tem_atividade = any(i.is_active for i in rota.itens)
     if not rota.is_active:
@@ -960,8 +1048,10 @@ def agenda_de_hoje(rota, agora_utc=None):
                 saida['primeira'] = (f'{quando}{dia.strftime("%d/%m")}, às '
                                      f'{tempo.fmt(previstos[0], "%H:%M")}')
                 break
-    saida['texto'] = f'Hoje não há tarefa desta rota: {saida["motivo"]}.' + (
-        f' A primeira é {saida["primeira"]}.' if saida['primeira'] else '')
+    saida['texto'] = antes + (
+        f'{"No turno que começa hoje" if antes else "Hoje"} não há tarefa desta rota: '
+        f'{saida["motivo"]}.' + (
+            f' A primeira é {saida["primeira"]}.' if saida['primeira'] else ''))
     return saida
 
 
@@ -1268,11 +1358,11 @@ def aderencia(tarefas, agora_utc=None):
     return no_prazo, len(base), (round(100 * no_prazo / len(base), 1) if base else None)
 
 
-def tarefas_do_dia(client_ids, dia, user=None):
+def _tarefas_das_telas(client_ids, condicao, user=None):
     from sqlalchemy.orm import selectinload
     from facilities.cadastros.models import Ambiente
     q = TarefaDia.query.filter(TarefaDia.client_id.in_(list(client_ids) or [-1]),
-                               TarefaDia.data == dia).options(
+                               condicao).options(
         # As telas do turno leem tudo isto de cada tarefa: em lote, não uma a uma.
         selectinload(TarefaDia.ponto).selectinload(PontoInspecao.ambiente)
         .selectinload(Ambiente.setor),
@@ -1282,6 +1372,20 @@ def tarefas_do_dia(client_ids, dia, user=None):
     if user is not None:
         q = q.filter(db.or_(TarefaDia.user_id == user.id, TarefaDia.user_id.is_(None)))
     return q.order_by(TarefaDia.previsto_para, TarefaDia.id).all()
+
+
+def tarefas_do_dia(client_ids, dia, user=None):
+    """As tarefas dos turnos que COMEÇAM em ``dia`` (o noturno inteiro fica no
+    dia em que começa, com a madrugada do dia seguinte)."""
+    return _tarefas_das_telas(client_ids, TarefaDia.data == dia, user)
+
+
+def tarefas_do_dia_operacional(client_ids, agora_utc=None, user=None):
+    """As tarefas do dia operacional de agora (``rotas.dia_operacional``): as
+    dos turnos de hoje e as do turno de ontem que atravessou a meia-noite —
+    o recorte de "hoje" do Rotas ao vivo, da Equipe de hoje e do Painel."""
+    from facilities.rotas import dia_operacional
+    return _tarefas_das_telas(client_ids, dia_operacional.filtro(agora_utc), user)
 
 
 def turno_de_hoje(user, client_id, agora_utc=None):

@@ -2,6 +2,8 @@
 // (facilities/telas/rotas.py). Saem das MESMAS funções das telas antigas
 // (rotas.telas.contexto_*).
 
+import type { AtrasoDoLocal } from '../atrasos';
+
 export type Dias = [string, string][];
 
 export type LinksDoLocal = { preventiva: string; equipe: string; visitas: string; estrutura: string };
@@ -108,8 +110,14 @@ export type ItemDaRota = {
 export type DadosDaRota = {
   rota: Rota;
   itens: ItemDaRota[];
-  pontos: { id: number; setor: string; ambiente: string; nome: string }[];
-  modelos: { id: number; nome: string }[];
+  /** ``checklist``: o que o ponto já tem; ``pede``: o modelo que o nome, o
+   *  ambiente ou o setor dele pedem (``pede_origem``: "pelo ambiente"). */
+  pontos: { id: number; setor: string; ambiente: string; nome: string;
+    checklist?: { id: number; nome: string } | null; pede?: string | null; pede_origem?: string | null }[];
+  /** ``origem``: o modelo da biblioteca de que o checklist é cópia. */
+  modelos: { id: number; nome: string; origem?: string | null }[];
+  /** O valor do campo "Checklist" que pede o checklist de cada ponto. */
+  checklist_automatico?: string;
   pessoas: { id: number; nome: string; perfil: string }[];
   escalas: { id: number; nome: string; dias_semana: string; desde: string; ate: string | null }[];
   pode_montar: boolean;
@@ -193,6 +201,8 @@ export interface TurnoAoVivo extends ContaAoVivo {
 }
 export interface LocalAoVivo extends ContaAoVivo {
   id: number; nome: string; url_dia: string; turnos: TurnoAoVivo[];
+  /** O que está atrasado agora no local: as paradas e as demandas (a conta única). */
+  atraso?: AtrasoDoLocal | null;
 }
 export interface DadosAoVivo {
   agora: string; data_br: string; atualiza_a_cada_s: number;
@@ -200,5 +210,5 @@ export interface DadosAoVivo {
   locais: { id: number; nome: string }[]; local: number | null;
   turnos: string[]; turno: string;
   resumo: ContaAoVivo & { em_rota: number; rotas: number; rotas_concluidas: number };
-  grupos: { cliente: { id: number; nome: string }; locais: LocalAoVivo[]; sem_rota: { id: number; nome: string }[] }[];
+  grupos: { cliente: { id: number; nome: string }; locais: LocalAoVivo[]; sem_rota: { id: number; nome: string; atraso?: AtrasoDoLocal | null }[] }[];
 }

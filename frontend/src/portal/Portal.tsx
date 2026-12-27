@@ -88,6 +88,9 @@ export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
               <span className="fw-semibold">{x.nome}</span>
               <NotaDoLocal nota={x.nota} semNota={x.sem_nota} />
               <span className="small text-muted ms-auto" data-testid="em-aberto-do-local">{x.abertos} chamado(s) em aberto{(x.avisos_qr ?? 0) > 0 && ` · ${x.avisos_qr} aviso(s) do QR em aberto`}</span>
+              {/* A mesma conta de atraso do sistema (teste de estresse 3), só
+                  com o que é do cliente: os chamados e as cobranças dele. */}
+              {(x.atrasados ?? 0) > 0 && <span className="badge fc-dem fc-dem-atrasada" data-testid="atrasado-agora-do-local">Atrasado agora: {x.atrasados_texto}</span>}
               <i className="bi bi-chevron-right" aria-hidden="true"></i>
             </Ir>
           ))}

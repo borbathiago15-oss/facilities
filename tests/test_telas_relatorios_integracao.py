@@ -272,6 +272,8 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
         # aberto, sem as colunas delas e sem projeção (teste de estresse).
         'sem_nota': None, 'rotinas_em_aberto': False, 'andamento': None,
         'rotinas_nota': NOTA_DAS_TAREFAS_EM_ABERTO,
+        # Mês fechado: a coluna é "Previstas", sem a do mês inteiro (estresse 3).
+        'rotinas_colunas': {'agenda': 'Previstas', 'do_mes': False, 'nota': None},
         'variacao': 'sem comparação com o mês anterior',
         'indicadores': [
             {'chave': 'aderencia', 'rotulo': 'Aderência à rota', 'pct': '50,0%', 'base': '1 de 2'},
@@ -283,7 +285,7 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
              'base': '1 de 1'}],
         'rotinas': [{'ambiente': 'Banheiro masculino 2º andar', 'previstas': 2, 'no_prazo': 1,
                      'com_atraso': 0, 'nao_feitas': 1, 'vencidas': 0, 'a_vencer': 0,
-                     'pct': '50,0%'}],
+                     'pct': '50,0%', 'previstas_no_mes': None}],
         'chamados': {
             'abertos': 1, 'resolvidos': 1, 'pendentes_no_fim': 0, 'pct_no_prazo': '100,0%',
             'tempo_medio': '24,0 h', 'lista_cortada': False,
@@ -493,6 +495,8 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
                      'sem_nota': {'situacao': 'sem_movimento',
                                   'texto': 'sem movimento no período', 'detalhe': ''},
                      'indicadores': [None] * 4, 'elogios': None, 'atrasadas': 0,
+                     # Nada atrasado agora (``facilities.atrasos``, estresse 3).
+                     'atraso': None,
                      'atrasadas_url': f'/novo/demandas/?local={ids.get(nome)}&situacao=atrasada'},
                     **com)
     # Setembro do Shopping Centro: rotina 1 de 2, chamados 1 de 1, uma avaliação (4).

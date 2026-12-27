@@ -29,7 +29,13 @@ export type CorpoDoRelatorio = {
     ambiente: string; previstas: number; no_prazo: number; com_atraso: number; nao_feitas: number;
     /** As tarefas em aberto, separadas: as que já venceram e as que vão vencer. */
     vencidas?: number; a_vencer?: number; pct: string;
+    /** Mês em andamento: o mês inteiro, pela programação atual das rotas. */
+    previstas_no_mes?: number | null;
   }[];
+  /** Como a tabela chama a contagem (teste de estresse 3): no mês em
+   *  andamento, a agenda gerada ("Já na agenda") fica separada do previsto
+   *  para o mês inteiro (``do_mes``); ``nota`` explica as duas. */
+  rotinas_colunas?: { agenda: string; do_mes: boolean; nota: string | null };
   /** Mostrar as colunas das tarefas em aberto, e o que elas querem dizer. */
   rotinas_em_aberto?: boolean; rotinas_nota?: string;
   /** O mês que ainda não fechou: até onde vai a apuração e a projeção do
@@ -92,6 +98,10 @@ export type DadosDaPrevia = {
 export type ContaDoSla = {
   recebidos: number; resolvidos: number; no_prazo: number; fora_do_prazo: number; estourados: number;
   em_aberto_no_prazo: number; sem_prazo: number; medidos: number;
+  /** Teste de estresse 3: o aviso antigo encerrado no saneamento tem a
+   *  parcela dele; ``recebidos`` é sempre no prazo + fora + estourados + em
+   *  aberto no prazo + sem prazo + legado (``fechamento`` é a conta por extenso). */
+  legado?: number; sem_prazo_em_aberto?: number; fora_do_cumprimento?: number; fechamento?: string;
   pct: string; faixa: string | null; tempo_medio: string;
 };
 
@@ -103,5 +113,5 @@ export type DadosDoSla = {
     categorias: (ContaDoSla & { tipo: string; rotulo: string; sla: string; origem: string })[];
     sla: { tipo: string; rotulo: string; prazo: string; origem: string }[];
   }[];
-  links: { xlsx: string; relatorios: string; painel: string; clientes: string | null };
+  links: { xlsx: string; relatorios: string; painel: string; clientes: string | null; sanear?: string | null };
 };

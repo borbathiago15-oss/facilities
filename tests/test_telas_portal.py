@@ -343,6 +343,9 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
             'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': None, 'abertos': 0,
                         # Os avisos do público pelo QR em aberto no local.
                         'avisos_qr': 0,
+                        # Atrasados agora: os chamados e as cobranças do
+                        # cliente com o prazo vencido (estresse 3).
+                        'atrasados': 0, 'atrasados_texto': '',
                         # Sem nota em janeiro: não houve nada (não é "em andamento").
                         'sem_nota': sem_nota,
                         'url': f'/novo/cliente/locais/{a}?de={de}&ate={ate}'}],
@@ -453,7 +456,8 @@ def test_o_relatorio_liberado_e_so_o_corpo_do_cliente(app_module, mais):
                           'xlsx': f'/cliente/relatorios/{a}/{mes}/arquivo.xlsx'}
     corpo = d['corpo']
     assert set(corpo) == {'nota', 'sem_nota', 'variacao', 'indicadores', 'rotinas',
-                          'rotinas_em_aberto', 'rotinas_nota', 'andamento', 'chamados', 'ncs',
+                          'rotinas_em_aberto', 'rotinas_nota', 'rotinas_colunas', 'andamento',
+                          'chamados', 'ncs',
                           'ocorrencias', 'visitas', 'cobrancas', 'elogios', 'fotos'}
     # Mês fechado e sem nada: "sem movimento no mês", sem projeção.
     assert corpo['sem_nota'] == {'situacao': 'sem_movimento', 'texto': 'sem movimento no mês',

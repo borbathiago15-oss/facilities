@@ -82,17 +82,24 @@ export function CorpoDoRelatorioDoMes({ c, recado }: { c: CorpoDoRelatorio; reca
       <section className="fc-cartao p-0 mb-3" aria-labelledby="r-rot">
         <h2 className="h6 fw-bold px-3 pt-3" id="r-rot">Rotinas por ambiente</h2>
         <div className="fc-mes-rolar"><table className="table table-sm mb-0 align-middle">
-          <thead><tr><th scope="col">Ambiente</th><th scope="col" className="text-end">Previstas</th><th scope="col" className="text-end">No prazo</th><th scope="col" className="text-end">Com atraso</th><th scope="col" className="text-end">Não feitas</th>
+          <thead><tr><th scope="col">Ambiente</th>
+            {/* Mês em andamento (teste de estresse 3): o previsto para o mês
+                inteiro, separado do que já está na agenda. */}
+            {c.rotinas_colunas?.do_mes && <th scope="col" className="text-end">Previstas no mês</th>}
+            <th scope="col" className="text-end">{c.rotinas_colunas?.agenda ?? 'Previstas'}</th><th scope="col" className="text-end">No prazo</th><th scope="col" className="text-end">Com atraso</th><th scope="col" className="text-end">Não feitas</th>
             {/* As tarefas em aberto, separadas (teste de estresse): a vencida
                 conta contra a aderência; a que ainda vai vencer, não. */}
             {c.rotinas_em_aberto && <><th scope="col" className="text-end">Vencidas em aberto</th><th scope="col" className="text-end">A vencer</th></>}
             <th scope="col" className="text-end">Aderência</th></tr></thead>
           <tbody>{c.rotinas.length ? c.rotinas.map((r) => (
-            <tr key={r.ambiente}><th scope="row" className="small">{r.ambiente}</th><td className="text-end">{r.previstas}</td><td className="text-end">{r.no_prazo}</td><td className="text-end">{r.com_atraso}</td><td className="text-end">{r.nao_feitas}</td>
+            <tr key={r.ambiente}><th scope="row" className="small">{r.ambiente}</th>
+              {c.rotinas_colunas?.do_mes && <td className="text-end fw-semibold">{r.previstas_no_mes ?? r.previstas}</td>}
+              <td className="text-end">{r.previstas}</td><td className="text-end">{r.no_prazo}</td><td className="text-end">{r.com_atraso}</td><td className="text-end">{r.nao_feitas}</td>
               {c.rotinas_em_aberto && <><td className="text-end">{r.vencidas ?? 0}</td><td className="text-end text-muted">{r.a_vencer ?? 0}</td></>}
               <td className="text-end fw-semibold">{r.pct}</td></tr>
-          )) : <tr><td colSpan={c.rotinas_em_aberto ? 8 : 6} className="fc-vazio">Sem rotinas programadas no mês.</td></tr>}</tbody>
+          )) : <tr><td colSpan={(c.rotinas_em_aberto ? 8 : 6) + (c.rotinas_colunas?.do_mes ? 1 : 0)} className="fc-vazio">Sem rotinas programadas no mês.</td></tr>}</tbody>
         </table></div>
+        {c.rotinas.length > 0 && c.rotinas_colunas?.nota && <p className="small text-muted px-3 pt-2 mb-0" data-testid="rotinas-do-mes">{c.rotinas_colunas.nota}</p>}
         {c.rotinas_em_aberto && c.rotinas.length > 0 && c.rotinas_nota && <p className="small text-muted px-3 py-2 mb-0" data-testid="rotinas-nota">{c.rotinas_nota}</p>}
       </section>
 

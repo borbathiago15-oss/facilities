@@ -778,9 +778,12 @@ def test_pdf_e_excel_do_relatorio_trazem_as_colunas_e_a_projecao(app_module, rot
         assert arquivos.pdf(d, [], None).startswith(b'%PDF')
         wb = load_workbook(io.BytesIO(arquivos.excel(d)))
         cabecalho = [c.value for c in wb['Rotinas por ambiente'][1]]
-        assert cabecalho == ['Ambiente', 'Previstas', 'No prazo', 'Com atraso', 'Não feitas',
-                             'Vencidas em aberto', 'A vencer', 'Aderência (%)']
-        assert [c.value for c in wb['Rotinas por ambiente'][2]][1:] == [9, 6, 0, 1, 1, 1, 75]
+        # Mês em andamento (teste de estresse 3): o previsto para o mês inteiro
+        # (9 na agenda + 60 programadas) separado do que já está na agenda (9).
+        assert cabecalho == ['Ambiente', 'Previstas no mês (estimativa)', 'Já na agenda',
+                             'No prazo', 'Com atraso', 'Não feitas', 'Vencidas em aberto',
+                             'A vencer', 'Aderência (%)']
+        assert [c.value for c in wb['Rotinas por ambiente'][2]][1:] == [69, 9, 6, 0, 1, 1, 1, 75]
         resumo = [[c.value for c in linha] for linha in wb['Resumo'].iter_rows()]
         [andamento] = [x for x in resumo if x[0] == 'Mês em andamento']
         assert andamento[1] == rel.frases_do_andamento(d['andamento'])[0]

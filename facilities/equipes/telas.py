@@ -189,28 +189,33 @@ def _clientes_dos_locais(locais):
             for cid, nome in sorted(grupos, key=lambda k: (k[0] == 0, k[1].lower()))]
 
 
-def _rotas_do_dia_por_local(client_ids, dia):
-    """O andamento das rotas do dia, por local e por rota: quantas tarefas,
+def _rotas_do_dia_por_local(client_ids, dia, agora=None):
+    """O andamento das rotas do dia, por local e por rota: quantas paradas,
     quantas feitas, quantas atrasadas (venceram sem execução) — o resumo da
-    tela do supervisor."""
+    tela do supervisor.
+
+    Teste de estresse 3: HOJE é o dia operacional de agora
+    (``rotas.dia_operacional``) — entra o turno que começou ontem e
+    atravessou a meia-noite (o noturno), que a tela não via. A situação de
+    cada parada é a de ``dia_operacional.estado``: o mesmo número de
+    atrasadas do Rotas ao vivo e do Painel."""
+    from facilities.rotas import dia_operacional
     from facilities.rotas import servico as rotas
-    from facilities.rotas.models import CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, ENCERRADAS
-    agora = datetime.utcnow()
+    agora = agora or datetime.utcnow()
+    hoje = tempo.local(agora).date()
+    tarefas = (rotas.tarefas_do_dia_operacional(client_ids, agora) if dia == hoje
+               else rotas.tarefas_do_dia(client_ids, dia))
     por_local = {}
-    for t in rotas.tarefas_do_dia(client_ids, dia):
-        r = por_local.setdefault(t.client_id, {}).setdefault(t.rota_id, {
-            'rota': t.rota, 'total': 0, 'feitas': 0, 'atrasadas': 0, 'nao_feitas': 0,
-            'pessoas': []})
-        r['total'] += 1
-        if t.status in (CONCLUIDA_NO_PRAZO, CONCLUIDA_COM_ATRASO):
-            r['feitas'] += 1
-        elif t.status in ENCERRADAS:
-            r['nao_feitas'] += 1
-        elif rotas.situacao(t, agora) == 'atrasada':
-            r['atrasadas'] += 1
+    for t in tarefas:
+        r = por_local.setdefault(t.client_id, {}).setdefault((t.rota_id, t.data), dict(
+            dia_operacional.conta_vazia(), rota=t.rota, pessoas=[],
+            # O turno que começou na véspera do dia olhado (o noturno).
+            de_ontem=t.data < dia))
+        dia_operacional.somar(r, t, agora)
         if t.pessoa is not None and t.pessoa.name not in r['pessoas']:
             r['pessoas'].append(t.pessoa.name)
-    return {cid: sorted(rs.values(), key=lambda x: (x['rota'].hora_inicio, x['rota'].nome))
+    return {cid: sorted(rs.values(), key=lambda x: (not x['de_ontem'], x['rota'].hora_inicio,
+                                                    x['rota'].nome))
             for cid, rs in por_local.items()}
 
 
@@ -244,21 +249,25 @@ def contexto_app_equipe(data, cliente=None):
     por_local = {}
     for linha in linhas:
         por_local.setdefault(linha['client_id'], []).append(linha)
-    rotas_por_local = _rotas_do_dia_por_local(ids, dia)
-    avisos = {}
+    agora = datetime.utcnow()
+    rotas_por_local = _rotas_do_dia_por_local(ids, dia, agora)
+    avisos, atraso = {}, {}
     hoje = tempo.hoje()
     if dia == hoje:
-        agora = datetime.utcnow()
         for o in ocorrencias.abertas(ids):
             a = avisos.setdefault(o.client_id, {'abertos': 0, 'atrasados': 0})
             a['abertos'] += 1
             if ocorrencias.atrasada(o, agora):
                 a['atrasados'] += 1
+        # Teste de estresse 3: o que está atrasado agora no local, pela conta
+        # única (``facilities.atrasos``) — a do Painel e do Rotas ao vivo.
+        from facilities import atrasos
+        atraso = atrasos.para(current_user, ids, agora)
     cobridores = {c.id: servico.cobridores(c.id) for c in locais if c.id in por_local}
     # Quem é do local e não está na escala do dia: o encarregado sem rota e
     # o contato do cliente (teste de estresse 2).
     tambem = servico.tambem_do_local(locais, linhas)
-    com_algo = set(por_local) | set(rotas_por_local) | set(avisos) | set(tambem)
+    com_algo = set(por_local) | set(rotas_por_local) | set(avisos) | set(tambem) | set(atraso)
     return dict(dia=dia, hoje=hoje,
                 ontem=(dia - timedelta(days=1)).isoformat(),
                 amanha=(dia + timedelta(days=1)).isoformat() if dia < hoje else None,
@@ -268,7 +277,7 @@ def contexto_app_equipe(data, cliente=None):
                 todos_os_clientes=[(cid, nome) for cid, nome, _ in grupos],
                 cliente=escolhido,
                 locais=[c for c in locais if c.id in por_local],
-                por_local=por_local, rotas=rotas_por_local, avisos=avisos,
+                por_local=por_local, rotas=rotas_por_local, avisos=avisos, atraso=atraso,
                 tambem=tambem,
                 pode_lancar=current_user._effective_role() in servico.PERFIS_QUE_LANCAM,
                 acompanha_rotas=_acompanha_rotas(),

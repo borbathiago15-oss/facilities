@@ -19,6 +19,22 @@ const API = '/api/v1/admin';
 
 // ── Pessoas ──────────────────────────────────────────────────────────────
 
+/** Sem acento e em minúsculas: "joão" acha "Joao" e "JOÃO". */
+export function semAcento(texto: string): string {
+  return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/** A busca da tela Pessoas (teste de estresse 3): cada palavra digitada tem
+ * de aparecer no nome, no e-mail, no perfil, no alcance ou num dos locais da
+ * pessoa — "ana sup" acha a Ana supervisora. Busca vazia: todo mundo. */
+export function achaPessoa(u: Pessoa, busca: string): boolean {
+  const palavras = semAcento(busca).split(/\s+/).filter(Boolean);
+  if (!palavras.length) return true;
+  const onde = semAcento([u.nome, u.email, u.perfil_rotulo, u.alcance, ...u.locais_nomes,
+    u.ativo ? '' : 'inativo', u.convite_pendente ? 'convite pendente' : ''].join(' '));
+  return palavras.every((p) => onde.includes(p));
+}
+
 function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null }) {
   const sfx = u ? String(u.id) : 'novo';
   // O encarregado só pode ser superior de um ASG: a lista segue o perfil escolhido
@@ -47,7 +63,7 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
         <select className="form-select" id={`sup${sfx}`} name="superior_id" defaultValue={u && u.superior_id !== null ? String(u.superior_id) : ''}>
           <option value="">Ninguém (topo da cadeia, ou fora dela)</option>
           {superiores.map((s) => (
-            <option value={s.id} key={s.id}>{s.nome} — {s.perfil}</option>
+            <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>
           ))}
         </select>
         <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado e Técnico › ASG. Quem está acima vê os locais de quem está abaixo.</div></div>
@@ -199,6 +215,10 @@ export function Pessoas({ dados, senha, aoGerar }: {
   };
   // "Ver como": entra e a página recarrega já como a pessoa (o menu dela).
   const [entrando, setEntrando] = useState(false);
+  // A busca só esconde as linhas (``hidden``): a pessoa aberta, com o que já
+  // foi digitado no formulário dela, continua como estava.
+  const [busca, setBusca] = useState('');
+  const achadas = dados.pessoas.filter((u) => achaPessoa(u, busca)).length;
   const verComo = (u: Pessoa, agir: boolean) => {
     if (entrando) return;
     if (agir && !window.confirm(`Ver como ${u.nome} e testar envios?\n\nNesse modo, o que você enviar (abrir chamado, concluir tarefa, passar o turno) fica gravado em nome de ${u.nome}. Para só olhar as telas, use "Ver como (só ver)".`)) return;
@@ -233,9 +253,19 @@ export function Pessoas({ dados, senha, aoGerar }: {
         </form>
       </details>
 
+      {dados.pessoas.length > 0 && (
+        <div className="d-flex flex-wrap gap-2 align-items-center mb-2" role="search">
+          <label className="form-label small fw-semibold mb-0" htmlFor="busca-pessoas">Buscar pessoa</label>
+          <input className="form-control w-auto flex-grow-1" type="search" id="busca-pessoas" value={busca}
+            onChange={(ev) => setBusca(ev.target.value)} placeholder="Nome, e-mail, perfil ou local" maxLength={100} autoComplete="off" />
+          <span className="small text-muted" role="status" data-testid="pessoas-achadas">
+            {busca.trim() ? `${achadas} de ${dados.pessoas.length} pessoa(s)` : `${dados.pessoas.length} pessoa(s)`}</span>
+        </div>
+      )}
       <div className="fc-cartao p-0">
+        {dados.pessoas.length > 0 && achadas === 0 && <div className="fc-vazio" data-testid="pessoas-sem-resultado">Nenhuma pessoa com “{busca.trim()}”. Confira a grafia ou busque por outro dado: nome, e-mail, perfil ou local.</div>}
         {dados.pessoas.length ? dados.pessoas.map((u) => (
-          <details className="border-bottom px-3 py-2" key={u.id}>
+          <details className="border-bottom px-3 py-2" key={u.id} hidden={!achaPessoa(u, busca)} data-testid={`pessoa-${u.id}`}>
             <summary className="d-flex flex-wrap gap-2 align-items-center">
               <strong>{u.nome}</strong>
               <span className="badge text-bg-light">{u.perfil_rotulo}</span>
