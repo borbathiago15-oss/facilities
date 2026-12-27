@@ -299,7 +299,7 @@ function CamposDoLocal({ dados, c }: { dados: DadosDosLocais; c: Local | null })
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`lest${sfx}`}>Estado</label>
         <select className="form-select" id={`lest${sfx}`} name="estado_id" defaultValue={c && c.estado_id !== null ? String(c.estado_id) : ''}>
           <option value="">—</option>
-          {dados.estados.filter((e) => e.ativo || (c && c.estado_id === e.id)).map((e) => (
+          {dados.estados.map((e) => (
             <option value={e.id} key={e.id}>{e.nome}</option>
           ))}
         </select></div>
@@ -317,7 +317,7 @@ export function Locais({ dados }: { dados: DadosDosLocais }) {
       <h1 className="fc-titulo">Locais</h1>
       <p className="fc-sub">Cada local é um armazém, loja ou sede de um cliente, num estado, com o seu subcentro de custo. A estrutura (setores, ambientes e pontos com QR) fica em "Estrutura"; áreas e turnos, na Passagem de Turno.</p>
       {!dados.clientes.length && (
-        <div className="alert alert-info small">Para ligar os locais a um cliente, cadastre antes a <Ir href={dados.links.empresas}>empresa</Ir> e o <Ir href={dados.links.clientes}>cliente</Ir>; e ative os <Ir href={dados.links.estados}>estados</Ir> em uso.</div>
+        <div className="alert alert-info small">Para ligar os locais a um cliente, cadastre antes a <Ir href={dados.links.empresas}>empresa</Ir> e o <Ir href={dados.links.clientes}>cliente</Ir>. Os 27 <Ir href={dados.links.estados}>estados</Ir> já estão na lista.</div>
       )}
 
       <details className="fc-cartao mb-3" open={!dados.locais.length || undefined}>

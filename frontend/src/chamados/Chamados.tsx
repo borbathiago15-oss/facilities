@@ -119,6 +119,33 @@ export function Lista({ dados }: { dados: DadosDaLista }) {
           </Ir>
         )) : <div className="fc-cartao fc-vazio">{vazio}</div>}
       </div>
+
+      {/* Os avisos do público pelo QR em aberto (teste de estresse): são
+          demanda como o chamado — quem procurava aqui não achava. */}
+      {!!dados.avisos_do_qr?.length && (
+        <section className="mt-4" aria-labelledby="tit-avisos-qr" data-testid="avisos-do-qr">
+          <h2 className="h6 fw-bold" id="tit-avisos-qr"><i className="bi bi-qr-code" aria-hidden="true"></i> Avisos do público pelo QR em aberto ({dados.avisos_do_qr.length})</h2>
+          <p className="small text-muted mb-2">Quem está no local avisou pelo QR do ponto. O aviso não vira chamado: toque nele para atender onde ele é resolvido.</p>
+          <div className="ch-lista">
+            {dados.avisos_do_qr.map((a) => (
+              <Ir className={a.atrasada ? 'ch-item atrasado' : 'ch-item'} href={a.url} key={a.id}>
+                <div className="ch-item-topo">
+                  <span className="ch-num-os">Aviso do QR</span>
+                  <span className="badge text-bg-light">{a.situacao}</span>
+                  <span className="ms-auto small">{a.atrasada
+                    ? <span className="badge text-bg-danger">prazo estourado{a.prazo && ` · ${a.prazo}`}</span>
+                    : (a.prazo ? `atender até ${a.prazo}` : 'sem prazo')}</span>
+                </div>
+                <div className="ch-item-tit">{a.titulo}</div>
+                <div className="ch-item-meta">
+                  {a.onde}{' · '}recebido {a.quando}
+                  {' · '}{a.responsavel ? `com ${a.responsavel}` : <em>sem responsável</em>}
+                </div>
+              </Ir>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

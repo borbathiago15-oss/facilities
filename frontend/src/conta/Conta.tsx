@@ -89,7 +89,7 @@ export function InicioDaGestao({ dados }: { dados: DadosDoInicio }) {
         <div className="fc-cartao mt-3">
           <h2 className="h6 fw-bold mb-2">Primeiros passos do administrador</h2>
           <ol className="mb-0 small">
-            <li>Cadastre a <Ir href={adm.empresas}>empresa do grupo</Ir>, o <Ir href={adm.clientes}>cliente</Ir> e ative os <Ir href={adm.estados}>estados</Ir> em uso.</li>
+            <li>Cadastre a <Ir href={adm.empresas}>empresa do grupo</Ir> e o <Ir href={adm.clientes}>cliente</Ir> (os 27 <Ir href={adm.estados}>estados</Ir> já estão na lista do local).</li>
             <li>Cadastre os <Ir href={adm.locais}>locais</Ir> do cliente e, em cada um, a estrutura: setores, ambientes e pontos com QR.</li>
             <li>Cadastre as <Ir href={adm.pessoas}>pessoas</Ir> e vincule cada uma aos locais dela.</li>
             <li>Em cada local, configure a passagem de turno — ou use os modelos prontos de limpeza, portaria e manutenção.</li>

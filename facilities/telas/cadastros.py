@@ -733,7 +733,14 @@ def dados_da_equipe(c):
                     'todos_os_locais': bool(u.all_clients),
                     'pendente': bool(u.convite_pendente),
                     'pode_alterar': nc.montagem.pode_alterar_locais(eu, u)}
-                   for u in c['equipe']],
+                   for u in c['equipe']]
+        # O gestor do portal do cliente: entra pelo portal e vê os locais do
+        # cliente (não tem local marcado) — aparece na equipe, marcado.
+        + [{'id': u.id, 'nome': u.name, 'perfil': u.perfil_rotulo, 'locais': [],
+            'locais_nomes': [], 'todos_os_locais': False,
+            'pendente': bool(u.convite_pendente), 'pode_alterar': False,
+            'portal': loc.contratante.nome}
+           for u in c.get('do_portal', ()) if u.id not in {x.id for x in c['equipe']}],
         'passos': _passos(c['passos']),
         'links': {'concluir': nova(url_for('rotas.local', cid=loc.id))},
     }

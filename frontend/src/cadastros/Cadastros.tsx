@@ -43,7 +43,7 @@ export function Inicio({ dados }: { dados: DadosDoInicio }) {
           </a>
           <Ir className="fc-cartao fc-modulo" href="/novo/cadastros/estados">
             <i className="bi bi-map"></i><h2>Estados</h2>
-            <p>{dados.n_estados} em uso. Ative os estados onde há operação.</p>
+            <p>{dados.n_estados} em uso. Os 27 estados já aparecem no cadastro do local.</p>
           </Ir>
           <Ir className="fc-cartao fc-modulo" href="/novo/cadastros/trilha">
             <i className="bi bi-clock-history"></i><h2>Histórico de alterações</h2>
@@ -140,7 +140,7 @@ export function Estados({ dados }: { dados: DadosDosEstados }) {
       <Migalhas itens={[['Cadastros', '/novo/cadastros/'], ['Estados', null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">Estados</h1>
-      <p className="fc-sub">Os 27 estados já vêm na lista. Ative os estados onde há operação: só eles aparecem no cadastro do local.</p>
+      <p className="fc-sub">Os 27 estados já aparecem no cadastro do local. O estado entra “em uso” sozinho quando um local é cadastrado nele; aqui você vê quais estão em uso e desliga o que não tem mais operação.</p>
       <div className="fc-cartao p-0">
         {dados.estados.map((e) => (
           <form method="post" className="d-flex align-items-center gap-2 border-bottom px-3 py-2 m-0" key={e.id}

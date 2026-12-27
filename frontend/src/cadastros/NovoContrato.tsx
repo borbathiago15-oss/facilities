@@ -154,7 +154,7 @@ export function NovoLocal({ dados }: { dados: DadosDoNovoLocal }) {
                 <option value="">Escolha</option>
                 {dados.estados.map((e) => <option value={e.id} key={e.id}>{e.nome}</option>)}
               </select>
-              {!dados.estados.length && <div className="form-text text-danger">Nenhum estado em uso. Peça ao administrador para ativar em Cadastros › Estados em uso.</div>}</div>
+            </div>
             <div className="col-12"><label className="form-label small fw-semibold" htmlFor="endereco">Endereço</label>
               <input className="form-control" id="endereco" name="endereco" maxLength={255} /></div>
           </div>
@@ -422,7 +422,9 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             {dados.equipe.length ? dados.equipe.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>
                 <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span>{u.pendente && <span className="badge text-bg-warning">convite pendente</span>}</div>
-                <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>
+                {u.portal
+                  ? <div className="small text-muted" data-testid="conta-do-portal">Entra só no portal do cliente e vê os locais de {u.portal}.</div>
+                  : <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>}
                 {u.pode_alterar && (
                   <details className="mt-1"><summary className="small">Alterar os locais de {u.nome}</summary>
                     <form method="post" className="mt-2" onSubmit={locais.submeter(`${API}/novo-contrato/${loc.id}/equipe/${u.id}/locais`)}>

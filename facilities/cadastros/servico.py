@@ -412,8 +412,11 @@ def vincular_local(local, dados, autor):
             raise CadastroInvalido('Escolha um cliente ativo.')
     if eid is not None:
         e = db.session.get(Estado, eid)
-        if e is None or (not e.is_active and e.id != local.estado_id):
-            raise CadastroInvalido('Escolha um estado ativo (Cadastros › Estados).')
+        if e is None:
+            raise CadastroInvalido('Escolha o estado do local.')
+        # Qualquer um dos 27 estados vale (teste de estresse): o escolhido
+        # passa a "em uso" sozinho.
+        definir_estado_ativo(e, True, autor)
     local.contratante_id = cid
     local.estado_id = eid
 

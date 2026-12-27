@@ -293,7 +293,9 @@ describe('os locais', () => {
     const novo = screen.getByLabelText('Cliente', { selector: '#lclinovo' });
     expect(within(novo).queryByText('Grupo GL')).toBeNull();
     expect(within(screen.getByLabelText('Cliente', { selector: '#lcli5' })).getByText('Grupo GL')).toBeInTheDocument();
-    expect(within(screen.getByLabelText('Estado', { selector: '#lestnovo' })).queryByText('Acre')).toBeNull();
+    // Os 27 estados valem no cadastro do local (teste de estresse): o que ainda
+    // não está "em uso" também aparece na lista.
+    expect(within(screen.getByLabelText('Estado', { selector: '#lestnovo' })).getByText('Acre')).toBeInTheDocument();
   });
 
   it('sem cliente, o aviso da antiga; sem local, o cadastro aberto', () => {

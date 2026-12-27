@@ -26,16 +26,36 @@ SETOR_PADRAO = 'Geral'
 AREAS_POR_VEZ = 50
 LINHAS_POR_VEZ = 30
 
-# Palavra no nome da área → o modelo da biblioteca que combina com ela. A
-# primeira que aparecer vale; sem nenhuma, o de recepção e escritório.
+# O TIPO da área sai do nome dela: a palavra do nome → o modelo da biblioteca
+# que combina. Vale a palavra que aparece PRIMEIRO no nome — em português o
+# tipo vem na frente ("Escritório do armazém" é escritório; "Banheiro do
+# galpão" é banheiro). Sem nenhuma, o de recepção e escritório.
+#
+# Teste de estresse (27/12/2026): a conta antiga procurava o pedaço da palavra
+# em qualquer lugar do nome, numa ordem fixa de tipos — "Escritório do
+# armazém" e "Sala de expediente" ganhavam o checklist de armazém,
+# "Vestíbulo" o de vestiário, e depósito, almoxarifado, garagem, portaria,
+# cantina e toalete caíam no de escritório. Agora a palavra é comparada pelo
+# COMEÇO (ou inteira, quando termina em espaço) e o vocabulário é o do posto.
+# (As chaves vão sem acento e até onde o plural não muda: "galp" pega galpão
+# e galpões; "armaz", armazém e armazéns; "expedic", expedição e expedições.)
 SUGESTOES = (
-    (('banheiro', 'sanit', 'lavabo', 'wc'), 'Limpeza de banheiro — padrão Trino'),
-    (('vesti',), 'Limpeza de vestiário — padrão Trino'),
-    (('copa', 'cozinha', 'refeit'), 'Limpeza de copa e cozinha — padrão Trino'),
-    (('extern', 'calçada', 'calcada', 'estacionamento', 'jardim', 'pátio', 'patio'),
+    (('banheiro', 'sanitario', 'lavabo', 'wc ', 'toalete', 'toilet', 'mictorio', 'fraldario'),
+     'Limpeza de banheiro — padrão Trino'),
+    (('vestiario', 'chuveiro', 'ducha'), 'Limpeza de vestiário — padrão Trino'),
+    (('copa ', 'copas ', 'cozinha', 'refeitorio', 'cantina', 'lanchonete', 'restaurante',
+      'cafe ', 'cafeteria', 'despensa'),
+     'Limpeza de copa e cozinha — padrão Trino'),
+    (('externa', 'externo', 'calcada', 'estacionamento', 'garage', 'jardi', 'patio',
+      'portaria', 'guarita', 'fachada', 'quinta'),
      'Área externa e calçada — padrão Trino'),
-    (('armaz', 'doca', 'galp', 'expedi', 'operacional', 'estoque'),
+    (('armaz', 'doca', 'galp', 'expedic', 'operac', 'estoque', 'deposito', 'almoxarifado',
+      'produc', 'fabrica', 'oficina', 'recebimento', 'picking', 'carga', 'descarga',
+      'cd ', 'cds '),
      'Piso operacional, docas e armazém — padrão Trino'),
+    (('recepc', 'escritorio', 'sala', 'administra', 'diretoria', 'reuni', 'atendimento',
+      'hall', 'lobby', 'corredor', 'elevador', 'escada', 'auditorio'),
+     'Limpeza de recepção e escritório — padrão Trino'),
 )
 SUGESTAO_PADRAO = 'Limpeza de recepção e escritório — padrão Trino'
 
@@ -47,10 +67,16 @@ def _sem_acento(texto):
 
 
 def nome_sugerido(nome_area):
-    alvo = _sem_acento(nome_area or '')
-    for palavras, modelo in SUGESTOES:
-        if any(_sem_acento(p) in alvo for p in palavras):
-            return modelo
+    """O modelo da biblioteca para uma área com este nome (ver ``SUGESTOES``)."""
+    def combina(palavra, chave):
+        # "copa " (com o espaço) = a palavra inteira; sem espaço, o começo dela.
+        if chave.endswith(' '):
+            return palavra == chave[:-1]
+        return palavra.startswith(chave)
+    for palavra in re.findall(r'[a-z0-9]+', _sem_acento(nome_area or '')):
+        for chaves, modelo in SUGESTOES:
+            if any(combina(palavra, chave) for chave in chaves):
+                return modelo
     return SUGESTAO_PADRAO
 
 

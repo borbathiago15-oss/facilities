@@ -161,6 +161,9 @@ export type DadosDaEquipe = {
   equipe: {
     id: number; nome: string; perfil: string; locais: number[]; locais_nomes: string[];
     todos_os_locais: boolean; pode_alterar: boolean; pendente?: boolean;
+    /** Conta do PORTAL DO CLIENTE (o gestor do lado do cliente): o nome do
+     *  cliente cujos locais ela vê — não tem local marcado. */
+    portal?: string;
   }[];
   passos: Passos;
   links: { concluir: string };

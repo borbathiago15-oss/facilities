@@ -92,6 +92,9 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
     const previa = screen.getByRole('article', { name: 'Etiqueta de Pia' });
     expect(previa).toHaveTextContent('QR 007');
     expect(previa).toHaveTextContent('Administrativo · Copa');
+    // De quem é e onde fica, por extenso — como no PDF (teste de estresse).
+    expect(previa).toHaveTextContent('Cliente: Grupo GL');
+    expect(previa).toHaveTextContent('Local: CD 1');
     expect(previa).toHaveTextContent('abc123def456');
     expect(screen.getByRole('img', { name: 'QR de Pia' })).toBeInTheDocument();
     // Baixar (o caminho que funciona em todo aparelho) e abrir em outra aba.
@@ -228,6 +231,20 @@ describe('o convite', () => {
     await waitFor(() => expect(chamadas).toHaveLength(1));
     expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/7/locais');
     expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10']);
+  });
+
+  it('o gestor do portal do cliente aparece na equipe, marcado, sem locais para alterar (teste de estresse)', () => {
+    const d = equipe();
+    d.equipe = [
+      { id: 7, nome: 'Rui', perfil: 'Encarregado', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
+      { id: 12, nome: 'Paula do Cliente', perfil: 'Cliente (portal do cliente)', locais: [], locais_nomes: [], todos_os_locais: false, pode_alterar: false, portal: 'Grupo GL' }];
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByText('Paula do Cliente')).toBeInTheDocument();
+    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Entra só no portal do cliente e vê os locais de Grupo GL.');
+    // Não é "Locais: nenhum", nem ganha o "Alterar os locais".
+    expect(screen.queryByText('Locais: nenhum')).toBeNull();
+    expect(screen.queryByText('Alterar os locais de Paula do Cliente')).toBeNull();
+    expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
   });
 
   it('lista só os locais do cliente do local; os de outros clientes ficam à parte, por cliente (teste de estresse)', async () => {

@@ -1039,7 +1039,7 @@ def test_cadastrar_e_editar_locais(app_module, auth_client, apagar_locais):
     # O estado que não existe: recusa, e nada muda (nem o "ativo" do envio).
     _recusado(auth_client, f'/api/v1/admin/contratos/{cid}',
               {'name': 'Local renomeado', 'is_active': '1', 'estado_id': '999'},
-              'Escolha um estado ativo (Cadastros › Estados).', LOCAIS)
+              'Escolha o estado do local.', LOCAIS)
     with app_module.app.app_context():
         c = db.session.get(Client, cid)
         assert not c.is_active and c.estado_id is None

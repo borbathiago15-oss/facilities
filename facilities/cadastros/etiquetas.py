@@ -6,7 +6,9 @@ Cada etiqueta (decisão do dono, 22/10/2026):
   enquanto não houver logo);
 * o QR com o endereço ``/q/<código>`` e, ao lado, o NÚMERO do ponto no local
   (QR 001, 002… na ordem de cadastro: é a ordem de colar no posto), o nome do
-  ponto, o setor e o ambiente e o nome do local;
+  ponto, o setor e o ambiente e — por extenso, desde o teste de estresse
+  (27/12/2026) — "Cliente: …" e "Local: …": antes o cliente só aparecia no
+  cabeçalho (e sumia quando havia logo) e o local ia sem dizer o que era;
 * embaixo, o que fazer com o QR ("aponte a câmera…") e o código em texto,
   para conferir a etiqueta sem ler o QR;
 * o QR da ENTRADA do local sai com uma faixa escura: "Entrada — leia ao chegar".
@@ -89,6 +91,13 @@ def _desenhar_logo(c, img, x, y, largura_max, alinhar_direita=False):
                 mask='auto', preserveAspectRatio=True)
 
 
+def linhas_de_cliente_e_local(cliente, nome_local):
+    """As linhas "Cliente: …" e "Local: …" da etiqueta (o PDF e a prévia da
+    tela escrevem as mesmas). Local sem cliente ligado: só o local."""
+    linhas = [('Cliente:', cliente)] if cliente else []
+    return linhas + [('Local:', nome_local or '')]
+
+
 def gerar(nome_local, itens, cliente=None, logo_cliente=None):
     """``itens``: dicionários com nome, setor, ambiente, codigo, url e, se
     houver, numero e entrada."""
@@ -159,11 +168,13 @@ def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo):
     numero = item.get('numero')
     c.drawString(tx, y_corpo - 8 * mm, f'QR {numero:03d}' if numero else 'QR')
     c.setFillGray(0)
-    # O nome do ponto é o que a pessoa procura: até duas linhas.
+    # O nome do ponto é o que a pessoa procura: até duas linhas (uma só na
+    # etiqueta da entrada, que perde altura para a faixa).
+    max_linhas = 1 if item.get('entrada') else 2
     linhas = simpleSplit(item['nome'] or '', 'Helvetica-Bold', 10.5, largura_texto)
-    if len(linhas) > 2:
-        linhas = [linhas[0], _caber(' '.join(linhas[1:]), 'Helvetica-Bold', 10.5,
-                                    largura_texto)]
+    if len(linhas) > max_linhas:
+        linhas = linhas[:max_linhas - 1] + [_caber(' '.join(linhas[max_linhas - 1:]),
+                                                   'Helvetica-Bold', 10.5, largura_texto)]
     c.setFont('Helvetica-Bold', 10.5)
     for n, linha in enumerate(linhas or ['']):
         c.drawString(tx, y_corpo - (14 + 4.5 * n) * mm, linha)
@@ -171,8 +182,17 @@ def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo):
     c.setFont('Helvetica', 8.5)
     c.drawString(tx, base - 0.5 * mm, _caber(f"{item['ambiente']} · {item['setor']}",
                                                'Helvetica', 8.5, largura_texto))
-    c.setFillGray(0.35)
-    c.drawString(tx, base - 5 * mm, _caber(nome_local, 'Helvetica', 8.5, largura_texto))
+    # De quem é e onde fica, por extenso (teste de estresse): a etiqueta solta
+    # numa pilha tem de dizer o cliente e o local sem depender da logo.
+    y_linha = base - 4.5 * mm
+    for rotulo, valor in linhas_de_cliente_e_local(cliente, nome_local):
+        c.setFont('Helvetica-Bold', 8.5)
+        c.drawString(tx, y_linha, rotulo)
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        recuo = stringWidth(rotulo + ' ', 'Helvetica-Bold', 8.5)
+        c.setFont('Helvetica', 8.5)
+        c.drawString(tx + recuo, y_linha, _caber(valor, 'Helvetica', 8.5, largura_texto - recuo))
+        y_linha -= 4 * mm
 
     # Rodapé: o que fazer e o código.
     c.setFillGray(0)

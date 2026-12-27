@@ -27,6 +27,14 @@ export type DadosDaLista = {
   contratos: { id: number; nome: string }[]; client_id: number | null;
   visao: string; visoes: Pares; prioridade: string; categoria: string;
   prioridades: Pares; categorias: Pares; numeros: Numeros; pode_abrir: boolean;
+  /** Os avisos do público pelo QR em aberto nos mesmos locais (teste de
+   *  estresse): aparecem aqui também; o link leva aonde o aviso é atendido. */
+  avisos_do_qr?: AvisoDoQr[];
+};
+
+export type AvisoDoQr = {
+  id: number; titulo: string; onde: string; situacao: string; quando: string;
+  prazo: string | null; atrasada: boolean; responsavel: string | null; url: string;
 };
 
 /** Quem recebe o aviso de um chamado novo num local (a lista de antes de

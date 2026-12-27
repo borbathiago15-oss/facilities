@@ -455,10 +455,14 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
 
     d = fabrica.ler(c, f"{API}/centros/clientes/{cena['cliente']}")
     # "3 área(s) · 1 rota(s)".
+    # Os 27 estados vêm na lista do local (teste de estresse) — antes só os
+    # que o administrador tinha ativado.
+    estados = d.pop('estados')
+    assert len(estados) == 27 and {'id': cena['estado'], 'nome': 'Bahia'} in estados
+    assert [e['nome'] for e in estados][:3] == ['Acre', 'Alagoas', 'Amapá']
     assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'},
                  'centros': [{'id': a, 'nome': LOCAL_A, 'centro_custo': cc, 'areas': 3,
-                              'rotas': 1}],
-                 'estados': [{'id': cena['estado'], 'nome': 'Bahia'}]}
+                              'rotas': 1}]}
 
     for aba in ('areas', 'rotas'):
         d = fabrica.ler(c, f'{API}/centros/{a}?aba={aba}')
@@ -535,8 +539,11 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     assert d['empresas'] == [{'id': cena['empresa'], 'nome': 'Trino Serviços'}]
 
     d = fabrica.ler(c, f"{API}/novo-contrato/cliente/{cena['cliente']}/local")
+    # Os 27 estados (teste de estresse) — antes só os ativados.
+    estados = d.pop('estados')
+    assert len(estados) == 27 and {'id': cena['estado'], 'nome': 'Bahia'} in estados
     assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL', 'logo': None},
-                 'estados': [{'id': cena['estado'], 'nome': 'Bahia'}], 'pode_logo': True,
+                 'pode_logo': True,
                  'passos': {'atual': 2, 'local': None,
                             'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'}}}
 

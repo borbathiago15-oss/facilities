@@ -217,6 +217,8 @@ def contexto_equipe(loc, erro_dados=None):
                 convites=montagem.convites_do_local(loc),
                 equipe=sorted((u for u in loc.linked_users if u.is_active and not u.is_deleted),
                               key=lambda u: u.name),
+                # O gestor do portal do cliente deste local (teste de estresse).
+                do_portal=montagem.contas_do_portal(loc),
                 andamento=montagem.andamento(loc), perfis_nome=PERFIS,
                 dados=erro_dados or {}, passos=_passos(4, local=loc))
 

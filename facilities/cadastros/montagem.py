@@ -186,8 +186,9 @@ def criar_local(contratante, dados, autor):
                                'diferencie (ex.: a cidade ou o número do armazém).')
     eid = str(dados.get('estado_id') or '').strip()
     estado = db.session.get(Estado, int(eid)) if eid.isdigit() else None
-    if estado is None or not estado.is_active:
+    if estado is None:
         raise CadastroInvalido('Escolha o estado do local.')
+    usar_estado(estado, autor)
     centro_custo = (dados.get('cost_center') or '').strip()[:50] or None
     # Teste de estresse: o centro de custo repetido entrava sem aviso.
     conferir_centro_de_custo_do_local(centro_custo)
@@ -209,8 +210,24 @@ def criar_local(contratante, dados, autor):
     return local
 
 
-def estados_ativos():
-    return Estado.query.filter_by(is_active=True).order_by(Estado.nome).all()
+def estados_do_brasil():
+    """Os 27 estados, em ordem de nome, para o cadastro do local (teste de
+    estresse): antes só apareciam os que o administrador tinha ativado, e o
+    gestor de um contrato num estado novo ficava sem como cadastrar o local.
+    O estado escolhido passa a "em uso" sozinho (``usar_estado``)."""
+    return Estado.query.order_by(Estado.nome).all()
+
+
+estados_ativos = estados_do_brasil      # o nome antigo, para quem já importa
+
+
+def usar_estado(estado, autor):
+    """O estado escolhido num local entra em uso (fica marcado em Cadastros ›
+    Estados), com o registro na trilha."""
+    from facilities.cadastros.servico import definir_estado_ativo
+    if estado is not None and not estado.is_active:
+        definir_estado_ativo(estado, True, autor)
+    return estado
 
 
 def andamento(local):
@@ -626,6 +643,18 @@ def autorizar_passagem(autor, pessoa, autorizar):
 # Local que a pessoa tem fora da carteira de quem altera fica como está.
 
 PERFIS_SEM_LOCAL = ('cliente', 'visualizador')   # não veem por local marcado
+
+
+def contas_do_portal(local):
+    """Quem entra no PORTAL DO CLIENTE deste local (o gestor do contrato do
+    lado do cliente): a conta é do cliente, não de um local marcado — por
+    isso não aparecia em "Quem já trabalha aqui" (teste de estresse)."""
+    if local.contratante_id is None:
+        return []
+    return (User.query.filter(User.role == 'cliente',
+                              User.cliente_id == local.contratante_id,
+                              User.is_active.is_(True), User.is_deleted.is_(False))
+            .order_by(User.name).all())
 
 
 def pode_alterar_locais(autor, pessoa):

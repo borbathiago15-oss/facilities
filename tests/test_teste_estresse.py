@@ -13,6 +13,10 @@
    sem modelo ganha o botão de criar.
 5. Equipe do contrato: as listas mostram as pessoas e os locais do CLIENTE do
    local (a régua de "quem faz" da rota).
+7. A segunda leva: o gestor do portal do cliente aparece na equipe do local;
+   o checklist sugerido segue o tipo da área (a primeira palavra do nome);
+   os 27 estados aparecem no cadastro do local; a etiqueta do QR diz o
+   cliente e o local por extenso; o aviso do QR aparece também em Chamados.
 6. Centro de custo repetido: o código de um local (e o de um cliente) não
    entra em outro; a recusa diz de quem ele já é. Vale no "Novo contrato", em
    "Áreas e rotas dos clientes", em Cadastros › Clientes e em Administração ›
@@ -1090,3 +1094,175 @@ def test_relatorio_de_cumprimento_do_sla_por_cliente_e_categoria(app_module, qr_
         db.session.commit()
     asg = fabrica.entrar(app_module, 'asg.sla@trino.com')
     assert asg.get(f'/api/v1/relatorios/sla{busca}').status_code == 403
+
+
+# ── 7. A segunda leva ─────────────────────────────────────────────────────
+
+def test_gestor_do_portal_aparece_na_equipe_do_local(app_module, dois_clientes):
+    """O erro: a conta do portal do cliente é do CLIENTE (não tem local
+    marcado) e por isso não aparecia em "Quem já trabalha aqui"."""
+    d = dois_clientes
+    with app_module.app.app_context():
+        from app import db
+        from facilities.cadastros.models import Contratante
+        portal = fabrica.cliente(app_module, f'portal.{d["sufixo"]}@cliente.com', d['alfa'])
+        nome_alfa = db.session.get(Contratante, d['alfa']).nome
+    for chave in ('a1', 'a2'):                       # os dois locais do cliente
+        equipe = ler(d['c'], f'{CADASTROS}/novo-contrato/{d[chave]}/equipe')['equipe']
+        [conta] = [u for u in equipe if u['id'] == portal]
+        assert conta['perfil'] == 'Cliente (portal do cliente)'
+        assert conta['portal'] == nome_alfa and conta['pode_alterar'] is False
+        assert conta['locais'] == [] and conta['todos_os_locais'] is False
+    # No local de OUTRO cliente ela não aparece.
+    equipe = ler(d['c'], f'{CADASTROS}/novo-contrato/{d["b1"]}/equipe')['equipe']
+    assert portal not in [u['id'] for u in equipe]
+    # Quem trabalha no local continua na lista, sem a marca do portal.
+    equipe = ler(d['c'], f'{CADASTROS}/novo-contrato/{d["a1"]}/equipe')['equipe']
+    [sup] = [u for u in equipe if u['id'] == d['sup_a']]
+    assert 'portal' not in sup
+
+
+@pytest.mark.parametrize('area, modelo', [
+    ('Banheiro masculino 2º andar', 'Limpeza de banheiro'),
+    ('Sanitários', 'Limpeza de banheiro'),
+    ('Toalete PCD', 'Limpeza de banheiro'),
+    ('WC', 'Limpeza de banheiro'),
+    ('Vestiário feminino', 'Limpeza de vestiário'),
+    ('Copa', 'Limpeza de copa e cozinha'),
+    ('Refeitório', 'Limpeza de copa e cozinha'),
+    ('Cantina', 'Limpeza de copa e cozinha'),
+    ('Área externa', 'Área externa e calçada'),
+    ('Garagem', 'Área externa e calçada'),
+    ('Portaria', 'Área externa e calçada'),
+    ('Doca 3', 'Piso operacional, docas e armazém'),
+    ('Galpões', 'Piso operacional, docas e armazém'),
+    ('Depósito', 'Piso operacional, docas e armazém'),
+    ('Almoxarifado', 'Piso operacional, docas e armazém'),
+    ('Expedição', 'Piso operacional, docas e armazém'),
+    ('Recepção', 'Limpeza de recepção e escritório'),
+    ('Sala de reunião', 'Limpeza de recepção e escritório'),
+    # Os que saíam errado: vale a PRIMEIRA palavra do nome (o tipo da área).
+    ('Escritório do armazém', 'Limpeza de recepção e escritório'),
+    ('Recepção da doca', 'Limpeza de recepção e escritório'),
+    ('Sala de expediente', 'Limpeza de recepção e escritório'),
+    ('Vestíbulo', 'Limpeza de recepção e escritório'),
+    ('Copacabana', 'Limpeza de recepção e escritório'),
+    ('Banheiro do galpão', 'Limpeza de banheiro'),
+    ('Copa do escritório', 'Limpeza de copa e cozinha'),
+    ('Área sem nome conhecido', 'Limpeza de recepção e escritório'),
+])
+def test_checklist_sugerido_segue_o_tipo_da_area(area, modelo):
+    from facilities.cadastros.centros import nome_sugerido
+    assert nome_sugerido(area) == f'{modelo} — padrão Trino'
+
+
+def test_area_nova_ganha_o_checklist_do_tipo_dela(app_module, dois_clientes):
+    """Do nome à área criada: o depósito ganha o checklist de piso
+    operacional; o escritório do armazém, o de escritório."""
+    from app import Client, User, db
+    from facilities.cadastros import centros
+    from facilities.rotas.models import ChecklistModelo
+    d = dois_clientes
+    with app_module.app.app_context():
+        loc, autor = db.session.get(Client, d['a1']), db.session.get(User, d['gerente'])
+        for area, origem in (('Depósito', 'Piso operacional, docas e armazém — padrão Trino'),
+                             ('Escritório do armazém',
+                              'Limpeza de recepção e escritório — padrão Trino')):
+            copia = centros.checklist_sugerido(loc, area, autor)
+            assert db.session.get(ChecklistModelo, copia.origem_id).nome == origem, area
+        db.session.rollback()
+
+
+def test_os_27_estados_aparecem_no_cadastro_do_local(app_module, dois_clientes):
+    """O erro: só os estados ativados pelo administrador apareciam, e o
+    gestor ficava sem como cadastrar o local num estado novo. Agora os 27
+    aparecem, e o escolhido passa a "em uso" sozinho."""
+    from app import db
+    from facilities.cadastros.models import Estado
+    d = dois_clientes
+    with app_module.app.app_context():
+        rr = Estado.query.filter_by(sigla='RR').one()
+        rr.is_active = False                 # um estado que ninguém ativou
+        db.session.commit()
+        rr_id = rr.id
+    tela = ler(d['c'], f'{CADASTROS}/novo-contrato/cliente/{d["alfa"]}/local')
+    assert len(tela['estados']) == 27
+    assert {'id': rr_id, 'nome': 'Roraima'} in tela['estados']
+    j = enviar(d['c'], f'{CADASTROS}/novo-contrato/cliente/{d["alfa"]}/local', {
+        'name': f'Alfa Boa Vista {d["sufixo"]}', 'estado_id': str(rr_id), 'cost_center': ''})
+    lid = _id_do_local(j)
+    with app_module.app.app_context():
+        from app import Client
+        assert db.session.get(Client, lid).estado_id == rr_id
+        assert db.session.get(Estado, rr_id).is_active is True        # entrou em uso
+    # Sem estado (ou com um que não existe) continua recusado.
+    j = enviar(d['c'], f'{CADASTROS}/novo-contrato/cliente/{d["alfa"]}/local', {
+        'name': f'Alfa sem estado {d["sufixo"]}', 'estado_id': '99999', 'cost_center': ''},
+        status=400)
+    assert j['error'] == 'Escolha o estado do local.'
+
+
+def test_etiqueta_do_qr_diz_o_cliente_e_o_local(app_module, qr_do_sla):
+    """O erro: na etiqueta o cliente só aparecia no cabeçalho (e sumia quando
+    havia logo) e o local ia sem dizer o que era. Agora: "Cliente: …" e
+    "Local: …", no PDF e na prévia da tela."""
+    import io
+    from pypdf import PdfReader
+    from facilities.cadastros import etiquetas
+    assert etiquetas.linhas_de_cliente_e_local('Grupo Alfa', 'Armazém 1') == [
+        ('Cliente:', 'Grupo Alfa'), ('Local:', 'Armazém 1')]
+    assert etiquetas.linhas_de_cliente_e_local(None, 'Armazém 1') == [('Local:', 'Armazém 1')]
+    d = qr_do_sla
+    with app_module.app.app_context():
+        from app import Client, db
+        loc = db.session.get(Client, d['a1'])
+        nome_local, nome_cliente = loc.name, loc.contratante.nome
+    r = d['c'].get(f'/cadastros/locais/{d["a1"]}/etiquetas.pdf')
+    assert r.status_code == 200 and r.headers['Content-Type'] == 'application/pdf'
+    texto = ' '.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(r.data)).pages)
+    texto = ' '.join(texto.split())
+    assert f'Cliente: {nome_cliente}' in texto and f'Local: {nome_local}' in texto
+    # A prévia da tela recebe os dois nomes.
+    previa = ler(d['c'], f'{CADASTROS}/locais/{d["a1"]}/etiquetas')
+    assert previa['cliente'] == nome_cliente and previa['local']['nome'] == nome_local
+
+
+def test_aviso_do_qr_aparece_tambem_em_chamados(app_module, qr_do_sla):
+    """O erro: o aviso do público pelo QR só aparecia no dia da rota e no
+    aplicativo do campo — quem procurava em Chamados não achava."""
+    from datetime import datetime
+    d = qr_do_sla
+    agora = datetime.utcnow()
+    with app_module.app.app_context():
+        vencido = _avisar_pelo_qr(d['pontos']['a1'], 'sujo', agora - timedelta(hours=2))
+        no_prazo = _avisar_pelo_qr(d['pontos']['b1'], 'quebrado', agora - timedelta(minutes=5))
+    c = d['c']                                    # o gerente dos dois clientes
+
+    def avisos(busca=''):
+        return {a['id']: a for a in ler(c, f'/api/v1/chamados/{busca}')['avisos_do_qr']
+                if a['id'] in (vencido, no_prazo)}
+    lista = avisos()
+    assert set(lista) == {vencido, no_prazo}
+    a = lista[vencido]
+    assert a['titulo'] == 'Local sujo' and a['atrasada'] is True and a['situacao'] == 'Recebida'
+    assert a['onde'].endswith('· Banheiro · Porta') and a['prazo']
+    assert a['url'] == f'/novo/rotas/locais/{d["a1"]}/dia'
+    with app_module.app.app_context():
+        from app import User, db
+        assert a['responsavel'] == db.session.get(User, d['sup_a']).name
+    assert lista[no_prazo]['atrasada'] is False
+    # O vencido vem antes; o filtro de local e a visão da lista valem para ele.
+    ids = [x['id'] for x in ler(c, '/api/v1/chamados/')['avisos_do_qr']
+           if x['id'] in (vencido, no_prazo)]
+    assert ids == [vencido, no_prazo]
+    assert set(avisos(f'?client_id={d["b1"]}')) == {no_prazo}
+    assert set(avisos('?visao=atrasados')) == {vencido}
+    assert avisos('?visao=confirmar') == {} and avisos('?prioridade=alta') == {}
+    # Quem atende pelo celular (o encarregado do local) vai ao ponto, no turno.
+    with app_module.app.app_context():
+        fabrica.pessoa(app_module, 'asg.chamados@trino.com', 'encarregado', locais=[d['a1']])
+        from app import db
+        db.session.commit()
+    asg = fabrica.entrar(app_module, 'asg.chamados@trino.com')
+    [do_asg] = [x for x in ler(asg, '/api/v1/chamados/')['avisos_do_qr'] if x['id'] == vencido]
+    assert do_asg['url'].startswith('/novo/app/turno?ponto=')
