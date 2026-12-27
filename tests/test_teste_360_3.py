@@ -17,6 +17,8 @@
 8. O elogio pelo QR: as estrelas por escolher se veem (contorno escuro, e
    não cinza-claro sobre branco), a escolhida fica cheia e a nota aparece
    escrita; enviar sem estrela devolve o recado, com o comentário guardado.
+9. O pedido de limpeza pelo QR sempre toca o sino de alguém: sem ninguém
+   da rota nem da supervisão, o aviso sobe para a gestão do local.
 6. A Passagem sem contrato no endereço (o menu, o atalho, um aviso) abre o
    contrato EM USO — o último escolhido —, e não o primeiro da lista.
 10. A Passagem aberta pelo aplicativo abre o local onde a pessoa registrou a
@@ -719,3 +721,61 @@ def test_elogio_mostra_as_estrelas_e_devolve_o_recado_sem_perder_o_comentario(ap
     with app_module.app.app_context():
         e = ElogioPublico.query.one()
         assert (e.nota, e.texto) == (4, 'Banheiro muito limpo')
+
+
+# ── 9. O pedido de limpeza pelo QR toca o sino ────────────────────────────
+
+def _sino(app_module, uid):
+    from facilities.core.models import Notification
+    with app_module.app.app_context():
+        return [(n.title, n.link) for n in Notification.query.filter_by(user_id=uid)
+                .order_by(Notification.id)]
+
+
+def _pedir_limpeza(app_module, qr):
+    r = app_module.app.test_client().post(f'/q/{qr}/ocorrencia', data={'pedido': 'limpeza'})
+    assert r.status_code == 302 and '/acompanhar/' in r.headers['Location'], r.status_code
+
+
+def test_pedido_de_limpeza_pelo_qr_avisa_a_gestao_quando_nao_ha_supervisao(app_module):
+    """O local só tem o gerente (a equipe ainda não entrou): o pedido de
+    limpeza não tocava o sino de ninguém — nem o alerta fixo do administrador
+    aparecia, porque para ele o local "tem quem avisar"."""
+    from facilities.chamados import sem_aviso
+    from facilities.core.models import User
+    with app_module.app.app_context():
+        ids = fabrica.estrutura(app_module)
+        gerente = fabrica.pessoa(app_module, 'limpeza.360@trino.com', 'gerente',
+                                 locais=['Shopping Centro'], nome='Gil Gerente')
+    cid = ids['local']
+    _pedir_limpeza(app_module, ids['qr'])
+    assert _sino(app_module, gerente) == [
+        ('Checar aviso: Pedido de limpeza', f'/rotas/locais/{cid}/dia')]
+
+    # Com a supervisão no local, vale a regra de sempre: a supervisora e, sem
+    # ninguém escalado no ponto, a coordenação — o gerente não recebe mais um.
+    with app_module.app.app_context():
+        sup = fabrica.pessoa(app_module, 'limpeza.sup.360@trino.com', 'supervisor',
+                             locais=['Shopping Centro'], nome='Sueli Supervisora')
+    _pedir_limpeza(app_module, ids['qr'])
+    assert _sino(app_module, sup) == [
+        ('Checar aviso: Pedido de limpeza', f'/rotas/locais/{cid}/dia')]
+    assert len(_sino(app_module, gerente)) == 1
+
+    # O local sem NINGUÉM: nada a gravar para ninguém, e o administrador vê o
+    # alerta fixo no sino (o que já existia desde o teste 360-2).
+    with app_module.app.app_context():
+        from app import db
+        for uid in (gerente, sup):
+            u = db.session.get(User, uid)
+            u.is_active = False
+        db.session.commit()
+        admin = User.query.filter_by(role='master', is_active=True).first()
+        antes = sem_aviso.quantos(admin)
+    _pedir_limpeza(app_module, ids['qr'])
+    assert len(_sino(app_module, gerente)) == 1 and len(_sino(app_module, sup)) == 1
+    with app_module.app.app_context():
+        admin = User.query.filter_by(role='master', is_active=True).first()
+        assert sem_aviso.quantos(admin) >= max(antes, 1)
+        [alerta] = [p for p in sem_aviso.pendencias(admin) if p['local'].id == cid]
+        assert alerta['avisos'] == 3
