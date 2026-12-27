@@ -386,7 +386,10 @@ def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
     assert loc['linhas'] == [{'escala_id': cena['escala'], 'funcionario_id': cena['ana'],
                               'funcionario': 'Ana',
                               'detalhe': 'Limpeza 2º andar — manhã · das 07:00 às 15:00 · ASG',
-                              'presenca': None}]
+                              'presenca': None,
+                              # Teste de estresse 4: quem é a pessoa da linha (o
+                              # login dela) e se é a 2ª linha da mesma pessoa.
+                              'pessoa': f"u{cena['ana_u']}", 'continua': False}]
     corpo = fabrica.enviar(sup, '/api/v1/campo/equipe/presenca',
                            {'escala_id': cena['escala'], 'situacao': 'faltou'})
     assert fabrica.frases(corpo) == ['Ana: faltou. Registre quem cobriu, se alguém cobriu.']

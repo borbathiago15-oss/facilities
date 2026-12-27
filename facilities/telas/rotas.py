@@ -154,7 +154,9 @@ def api_rotas_ao_vivo():
 
     def desvio(d):
         ch = d['chamado']
-        return {'tipo': d['tipo'], 'onde': d['onde'], 'hora': d['hora'], 'texto': d['texto'],
+        # ``data``: só na madrugada e na virada do dia (teste de estresse 4).
+        return {'tipo': d['tipo'], 'onde': d['onde'], 'hora': d['hora'],
+                **({'data': d['data']} if d.get('data') else {}), 'texto': d['texto'],
                 'chamado': ({'numero': ch['numero'], 'situacao': ch['situacao'],
                              'url': nova(url_for('chamados.ver', chamado_id=ch['id']))}
                             if ch else None)}
@@ -215,7 +217,9 @@ def api_rotas_local(cid):
         'biblioteca': [{'id': b.id, 'nome': b.nome} for b in c['biblioteca']],
         'rotas': [{'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
                    'fim': _hm(r.hora_fim), 'atividades': len(r.itens),
-                   'ativa': bool(r.is_active)} for r in c['rotas']],
+                   'ativa': bool(r.is_active),
+                   # Linhas com checklist divergente do ponto (estresse 4).
+                   'divergentes': c['divergentes'].get(r.id, 0)} for r in c['rotas']],
         'pode_montar': c['pode_montar'],
         've_estrutura': c['ve_estrutura'],
         'dias': _dias(c['dias']),
@@ -431,7 +435,11 @@ def api_rotas_rota(rid):
             'dias_semana': it.dias_semana or '',
             'horarios_por_dia': [[dias.get(d, d), hs] for d, hs in it.horarios_por_dia_dict.items()],
             'hoje': [h.strftime('%H:%M') for h in c['horarios'](it)],
+            # Teste de estresse 4: ``None`` ou o checklist LEGADO divergente —
+            # o que a linha tem, o que o ponto pede e a frase da tela.
+            'divergencia': c['divergencias'].get(it.id),
         } for it in r.itens],
+        'divergentes': sum(1 for x in c['divergencias'].values() if x),
         # ``checklist``: o que o ponto já tem; ``pede``: o modelo que o nome,
         # o ambiente ou o setor dele pedem (teste de estresse 3).
         'pontos': [{'id': p.id, 'setor': p.ambiente.setor.nome, 'ambiente': p.ambiente.nome,
@@ -702,6 +710,20 @@ def api_rotas_criar_item(rid):
 @login_required
 def api_rotas_editar_item(rid, iid):
     return _feito(rt.acao_editar_item(rid, iid, _dados()))
+
+
+@api.post('/rotas/<int:rid>/checklists/acertar')
+@login_required
+def api_rotas_acertar_checklists(rid):
+    """Teste de estresse 4: todas as linhas da rota com checklist divergente
+    passam para o que o ponto pede (só a gestão do local)."""
+    return _feito(rt.acao_acertar_checklist(rid))
+
+
+@api.post('/rotas/<int:rid>/itens/<int:iid>/checklist/acertar')
+@login_required
+def api_rotas_acertar_checklist(rid, iid):
+    return _feito(rt.acao_acertar_checklist(rid, iid))
 
 
 @api.post('/rotas/<int:rid>/escalas')

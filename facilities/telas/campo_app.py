@@ -32,6 +32,7 @@ from flask import request, url_for
 from flask_login import login_required
 
 from facilities import atrasos
+from facilities.equipes import servico as eqs
 from facilities.equipes import telas as eqt
 from facilities.materiais import telas as mtt
 from facilities.telas import _casca, api, bp
@@ -83,6 +84,11 @@ def _linha_da_equipe(linha):
     detalhe = f"{linha['posto_nome']} · das {_hm(linha['inicio'])} às {_hm(linha['fim'])}"
     if linha['funcao']:
         detalhe += f" · {linha['funcao']}"
+    # Teste de estresse 4: o funcionário do posto que também está escalado
+    # numa rota (pelo login de mesmo nome) aparece UMA vez, e a linha diz a rota.
+    na_rota = [r.nome for r in linha.get('tambem_na_rota') or []]
+    if na_rota:
+        detalhe += ' · também na rota ' + ', '.join(sorted(set(na_rota)))
     presenca = None
     if p is not None:
         presenca = {'id': p.id, 'situacao': p.situacao, 'rotulo': p.situacao_rotulo,
@@ -91,7 +97,11 @@ def _linha_da_equipe(linha):
     func = linha['funcionario']
     saida = {'escala_id': e.id if e is not None else None,
              'funcionario_id': func.id if func is not None else None,
-             'funcionario': linha['nome'], 'detalhe': detalhe, 'presenca': presenca}
+             'funcionario': linha['nome'], 'detalhe': detalhe, 'presenca': presenca,
+             # Uma pessoa = um registro (teste de estresse 4): a mesma pessoa
+             # em dois turnos do local vem em linhas seguidas, a segunda com
+             # ``continua`` — a tela escreve o nome uma vez só.
+             'pessoa': linha.get('pessoa_chave'), 'continua': bool(linha.get('continua'))}
     if e is None:
         # A linha que saiu da rota (teste de estresse): a presença vai pela
         # rota e pelo login de quem está escalado nela.
@@ -110,16 +120,34 @@ def _rota_do_dia(r):
             'de_ontem': bool(r.get('de_ontem'))}
 
 
+def _avisos_do_local(loc, c):
+    """Os avisos pelo QR em aberto do local: os dois números de sempre e a
+    frase que os explica sem parecer conta em dobro (teste de estresse 4,
+    ``atrasos.avisos_em_palavras``). Os fora do prazo são os mesmos que a
+    linha "Atrasado agora" já conta — a frase diz, quando a linha os mostra."""
+    a = c['avisos'].get(loc.id)
+    if not a:
+        return a
+    no_atraso = (c.get('atraso', {}).get(loc.id) or {}).get('avisos') or 0
+    return dict(a, no_prazo=a['abertos'] - a['atrasados'],
+                texto=atrasos.avisos_em_palavras(
+                    a['abertos'], a['atrasados'],
+                    no_atrasado_agora=bool(a['atrasados']) and no_atraso == a['atrasados']))
+
+
 def _local_da_equipe(loc, c):
+    linhas = c['por_local'].get(loc.id, [])
     return {'id': loc.id, 'nome': loc.name,
-            'linhas': [_linha_da_equipe(x) for x in c['por_local'].get(loc.id, [])],
+            'linhas': [_linha_da_equipe(x) for x in linhas],
+            # Quantas PESSOAS estão escaladas no dia (não quantas linhas).
+            'pessoas': eqs.pessoas_do_dia(linhas),
             'cobridores': [{'id': chave, 'nome': nome}
                            for chave, nome in c['cobridores'].get(loc.id, [])],
             'rotas': [_rota_do_dia(r) for r in c['rotas'].get(loc.id, [])],
             # Quem é do local e não está na escala do dia: o encarregado sem
             # rota e o contato do cliente (teste de estresse 2).
             'tambem': c['tambem'].get(loc.id, []),
-            'avisos': c['avisos'].get(loc.id),
+            'avisos': _avisos_do_local(loc, c),
             # O que está atrasado agora no local, pela conta única
             # (``facilities.atrasos``): a mesma do Painel e do Rotas ao vivo.
             'atraso': atrasos.resumo(c.get('atraso', {}).get(loc.id)),

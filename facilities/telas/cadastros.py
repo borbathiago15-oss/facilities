@@ -40,6 +40,7 @@ from facilities.cadastros import novo_contrato as nc
 from facilities.cadastros import rotas as cad
 from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required, id_do_caminho
+from facilities.core.hierarquia import superiores_por_perfil_para_a_tela
 from facilities.extensions import db, limiter
 from facilities.rotas.models import TOLERANCIA_PADRAO_MIN
 from facilities.rotas.sla import PRAZO_PADRAO_MIN
@@ -870,7 +871,8 @@ def dados_da_equipe(c):
         'perfis': [[v, r] for v, r in c['perfis']],
         # A primeira opção de "Responde a" e a lista sem a própria pessoa,
         # como a tela antiga escreve.
-        'eu': {'nome': eu.name, 'e_admin': eu._effective_role() == 'master'},
+        'eu': {'nome': eu.name, 'e_admin': eu._effective_role() == 'master',
+               'papel': eu._effective_role()},
         # ``pendente``: convidada que ainda não aceitou — já pode ser o
         # "Responde a" de outro convite (teste 360-3).
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
@@ -881,6 +883,10 @@ def dados_da_equipe(c):
         # a função é ASG (o auxiliar responde a quem lidera o local). Com
         # mais de um encarregado no local, ninguém vem escolhido.
         'encarregado_do_local': _encarregado_do_local(loc, c['superiores'], eu),
+        # Teste de estresse 4: a quem cada função pode responder (a tabela que
+        # o servidor confere) e o perfil de quem convida — a opção "Você" só
+        # vale quando o perfil dele pode ser o superior daquela função.
+        'superiores_por_perfil': superiores_por_perfil_para_a_tela(),
         # Os locais do cliente deste local; os dos outros clientes vão à
         # parte, por cliente (teste de estresse: a lista vinha misturada).
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],

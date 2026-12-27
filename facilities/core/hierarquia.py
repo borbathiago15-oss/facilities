@@ -10,6 +10,13 @@ Regras (decisões D44, D46, P9 a P12, P15):
 
 * Cada pessoa tem UM superior direto, num nível acima (pular nível vale).
   Como o nível do superior é sempre menor, a cadeia não fecha ciclo.
+* QUEM pode ser o superior é dito POR PERFIL (``SUPERIORES_POR_PERFIL``,
+  teste de estresse 4): o gerente não responde a ninguém; o coordenador, só
+  a gerente; o supervisor, a gerente ou coordenador; encarregado e técnico,
+  a gerente, coordenador ou supervisor; o ASG, a esses ou ao encarregado
+  (nunca ao técnico, que não lidera equipe). A conferência é do servidor
+  (``validar_superior``) em todo caminho que grava o superior: Pessoas e
+  acessos, o convite e a conta que nasce do convite.
 * A carteira de uma pessoa é: os locais vinculados a ela (``user_clients``)
   + para o gerente, todos os locais dos clientes pelos quais responde
   + a carteira de cada pessoa ATIVA abaixo dela, em qualquer profundidade.
@@ -31,11 +38,35 @@ A conta é feita uma vez por requisição para quem está logado (``g``).
 from flask import g, has_request_context
 
 from facilities.extensions import db
-from facilities.core.models import (NIVEL_NA_CADEIA, PERFIS_DE_GESTAO, Client, User,
+from facilities.core.models import (NIVEL_NA_CADEIA, PERFIS, PERFIS_DE_GESTAO, Client, User,
                                     user_clients)
 
 # Quem tem cadeia de gestão própria: a gestão acima de alguém na cadeia.
 GESTAO_NA_CADEIA = ('gerente', 'pleno')
+
+# Teste de estresse 4: a quem cada perfil pode responder. A régua era só "um
+# nível acima" (``NIVEL_NA_CADEIA``), e por ela o servidor aceitava o ASG
+# abaixo de um técnico (nível 4 < 5) — par que tela nenhuma oferece — e as
+# telas ofereciam nomes que o servidor recusava. Agora a régua é esta tabela,
+# uma só para o servidor e para as telas (que a recebem pronta):
+#
+#   perfil da pessoa → perfis que podem ser o superior direto dela.
+#
+# Quem não está aqui (administrador, diretoria, cliente) fica fora da cadeia.
+# Todo perfil da tabela está num nível ACIMA de quem responde a ele
+# (``tests/test_teste_estresse_4.py`` confere): a cadeia não fecha ciclo.
+SUPERIORES_POR_PERFIL = {
+    'gerente': (),
+    'pleno': ('gerente',),
+    'supervisor': ('gerente', 'pleno'),
+    'encarregado': ('gerente', 'pleno', 'supervisor'),
+    'tecnico': ('gerente', 'pleno', 'supervisor'),
+    'asg': ('gerente', 'pleno', 'supervisor', 'encarregado'),
+}
+
+# Como a recusa escreve cada perfil no meio da frase.
+_NA_FRASE = {'gerente': 'gerente', 'pleno': 'coordenador', 'supervisor': 'supervisor',
+             'encarregado': 'encarregado', 'tecnico': 'técnico', 'asg': 'ASG'}
 
 
 class CadeiaInvalida(ValueError):
@@ -198,45 +229,92 @@ def alcance(user):
     return f'{len(user.clients)} local(is) direto(s)'
 
 
+def perfis_de_superior(role):
+    """Os perfis que podem ser o superior direto de quem tem o perfil
+    ``role``; ``None`` = o perfil fica fora da cadeia (não tem superior)."""
+    return SUPERIORES_POR_PERFIL.get(role)
+
+
+def _lista_na_frase(perfis):
+    nomes = [_NA_FRASE[p] for p in perfis]
+    return nomes[0] if len(nomes) == 1 else f"{', '.join(nomes[:-1])} ou {nomes[-1]}"
+
+
+def recusa_do_superior(role, role_do_superior, nome_do_superior=''):
+    """Por que quem tem o perfil ``role`` NÃO pode responder a alguém do
+    perfil ``role_do_superior`` — a frase pronta para a tela; ``None`` = pode.
+    É a régua única da cadeia (teste de estresse 4)."""
+    permitidos = perfis_de_superior(role)
+    if permitidos is None:
+        return ('Administrador, diretoria e cliente ficam fora da cadeia: '
+                'não têm superior.')
+    if role_do_superior in permitidos:
+        return None
+    if not permitidos:
+        return ('O superior precisa estar num nível acima, e o gerente é o topo da cadeia: '
+                'não responde a ninguém. Deixe o superior em branco.')
+    quem = nome_do_superior or 'A pessoa escolhida'
+    rotulo_sup = PERFIS.get(role_do_superior, 'de outro perfil')
+    aceita = f'{PERFIS[role]} responde a {_lista_na_frase(permitidos)}'
+    nivel, nivel_sup = NIVEL_NA_CADEIA[role], NIVEL_NA_CADEIA.get(role_do_superior)
+    if nivel_sup is not None and nivel_sup < nivel:
+        # Está acima no desenho, mas não lidera este perfil (o técnico não
+        # tem equipe: o ASG responde ao encarregado, não a ele).
+        return (f'{aceita}. {quem} é {rotulo_sup}, perfil que não tem este abaixo dele: '
+                f'escolha outra pessoa.')
+    return (f'O superior precisa estar num nível acima (gerente › coordenador › supervisor '
+            f'› encarregado e técnico › ASG): {aceita}, e {quem} é {rotulo_sup}.')
+
+
 def validar_superior(user, superior_id):
-    """Confere o superior escolhido para ``user``; devolve o id (ou None)."""
+    """Confere o superior escolhido para ``user`` PELO PERFIL dos dois
+    (``SUPERIORES_POR_PERFIL``); devolve o id (ou None)."""
     if not superior_id:
         return None
-    nivel = NIVEL_NA_CADEIA.get(user.role)
-    if nivel is None:
-        raise CadeiaInvalida('Administrador, diretoria e cliente ficam fora da cadeia: '
-                             'não têm superior.')
+    if perfis_de_superior(user.role) is None:
+        raise CadeiaInvalida(recusa_do_superior(user.role, None))
     sup = db.session.get(User, int(superior_id))
     if sup is None or sup.is_deleted or not sup.is_active:
         raise CadeiaInvalida('Escolha um superior ativo.')
     if sup.id == user.id:
         raise CadeiaInvalida('A pessoa não pode ser superior de si mesma.')
-    nivel_sup = NIVEL_NA_CADEIA.get(sup.role)
-    if nivel_sup is None or nivel_sup >= nivel:
-        raise CadeiaInvalida('O superior precisa estar num nível acima '
-                             '(gerente › coordenador › supervisor › encarregado e técnico '
-                             '› ASG).')
+    recusa = recusa_do_superior(user.role, sup.role, sup.name)
+    if recusa:
+        raise CadeiaInvalida(recusa)
     return sup.id
+
+
+# Os perfis que aparecem em alguma lista de "superior": os que a tabela cita.
+PERFIS_QUE_LIDERAM = tuple(sorted({p for perfis in SUPERIORES_POR_PERFIL.values()
+                                   for p in perfis}, key=NIVEL_NA_CADEIA.get))
 
 
 def superiores_possiveis(role=None):
     """Quem pode ser superior (gerente, coordenador, supervisor e — para o
-    ASG — encarregado, ativos)."""
+    ASG — encarregado, ativos). Com ``role``, só quem pode ser o superior
+    DESSE perfil (a mesma tabela da conferência)."""
     q = User.query.filter(User.is_deleted.is_(False), User.is_active.is_(True),
-                          User.role.in_(('gerente', 'pleno', 'supervisor', 'encarregado')))
+                          User.role.in_(PERFIS_QUE_LIDERAM))
     pessoas = q.order_by(User.name).all()
-    nivel = NIVEL_NA_CADEIA.get(role) if role else None
-    if nivel is None:
+    if not role:
         return pessoas
-    return [p for p in pessoas if NIVEL_NA_CADEIA[p.role] < nivel]
+    permitidos = perfis_de_superior(role) or ()
+    return [p for p in pessoas if p.role in permitidos]
+
+
+def superiores_por_perfil_para_a_tela():
+    """A tabela como as telas a recebem: ``{perfil: [perfis do superior]}``,
+    com TODOS os perfis (os de fora da cadeia com a lista vazia) — a tela
+    oferece em "Superior direto"/"Responde a" só quem o servidor aceita."""
+    return {perfil: list(SUPERIORES_POR_PERFIL.get(perfil, ())) for perfil in PERFIS}
 
 
 def problema_ao_mudar_perfil(user, novo_role):
-    """Quem já está abaixo da pessoa precisa continuar abaixo do nível novo."""
-    nivel = NIVEL_NA_CADEIA.get(novo_role)
+    """Quem já está abaixo da pessoa precisa poder continuar abaixo do perfil
+    novo — pela mesma tabela do superior (teste de estresse 4: o encarregado
+    que virava técnico continuava com o ASG abaixo dele)."""
     for sub in User.query.filter(User.superior_id == user.id, User.is_deleted.is_(False)):
-        nivel_sub = NIVEL_NA_CADEIA.get(sub.role)
-        if nivel is None or nivel_sub is None or nivel_sub <= nivel:
+        if novo_role not in (perfis_de_superior(sub.role) or ()):
             return (f'{sub.name} está abaixo desta pessoa na cadeia. Mude antes o superior '
                     f'dele (e de quem mais estiver abaixo) e depois troque o perfil.')
     return None

@@ -12,6 +12,26 @@ export type Funcionario = {
   usa_app: boolean; ativo: boolean;
 };
 
+/** Uma pessoa da equipe do local (teste de estresse 4): o cadastro mais
+ * quem está nas rotas, UMA PESSOA = UM REGISTRO e um login = um registro. */
+export type PessoaDaEquipe = {
+  /** ``f<id do cadastro>`` ou ``u<id do login>`` (quem só está na rota). */
+  chave: string; nome: string; funcao: string; matricula: string; ativo: boolean;
+  /** cadastro = funcionário deste local; rota = está escalado numa rota daqui
+   *  e ainda não tem cadastro; outro_local = o cadastro dele é de outro local. */
+  origem: 'cadastro' | 'rota' | 'outro_local';
+  outro_local: string | null;
+  /** As rotas ativas deste local em que a pessoa está. */
+  rotas: string[];
+  /** O cadastro editável aqui (só quando é deste local). */
+  funcionario: Funcionario | null;
+  login: { id: number; nome: string; email: string } | null;
+  /** O login de MESMO NOME escalado na rota, ainda não ligado ao cadastro. */
+  ligar: { id: number; nome: string; email: string } | null;
+  /** Os outros cadastros da mesma pessoa neste local (legado). */
+  repetidos: Funcionario[];
+};
+
 export type Posto = {
   id: number; nome: string; hora_inicio: string; hora_fim: string;
   rota_id: number | null; rota: string | null; ativo: boolean;
@@ -25,6 +45,8 @@ export type Escala = {
 export type DadosDaEquipe = {
   local: Local; hoje: string; dias: Pares;
   funcionarios: Funcionario[]; postos: Posto[]; escalas: Escala[];
+  /** A equipe do local, uma pessoa por registro (a resposta de antes não a tem). */
+  equipe?: PessoaDaEquipe[];
   rotas: { id: number; nome: string }[];
   logins: { id: number; nome: string; email: string }[];
   pode_montar: boolean;

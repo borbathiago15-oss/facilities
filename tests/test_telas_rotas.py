@@ -321,7 +321,9 @@ def test_inicio_local_e_biblioteca_trazem_os_dados_da_tela(app_module, cena, aut
                              'copia': False}]
     assert d['biblioteca'] == [{'id': cena['biblioteca'], 'nome': 'Checklist da biblioteca'}]
     assert d['rotas'] == [{'id': cena['rota'], 'nome': f'Rota {SEGREDO}', 'turno': 'T1',
-                           'inicio': '00:00', 'fim': '23:59', 'atividades': 1, 'ativa': True}]
+                           'inicio': '00:00', 'fim': '23:59', 'atividades': 1, 'ativa': True,
+                           # Teste de estresse 4: linhas com checklist divergente.
+                           'divergentes': 0}]
     assert d['pode_montar'] and d['ve_estrutura'] and d['links']['estrutura'] == f'/novo/cadastros/locais/{a}'
     assert d['dias'][0] == ['1', 'seg'] and len(d['dias']) == 7
 

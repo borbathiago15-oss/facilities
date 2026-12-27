@@ -47,6 +47,34 @@ export function camposDaFuncao(papel: string): { cliente: boolean; equipe: boole
   return { cliente: papel === 'cliente', equipe: papel !== 'cliente' && papel !== 'visualizador' };
 }
 
+/** A quem cada perfil pode responder (teste de estresse 4): a tabela vem do
+ * servidor (``hierarquia.SUPERIORES_POR_PERFIL``), que é quem confere o envio.
+ * Sem a tabela (resposta antiga guardada), vale a regra de antes: o
+ * encarregado só é superior de um ASG. */
+export type SuperioresPorPerfil = Record<string, string[]>;
+
+export function podeSerSuperior(tabela: SuperioresPorPerfil | undefined, papelDaPessoa: string,
+  papelDoSuperior: string | undefined): boolean {
+  if (!papelDoSuperior) return true;
+  if (!tabela) return papelDoSuperior !== 'encarregado' || papelDaPessoa === 'asg';
+  return (tabela[papelDaPessoa] ?? []).includes(papelDoSuperior);
+}
+
+const NA_FRASE: Record<string, string> = {
+  gerente: 'gerente', pleno: 'coordenador', supervisor: 'supervisor',
+  encarregado: 'encarregado', tecnico: 'técnico', asg: 'ASG',
+};
+
+/** A frase debaixo do "Superior direto": a quem o perfil escolhido responde. */
+export function aQuemResponde(tabela: SuperioresPorPerfil | undefined, papel: string): string | null {
+  if (!tabela) return null;
+  const perfis = (tabela[papel] ?? []).map((p) => NA_FRASE[p] ?? p);
+  if (!(papel in NA_FRASE)) return 'Este perfil fica fora da cadeia: não tem superior.';
+  if (!perfis.length) return 'O gerente é o topo da cadeia: não responde a ninguém.';
+  const lista = perfis.length === 1 ? perfis[0] : `${perfis.slice(0, -1).join(', ')} ou ${perfis[perfis.length - 1]}`;
+  return `Este perfil responde a ${lista}.`;
+}
+
 /** A frase quando o celular não dá a posição (``posicao-local.js``). */
 export function erroDoGps(codigo: number | undefined): string {
   return codigo === 1

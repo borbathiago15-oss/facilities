@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { Recados } from '../passagem/Recados';
 import { CodigoDoQr, enviar, Ir, Pagina, RecadosDoEnvio, tresDigitos, useFormulario, useIr } from './comum';
-import { camposDaFuncao, continuar, etapas, situacao } from './regras';
+import { camposDaFuncao, continuar, etapas, podeSerSuperior, situacao } from './regras';
 import type {
   ConviteCriado as DadosDoConviteCriado, DadosDaEquipe, DadosDaEstrutura, DadosDoNovoContrato, DadosDoNovoLocal,
   DadosDosConvites, Passos as DadosDosPassos,
@@ -405,8 +405,10 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="col-md-4" data-so-equipe hidden={!campos.equipe}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
               <select className="form-select" id="superior_id" name="superior_id" value={superior} onChange={(ev) => setSuperior(ev.target.value)}>
                 <option value="">{dados.eu.e_admin ? 'Ninguém (fora da cadeia)' : `Você (${dados.eu.nome})`}</option>
-                {/* O encarregado só pode ser superior de um ASG (teste de estresse). */}
-                {dados.superiores.filter((s) => s.papel !== 'encarregado' || papel === 'asg').map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
+                {/* Só quem pode ser o superior DESTA função, pela tabela que o
+                    servidor confere (teste de estresse 4): o encarregado, só de
+                    um ASG; outro supervisor, nunca de um supervisor. */}
+                {dados.superiores.filter((s) => podeSerSuperior(dados.superiores_por_perfil, papel, s.papel)).map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
               </select>
               {papel === 'asg' && encarregado !== null && superior === String(encarregado) && (
                 <div className="form-text" data-testid="responde-ao-encarregado">O auxiliar responde ao encarregado deste local, que já veio escolhido{dados.superiores.find((s) => s.id === encarregado)?.pendente ? ' (mesmo com o convite dele ainda pendente)' : ''}. Troque se for outra pessoa.</div>)}

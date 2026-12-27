@@ -17,7 +17,8 @@ export type DadosDoLocal = {
   local: { id: number; nome: string };
   modelos: { id: number; nome: string; versao: number | null; copia: boolean }[];
   biblioteca: { id: number; nome: string }[];
-  rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; atividades: number; ativa: boolean }[];
+  /** ``divergentes``: linhas com checklist diferente do que o ponto pede (estresse 4). */
+  rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; atividades: number; ativa: boolean; divergentes?: number }[];
   pode_montar: boolean;
   ve_estrutura: boolean;
   dias: Dias;
@@ -105,11 +106,17 @@ export type ItemDaRota = {
   id: number; ativo: boolean; ponto_id: number; ponto: string; modelo_id: number; modelo: string;
   ordem: number; horarios: string; frequencia_min: number | null; tempo_previsto_min: number | null;
   dias_semana: string; horarios_por_dia: [string, string][]; hoje: string[];
+  /** Teste de estresse 4: a linha com checklist LEGADO, diferente do que o
+   *  ponto pede (pelo nome, pelo ambiente ou pelo setor) — o que ela tem, o
+   *  que o ponto pede e a frase da tela. ``null``: combina. */
+  divergencia?: { tem: string; pede: string; origem: string; texto: string } | null;
 };
 
 export type DadosDaRota = {
   rota: Rota;
   itens: ItemDaRota[];
+  /** Quantas linhas ativas estão com checklist divergente (estresse 4). */
+  divergentes?: number;
   /** ``checklist``: o que o ponto já tem; ``pede``: o modelo que o nome, o
    *  ambiente ou o setor dele pedem (``pede_origem``: "pelo ambiente"). */
   pontos: { id: number; setor: string; ambiente: string; nome: string;
@@ -182,20 +189,28 @@ export interface ContaAoVivo {
   desvios: number; pct: number | null;
 }
 export interface DesvioAoVivo {
-  tipo: 'nao_realizada' | 'nao_conforme'; onde: string; hora: string; texto: string;
+  tipo: 'nao_realizada' | 'nao_conforme'; onde: string; hora: string; data?: string; texto: string;
   chamado: { numero: string; situacao: string; url: string } | null;
 }
 export interface RotaAoVivo extends ContaAoVivo {
   id: number; nome: string; horario: string; auxiliar: string | null; tambem: string[];
   estado: 'em_rota' | 'nao_comecou' | 'aguardando' | 'concluida' | 'encerrada'; estado_rotulo: string;
-  ultima: { onde: string; hora: string } | null;
-  proxima: { onde: string; hora: string; atrasada: boolean } | null;
+  /** ``data`` ("dd/mm/aaaa"): só na madrugada, na virada do dia e no turno
+   *  que atravessa a meia-noite — aí a hora sai com a data completa (teste de
+   *  estresse 4). A parada do dia vem só com a hora. */
+  ultima: { onde: string; hora: string; data?: string } | null;
+  proxima: { onde: string; hora: string; data?: string; atrasada: boolean } | null;
   terminou: string | null;
-  atrasadas_lista: { onde: string; hora: string }[]; atrasadas_mais: number;
+  terminou_data?: string | null;
+  atrasadas_lista: { onde: string; hora: string; data?: string }[]; atrasadas_mais: number;
   desvios_lista: DesvioAoVivo[];
+  /** O horário com as duas datas, quando a rota vira a noite. */
+  periodo?: string | null;
 }
 export interface TurnoAoVivo extends ContaAoVivo {
   nome: string; horario: string; de_ontem: boolean;
+  /** "das 22:00 de 27/12/2026 às 06:00 de 28/12/2026": o turno que atravessa a meia-noite. */
+  periodo?: string | null;
   estado: 'em_andamento' | 'nao_comecou' | 'encerrado'; estado_rotulo: string;
   tempo_pct: number | null; em_rota: number; rotas_concluidas: number; rotas: RotaAoVivo[];
 }

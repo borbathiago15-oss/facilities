@@ -102,3 +102,45 @@ def para_utc(dia, hora):
     """
     return datetime.combine(dia, hora).replace(tzinfo=FUSO).astimezone(
         timezone.utc).replace(tzinfo=None)
+
+
+# ── A data completa na madrugada (teste de estresse 4) ────────────────────
+# "00:30" numa tela aberta às 02:47 — ou às 22:10 da véspera — não diz de que
+# dia é: o turno da noite começa num dia e acaba no outro, e a hora sozinha
+# deixava a virada por conta de quem lê. A regra, uma só para as telas que
+# mostram a hora de uma parada: a hora vem COM a data (dd/mm/aaaa) quando
+#
+# * é madrugada (de 00:00 a 05:59, no fuso da operação); ou
+# * o dia dela não é o de hoje (a parada de ontem às 23:40 ainda na tela; a
+#   de amanhã à 00:30 vista hoje às 22:00); ou
+# * ela é de um turno que atravessa a meia-noite (``vira``): aí todas as
+#   horas do turno saem com a data, as de antes e as de depois da virada.
+#
+# A parada das 09:00 de hoje, num turno do dia, continua só com a hora.
+MADRUGADA_ATE = 6          # a madrugada vai de 00:00 a 05:59
+
+
+def e_madrugada(instante):
+    """O instante (UTC, como o banco grava) cai na madrugada da operação?"""
+    return local(instante).hour < MADRUGADA_ATE
+
+
+def data_se_ambigua(instante, agora_utc=None, vira=False):
+    """``"dd/mm/aaaa"`` quando a hora de ``instante`` precisa da data para não
+    ter dúvida de dia (ver acima); ``None`` quando a hora sozinha basta.
+    ``agora_utc``: o "agora" da tela (UTC ingênuo); sem ele, o relógio."""
+    if instante is None:
+        return None
+    quando = local(instante)
+    hoje_ = local(agora_utc).date() if agora_utc is not None else hoje()
+    if vira or quando.hour < MADRUGADA_ATE or quando.date() != hoje_:
+        return quando.strftime('%d/%m/%Y')
+    return None
+
+
+def hora_com_data(instante, agora_utc=None, vira=False):
+    """A hora como a tela escreve: ``"09:00"`` ou, na madrugada e na virada
+    do dia, ``"28/12/2026 00:30"`` (a data completa na frente)."""
+    data = data_se_ambigua(instante, agora_utc, vira)
+    hora = fmt(instante, '%H:%M')
+    return f'{data} {hora}' if data else hora

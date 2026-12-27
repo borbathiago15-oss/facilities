@@ -61,6 +61,29 @@ def dias_da_escala(e, dias):
     return ''.join(f'{v} ' for k, v in dias if k in e.dias_semana)
 
 
+def _funcionario(f):
+    return {'id': f.id, 'nome': f.nome, 'funcao': f.funcao or '',
+            'matricula': f.matricula or '', 'user_id': f.user_id,
+            'usa_app': f.usuario is not None, 'ativo': bool(f.is_active)}
+
+
+def _pessoa_da_equipe(r):
+    """Um registro da equipe do local (``equipes.servico.equipe_do_local``):
+    uma pessoa, com o cadastro dela (se há), o login e as rotas."""
+    f, login, ligar = r['funcionario'], r['pessoa'], r['ligar']
+    return {'chave': r['chave'], 'nome': r['nome'], 'funcao': r['funcao'] or '',
+            'origem': r['origem'], 'outro_local': r['outro_local'], 'rotas': r['rotas'],
+            # O cadastro só é editável aqui quando é deste local.
+            'funcionario': _funcionario(f) if f is not None and r['origem'] == 'cadastro' else None,
+            'matricula': (f.matricula or '') if f is not None else '',
+            'ativo': bool(f.is_active) if f is not None else True,
+            'login': ({'id': login.id, 'nome': login.name, 'email': login.email}
+                      if login is not None else None),
+            'ligar': ({'id': ligar.id, 'nome': ligar.name, 'email': ligar.email}
+                      if ligar is not None else None),
+            'repetidos': [_funcionario(x) for x in r['repetidos']]}
+
+
 @api.get('/equipes/locais/<int:cid>')
 @login_required
 def api_equipes_local(cid):
@@ -69,10 +92,10 @@ def api_equipes_local(cid):
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
         'hoje': c['hoje'], 'dias': [list(x) for x in c['dias']],
-        'funcionarios': [{'id': f.id, 'nome': f.nome, 'funcao': f.funcao or '',
-                          'matricula': f.matricula or '', 'user_id': f.user_id,
-                          'usa_app': f.usuario is not None, 'ativo': bool(f.is_active)}
-                         for f in c['funcionarios']],
+        'funcionarios': [_funcionario(f) for f in c['funcionarios']],
+        # Teste de estresse 4: a equipe do local, uma pessoa = um registro —
+        # o cadastro mais quem está nas rotas, sem repetir pessoa nem login.
+        'equipe': [_pessoa_da_equipe(r) for r in c['equipe']],
         'postos': [{'id': p.id, 'nome': p.nome, 'hora_inicio': _hm(p.hora_inicio),
                     'hora_fim': _hm(p.hora_fim), 'rota_id': p.rota_id,
                     'rota': p.rota.nome if p.rota else None, 'ativo': bool(p.is_active)}

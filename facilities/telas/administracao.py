@@ -30,7 +30,8 @@ from facilities import tempo
 from facilities.core import admin as adm
 from facilities.core import ver_como
 from facilities.core.acesso import ID_MAXIMO, admin_required
-from facilities.core.hierarquia import alcance, cadeia_acima
+from facilities.core.hierarquia import (alcance, cadeia_acima,
+                                        superiores_por_perfil_para_a_tela)
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _recados, _sem_cache, nova
 from facilities.telas.conta import _derrubada
@@ -92,6 +93,10 @@ def api_admin_usuarios():
         'superiores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo,
                         'papel': s.role, 'pendente': bool(s.convite_pendente)}
                        for s in c['superiores']],
+        # Teste de estresse 4: a quem cada perfil pode responder — a MESMA
+        # tabela que o servidor confere (``hierarquia.SUPERIORES_POR_PERFIL``).
+        # A tela oferece em "Superior direto" só quem o envio aceita.
+        'superiores_por_perfil': superiores_por_perfil_para_a_tela(),
         'clientes': [{'id': k.id, 'nome': k.nome} for k in c['clientes']],
         # O registro do "Ver como": quem viu como quem, quando e como saiu.
         'ver_como': [_registro_do_ver_como(r) for r in ver_como.ultimos()],

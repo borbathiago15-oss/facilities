@@ -169,7 +169,10 @@ export type DadosDaEstrutura = {
 export type DadosDaEquipe = {
   local: { id: number; nome: string; cliente_id: number | null; cliente?: string | null };
   perfis: [string, string][];
-  eu: { nome: string; e_admin: boolean };
+  eu: { nome: string; e_admin: boolean; papel?: string };
+  /** A quem cada função pode responder — a tabela que o servidor confere
+   *  (teste de estresse 4). */
+  superiores_por_perfil?: Record<string, string[]>;
   // ``pendente``: convidada que ainda não aceitou o convite (teste 360-3).
   // Só quem cuida do cliente deste local (teste de estresse).
   /** ``papel``: o perfil interno — o encarregado só é oferecido como superior

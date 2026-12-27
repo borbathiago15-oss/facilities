@@ -28,7 +28,7 @@ from urllib.parse import quote
 from facilities import tempo
 from facilities.core import senhas
 from facilities.extensions import db
-from facilities.core.models import NIVEL_NA_CADEIA, PERFIS, Client, Notification, User
+from facilities.core.models import PERFIS, Client, Notification, User
 from facilities.cadastros.models import Contratante, Convite, Empresa, Estado
 from facilities.cadastros.servico import (CadastroInvalido,
                                           conferir_centro_de_custo_do_local, registrar,
@@ -305,8 +305,9 @@ def superiores_para(autor):
     from facilities.core.hierarquia import subordinados
     # O encarregado entra na lista: o ASG pode responder a ele (teste de
     # estresse). Para os outros perfis a conferência do nível o recusa.
+    from facilities.core.hierarquia import PERFIS_QUE_LIDERAM
     q = User.query.filter(User.is_deleted.is_(False), User.is_active.is_(True),
-                          User.role.in_(('gerente', 'pleno', 'supervisor', 'encarregado')))
+                          User.role.in_(PERFIS_QUE_LIDERAM))
     if _papel(autor) != 'master':
         ids = {autor.id} | subordinados(autor.id)
         q = q.filter(User.id.in_(ids))
@@ -435,19 +436,27 @@ def criar_convite(autor, dados, agora=None):
         # O gerente vê os locais pelos clientes dele: local no convite é opcional.
         if not locais and role != 'gerente':
             raise CadastroInvalido('Escolha ao menos um local para a pessoa.')
+        # Teste de estresse 4: o superior é conferido PELO PERFIL, pela mesma
+        # tabela de Pessoas e acessos (``hierarquia.SUPERIORES_POR_PERFIL``).
+        from facilities.core.hierarquia import perfis_de_superior, recusa_do_superior
         bruto = str(dados.get('superior_id') or '').strip()
         superior_id = int(bruto) if bruto.isdigit() else None
-        if superior_id is None and NIVEL_NA_CADEIA.get(_papel(autor), 99) \
-                < NIVEL_NA_CADEIA[role]:
+        if superior_id is None and _papel(autor) in (perfis_de_superior(role) or ()):
             superior_id = autor.id
         if superior_id is not None:
+            from facilities.core.hierarquia import subordinados
             sup = db.session.get(User, superior_id)
-            if sup is None or sup.id not in {p.id for p in superiores_para(autor)}:
+            # Primeiro, se a pessoa é de quem convida (ele ou a equipe dele):
+            # de quem está fora, a recusa não diz nem o nome nem o perfil.
+            da_equipe = (sup is not None and sup.is_active and not sup.is_deleted
+                         and (_papel(autor) == 'master' or sup.id == autor.id
+                              or sup.id in subordinados(autor.id)))
+            if not da_equipe:
                 raise CadastroInvalido('Escolha como superior você ou alguém da sua equipe.')
-            if NIVEL_NA_CADEIA.get(sup.role, 99) >= NIVEL_NA_CADEIA[role]:
-                raise CadastroInvalido('O superior precisa estar num nível acima '
-                                       '(gerente › coordenador › supervisor › encarregado e '
-                                       'técnico › ASG).')
+            # Depois, o perfil: a frase diz a quem este perfil responde.
+            recusa = recusa_do_superior(role, sup.role, sup.name)
+            if recusa:
+                raise CadastroInvalido(recusa)
 
     # Um convite aberto por e-mail e por quem convida: o novo substitui o
     # anterior (o convite de outra pessoa da gestão continua valendo).
@@ -480,8 +489,15 @@ def _conta_do_convite(c, conta=None):
 
     ``conta``: a conta pendente que o e-mail já tem (convite refeito) — passa
     a valer o convite novo."""
+    from facilities.core.hierarquia import recusa_do_superior
     locais = [loc for loc in locais_do_convite(c) if loc.is_active and not loc.is_deleted]
     sup = c.superior if c.superior and c.superior.is_active else None
+    # Teste de estresse 4: o superior do convite é conferido DE NOVO quando a
+    # conta nasce (no convite, no link novo e no aceite): quem mudou de perfil
+    # (ou foi excluído) depois do convite não vira superior de quem não pode.
+    # A conta nasce sem superior, e a gestão escolhe outro em Pessoas.
+    if sup is not None and (sup.is_deleted or recusa_do_superior(c.role, sup.role)):
+        sup = None
     if conta is None:
         conta = User(email=c.email, password_hash=User.SENHA_DE_CONVITE,
                      must_change_password=False, permissions_json='[]')

@@ -48,6 +48,21 @@ def test_a_equipe_e_as_visitas_do_local(servidor, navegador, perfil, equipes):
         pg.locator('#nfn').locator('xpath=ancestor::form').get_by_role('button', name='Cadastrar').click()
         pg.wait_for_selector('.alert:has-text("Funcionário cadastrado.")')
         _pronta(pg, 'equipe-local')
+        # Teste de estresse 4: uma pessoa = um registro. A lista diz quantas
+        # pessoas são, cada uma com as rotas dela, e a mesma pessoa não entra
+        # duas vezes — o servidor recusa, e a tela mostra a frase.
+        assert 'pessoas' in pg.get_by_test_id('total-da-equipe').inner_text()
+        [(carla,)] = servidor['sql']("SELECT id FROM funcionarios WHERE nome = 'Carla Dias'")
+        assert 'Fora das rotas deste local' in pg.get_by_test_id(f'rotas-de-f{carla}').inner_text()
+        novo = pg.locator('details', has=pg.locator('summary', has_text='Cadastrar funcionário'))
+        if novo.get_attribute('open') is None:
+            novo.locator('summary').click()
+        pg.fill('#nfn', '  carla   DIAS ')
+        pg.locator('#nfn').locator('xpath=ancestor::form').get_by_role('button', name='Cadastrar').click()
+        pg.wait_for_selector('.alert:has-text("Carla Dias já está na equipe deste local.")')
+        _pronta(pg, 'equipe-local')
+        assert servidor['sql']("SELECT count(*) FROM funcionarios WHERE lower(nome) LIKE "
+                               "'%carla%'") == [(1,)]
         pg.locator('summary', has_text='Cadastrar posto').click()
         pg.fill('#npn', 'Recepção — tarde')
         pg.fill('#npi', '13:00')

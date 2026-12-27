@@ -18,6 +18,9 @@ O banco é ZERADO (precisa ter "test" no nome). O ensaio:
 6. ``ensaiar_passagem_unica``: as passagens repetidas semeadas antes de
    ``c85ddc846b35`` — quem fica, para onde vão os filhos, a quarentena, e a
    volta devolvendo todas as tabelas exatamente como estavam.
+7. ``ensaiar_clientes_do_estresse_4``: os três clientes do teste de estresse
+   4 semeados antes de ``b7e4d2a9c1f3`` — só os vazios saem, com quarentena,
+   trilha e aviso; a volta devolve as linhas; a segunda ida dá o mesmo.
 
 Sai com código 1 e diz a tabela quando algo se perde.
 """
@@ -538,8 +541,98 @@ def ensaiar_passagem_unica(url):
     engine.dispose()
 
 
+# A limpeza dos clientes do teste de estresse 4 (b7e4d2a9c1f3) e a de antes dela.
+ESTRESSE_4, ANTES_DO_ESTRESSE_4 = 'b7e4d2a9c1f3', 'a9c4e7f1b2d6'
+CLIENTES_DO_ESTRESSE_4 = ('[ESTRESSE-4] Mu Transportes', '[ESTRESSE-4] Nu Varejo',
+                          '[ESTRESSE-4] Xi Condomínios')
+# Só se acrescenta nestas duas (a trilha e o sino): não voltam ao que eram.
+SO_ACRESCENTAM = ('cadastro_eventos', 'notifications')
+
+
+def ensaiar_clientes_do_estresse_4(url):
+    """A limpeza de b7e4d2a9c1f3 com os clientes de verdade na tabela: semeia
+    na revisão de antes os três do teste (dois vazios, um com um local) e um
+    quarto com nome parecido; sobe e confere que só os dois vazios saíram,
+    com quarentena, trilha e aviso; volta e confere que as tabelas ficaram
+    como antes; sobe de novo (o mesmo resultado, sem duplicar a quarentena)."""
+    nome = sa.engine.make_url(url).database or ''
+    if 'test' not in nome.lower():
+        raise SystemExit(f'O banco {nome!r} não tem "test" no nome: o ensaio o zera.')
+    engine = sa.create_engine(url)
+    with engine.begin() as c:
+        c.execute(sa.text('DROP SCHEMA public CASCADE'))
+        c.execute(sa.text('CREATE SCHEMA public'))
+    cifra.configurar(CHAVE_ENSAIO)
+    _flask('upgrade', ANTES_DA_CIFRA, url=url)
+    with engine.begin() as c:
+        for sql in SEMENTES:
+            c.execute(sa.text(sql))
+    _flask('upgrade', ANTES_DO_ESTRESSE_4, url=url)
+    mu, nu, xi = CLIENTES_DO_ESTRESSE_4
+    with engine.begin() as c:
+        # Um administrador, para o aviso no sino ter para quem ir.
+        c.execute(sa.text("UPDATE users SET role='master' WHERE name='Gerente'"))
+        for cliente in (mu, nu, xi, '[ESTRESSE-4] Omicron Indústria'):
+            c.execute(sa.text(
+                'INSERT INTO contratantes (empresa_id,nome,centro_custo,is_active) '
+                "SELECT e.id,:n,'E4',true FROM empresas e"), {'n': cliente})
+        c.execute(sa.text(
+            'INSERT INTO clients (name,cost_center,is_active,is_deleted,contratante_id) '
+            "SELECT 'Local do Nu','NU-01',true,false,c.id FROM contratantes c "
+            'WHERE c.nome=:n'), {'n': nu})
+
+    def clientes():
+        with engine.connect() as c:
+            return sorted(r[0] for r in c.execute(sa.text('SELECT nome FROM contratantes')))
+
+    antes, nomes_antes = _digitais(engine), clientes()
+    ficam = sorted(n for n in nomes_antes if n not in (mu, xi))
+
+    def conferir_ida(vez):
+        if clientes() != ficam:
+            raise SystemExit(f'ida {vez}: ficaram {clientes()}, esperado {ficam}')
+        with engine.connect() as c:
+            guardados = sorted(r[0] for r in c.execute(sa.text(
+                f'SELECT nome FROM _quarentena_{ESTRESSE_4}_contratantes')))
+            eventos = c.execute(sa.text(
+                "SELECT count(*) FROM cadastro_eventos WHERE acao='apagado' "
+                "AND entidade='contratante'")).scalar()
+            avisos = [r[0] for r in c.execute(sa.text(
+                "SELECT message FROM notifications WHERE title LIKE 'Clientes de teste do "
+                "estresse 4%' ORDER BY id"))]
+            local = c.execute(sa.text(
+                "SELECT count(*) FROM clients l JOIN contratantes c ON c.id=l.contratante_id "
+                'WHERE c.nome=:n'), {'n': nu}).scalar()
+        if guardados != sorted((mu, xi)) or eventos != 2 * vez or len(avisos) != vez or local != 1:
+            raise SystemExit(f'ida {vez}: quarentena {guardados}, {eventos} eventos, '
+                             f'{len(avisos)} avisos, {local} local do Nu')
+        if 'NÃO apagado — tem 1 local' not in avisos[-1] or avisos[-1].count('apagado — estava '
+                                                                            'vazio') != 2:
+            raise SystemExit(f'ida {vez}: o aviso não diz o resultado:\n{avisos[-1]}')
+        print(f'ok: ida {vez} — saíram {sorted((mu, xi))}; ficou {nu!r} (tem 1 local); '
+              f'quarentena com {len(guardados)} linhas; {eventos} eventos na trilha')
+
+    _flask('upgrade', url=url)
+    conferir_ida(1)
+    _flask('downgrade', ANTES_DO_ESTRESSE_4, url=url)
+    volta = _digitais(engine)
+    diff = [t for t in antes if t not in SO_ACRESCENTAM and volta.get(t) != antes[t]]
+    if diff or clientes() != nomes_antes:
+        raise SystemExit(f'volta: as tabelas {diff} não ficaram como antes ({clientes()})')
+    print(f'ok: volta — os {len(nomes_antes)} clientes de volta, com o mesmo id; '
+          f'{len(antes) - len(SO_ACRESCENTAM)} tabelas idênticas às de antes da ida')
+    _flask('upgrade', url=url)
+    conferir_ida(2)
+    saida = _flask('check', url=url)
+    if 'No new upgrade operations detected' not in saida:
+        raise SystemExit(f'flask db check acusou diferença:\n{saida}')
+    print('ok: flask db check sem diferença')
+    engine.dispose()
+
+
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     ensaiar(sys.argv[1])
     ensaiar_passagem_unica(sys.argv[1])
+    ensaiar_clientes_do_estresse_4(sys.argv[1])

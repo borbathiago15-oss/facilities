@@ -91,6 +91,8 @@ export function Local({ dados }: { dados: DadosDoLocal }) {
             <span className="fw-semibold">{r.nome}</span>
             <span className="small text-muted">{r.turno} · {r.inicio} às {r.fim} · {r.atividades} atividade(s)</span>
             {!r.ativa && <span className="badge text-bg-secondary">desativada</span>}
+            {/* Teste de estresse 4: a rota com linha de checklist antigo, diferente do que o ambiente pede. */}
+            {(r.divergentes ?? 0) > 0 && <span className="badge text-bg-warning" data-testid={`rota-divergente-${r.id}`}>{r.divergentes === 1 ? '1 checklist antigo, divergente' : `${r.divergentes} checklists antigos, divergentes`}</span>}
             <i className="bi bi-chevron-right ms-auto"></i>
           </Ir>
         )) : <p className="small text-muted">Nenhuma rota ainda.</p>}

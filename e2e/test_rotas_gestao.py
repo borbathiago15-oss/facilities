@@ -2,6 +2,8 @@
 nas telas de React (Fase 3b: ``/novo/...``): o checklist, a rota com atividades e escala, a biblioteca com a
 rota pronta aplicada, a planilha do cliente e os feriados. Os recados são os
 da regra do servidor, e nenhuma tela rola de lado."""
+import re
+
 from conftest import abrir, abrir_contexto, entrar
 
 
@@ -200,6 +202,18 @@ def test_rotas_ao_vivo_por_cliente_local_e_turno(servidor, navegador, perfil, ro
         assert 'das paradas do turno feitas' in turno.inner_text()
         rota = turno.locator('.rv-rota', has_text='Limpeza 2º andar')
         assert 'Ana Souza' in rota.inner_text() and 'feita' in rota.inner_text()
+        # Teste de estresse 4: o texto do cartão não sai colado — cada número
+        # com o rótulo dele ("2 de 4 feitas; 2 pendentes"), e cada fato da rota
+        # (última parada, o que está devendo, a próxima) na linha dele.
+        texto = rota.inner_text()
+        assert not re.search(r'(feitas?|pendentes?|atrasadas?|não feitas?|desvios?)\d', texto), texto
+        fatos = rota.get_by_test_id(re.compile(r'^onde-rota-\d+$')).locator('p')
+        assert fatos.count() >= 1
+        for i in range(fatos.count()):
+            assert re.match(r'^(Última parada feita|Está devendo|Próxima parada|Terminou|'
+                            r'Encerrada|Nenhuma parada feita|Passou no ponto)',
+                            fatos.nth(i).inner_text()), fatos.nth(i).inner_text()
+        assert 'data completa (dia/mês/ano)' in pg.locator('main').inner_text()
         _sem_rolagem(pg, 'as rotas ao vivo')
         # Só o cliente Grupo GL: o Armazém 2 (de outro grupo) sai da tela e do filtro.
         _filtro(pg, '#rv-cliente', str(gl))

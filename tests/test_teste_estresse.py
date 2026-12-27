@@ -439,7 +439,9 @@ def test_equipe_de_hoje_sai_das_rotas_e_a_tela_e_por_cliente(app_module, supervi
     assert a1['linhas'] == [{
         'escala_id': None, 'funcionario_id': None, 'funcionario': 'Ana da Rota',
         'detalhe': 'Rota Manhã · das 00:00 às 23:59 · Encarregado', 'presenca': None,
-        'da_rota': {'rota_id': d['rota_a1'], 'user_id': d['ana']}}]
+        'da_rota': {'rota_id': d['rota_a1'], 'user_id': d['ana']},
+        # Teste de estresse 4: uma pessoa = um registro (a chave é o login).
+        'pessoa': f"u{d['ana']}", 'continua': False}]
     assert [x['funcionario'] for x in _local_da_tela(tela, d['b1'])['linhas']] == [
         'Bruno da Rota']
     # O andamento das rotas do dia, no mesmo cartão (as tarefas nascem aqui
@@ -546,7 +548,8 @@ def test_escala_de_posto_vale_no_lugar_da_linha_da_rota(app_module, supervisao):
     [linha] = _local_da_tela(ler(d['cs'], EQUIPE), d['a1'])['linhas']
     assert linha == {'escala_id': escala_id, 'funcionario_id': ana_id,
                      'funcionario': 'Ana da Rota',
-                     'detalhe': 'Limpeza — manhã · das 07:00 às 15:00 · ASG', 'presenca': None}
+                     'detalhe': 'Limpeza — manhã · das 07:00 às 15:00 · ASG', 'presenca': None,
+                     'pessoa': f"u{d['ana']}", 'continua': False}
 
 
 def test_grade_do_mes_mostra_quem_esta_escalado_so_na_rota(app_module, supervisao):

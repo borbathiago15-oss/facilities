@@ -446,6 +446,107 @@ def _curto(nome_do_modelo):
     return nome_do_modelo.split(' — ')[0]
 
 
+# ── Teste de estresse 4: a linha de rota com checklist LEGADO divergente ──
+# A linha de rota guarda o checklist DELA (``RotaItem.modelo_id``). A que foi
+# montada antes de o sistema ler o AMBIENTE e o SETOR (teste de estresse 2) —
+# ou antes de a troca na área acertar as rotas já montadas — continuou com o
+# checklist antigo: "Porta lateral" da "Doca 3" com o de recepção e
+# escritório. O alerta só aparecia na hora de incluir; a linha antiga ficava
+# calada, e a tarefa saía todo dia com o checklist errado.
+#
+# Não há migração que acerte isso SOZINHA com segurança: a linha não guarda
+# quando nasceu nem quem escolheu o checklist, então o banco não distingue a
+# sobra antiga da escolha feita à mão de propósito ("a inclusão vale — o
+# alerta é para conferir"), e o tipo da área sai de uma palavra do nome.
+# Trocar por migração reescreveria escolha de gente. Por isso:
+#
+# 1. a linha divergente é MARCADA — na rota, na lista de rotas do local e nos
+#    dados da API (``divergencia``) —, com o que ela tem e o que o ambiente
+#    pede;
+# 2. a gestão acerta em um toque, a linha ou todas as da rota
+#    (``acertar_linha``, ``acertar_rota``). Nada se apaga: a linha continua a
+#    mesma, só aponta para o checklist que o ponto pede; as tarefas que ainda
+#    não começaram são refeitas; o que já foi feito guarda a versão do
+#    checklist com que foi feito.
+
+def divergencia_da_linha(item):
+    """O que a tela diz da linha de rota cujo checklist não combina com o
+    ponto dela, ou ``None`` (combina, ou o checklist foi montado pela gestão).
+    → ``{'tem', 'pede', 'origem', 'texto'}``, os nomes já curtos."""
+    x = incompatibilidade(item.ponto, item.modelo)
+    if x is None:
+        return None
+    tem, pede, origem = _curto(x['tem']), _curto(x['pede']), ROTULO_DA_ORIGEM[x['origem']]
+    return {'tem': tem, 'pede': pede, 'origem': origem,
+            'texto': (f'Esta linha está com o checklist de "{tem}", mas {origem} este ponto '
+                      f'pede o de "{pede}". É escolha antiga (de antes de o sistema ler o '
+                      'ambiente) ou feita à mão: nada foi trocado sozinho.')}
+
+
+def divergentes_da_rota(rota):
+    """As linhas ATIVAS da rota com checklist divergente do ponto."""
+    return [it for it in rota.itens
+            if it.is_active and incompatibilidade(it.ponto, it.modelo) is not None]
+
+
+def acertar_linha(item, autor):
+    """Passa a linha de rota para o checklist que o ponto dela pede (a cópia
+    do local; se o local ainda não tem, copia da biblioteca).
+
+    Quando a ÁREA está com o mesmo checklist antigo, ela é acertada junto
+    (``trocar_checklist``): é a origem da divergência — sem isso a próxima
+    inclusão "automática" traria o checklist antigo de volta —, e as outras
+    linhas de rota que a usavam seguem a área, como na troca feita em Áreas.
+
+    → ``(checklist novo, quantas linhas de OUTRAS rotas mudaram junto)``. O
+    commit e o ``replanejar`` desta rota são de quem chama."""
+    from facilities.rotas.models import RotaItem
+    x = incompatibilidade(item.ponto, item.modelo)
+    if x is None:
+        raise CadastroInvalido('O checklist desta linha já é o que o ponto pede.')
+    ponto, rota = item.ponto, item.rota
+    local = rota.local
+    destino = checklist_sugerido(local, ponto.nome, autor, *_onde_da_area(ponto))
+    if destino is None:
+        raise CadastroInvalido(
+            f'"{ponto.nome}": a cópia do checklist de "{_curto(x["pede"])}" deste local está '
+            'desativada (ou o modelo não está publicado na biblioteca). Reative-a em Rotas › '
+            'Checklists, ou escolha outro checklist em "Alterar".')
+    if RotaItem.query.filter(RotaItem.rota_id == rota.id, RotaItem.ponto_id == ponto.id,
+                             RotaItem.modelo_id == destino.id, RotaItem.is_active.is_(True),
+                             RotaItem.id != item.id).first() is not None:
+        raise CadastroInvalido(
+            f'A rota já tem "{ponto.nome}" com o checklist "{destino.nome}". Tire uma das '
+            'duas linhas da rota (em "Alterar") em vez de deixar as duas iguais.')
+    anterior, outras = item.modelo_id, 0
+    if ponto.checklist_id == anterior:
+        _m, mudadas = trocar_checklist(local, ponto, destino.id, autor)
+        outras = mudadas - (1 if item.modelo_id == destino.id else 0)
+    if item.modelo_id != destino.id:
+        item.modelo_id = destino.id
+    db.session.flush()
+    return destino, max(outras, 0)
+
+
+def acertar_rota(rota, autor):
+    """Acerta TODAS as linhas divergentes da rota. A que não dá para acertar
+    (cópia desativada, linha repetida) fica como está, e a frase diz por quê.
+    → ``(quantas acertou, quantas de outras rotas mudaram junto, [recusas])``."""
+    acertadas, outras, recusas = 0, 0, []
+    for item in divergentes_da_rota(rota):
+        if incompatibilidade(item.ponto, item.modelo) is None:
+            continue                       # a área acertada antes já levou esta linha
+        try:
+            with db.session.begin_nested():
+                _destino, n = acertar_linha(item, autor)
+        except CadastroInvalido as erro:
+            recusas.append(str(erro))
+            continue
+        acertadas += 1
+        outras += n
+    return acertadas, outras, recusas
+
+
 def checklist_da_area(ponto, autor):
     """O checklist da área; a área antiga (sem checklist) ganha o sugerido."""
     m = ponto.checklist
