@@ -171,13 +171,20 @@ def acao_editar_usuario(uid, dados):
     u = db.get_or_404(User, uid)
     era_ativo = u.is_active
     role_antes = u.role
-    _aplicar_formulario(u, dados)
-    u.is_active = bool(dados.get('is_active'))
-    if u.id == current_user.id and (not u.is_active or u.role != 'master'):
-        db.session.rollback()
-        flash('Você não pode tirar o seu próprio acesso de administrador.', 'danger')
-        return url_for('admin.usuarios')
-    erro = _validar(u, original_id=u.id) or _aplicar_cadeia(u, dados, role_antes)
+    # Sem descarga automática até o e-mail ser conferido: as consultas de
+    # ``_aplicar_formulario`` (os locais) e de ``_validar`` gravariam o e-mail
+    # novo antes da conferência — e o e-mail de outra pessoa virava erro 500
+    # em vez do recado. Ficou à vista no teste 360-3: o convite pendente agora
+    # já é uma conta, então "e-mail de outra pessoa" passou a ser comum.
+    with db.session.no_autoflush:
+        _aplicar_formulario(u, dados)
+        u.is_active = bool(dados.get('is_active'))
+        if u.id == current_user.id and (not u.is_active or u.role != 'master'):
+            db.session.rollback()
+            flash('Você não pode tirar o seu próprio acesso de administrador.', 'danger')
+            return url_for('admin.usuarios')
+        erro = _validar(u, original_id=u.id)
+    erro = erro or _aplicar_cadeia(u, dados, role_antes)
     if erro:
         db.session.rollback()
         flash(erro, 'danger')

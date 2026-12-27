@@ -417,6 +417,36 @@ def test_cancelar_o_convite_desliga_a_conta_e_o_link_novo_religa(app_module, bas
     fabrica.entrar(app_module, 'nina.360@trino.com', 'senha-forte-3')
 
 
+def test_editar_pessoa_para_o_email_de_um_convidado_pendente_diz_o_recado(app_module, auth_client,
+                                                                          base):  # noqa: F811
+    """O convite pendente já é uma conta: trocar o e-mail de OUTRA pessoa para
+    o dele devolve o recado — antes a gravação quebrava (erro 500) antes da
+    conferência do e-mail."""
+    from app import User, db
+    c, _ctid, cid = _cliente_e_local(app_module, base)
+    r, j = _convidar(c, cid, role='encarregado', nome='Pedro Pendente',
+                     email='pedro.pendente.360@trino.com')
+    assert r.status_code == 200, j
+    with app_module.app.app_context():
+        outra = fabrica.pessoa(app_module, 'olga.outra.360@trino.com', 'encarregado',
+                               nome='Olga Outra')
+    r = auth_client.post(f'/api/v1/admin/usuarios/{outra}', json={
+        'name': 'Olga Outra', 'email': 'pedro.pendente.360@trino.com', 'role': 'encarregado',
+        'is_active': True, 'clients': [cid]})
+    assert r.status_code == 400, r.get_data(as_text=True)
+    assert r.get_json()['error'] == 'Já existe uma pessoa com este e-mail.'
+    with app_module.app.app_context():
+        assert db.session.get(User, outra).email == 'olga.outra.360@trino.com'
+        assert User.query.filter_by(email='pedro.pendente.360@trino.com').count() == 1
+    # Sem trocar o e-mail, a edição continua valendo.
+    r = auth_client.post(f'/api/v1/admin/usuarios/{outra}', json={
+        'name': 'Olga de Outra', 'email': 'olga.outra.360@trino.com', 'role': 'encarregado',
+        'is_active': True, 'clients': [cid]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    with app_module.app.app_context():
+        assert db.session.get(User, outra).name == 'Olga de Outra'
+
+
 # ── 3. Tarefa para um turno sem modelo de passagem ────────────────────────
 
 def test_tarefa_para_um_turno_sem_modelo_diz_o_que_falta(app_module, auth_client, base):
