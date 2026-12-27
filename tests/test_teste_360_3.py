@@ -19,6 +19,8 @@
    escrita; enviar sem estrela devolve o recado, com o comentário guardado.
 9. O pedido de limpeza pelo QR sempre toca o sino de alguém: sem ninguém
    da rota nem da supervisão, o aviso sobe para a gestão do local.
+11. A página de instalar tem UM botão "Instalar o aplicativo", o mesmo no
+   Android e no iPhone, e os dois roteiros com os mesmos quatro passos.
 6. A Passagem sem contrato no endereço (o menu, o atalho, um aviso) abre o
    contrato EM USO — o último escolhido —, e não o primeiro da lista.
 10. A Passagem aberta pelo aplicativo abre o local onde a pessoa registrou a
@@ -779,3 +781,50 @@ def test_pedido_de_limpeza_pelo_qr_avisa_a_gestao_quando_nao_ha_supervisao(app_m
         assert sem_aviso.quantos(admin) >= max(antes, 1)
         [alerta] = [p for p in sem_aviso.pendencias(admin) if p['local'].id == cid]
         assert alerta['avisos'] == 3
+
+
+# ── 11. Instalar o aplicativo: um botão só, igual no Android e no iPhone ──
+
+def test_pagina_de_instalar_tem_um_botao_so_e_os_dois_roteiros_iguais(app_module, auth_client):
+    import os
+    import re
+    for c in (app_module.app.test_client(), auth_client):
+        r = c.get('/app/instalar')
+        html = r.get_data(as_text=True)
+        assert r.status_code == 200
+        # UM botão, com o mesmo nome para os dois aparelhos, antes dos roteiros.
+        assert html.count('data-instalar-app') == 1
+        botao = re.search(r'<a [^>]*data-instalar-app[^>]*>(.*?)</a>', html, re.S)
+        assert re.sub(r'<[^>]+>', '', botao.group(1)).strip() == 'Instalar o aplicativo'
+        # Sem JavaScript, o botão leva aos roteiros.
+        assert 'href="#como-instalar"' in botao.group(0) and 'id="como-instalar"' in html
+        assert html.index('data-instalar-app') < html.index('Android (Chrome)') \
+            < html.index('iPhone (Safari)')
+        assert 'data-instalar-recado' in html
+        # O que o botão faz vem de um arquivo do servidor: a política da
+        # página (CSP) não aceita script embutido.
+        assert '<script src="/static/js/instalar-app.js"></script>' in html
+        assert not re.search(r'<script(?![^>]*\bsrc=)[^>]*>', html)
+        # Os dois roteiros: os mesmos quatro passos, na mesma ordem.
+        passos = {}
+        for qual in ('android', 'iphone'):
+            bloco = html.split(f'data-passos="{qual}"')[1].split('</ol>')[0]
+            passos[qual] = re.findall(r'<li>(.*?)</li>', bloco, re.S)
+            assert len(passos[qual]) == 4, qual
+            assert passos[qual][0].startswith('Abra este endereço no <strong>')
+            assert 'e entre com o seu e-mail e senha.' in passos[qual][0]
+            assert passos[qual][2].startswith('Confirme em <strong>')
+        assert passos['android'][3] == passos['iphone'][3]      # o ícone na tela
+        assert 'Instalar o aplicativo' in passos['android'][1]
+        assert 'Adicionar à Tela de Início' in passos['iphone'][1]
+    r = app_module.app.test_client().get('/static/js/instalar-app.js')
+    assert r.status_code == 200
+    fonte = r.get_data(as_text=True)
+    # Os três caminhos do botão: a instalação do navegador (Android), os
+    # passos do aparelho (iPhone, ou navegador que não avisou) e "já instalado".
+    for trecho in ("'beforeinstallprompt'", '.prompt()', "'appinstalled'", 'iPhone|iPad|iPod',
+                   'navigator.maxTouchPoints', '(display-mode: standalone)',
+                   'navigator.standalone'):
+        assert trecho in fonte, trecho
+    r.close()
+    assert os.path.exists(os.path.join(app_module.app.static_folder, 'js', 'instalar-app.js'))

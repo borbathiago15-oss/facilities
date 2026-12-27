@@ -752,6 +752,9 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-estrela-dito { display: none; order: 1; flex-basis: 100%; text-align: center; font-weight: 700;
   color: var(--aviso, #b45309); }
 .fc-estrela-radio:checked + .fc-estrela + .fc-estrela-dito { display: block; }
+/* A página de instalar (teste 360-3): o roteiro do aparelho de quem tocou
+   em "Instalar o aplicativo" fica destacado. */
+.fc-passos-meu { border: 2px solid var(--marca); box-shadow: 0 0 0 4px rgba(0, 0, 0, .04); }
 .fc-obrigado-icone { font-size: 56px; color: var(--marca); }
 .fc-nota-estrelas { color: var(--aviso); white-space: nowrap; }
 .fc-presenca { position: fixed; left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom));
