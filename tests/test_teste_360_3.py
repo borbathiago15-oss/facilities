@@ -14,6 +14,9 @@
 5. "Abrir chamado": a caixa "Área" oferece também as áreas do local que têm
    QR (o local sem Passagem ficava com a caixa desligada); o chamado guarda
    o nome da área em "Onde?".
+8. O elogio pelo QR: as estrelas por escolher se veem (contorno escuro, e
+   não cinza-claro sobre branco), a escolhida fica cheia e a nota aparece
+   escrita; enviar sem estrela devolve o recado, com o comentário guardado.
 6. A Passagem sem contrato no endereço (o menu, o atalho, um aviso) abre o
    contrato EM USO — o último escolhido —, e não o primeiro da lista.
 10. A Passagem aberta pelo aplicativo abre o local onde a pessoa registrou a
@@ -638,3 +641,81 @@ def test_passagem_pelo_app_abre_o_local_da_chegada_de_hoje(app_module):
     # é uma escolha mais nova do que a chegada.
     assert ler(c, f'{PASSAGEM}/turno?client_id={a}')['client_id'] == a
     assert ler(c, f'{PASSAGEM}/turno')['client_id'] == a
+
+
+# ── 8. As estrelas do elogio ──────────────────────────────────────────────
+
+def _luminancia(cor):
+    def canal(v):
+        v = v / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(cor[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * canal(r) + 0.7152 * canal(g) + 0.0722 * canal(b)
+
+
+def _contraste_com_branco(cor):
+    return 1.05 / (_luminancia(cor) + 0.05)
+
+
+def test_as_estrelas_do_elogio_tem_contraste_para_serem_vistas():
+    """A regra da tela, lida do CSS de verdade: a estrela por escolher e a
+    escolhida têm de se destacar do fundo branco (a cinza-claro antiga dava
+    1,5:1; aqui exige-se 4,5:1, o mínimo de texto)."""
+    import re
+    from pathlib import Path
+    css = (Path(__file__).resolve().parents[1] / 'facilities/static/css/app.css').read_text('utf-8')
+
+    def cor_de(seletor):
+        """A cor da regra ``seletor { … color: var(--nome, #reserva) … }``:
+        o valor da variável, que tem de ser o mesmo da reserva escrita."""
+        regra = re.search(re.escape(seletor) + r'\s*\{([^}]*)\}', css).group(1)
+        nome, reserva = re.search(r'color:\s*var\((--[\w-]+),\s*(#[0-9a-fA-F]{6})\)',
+                                  regra).groups()
+        valor = re.search(re.escape(nome) + r':\s*(#[0-9a-fA-F]{6})', css).group(1)
+        assert valor.lower() == reserva.lower(), (nome, valor, reserva)
+        return valor
+
+    por_escolher = cor_de('.fc-estrela')
+    escolhida = cor_de('.fc-estrela-radio:checked ~ .fc-estrela')
+    assert _contraste_com_branco(por_escolher) >= 4.5, por_escolher
+    assert _contraste_com_branco(escolhida) >= 4.5, escolhida
+    assert por_escolher.lower() != escolhida.lower()
+    assert _contraste_com_branco('#cbd5e1') < 2          # a cor antiga, para comparar
+    # A escolhida fica CHEIA e a por escolher é um contorno: a diferença não
+    # depende só da cor. E a nota escolhida aparece por escrito.
+    assert '.fc-estrela .fc-estrela-cheia { display: none; }' in css
+    assert '.fc-estrela-radio:checked ~ .fc-estrela .fc-estrela-cheia { display: inline-block; }' in css
+    assert '.fc-estrela-radio:checked + .fc-estrela + .fc-estrela-dito { display: block; }' in css
+
+
+def test_elogio_mostra_as_estrelas_e_devolve_o_recado_sem_perder_o_comentario(app_module):
+    from facilities.rotas.models import ElogioPublico
+    with app_module.app.app_context():
+        qr = fabrica.estrutura(app_module)['qr']
+    c = app_module.app.test_client()
+    html = c.get(f'/q/{qr}/elogio').get_data(as_text=True)
+    assert html.count('name="nota"') == 5
+    # Cada estrela tem o contorno e a cheia, e a nota por escrito.
+    assert html.count('bi bi-star fc-estrela-vazia') == 5
+    assert html.count('bi bi-star-fill fc-estrela-cheia') == 5
+    for dito in ('5 de 5 — ótimo', '4 de 5 — bom', '3 de 5 — regular', '2 de 5 — ruim',
+                 '1 de 5 — péssimo'):
+        assert dito in html
+    # Sem "required" no campo escondido: o aviso do navegador não aparecia em
+    # todo celular, e o botão parecia não fazer nada.
+    assert 'required' not in html[html.index('fc-estrelas'):html.index('</fieldset>')]
+
+    # Enviar sem estrela: o recado diz o que fazer e o comentário continua lá.
+    r = c.post(f'/q/{qr}/elogio', data={'texto': 'Banheiro muito limpo'})
+    assert r.status_code == 400
+    html = r.get_data(as_text=True)
+    assert 'Toque em uma estrela para dar a nota, de 1 a 5 estrelas, e envie de novo.' in html
+    assert '>Banheiro muito limpo</textarea>' in html
+    with app_module.app.app_context():
+        assert ElogioPublico.query.count() == 0
+    # Com a estrela, o elogio entra.
+    r = c.post(f'/q/{qr}/elogio', data={'nota': '4', 'texto': 'Banheiro muito limpo'})
+    assert r.status_code == 200 and 'Obrigado!' in r.get_data(as_text=True)
+    with app_module.app.app_context():
+        e = ElogioPublico.query.one()
+        assert (e.nota, e.texto) == (4, 'Banheiro muito limpo')

@@ -317,7 +317,7 @@ def elogiar(ponto, nota, texto, agora_utc=None, autor=None):
     except (TypeError, ValueError):
         nota = 0
     if nota not in (1, 2, 3, 4, 5):
-        raise RegraDaRota('Escolha de 1 a 5 estrelas.')
+        raise RegraDaRota('Toque em uma estrela para dar a nota, de 1 a 5 estrelas, e envie de novo.')
     autor_id = getattr(autor, 'id', None) if getattr(autor, 'is_authenticated', False) else None
     el = ElogioPublico(ponto_id=ponto.id, client_id=ponto.client_id, nota=nota,
                        texto=(texto or '').strip()[:TEXTO_MAX] or None, criado_em=agora_utc,
