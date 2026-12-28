@@ -11,6 +11,7 @@
 // navegação, como o "Salvar") a esquece.
 import { useState } from 'react';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
+import { Confirmacao } from '../Confirmacao';
 import { plural } from '../textos';
 import { CaixaDeTeste, CampoContrato, SeloDeTeste } from '../cadastros/operacao';
 import { Ir, RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
@@ -128,8 +129,9 @@ function RecadoDaSenha({ senha }: { senha: SenhaNova }) {
 /** "Ver como": o administrador vê o sistema como a pessoa, sem senha
  * temporária. Dois jeitos: só ver (os envios ficam bloqueados) e ver e testar
  * envios (o que for enviado fica em nome dela — por isso pergunta antes). */
-function VerComo({ u, ocupado, aoEntrar }: {
-  u: Pessoa; ocupado: boolean; aoEntrar: (u: Pessoa, agir: boolean) => void;
+function VerComo({ u, ocupado, perguntando, aoPerguntar, aoCancelar, aoEntrar }: {
+  u: Pessoa; ocupado: boolean; perguntando: boolean; aoPerguntar: () => void; aoCancelar: () => void;
+  aoEntrar: (u: Pessoa, agir: boolean) => void;
 }) {
   return (
     <div className="mt-2 mb-2">
@@ -140,12 +142,17 @@ function VerComo({ u, ocupado, aoEntrar }: {
         </button>
         {/* O cliente é somente leitura: não existe "testar envios" em nome dele. */}
         {!u.ver_como_so_ver && (
-          <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
-            aria-label={`Ver como ${u.nome} e testar envios`} onClick={() => aoEntrar(u, true)}>
+          <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado || perguntando}
+            aria-label={`Ver como ${u.nome} e testar envios`} onClick={aoPerguntar}>
             <i className="bi bi-eye" aria-hidden="true"></i> Ver como e testar envios
           </button>
         )}
       </div>
+      {perguntando && (
+        <Confirmacao sim="Sim, ver e testar envios" ocupado={ocupado}
+          pergunta={<>Ver como {u.nome} e testar envios? Nesse modo, o que você enviar (abrir chamado, concluir tarefa, passar o turno) fica gravado em nome de {u.nome}. Para só olhar as telas, use "Ver como (só ver)".</>}
+          aoConfirmar={() => aoEntrar(u, true)} aoCancelar={aoCancelar} />
+      )}
       <p className="small text-muted mt-1 mb-0">
         {u.ver_como_so_ver
           ? <>Abre o portal do cliente como {u.nome} vê, <strong>somente para ver</strong>: nada é enviado em nome do cliente, e a senha e a segunda etapa da conta não mudam.</>
@@ -192,6 +199,10 @@ export function Pessoas({ dados, senha, aoGerar }: {
   const ir = useIr();
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  // A pergunta aberta (uma por vez), na própria tela e junto do botão: gerar
+  // a senha de alguém, ou "ver como e testar envios".
+  const [pergunta, setPergunta] = useState<
+    { de: 'senha'; id: number; form: HTMLFormElement } | { de: 'agir'; id: number } | null>(null);
   // Cadastrar e "Gerar senha temporária": a resposta traz a senha, que fica
   // nesta tela; a recusa volta à tela com o recado, como a antiga.
   const comSenha = (url: string, form: HTMLFormElement, depois?: () => void) => {
@@ -200,6 +211,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
     setErro(null);
     enviar(url, new FormData(form)).then(({ ok, dados: r }) => {
       setGerando(false);
+      setPergunta(null);
       const s = (r as { senha?: SenhaNova }).senha;
       if (ok && s) {
         if (depois) depois();
@@ -229,20 +241,20 @@ export function Pessoas({ dados, senha, aoGerar }: {
   const achadas = dados.pessoas.filter((u) => achaPessoa(u, busca)).length;
   const verComo = (u: Pessoa, agir: boolean) => {
     if (entrando) return;
-    if (agir && !window.confirm(`Ver como ${u.nome} e testar envios?\n\nNesse modo, o que você enviar (abrir chamado, concluir tarefa, passar o turno) fica gravado em nome de ${u.nome}. Para só olhar as telas, use "Ver como (só ver)".`)) return;
     setEntrando(true);
     setErro(null);
     trocarDePessoa(`${API}/usuarios/${u.id}/ver-como`, agir ? { agir: '1' } : {}).then((falha) => {
       if (!falha) return;
       setEntrando(false);
+      setPergunta(null);
       setErro(falha);
       window.scrollTo(0, 0);
     });
   };
+  // O envio do formulário só abre a pergunta; quem gera é o "Sim".
   const gerar = (u: Pessoa) => (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
-    if (!window.confirm(`Gerar uma senha temporária nova para ${u.nome}? A atual deixa de valer.`)) return;
-    comSenha(`${API}/usuarios/${u.id}/nova-senha`, ev.currentTarget);
+    setPergunta({ de: 'senha', id: u.id, form: ev.currentTarget });
   };
   return (
     <div data-tela-pronta="pessoas">
@@ -299,6 +311,11 @@ export function Pessoas({ dados, senha, aoGerar }: {
               <form method="post" className="mt-2 mb-2" onSubmit={gerar(u)} autoComplete="off">
                 <SuaSenha id={`senhaNova${u.id}`} />
                 <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={gerando}><i className="bi bi-key"></i> Gerar senha temporária</button>
+                {pergunta?.de === 'senha' && pergunta.id === u.id && (
+                  <Confirmacao pergunta={`Gerar uma senha temporária nova para ${u.nome}? A atual deixa de valer.`}
+                    sim="Sim, gerar a senha" ocupado={gerando} aoCancelar={() => setPergunta(null)}
+                    aoConfirmar={() => comSenha(`${API}/usuarios/${u.id}/nova-senha`, pergunta.form)} />
+                )}
               </form>
             )}
             {u.segunda_etapa && (
@@ -307,7 +324,11 @@ export function Pessoas({ dados, senha, aoGerar }: {
                 <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}><i className="bi bi-shield-x"></i> Desligar a segunda etapa (perdeu o celular)</button>
               </form>
             )}
-            {u.pode_ver_como && <VerComo u={u} ocupado={entrando} aoEntrar={verComo} />}
+            {u.pode_ver_como && (
+              <VerComo u={u} ocupado={entrando} aoEntrar={verComo}
+                perguntando={pergunta?.de === 'agir' && pergunta.id === u.id}
+                aoPerguntar={() => setPergunta({ de: 'agir', id: u.id })} aoCancelar={() => setPergunta(null)} />
+            )}
           </details>
         )) : <div className="fc-vazio">Nenhuma pessoa cadastrada.</div>}
       </div>

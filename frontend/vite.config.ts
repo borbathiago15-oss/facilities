@@ -5,7 +5,7 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   base: '/static/app/',
   build: {
@@ -26,8 +26,12 @@ export default defineConfig({
       },
     },
   },
+  // Os testes de src/estaticos carregam os scripts do Flask (``?raw``): fora de
+  // frontend/, o Vite só abre o que estiver aqui. Vale SÓ nos testes; o
+  // servidor de desenvolvimento e o build ficam como antes.
+  server: mode === 'test' ? { fs: { allow: ['.', '../facilities/static/js'] } } : undefined,
   test: {
     environment: 'jsdom',
     setupFiles: ['src/testes.ts'],
   },
-});
+}));

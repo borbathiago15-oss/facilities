@@ -301,6 +301,18 @@
   var ocupado = false;
   var ultimaSituacao = '';   // '' | 'sessao' | 'rede'
 
+  // O servidor RECUSOU um item guardado. Sem este aviso a tela que o guardou
+  // seguia dizendo "guardada (ainda não confirmada)" sobre algo que não vai
+  // ser registrado.
+  function avisarRecusado(it, mensagem) {
+    try {
+      window.dispatchEvent(new CustomEvent('trino-fila:recusado', {detail: {
+        id: it.id, tipo: it.tipo, rotulo: it.rotulo || '',
+        ponto: (it.corpo && it.corpo.ponto) || null, mensagem: mensagem || ''
+      }}));
+    } catch (e) { /* navegador sem CustomEvent: o painel da fila mostra */ }
+  }
+
   function enviarPendentes() {
     if (ocupado) { return Promise.resolve(); }
     var trabalho = function () {
@@ -343,7 +355,10 @@
                 }
                 if (r.tipo === 'conflito') {
                   it.estado = 'conflito'; it.mensagem = r.mensagem;
-                  return gravar(it).then(function () { return true; });
+                  return gravar(it).then(function () {
+                    avisarRecusado(it, r.mensagem);
+                    return true;
+                  });
                 }
                 ultimaSituacao = r.tipo;   // rede ou sessão: para e tenta depois
                 return false;
@@ -507,24 +522,125 @@
           caixa.textContent = textoDoItem(item) || '(sem texto)';
           return;
         }
+        var caixaDoItem = alvo.closest('.fila-item');
+        var reenviar = function () {
+          var novo = Object.assign({}, item, {estado: 'pendente', mensagem: ''});
+          if (acao === 'forcar') { novo.forcar = true; }
+          return gravar(novo).then(function () { fundo.remove(); enviarPendentes(); });
+        };
+        var SEM_APARELHO = 'o aparelho não deixou mexer no que está guardado. ' +
+          'Feche o sistema, abra de novo e tente outra vez.';
         if (acao === 'descartar') {
-          var aviso = item.estado === 'aviso' ? 'Dispensar este aviso?' :
+          var soAviso = item.estado === 'aviso';
+          perguntarNoItem(caixaDoItem, soAviso ? 'Dispensar este aviso?' :
             'Descartar apaga deste aparelho o que foi escrito e NÃO envia. ' +
-            'Não dá para desfazer. Descartar mesmo assim?';
-          if (!confirm(aviso)) { return; }
-          apagar(item.id).then(function () { fundo.remove(); desenhar(); });
+            'Não dá para desfazer. Descartar mesmo assim?',
+            soAviso ? 'Sim, dispensar' : 'Sim, descartar',
+            function () { return apagar(item.id).then(function () { fundo.remove(); desenhar(); }); },
+            'Não foi possível descartar: ' + SEM_APARELHO);
           return;
         }
-        if (acao === 'retentar' || acao === 'forcar') {
-          if (acao === 'forcar' && !confirm(
-              'Enviar mesmo assim grava o que você escreveu POR CIMA do que ' +
-              'foi salvo depois na auditoria. Continuar?')) { return; }
-          item.estado = 'pendente';
-          item.mensagem = '';
-          if (acao === 'forcar') { item.forcar = true; }
-          gravar(item).then(function () { fundo.remove(); enviarPendentes(); });
+        if (acao === 'forcar') {
+          perguntarNoItem(caixaDoItem,
+            'Enviar mesmo assim grava o que você escreveu POR CIMA do que ' +
+            'foi salvo depois na auditoria. Continuar?',
+            'Sim, enviar mesmo assim', reenviar,
+            'Não foi possível preparar o envio: ' + SEM_APARELHO);
+          return;
+        }
+        if (acao === 'retentar') {
+          dizerFalha(caixaDoItem, '');
+          reenviar().catch(function () {
+            dizerFalha(caixaDoItem, 'Não foi possível preparar o envio: ' + SEM_APARELHO);
+          });
         }
       });
+    });
+  }
+
+  // ── Perguntas na própria tela ─────────────────────────────────────────
+  // A caixa do navegador (confirm) não aparece no aplicativo instalado, em
+  // navegador embutido nem com "não mostrar mais diálogos": respondia "não"
+  // sozinha e o botão parecia morto. A pergunta é um quadro da página.
+  function elemento(tag, classe, texto) {
+    var el = document.createElement(tag);
+    el.className = classe;
+    if (texto) { el.textContent = texto; }
+    return el;
+  }
+
+  // → o quadro; `responder(true|false)` sai uma vez só.
+  function quadroDePergunta(texto, rotuloSim, responder) {
+    var quadro = elemento('div', 'alert alert-warning small mt-2 mb-0 fila-pergunta');
+    quadro.setAttribute('role', 'alertdialog');
+    quadro.setAttribute('aria-label', 'Confirmação');
+    texto.split('\n\n').forEach(function (p) { quadro.appendChild(elemento('p', 'mb-2', p)); });
+    var botoes = elemento('div', 'd-flex flex-wrap gap-2');
+    var sim = elemento('button', 'btn btn-primary btn-sm fw-bold', rotuloSim);
+    var nao = elemento('button', 'btn btn-outline-secondary btn-sm', 'Cancelar');
+    var respondido = false;
+    [[sim, true], [nao, false]].forEach(function (par) {
+      par[0].type = 'button';
+      par[0].setAttribute('data-resposta', par[1] ? 'sim' : 'nao');
+      par[0].addEventListener('click', function () {
+        if (respondido) { return; }
+        respondido = true;
+        responder(par[1]);
+      });
+      botoes.appendChild(par[0]);
+    });
+    quadro.appendChild(botoes);
+    return quadro;
+  }
+
+  function dizerFalha(caixa, texto) {
+    var aviso = caixa.querySelector('.fila-item-falha');
+    if (!aviso) {
+      if (!texto) { return; }
+      aviso = elemento('div', 'alert alert-danger small mt-2 mb-0 fila-item-falha');
+      aviso.setAttribute('role', 'alert');
+      caixa.appendChild(aviso);
+    }
+    aviso.textContent = texto;
+    aviso.hidden = !texto;
+  }
+
+  // Pergunta dentro do item da fila, no lugar dos botões dele. `fazer`
+  // devolve uma Promise; se falhar, o item diz o motivo e o que fazer.
+  function perguntarNoItem(caixa, texto, rotuloSim, fazer, falha) {
+    var acoes = caixa.querySelector('.fila-item-acoes');
+    dizerFalha(caixa, '');
+    var quadro = quadroDePergunta(texto, rotuloSim, function (sim) {
+      quadro.remove();
+      acoes.hidden = false;
+      if (sim) { fazer().catch(function () { dizerFalha(caixa, falha); }); }
+    });
+    acoes.hidden = true;
+    caixa.appendChild(quadro);
+    // O foco no "Cancelar": um Enter sem querer não apaga nada.
+    quadro.querySelector('[data-resposta="nao"]').focus();
+  }
+
+  // A pergunta do "Sair", por cima da tela. → Promise<boolean>
+  var fecharPerguntaDeSaida = null;
+  function perguntarSaida(texto) {
+    if (fecharPerguntaDeSaida) { fecharPerguntaDeSaida(false); }
+    return new Promise(function (ok) {
+      var fundo = elemento('div', 'fila-painel-fundo');
+      var painel = elemento('div', 'fila-painel');
+      var responder = function (sim) {
+        fecharPerguntaDeSaida = null;
+        fundo.remove();
+        ok(sim);
+      };
+      var quadro = quadroDePergunta(texto, 'Sair mesmo assim', responder);
+      painel.appendChild(quadro);
+      fundo.appendChild(painel);
+      // Tocar fora do quadro é ficar.
+      fundo.addEventListener('click', function (ev) { if (ev.target === fundo) { responder(false); } });
+      document.body.appendChild(fundo);
+      fecharPerguntaDeSaida = responder;
+      quadro.querySelector('[data-resposta="nao"]').focus();
     });
   }
 
@@ -545,13 +661,15 @@
   function conferirSaida() {
     return todos().then(function (itens) { return meus(itens).length; }, function () { return 0; })
       .then(function (n) {
-        if (n && !confirm(
-            'Há ' + n + (n > 1 ? ' envios guardados' : ' envio guardado') +
-            ' neste aparelho, ainda sem subir.\n\nEles continuam guardados e ' +
-            'sobem sozinhos quando VOCÊ entrar de novo neste aparelho com ' +
-            'conexão. Ninguém mais consegue enviá-los.\n\nSair mesmo assim?')) {
-          return false;
-        }
+        if (!n) { return true; }
+        return perguntarSaida(
+          'Há ' + n + (n > 1 ? ' envios guardados' : ' envio guardado') +
+          ' neste aparelho, ainda sem subir.\n\nEles continuam guardados e ' +
+          'sobem sozinhos quando VOCÊ entrar de novo neste aparelho com ' +
+          'conexão. Ninguém mais consegue enviá-los.\n\nSair mesmo assim?');
+      })
+      .then(function (sair) {
+        if (!sair) { return false; }
         return apagarTelasGuardadas().then(function () { return true; });
       })
       // Falha ao conferir (banco do aparelho bloqueado) não prende ninguém

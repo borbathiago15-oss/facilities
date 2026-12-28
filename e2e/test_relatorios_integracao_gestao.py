@@ -80,20 +80,23 @@ def test_o_relatorio_do_cliente(servidor, navegador, perfil, relatorios):
         pg.get_by_role('link', name='Voltar ao relatório').click()
         pg.wait_for_url(f'**{relatorios}/relatorios/cliente/{lid}/{passado}')
         _pronta(pg, 'relatorio-cliente')
-        # A liberação real pede a confirmação: recusada, nada muda.
-        perguntas = []
-        pg.once('dialog', lambda d: (perguntas.append(d.message), d.dismiss()))
+        # A liberação real pede a confirmação NA TELA (a janela do navegador
+        # pode ser suprimida): cancelada, nada muda.
         pg.get_by_role('button', name='Liberar para o cliente').click()
-        assert 'LIBERAÇÃO REAL' in perguntas[0] and 'GL Armazém 1' in perguntas[0]
+        pergunta = pg.get_by_role('alertdialog')
+        assert 'LIBERAÇÃO REAL' in pergunta.inner_text() and 'GL Armazém 1' in pergunta.inner_text()
+        pergunta.get_by_role('button', name='Cancelar').click()
         assert servidor['sql']('SELECT COUNT(*) FROM relatorios_cliente WHERE client_id = ? '
                                'AND liberado_em IS NOT NULL', lid) == [(0,)]
         assert pg.locator('text=ainda não liberado ao cliente').count() == 1
-        pg.once('dialog', lambda d: d.accept())
-        _enviar(pg, 'Liberar para o cliente', 'Relatório liberado', 'relatorio-cliente')
+        pg.get_by_role('button', name='Liberar para o cliente').click()
+        _enviar(pg, 'Sim, liberar para o cliente', 'Relatório de', 'relatorio-cliente')
         assert pg.locator('text=liberado ao cliente em').count() == 1
+        assert 'liberado para' in pg.get_by_test_id('liberacao').inner_text()
         assert servidor['sql']('SELECT liberado_em IS NOT NULL FROM relatorios_cliente '
                                'WHERE client_id = ?', lid) == [(1,)]
-        _enviar(pg, 'Recolher do portal', 'Relatório recolhido', 'relatorio-cliente')
+        pg.get_by_role('button', name='Retirar do cliente').click()
+        _enviar(pg, 'Sim, retirar do cliente', 'Relatório retirado', 'relatorio-cliente')
         assert servidor['sql']('SELECT liberado_em IS NULL FROM relatorios_cliente '
                                'WHERE client_id = ?', lid) == [(1,)]
         pg.locator('.breadcrumb').get_by_role('link', name='Relatórios').click()

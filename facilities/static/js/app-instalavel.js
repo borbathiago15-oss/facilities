@@ -64,19 +64,43 @@
         faixa.remove();
       });
       faixa.querySelector('.faixa-versao-sim').addEventListener('click', function () {
+        if (digitado) { perguntar(faixa); return; }
         atualizar(this);
       });
       document.body.appendChild(faixa);
     }
 
+    // Há algo digitado e não salvo: a própria faixa vira a pergunta (a caixa
+    // do navegador não aparece no aplicativo instalado, e o botão parecia
+    // não fazer nada). "Cancelar" devolve a faixa como estava.
+    function perguntar(faixa) {
+      var antes = Array.prototype.slice.call(faixa.childNodes);
+      antes.forEach(function (n) { faixa.removeChild(n); });
+      var quadro = document.createElement('div');
+      quadro.className = 'w-100';
+      quadro.setAttribute('role', 'alertdialog');
+      quadro.setAttribute('aria-label', 'Confirmação');
+      quadro.innerHTML =
+        '<p class="mb-2">Há algo digitado nesta tela que ainda não foi salvo. Atualizar agora ' +
+        'recarrega a tela e o que não foi salvo se perde. Atualizar mesmo assim?</p>' +
+        '<span class="faixa-versao-botoes">' +
+        '<button type="button" class="faixa-versao-nao">Cancelar</button>' +
+        '<button type="button" class="faixa-versao-sim">Atualizar mesmo assim</button>' +
+        '</span>';
+      quadro.querySelector('.faixa-versao-nao').addEventListener('click', function () {
+        quadro.remove();
+        antes.forEach(function (n) { faixa.appendChild(n); });
+      });
+      quadro.querySelector('.faixa-versao-sim').addEventListener('click', function () {
+        atualizar(this);
+      });
+      faixa.appendChild(quadro);
+      quadro.querySelector('.faixa-versao-nao').focus();
+    }
+
     function atualizar(botao) {
       if (navigator.onLine === false) {
         botao.textContent = 'Sem conexão agora';
-        return;
-      }
-      if (digitado && !window.confirm(
-        'Há algo digitado nesta tela que ainda não foi salvo. Atualizar agora ' +
-        'recarrega a tela e o que não foi salvo se perde. Atualizar mesmo assim?')) {
         return;
       }
       botao.disabled = true;

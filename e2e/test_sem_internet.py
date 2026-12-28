@@ -152,7 +152,6 @@ def test_a_nova_passagem_abre_da_copia_sem_sinal(servidor, navegador, perfil, pa
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        pg.on('dialog', lambda d: d.accept())
         entrar(pg, servidor['base'], 'ana@e2e.test')
         _com_service_worker(pg)
         abrir(pg, servidor['base'] + passagem + '/turno', 'passagem')

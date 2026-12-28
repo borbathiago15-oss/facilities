@@ -140,23 +140,142 @@ describe('nova passagem', () => {
     }
   });
 
+  // As perguntas são campos da própria tela: a caixa do navegador (prompt,
+  // alert) não aparece no aplicativo instalado, e o botão parecia morto.
+  const RESOLVER = 'O que foi feito para resolver?';
+  const TENTOU = 'O que você tentou? (fica para o próximo turno)';
+  const naPendencia = () => chamadas.filter((c) => c.url.includes('/api/pendencias/31/'));
+  const quadro = () => within(screen.getByTestId('pergunta'));
+  const recusa = (error: string) => vi.mocked(globalThis.fetch).mockImplementationOnce(async (url, init) => {
+    chamadas.push({ url: String(url), init });
+    return new Response(JSON.stringify({ error }), { status: 409 });
+  });
+
   it('resolver a última pendência leva à aba da passagem', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('Liguei e resolvi');
+    const caixas = [vi.spyOn(window, 'prompt'), vi.spyOn(window, 'alert'), vi.spyOn(window, 'confirm')];
     abrir();
     await userEvent.click(screen.getByRole('button', { name: 'Resolver' }));
+    expect(screen.getByRole('textbox', { name: RESOLVER })).toHaveFocus();
+    expect(naPendencia()).toHaveLength(0);
+    await userEvent.click(quadro().getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByTestId('pergunta')).toBeNull();
+    expect(naPendencia()).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Resolver' }));
+    await userEvent.click(quadro().getByRole('button', { name: 'Enviar' }));
+    expect(quadro().getByRole('alert')).toHaveTextContent('Diga em uma linha o que foi feito.');
+    expect(naPendencia()).toHaveLength(0);
+    await userEvent.type(screen.getByRole('textbox', { name: RESOLVER }), 'Liguei e resolvi');
+    await userEvent.click(quadro().getByRole('button', { name: 'Enviar' }));
     await waitFor(() => expect(screen.getByRole('tab', { name: /Passagem de turno/ })).toHaveClass('ativa'));
-    const envio = chamadas.find((c) => c.url === '/passagem-de-turno/api/pendencias/31/resolver')!;
-    expect(JSON.parse(String(envio.init!.body))).toEqual({ resolucao: 'Liguei e resolvi', data_turno: '2026-11-01',
-      turno: '2º Turno', configuracao_id: 7 });
+    expect(naPendencia()).toHaveLength(1);
+    expect(naPendencia()[0].url).toBe('/passagem-de-turno/api/pendencias/31/resolver');
+    expect(JSON.parse(String(naPendencia()[0].init!.body))).toEqual({ resolucao: 'Liguei e resolvi',
+      data_turno: '2026-11-01', turno: '2º Turno', configuracao_id: 7 });
     expect(screen.getByText('Todas as pendências recebidas foram baixadas.')).toBeInTheDocument();
+    caixas.forEach((c) => expect(c).not.toHaveBeenCalled());
   });
 
   it('"Continua" mostra na hora o que se tentou, com o nome de quem tentou', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('Liguei para o CD');
     abrir();
     await userEvent.click(screen.getByRole('button', { name: 'Continua' }));
+    expect(naPendencia()).toHaveLength(0);
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByTestId('pergunta')).toBeNull();
+    expect(naPendencia()).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Continua' }));
+    await userEvent.type(screen.getByRole('textbox', { name: TENTOU }), 'Liguei para o CD{Enter}');
     await screen.findByText('Liguei para o CD');
     expect(screen.getByText('— Ana Souza, agora')).toBeInTheDocument();
+    expect(screen.queryByTestId('pergunta')).toBeNull();
+    expect(naPendencia()).toHaveLength(1);
+    expect(naPendencia()[0].url).toBe('/passagem-de-turno/api/pendencias/31/nota');
+  });
+
+  it('a recusa e a falta de rede na pendência aparecem no cartão, sem apagar o texto', async () => {
+    abrir();
+    await userEvent.click(screen.getByRole('button', { name: 'Resolver' }));
+    await userEvent.type(screen.getByRole('textbox', { name: RESOLVER }), 'Feito');
+    recusa('Essa pendência já foi resolvida.');
+    await userEvent.click(quadro().getByRole('button', { name: 'Enviar' }));
+    expect(await quadro().findByRole('alert')).toHaveTextContent('Essa pendência já foi resolvida.');
+    expect(screen.getByRole('textbox', { name: RESOLVER })).toHaveValue('Feito');
+    expect(document.getElementById('pendencia-31')).not.toBeNull();
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError('sem rede'));
+    await userEvent.click(quadro().getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(quadro().getByRole('alert')).toHaveTextContent('Falha de rede.'));
+    expect(screen.getByRole('textbox', { name: RESOLVER })).toHaveValue('Feito');
+    // "Continua" abre a outra pergunta, limpa.
+    await userEvent.click(screen.getByRole('button', { name: 'Continua' }));
+    expect(screen.getByRole('textbox', { name: TENTOU })).toHaveValue('');
+    expect(quadro().queryByRole('alert')).toBeNull();
+    recusa('Essa pendência já foi resolvida.');
+    await userEvent.type(screen.getByRole('textbox', { name: TENTOU }), 'Liguei{Enter}');
+    expect(await quadro().findByRole('alert')).toHaveTextContent('Essa pendência já foi resolvida.');
+  });
+
+  function comTarefa(aoResponder: () => Response = () => new Response('{}', { status: 200 })) {
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      chamadas.push({ url: String(url), init });
+      if (String(url).endsWith('/responder')) return aoResponder();
+      return new Response(JSON.stringify({ tarefas: [{ id: 5, titulo: 'Conferir a câmara', forma_resposta: 'numero',
+        status: 'pendente', descricao: '' }] }), { status: 200 });
+    });
+    abrir(dados({ pendencias: [] }));
+    return screen.findByText('Conferir a câmara');
+  }
+  const respostas = () => chamadas.filter((c) => c.url.endsWith('/tarefas-turno/5/responder'));
+  const PORQUE = 'Por que não foi possível fazer?';
+
+  it('"Fiz" sem resposta avisa no cartão e não envia; com resposta envia uma vez', async () => {
+    const caixa = vi.spyOn(window, 'alert');
+    await comTarefa();
+    await userEvent.click(screen.getByRole('button', { name: 'Fiz' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Responda antes de marcar como feita.');
+    expect(respostas()).toHaveLength(0);
+    await userEvent.type(screen.getByPlaceholderText('responda com o número'), '4');
+    await userEvent.click(screen.getByRole('button', { name: 'Fiz' }));
+    await waitFor(() => expect(respostas()).toHaveLength(1));
+    expect(JSON.parse(String(respostas()[0].init!.body))).toEqual({ resposta: '4', virou_pendencia: false });
+    expect(caixa).not.toHaveBeenCalled();
+  });
+
+  it('"Não deu" pede o motivo na tela: cancelar não envia, enviar vai uma vez', async () => {
+    const caixa = vi.spyOn(window, 'prompt');
+    await comTarefa();
+    const naoDeu = screen.getByRole('button', { name: /Não deu/ });
+    await userEvent.click(naoDeu);
+    expect(screen.getByRole('textbox', { name: PORQUE })).toHaveFocus();
+    expect(respostas()).toHaveLength(0);
+    await userEvent.click(quadro().getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByTestId('pergunta')).toBeNull();
+    expect(respostas()).toHaveLength(0);
+    await userEvent.click(naoDeu);
+    await userEvent.click(quadro().getByRole('button', { name: 'Enviar' }));
+    expect(quadro().getByRole('alert')).toHaveTextContent('Diga em uma linha por que não foi possível fazer.');
+    expect(respostas()).toHaveLength(0);
+    await userEvent.type(screen.getByRole('textbox', { name: PORQUE }), 'Câmara trancada');
+    await userEvent.click(quadro().getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(respostas()).toHaveLength(1));
+    expect(JSON.parse(String(respostas()[0].init!.body))).toEqual({ resposta: 'Câmara trancada', virou_pendencia: true });
+    expect(caixa).not.toHaveBeenCalled();
+  });
+
+  it('a recusa e a falta de rede na tarefa aparecem no cartão', async () => {
+    let semRede = false;
+    await comTarefa(() => {
+      if (semRede) throw new TypeError('sem rede');
+      return new Response('{"error": "Essa tarefa já foi respondida."}', { status: 409 });
+    });
+    await userEvent.type(screen.getByPlaceholderText('responda com o número'), '4');
+    await userEvent.click(screen.getByRole('button', { name: 'Fiz' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Essa tarefa já foi respondida.');
+    expect(screen.getByPlaceholderText('responda com o número')).toHaveValue('4');
+    expect(screen.getByRole('button', { name: 'Fiz' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: /Não deu/ }));
+    semRede = true;
+    await userEvent.type(screen.getByRole('textbox', { name: PORQUE }), 'Trancada{Enter}');
+    await waitFor(() => expect(quadro().getByRole('alert')).toHaveTextContent('Falha de rede.'));
+    expect(screen.getByRole('textbox', { name: PORQUE })).toHaveValue('Trancada');
   });
 
   it('a tarefa da gestão aparece antes das perguntas e pede confirmação ao encerrar', async () => {

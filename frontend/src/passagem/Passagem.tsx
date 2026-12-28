@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { enviarBruto } from '../api';
-import { Confirmacao } from '../cadastros/comum';
+import { Confirmacao, PerguntaComTexto } from '../Confirmacao';
 import {
   avisoDoEnvio, bloqueioDoEnvio, chaveDaArea, chaveDe, coletar, confirmacaoDasTarefas, type Escolha,
   escolherTurno, idadeDaPendencia, jaEncerrado, modeloEmUso, perguntasDe, type Resposta, rotuloDoTurno,
@@ -22,6 +22,8 @@ import {
 } from './regras';
 import type { Anterior, DadosDaPassagem, Modelo, Pendencia, Pergunta, Rascunho, TarefaDaGestao } from './tipos';
 import './passagem.css';
+
+const SEM_REDE = 'Falha de rede. Confira a internet e tente de novo.';
 
 const SEM_MODELO_NA_AREA = 'Esta área ainda não tem um modelo de passagem cadastrado. ' +
   'Peça ao gestor do contrato ou ao administrador para cadastrar o modelo.';
@@ -204,9 +206,30 @@ function BlocoAnterior({ a, visivel }: { a: Anterior; visivel: boolean }) {
 
 // ── Uma pendência em aberto: Resolver / Continua ─────────────────────────
 
+// Os dois pedem uma linha, num campo do próprio cartão.
+const PERGUNTAS_DA_PENDENCIA = {
+  resolver: { pergunta: 'O que foi feito para resolver?', falta: 'Diga em uma linha o que foi feito.' },
+  nota: { pergunta: 'O que você tentou? (fica para o próximo turno)', falta: 'Diga em uma linha o que você tentou.' },
+};
+
 function CartaoPendencia({ p, resolver, anotar }: {
-  p: Pendencia; resolver: () => void; anotar: () => void;
+  p: Pendencia;
+  /** Devolvem o motivo quando não deu, ou null quando deu certo. */
+  resolver: (texto: string) => Promise<string | null>; anotar: (texto: string) => Promise<string | null>;
 }) {
+  const [aberta, setAberta] = useState<keyof typeof PERGUNTAS_DA_PENDENCIA | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const abrir = (qual: keyof typeof PERGUNTAS_DA_PENDENCIA | null) => { setErro(null); setAberta(qual); };
+  const enviar = (texto: string) => {
+    setErro(null);
+    setOcupado(true);
+    (aberta === 'resolver' ? resolver : anotar)(texto).then((falha) => {
+      setOcupado(false);
+      if (falha) { setErro(falha); return; }
+      setAberta(null);
+    });
+  };
   return (
     <div className={'diario-pending dt-pend' + (p.vencida ? ' vencida' : '')} id={'pendencia-' + p.id}
       data-id={p.id}>
@@ -229,9 +252,15 @@ function CartaoPendencia({ p, resolver, anotar }: {
         </div>
       )}
       <div className="dt-pend-acoes">
-        <button type="button" className="btn btn-sm btn-outline-success" onClick={resolver}>Resolver</button>
-        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={anotar}>Continua</button>
+        <button type="button" className="btn btn-sm btn-outline-success" disabled={ocupado || aberta === 'resolver'}
+          onClick={() => abrir('resolver')}>Resolver</button>
+        <button type="button" className="btn btn-sm btn-outline-secondary" disabled={ocupado || aberta === 'nota'}
+          onClick={() => abrir('nota')}>Continua</button>
       </div>
+      {aberta && (
+        <PerguntaComTexto key={aberta} {...PERGUNTAS_DA_PENDENCIA[aberta]} ocupado={ocupado} erro={erro}
+          aoEnviar={enviar} aoCancelar={() => abrir(null)} />
+      )}
     </div>
   );
 }
@@ -245,6 +274,9 @@ const FORMA_AJUDA: Record<string, string> = {
 function CartaoTarefa({ t, respondida }: { t: TarefaDaGestao; respondida: () => void }) {
   const [resp, setResp] = useState('');
   const [ocupado, setOcupado] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  // "Não deu": o motivo é pedido num campo do próprio cartão.
+  const [naoDeu, setNaoDeu] = useState(false);
   if (t.status !== 'pendente') {
     const feita = t.status === 'feita';
     return (
@@ -256,25 +288,23 @@ function CartaoTarefa({ t, respondida }: { t: TarefaDaGestao; respondida: () => 
       </div></div>
     );
   }
-  const responder = (virou: boolean) => {
-    let texto = resp.trim();
-    if (virou) {
-      texto = (window.prompt('Por que não foi possível fazer?') || '').trim();
-      if (!texto) return;
-    } else if (!texto) {
-      window.alert('Responda antes de marcar como feita.');
-      return;
-    }
-    const botao = virou ? 'pend' : 'fiz';
-    setOcupado(botao);
+  const responder = (texto: string, virou: boolean) => {
+    setErro(null);
+    setOcupado(virou ? 'pend' : 'fiz');
     enviarBruto('/passagem-de-turno/api/tarefas-turno/' + t.id + '/responder', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ resposta: texto, virou_pendencia: virou }),
     }).then((r) => r.json().then((x) => ({ ok: r.ok, x })))
       .then((res) => {
-        if (!res.ok) { window.alert(res.x.error || 'Não foi possível responder.'); setOcupado(null); return; }
+        if (!res.ok) { setErro(res.x.error || 'Não foi possível responder.'); setOcupado(null); return; }
         respondida();
-      }).catch(() => { window.alert('Falha de rede.'); setOcupado(null); });
+      }).catch(() => { setErro(SEM_REDE); setOcupado(null); });
+  };
+  const fiz = () => {
+    setNaoDeu(false);
+    const texto = resp.trim();
+    if (!texto) { setErro('Responda antes de marcar como feita.'); return; }
+    responder(texto, false);
   };
   return (
     <div className="card shadow-sm border-0 mb-2" data-tarefa={t.id}>
@@ -296,12 +326,18 @@ function CartaoTarefa({ t, respondida }: { t: TarefaDaGestao; respondida: () => 
         </div>
         <div className="d-flex gap-2 mt-2">
           <button type="button" className="btn btn-sm btn-outline-success dt-tg-fiz dt-tg-botao"
-            disabled={ocupado === 'fiz'} onClick={() => responder(false)}>Fiz</button>
+            disabled={!!ocupado} onClick={fiz}>Fiz</button>
           {/* A segunda saída: sem ela, quem não conseguiu fazer só teria a
               opção de mentir ou deixar em branco. */}
           <button type="button" className="btn btn-sm btn-outline-warning dt-tg-pend dt-tg-botao"
-            disabled={ocupado === 'pend'} onClick={() => responder(true)}>Não deu — vira pendência</button>
+            disabled={!!ocupado || naoDeu} onClick={() => { setErro(null); setNaoDeu(true); }}>
+            Não deu — vira pendência</button>
         </div>
+        {naoDeu
+          ? <PerguntaComTexto pergunta="Por que não foi possível fazer?"
+              falta="Diga em uma linha por que não foi possível fazer." ocupado={!!ocupado} erro={erro}
+              aoEnviar={(texto) => responder(texto, true)} aoCancelar={() => { setErro(null); setNaoDeu(false); }} />
+          : erro && <div className="alert alert-danger small py-1 px-2 mt-2 mb-0" role="alert">{erro}</div>}
       </div>
     </div>
   );
@@ -444,8 +480,9 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
     if (m) document.getElementById(m)?.scrollIntoView();
   }, []);
 
+  // Devolve o motivo quando não deu (o cartão mostra junto do campo), ou null.
   const enviarNaPendencia = (id: number, caminho: string, corpo: Record<string, unknown>,
-    erroPadrao: string, aoDarCerto: () => void) => {
+    erroPadrao: string, aoDarCerto: () => void): Promise<string | null> => {
     corpo.data_turno = dia;
     corpo.turno = turno;
     corpo.configuracao_id = cfg ? cfg.id : null;
@@ -453,35 +490,25 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
     }).then((r) => r.json().then((x) => ({ ok: r.ok, x })))
       .then((res) => {
-        if (!res.ok) { window.alert(res.x.error || erroPadrao); return; }
+        if (!res.ok) return (res.x.error as string) || erroPadrao;
         aoDarCerto();
-      }).catch(() => { window.alert('Falha de rede.'); });
+        return null;
+      }).catch(() => SEM_REDE);
   };
 
-  const resolverPendencia = (id: number) => {
-    let texto = window.prompt('O que foi feito para resolver?');
-    if (texto === null) return;
-    texto = texto.trim();
-    if (!texto) { window.alert('Diga em uma linha o que foi feito.'); return; }
+  const resolverPendencia = (id: number, texto: string) =>
     enviarNaPendencia(id, 'resolver', { resolucao: texto }, 'Não foi possível resolver.', () => {
-      const resta = pendencias.filter((p) => p.id !== id);
-      setPendencias(resta);
+      setPendencias((lista) => lista.filter((p) => p.id !== id));
       // Resolveu a última: o que resta do turno é entregar.
-      if (!resta.length) mostrarPainel('passagem');
+      if (pendencias.every((p) => p.id === id)) mostrarPainel('passagem');
     });
-  };
 
-  const anotarPendencia = (id: number) => {
-    let texto = window.prompt('O que você tentou? (fica para o próximo turno)');
-    if (texto === null) return;
-    texto = texto.trim();
-    if (!texto) return;
+  const anotarPendencia = (id: number, texto: string) =>
     enviarNaPendencia(id, 'nota', { texto }, 'Não foi possível anotar.', () => {
       const quem = (dados.usuario.nome || '').trim();
       setPendencias((lista) => lista.map((p) => (p.id === id
-        ? { ...p, ultima_tentativa: { texto: texto as string, quem, quando: 'agora' } } : p)));
+        ? { ...p, ultima_tentativa: { texto, quem, quando: 'agora' } } : p)));
     });
-  };
 
   // ── Salvar ──
   const [ocupado, setOcupado] = useState(false);
@@ -827,8 +854,8 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
               </div>
               <div className="card-body">
                 {pendencias.map((p) => (
-                  <CartaoPendencia p={p} key={p.id} resolver={() => resolverPendencia(p.id)}
-                    anotar={() => anotarPendencia(p.id)} />
+                  <CartaoPendencia p={p} key={p.id} resolver={(texto) => resolverPendencia(p.id, texto)}
+                    anotar={(texto) => anotarPendencia(p.id, texto)} />
                 ))}
                 {!pendencias.length && <div className="dt-vazio">Todas as pendências recebidas foram baixadas.</div>}
               </div>

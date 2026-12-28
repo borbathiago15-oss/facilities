@@ -190,16 +190,16 @@ def test_as_pessoas_e_os_locais(servidor, navegador, perfil, conta):
         # Gerar a senha pede a senha do próprio administrador: errada, nada muda.
         gerar = paula.locator('form', has=pg.get_by_role('button', name='Gerar senha temporária'))
         gerar.get_by_label('Sua senha atual').fill('senha-errada')
-        pg.once('dialog', lambda d: d.accept())
         paula.get_by_role('button', name='Gerar senha temporária').click()
+        pg.get_by_role('button', name='Sim, gerar a senha').click()
         _recado(pg, 'A sua senha não confere. Nada foi alterado.', 'pessoas')
         paula = pg.locator('details', has=pg.locator('summary', has_text='Paula Editada'))
         if paula.get_attribute('open') is None:
             paula.locator('summary').click()
         gerar = paula.locator('form', has=pg.get_by_role('button', name='Gerar senha temporária'))
         gerar.get_by_label('Sua senha atual').fill(SENHA)
-        pg.once('dialog', lambda d: d.accept())
         paula.get_by_role('button', name='Gerar senha temporária').click()
+        pg.get_by_role('button', name='Sim, gerar a senha').click()
         _recado(pg, 'Senha temporária de Paula Editada:', 'pessoas')
         assert _senha_do_recado(pg) != senha
 
@@ -284,12 +284,13 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
 
         # "Ver e testar envios": pede confirmação, e o chamado fica em nome da Sueli.
         pg.locator('summary', has_text='Sueli Supervisora').click()
-        avisos = []
-        pg.once('dialog', lambda d: (avisos.append(d.message), d.accept()))
         pg.get_by_role('button', name='Ver como Sueli Supervisora e testar envios').click()
+        pergunta = pg.get_by_role('alertdialog', name='Confirmação')
+        assert 'fica gravado em nome de Sueli Supervisora' in pergunta.inner_text()
+        _sem_rolagem(pg, 'a pergunta do Ver como')
+        pergunta.get_by_role('button', name='Sim, ver e testar envios').click()
         pg.wait_for_url('**/novo/app')
         pg.get_by_role('heading', name=saudacao('Sueli')).wait_for()
-        assert 'fica gravado em nome de Sueli Supervisora' in avisos[0]
         pg.get_by_test_id('faixa-ver-como').wait_for()
         assert 'Os envios valem' in pg.get_by_test_id('faixa-ver-como').inner_text()
         abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')

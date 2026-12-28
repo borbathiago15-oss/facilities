@@ -24,12 +24,17 @@ def _sem_rolagem_lateral(pg, tela):
     assert largura <= pg.viewport_size['width'], f'{tela} rola de lado ({largura}px)'
 
 
+def _responder(pg, pergunta, texto):
+    """A pergunta de uma linha, num campo da própria tela (sem caixa do
+    navegador): escreve e envia."""
+    pg.get_by_label(pergunta).fill(texto)
+    pg.get_by_test_id('pergunta').get_by_role('button', name='Enviar').click()
+
+
 def test_encerrar_ler_corrigir_e_receber(servidor, navegador, perfil, passagem):
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        respostas = {'prompt': 'Liguei para o CD e resolvi'}
-        pg.on('dialog', lambda d: d.accept(respostas['prompt']) if d.type == 'prompt' else d.accept())
         entrar(pg, servidor['base'], 'ana@e2e.test')
         abrir(pg, servidor['base'] + passagem + '/turno', 'passagem')
         # Sem pendência recebida, abre direto na passagem.
@@ -82,13 +87,13 @@ def test_encerrar_ler_corrigir_e_receber(servidor, navegador, perfil, passagem):
         assert pg.locator('.diario-pending', has_text='Repor papel toalha').is_visible()
         _sem_rolagem_lateral(pg, 'a nova passagem com pendência')
         # "Continua": o que se tentou aparece na hora, com o nome.
-        respostas['prompt'] = 'Liguei para o almoxarifado'
         pg.get_by_role('button', name='Continua').click()
+        _responder(pg, 'O que você tentou? (fica para o próximo turno)', 'Liguei para o almoxarifado')
         pg.locator('.dt-pend-tent', has_text='Liguei para o almoxarifado').wait_for()
         assert 'Ana Souza, agora' in pg.locator('.dt-pend-tent').inner_text()
         # "Resolver" a última: a pendência sai e a tela vai para a passagem.
-        respostas['prompt'] = 'Repus o papel'
         pg.get_by_role('button', name='Resolver').click()
+        _responder(pg, 'O que foi feito para resolver?', 'Repus o papel')
         esperar(pg, "document.querySelector('.dt-aba[data-painel=\"passagem\"]').classList.contains('ativa')")
         assert pg.locator('.diario-pending').count() == 0
         assert servidor['sql']("SELECT status FROM diario_operacional_pendencias") == [('resolvida',)]

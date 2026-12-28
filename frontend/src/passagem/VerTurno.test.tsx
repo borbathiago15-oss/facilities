@@ -37,18 +37,25 @@ describe('leitura da passagem', () => {
 
   it('o autor corrige com o motivo obrigatório', async () => {
     const enviar = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"error": "Fechou"}', { status: 409 }));
-    const alerta = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const caixa = vi.spyOn(window, 'alert');
     render(<VerTurno dados={dados({ pode_corrigir: true })} />);
     await userEvent.click(screen.getByRole('button', { name: /Corrigir/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Registrar a correção' }));
-    expect(alerta).toHaveBeenCalledWith('Diga em uma linha o que estava errado.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Diga em uma linha o que estava errado.');
     expect(enviar).not.toHaveBeenCalled();
     await userEvent.type(screen.getByLabelText(/O que estava errado/), 'Era o 2º');
     await userEvent.click(screen.getByRole('button', { name: 'Registrar a correção' }));
     expect(enviar.mock.calls[0][0]).toBe('/passagem-de-turno/api/turnos/9/corrigir');
     expect(JSON.parse(String(enviar.mock.calls[0][1]!.body))).toEqual({ data_turno: '2026-11-01', turno: '1º Turno',
       observacao: '', motivo: 'Era o 2º' });
-    await vi.waitFor(() => expect(alerta).toHaveBeenLastCalledWith('Fechou'));
+    await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Fechou'));
+    // O que foi digitado continua lá.
+    expect(screen.getByLabelText(/O que estava errado/)).toHaveValue('Era o 2º');
+    enviar.mockRejectedValueOnce(new TypeError('sem rede'));
+    await userEvent.click(screen.getByRole('button', { name: 'Registrar a correção' }));
+    await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('a correção não foi registrada'));
+    expect(screen.getByRole('button', { name: 'Registrar a correção' })).toBeEnabled();
+    expect(caixa).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(screen.queryByText('Corrigir esta passagem')).toBeNull();
   });

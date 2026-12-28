@@ -11,6 +11,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { enviarBruto } from '../api';
+import { PerguntaComTexto } from '../Confirmacao';
 import {
   bloqueioDaTarefa, decimal, faixaDoPainel, faltaNaTarefa, idade, pct, plural, prioridadeDoPainel, recorte,
   turnosDoModelo,
@@ -102,19 +103,30 @@ function ModalPendencia({ cliente, fechar }: { cliente: number; fechar: () => vo
   const [titulo, setTitulo] = useState('');
   const [descricao, setDescricao] = useState('');
   const [prioridade, setPrioridade] = useState('media');
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
   const salvar = () => {
+    setErro(null);
+    setOcupado(true);
     enviarBruto('/passagem-de-turno/api/pendencias', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client_id: cliente, titulo, descricao, prioridade }),
     }).then(json).then((res) => {
-      if (!res.ok) { window.alert(res.x.error || 'Não foi possível salvar.'); return; }
+      if (!res.ok) {
+        setErro(res.x.error || 'Não foi possível salvar. Recarregue a página e tente de novo.');
+        setOcupado(false);
+        return;
+      }
       window.location.reload();
+    }).catch(() => {
+      setErro('Falha de rede: a pendência não foi salva. Confira a internet e tente de novo.');
+      setOcupado(false);
     });
   };
   return (
     <Janela id="modalPendencia" titulo="Deixar pendência para a operação" fechar={fechar}
       rodape={<button className="btn btn-primary" type="button" data-acao="criarPendenciaGestor"
-        onClick={salvar}>Salvar</button>}>
+        disabled={ocupado} onClick={salvar}>Salvar</button>}>
       <label className="form-label" htmlFor="gestor-p-title">Pendência</label>
       <input id="gestor-p-title" className="form-control mb-2" value={titulo}
         onChange={(ev) => setTitulo(ev.target.value)} />
@@ -128,7 +140,37 @@ function ModalPendencia({ cliente, fechar }: { cliente: number; fechar: () => vo
         <option value="media">Média</option>
         <option value="alta">Alta</option>
       </select>
+      {erro && <div className="alert alert-danger mt-2 mb-0" role="alert">{erro}</div>}
     </Janela>
+  );
+}
+
+/** "marcar resolvida" pelo painel: o campo fica no próprio cartão da
+ *  pendência. A nota é obrigatória aqui também: o gestor que baixa a
+ *  pendência pelo painel deve a mesma frase que se pede ao encarregado. */
+function ResolverNoPainel({ id, fechar }: { id: number; fechar: () => void }) {
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const enviar = (texto: string) => {
+    setErro(null);
+    setOcupado(true);
+    enviarBruto('/passagem-de-turno/api/pendencias/' + id + '/resolver', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolucao: texto }),
+    }).then(json).then((res) => {
+      if (!res.ok) {
+        setErro(res.x.error || 'Não foi possível resolver. Recarregue a página e tente de novo.');
+        setOcupado(false);
+        return;
+      }
+      window.location.reload();
+    }).catch(() => {
+      setErro('Falha de rede: a pendência continua em aberto. Confira a internet e tente de novo.');
+      setOcupado(false);
+    });
+  };
+  return (
+    <PerguntaComTexto pergunta="O que foi feito para resolver?" falta="Diga em uma linha o que foi feito."
+      ocupado={ocupado} erro={erro} aoEnviar={enviar} aoCancelar={fechar} />
   );
 }
 
@@ -337,27 +379,18 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
   const fechar = useRef(() => setModal(null)).current;
   const d = dados.dados;
 
-  // A nota é obrigatória aqui também: o gestor que baixa a pendência pelo
-  // painel deve a mesma frase que se pede ao encarregado.
-  const resolver = (id: number) => {
-    let texto = window.prompt('O que foi feito para resolver?');
-    if (texto === null) return;
-    texto = texto.trim();
-    if (!texto) { window.alert('Diga em uma linha o que foi feito.'); return; }
-    enviarBruto('/passagem-de-turno/api/pendencias/' + id + '/resolver', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolucao: texto }),
-    }).then(json).then((res) => {
-      if (!res.ok) { window.alert(res.x.error || 'Não foi possível resolver.'); return; }
-      window.location.reload();
-    });
-  };
+  // Qual pendência crítica está com o campo "o que foi feito?" aberto.
+  const [resolvendo, setResolvendo] = useState<number | null>(null);
+  // A recusa de "Abrir chamado" aparece embaixo do botão que foi tocado.
+  const [errosDoChamado, setErrosDoChamado] = useState<Record<number, string>>({});
 
   // Ocorrência → chamado de manutenção. O botão é desabilitado no clique; a
   // resposta que não é JSON (sem sinal, sessão vencida) devolve o botão e diz
   // o que houve.
   const abrirChamado = (id: number, botao: HTMLButtonElement) => {
     botao.disabled = true;
-    const falhou = (msg: string) => { botao.disabled = false; window.alert(msg); };
+    setErrosDoChamado((e) => ({ ...e, [id]: '' }));
+    const falhou = (msg: string) => { botao.disabled = false; setErrosDoChamado((e) => ({ ...e, [id]: msg })); };
     enviarBruto('/passagem-de-turno/api/ocorrencias/' + id + '/chamado', { method: 'POST' })
       .then(json).then((res) => {
         if (!res.ok) {
@@ -596,6 +629,10 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
                                     data-acao="dopAbrirChamado" onClick={(ev) => abrirChamado(o.id, ev.currentTarget)}>
                                     <i className="bi bi-tools"></i> Abrir chamado</button>
                                 )}
+                                {errosDoChamado[o.id] && (
+                                  <div className="alert alert-danger small py-1 px-2 mt-1 mb-0 text-start" role="alert">
+                                    {errosDoChamado[o.id]}</div>
+                                )}
                               </td>
                             )}
                           </tr>
@@ -622,11 +659,14 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
                         <div className="small">
                           <span className={'dop-tag ' + (c.alta ? 'critico' : 'neutro')}>{prioridadeDoPainel(c.prioridade)}</span>
                           {/* Só para quem pode GRAVAR na Passagem. */}
-                          {dados.pode_gravar && (
+                          {dados.pode_gravar && resolvendo !== c.id && (
                             <button className="btn btn-sm btn-link p-0 ms-2" type="button" data-acao="resolverPendenciaDop"
-                              onClick={() => resolver(c.id)}>marcar resolvida</button>
+                              onClick={() => setResolvendo(c.id)}>marcar resolvida</button>
                           )}
                         </div>
+                        {dados.pode_gravar && resolvendo === c.id && (
+                          <ResolverNoPainel id={c.id} fechar={() => setResolvendo(null)} />
+                        )}
                       </div>
                     )) : <div className="dop-vazio">Nenhuma pendência crítica ou vencida. Fila limpa.</div>}
                   </div>

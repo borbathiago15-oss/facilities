@@ -132,7 +132,7 @@ def test_a_equipe_e_as_visitas_do_local(servidor, navegador, perfil, equipes):
         assert pg.locator(f'a[href^="{equipes}/app/visitas/"]').count() >= 1
         # O caminho de migalhas leva à rotina do local.
         pg.locator('.breadcrumb').get_by_role('link', name='GL Armazém 1').click()
-        pg.wait_for_selector('text=Checklists deste local')
+        pg.wait_for_selector('text=Checklists desta operação')
         assert pg.url.startswith(base + equipes + f'/rotas/locais/{lid}')
     finally:
         b.close()
@@ -149,7 +149,7 @@ def test_os_materiais_do_local(servidor, navegador, perfil, equipes):
         ana.goto(base + '/novo/app/materiais')
         ana.select_option('#pl', label='GL Armazém 1')
         ana.get_by_label('O que precisa').fill('saco de lixo 100 L')
-        ana.get_by_role('button', name='Avisar o gestor').click()
+        ana.get_by_role('button', name='Avisar a gestão').click()
         ana.wait_for_selector('text=Pedido enviado à gestão da operação')
         ana.context.clear_cookies()
 
