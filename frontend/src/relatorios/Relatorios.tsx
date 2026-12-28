@@ -384,7 +384,10 @@ export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
           {/* O estado de agora, para quem volta à tela depois. */}
           {dados.liberacao && (
             <div className="mt-2" data-testid="liberacao">
-              <p className="small mb-1"><i className="bi bi-check-circle-fill text-success" aria-hidden="true"></i> {dados.liberacao.texto}</p>
+              {dados.liberacao.impedimentos.length > 0 ? (
+                <p className="small fw-bold mb-1"><i className="bi bi-exclamation-triangle-fill text-warning" aria-hidden="true"></i> Liberado, mas o cliente ainda não consegue ver.</p>
+              ) : null}
+              <p className="small mb-1">{dados.liberacao.impedimentos.length === 0 && <i className="bi bi-check-circle-fill text-success" aria-hidden="true"></i>} {dados.liberacao.texto}</p>
               {dados.liberacao.impedimentos.map((motivo) => <p className="alert alert-warning small mb-1" key={motivo}>{motivo}</p>)}
             </div>
           )}

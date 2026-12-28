@@ -287,9 +287,9 @@ def test_liberar_diz_quando_o_cliente_ainda_nao_consegue_ver(app_module, cena):
     recados = fabrica.enviar(coord, api + '/liberar')['recados']
     assert [r['tipo'] for r in recados] == ['success', 'warning', 'warning']
     assert recados[0]['texto'].startswith('Relatório de setembro de 2026 liberado para Grupo GL ')
-    desligado = ('O portal do cliente ainda está desligado neste sistema: o cliente só vai ver '
-                 'quando ele for ligado. Peça ao responsável pelo sistema para ligar o portal '
-                 'do cliente.')
+    desligado = ('O portal do cliente está desligado neste sistema: o cliente ainda NÃO '
+                 'consegue abrir o relatório. A liberação fica registrada e ele passa a ver '
+                 'quando o portal for ligado. Para entregar agora, baixe o PDF.')
     sem_conta = ('Grupo GL ainda não tem acesso ao portal: ninguém de lá consegue abrir o '
                  'relatório. Crie o acesso em Pessoas e acessos, com o perfil Cliente.')
     assert [r['texto'] for r in recados[1:]] == [desligado, sem_conta]

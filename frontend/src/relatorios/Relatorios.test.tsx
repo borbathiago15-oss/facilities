@@ -312,6 +312,8 @@ describe('o relatório do mês', () => {
     const estado = screen.getByTestId('liberacao');
     expect(estado).toHaveTextContent('Relatório de setembro de 2026 liberado para Grupo GL em 02/10/2026 às 09:15 por Admin.');
     expect(estado).toHaveTextContent('Crie o acesso em Pessoas e acessos, com o perfil Cliente.');
+    // Liberado sem o cliente conseguir ver não é "tudo certo".
+    expect(estado).toHaveTextContent('Liberado, mas o cliente ainda não consegue ver.');
   });
 
   it('a recusa da liberação aparece na tela, com o motivo, e nada muda', async () => {

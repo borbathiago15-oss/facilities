@@ -960,9 +960,9 @@ def por_que_o_cliente_nao_ve(local):
     from facilities.portal import servico as portal
     motivos = []
     if not portal.liberado():
-        motivos.append('O portal do cliente ainda está desligado neste sistema: o cliente só '
-                       'vai ver quando ele for ligado. Peça ao responsável pelo sistema para '
-                       'ligar o portal do cliente.')
+        motivos.append('O portal do cliente está desligado neste sistema: o cliente ainda NÃO '
+                       'consegue abrir o relatório. A liberação fica registrada e ele passa a '
+                       'ver quando o portal for ligado. Para entregar agora, baixe o PDF.')
     if not local.is_active or local.is_deleted:
         motivos.append('Esta operação está desativada, e o portal só mostra operações ativas. '
                        'Se o serviço continua, reative em Cadastros › Operações.')
