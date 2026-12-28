@@ -304,9 +304,9 @@ def _linha_da_rota(rota, pessoa, funcionario, posto, presenca):
     a própria rota, com o horário dela."""
     return {'escala': None, 'rota': rota, 'pessoa': pessoa, 'funcionario': funcionario,
             'posto': posto, 'presenca': presenca, 'client_id': rota.client_id,
-            'local': rota.local, 'nome': pessoa.name,
+            'local': rota.local, 'nome': pessoa.name if pessoa is not None else funcionario.nome,
             'funcao': (funcionario.funcao if funcionario is not None else None)
-            or pessoa.perfil_rotulo,
+            or (pessoa.perfil_rotulo if pessoa is not None else ''),
             'posto_nome': rotulo_da_rota(rota.nome),
             'inicio': rota.hora_inicio, 'fim': rota.hora_fim}
 
@@ -322,21 +322,54 @@ def _postos_das_rotas(rota_ids):
     return saida
 
 
+def chave_do_escalado(user_id, funcionario_id):
+    """Quem está escalado, de um jeito só: pelo login ou, sem acesso próprio
+    (ASG), pelo cadastro da equipe."""
+    return ('u', user_id) if user_id else ('f', funcionario_id)
+
+
+def _da_escala(rota, chave):
+    """``(login, funcionário)`` da linha da escala com essa chave; o
+    funcionário só vem para quem não tem acesso próprio."""
+    for e in rota.escalas:
+        quem = e.quem
+        if quem is not None and chave_do_escalado(*quem) == chave:
+            if quem[0] is None:
+                return None, e.funcionario
+            return (e.pessoa if e.pessoa is not None else e.funcionario.usuario), None
+    return None, None
+
+
+def _com_escala_de_posto(validas):
+    """As pessoas que já têm escala de posto: ``{(local, chave)}``."""
+    saida = set()
+    for e in validas:
+        saida.add((e.client_id, ('f', e.funcionario_id)))
+        if e.funcionario.user_id:
+            saida.add((e.client_id, ('u', e.funcionario.user_id)))
+    return saida
+
+
 def escalados_pelas_rotas(client_ids, dia, validas=()):
-    """[(rota, pessoa)]: quem está escalado nas rotas que trabalham em ``dia``
-    (a mesma conta do agendador: dia da semana, feriado, escala da rota),
-    menos o que a escala de posto já mostra — a rota que tem posto com escala
-    no dia, e a pessoa que já tem escala de posto no local."""
+    """[(rota, pessoa, funcionario)]: quem está escalado nas rotas que
+    trabalham em ``dia`` (a mesma conta do agendador: dia da semana, feriado,
+    escala da rota), menos o que a escala de posto já mostra — a rota que tem
+    posto com escala no dia, e a pessoa que já tem escala de posto no local.
+    ``pessoa`` é o login; para o ASG sem acesso próprio ela é None e vem o
+    ``funcionario``."""
     from facilities.rotas import servico as rotas
     com_posto = {e.posto.rota_id for e in validas if e.posto.rota_id}
-    com_escala = {(e.client_id, e.funcionario.user_id) for e in validas
-                  if e.funcionario.user_id}
+    com_escala = _com_escala_de_posto(validas)
     saida = []
     for rota in rotas._rotas_do_dia(dia, client_ids):
-        uid = rotas.escalado(rota, dia)
-        if not uid or rota.id in com_posto or (rota.client_id, uid) in com_escala:
+        quem = rotas.escalado_quem(rota, dia)
+        if quem is None or rota.id in com_posto:
             continue
-        saida.append((rota, next(e.pessoa for e in rota.escalas if e.user_id == uid)))
+        chave = chave_do_escalado(*quem)
+        if (rota.client_id, chave) in com_escala:
+            continue
+        pessoa, funcionario = _da_escala(rota, chave)
+        saida.append((rota, pessoa, funcionario))
     return saida
 
 
@@ -356,10 +389,11 @@ def escalados_do_dia(client_ids, dia):
     pares = escalados_pelas_rotas(client_ids, dia, validas)
     if pares:
         funcs = {f.user_id: f for f in Funcionario.query.filter(
-            Funcionario.user_id.in_([pessoa.id for _, pessoa in pares]))}
-        postos = _postos_das_rotas({rota.id for rota, _ in pares})
-        for rota, pessoa in pares:
-            func, posto = funcs.get(pessoa.id), postos.get(rota.id)
+            Funcionario.user_id.in_([p.id for _, p, _f in pares if p is not None] or [-1]))}
+        postos = _postos_das_rotas({rota.id for rota, _, _f in pares})
+        for rota, pessoa, sem_login in pares:
+            func = sem_login if pessoa is None else funcs.get(pessoa.id)
+            posto = postos.get(rota.id)
             presenca = (presencas.get((func.id, posto.id))
                         if func is not None and posto is not None else None)
             linhas.append(_linha_da_rota(rota, pessoa, func, posto, presenca))
@@ -512,6 +546,7 @@ def equipes_dos_locais(local_ids, hoje=None):
         funcs[f.client_id].append(f)
     # Quem está nas rotas ativas de cada local, pela escala da rota vigente.
     rotas_do_login, pessoas = {i: {} for i in ids}, {i: {} for i in ids}
+    rotas_sem_login = {i: {} for i in ids}
     for escala, rota in (db.session.query(RotaEscala, Rota)
                          .join(Rota, Rota.id == RotaEscala.rota_id)
                          .filter(Rota.client_id.in_(ids), Rota.is_active.is_(True),
@@ -520,13 +555,23 @@ def equipes_dos_locais(local_ids, hoje=None):
                                         RotaEscala.data_fim >= hoje))
                          .order_by(Rota.nome)):
         pessoa = escala.pessoa
+        if escala.user_id is None and escala.funcionario is not None:
+            # Sem acesso próprio (ASG): a rota entra no cadastro dele. Se o
+            # login foi ligado depois, ele é tratado como o login da rota.
+            pessoa = escala.funcionario.usuario
+            if pessoa is None:
+                nas_rotas = rotas_sem_login[rota.client_id].setdefault(
+                    escala.funcionario_id, [])
+                if rota.nome not in nas_rotas:
+                    nas_rotas.append(rota.nome)
+                continue
         if pessoa is None or not pessoa.is_active or pessoa.is_deleted:
             continue
         pessoas[rota.client_id][pessoa.id] = pessoa
         if rota.nome not in rotas_do_login[rota.client_id].setdefault(pessoa.id, []):
             rotas_do_login[rota.client_id][pessoa.id].append(rota.nome)
     # … e pelo posto que tem rota (quem não tem login faz a rota pelo posto).
-    rotas_do_func = {i: {} for i in ids}
+    rotas_do_func = {i: {k: list(v) for k, v in rotas_sem_login[i].items()} for i in ids}
     for e in (EscalaTrabalho.query.filter(EscalaTrabalho.client_id.in_(ids),
                                           EscalaTrabalho.is_active.is_(True))
               .filter(db.or_(EscalaTrabalho.data_fim.is_(None),
@@ -739,18 +784,24 @@ def posto_da_rota(rota):
 def registrar_presenca_da_rota(user, rota, pessoa, dia, situacao, observacao='',
                                agora_utc=None):
     """A presença de quem está escalado NA ROTA no dia, sem escala de posto
-    (teste de estresse). Mesmas regras da presença do posto; o funcionário e
-    o posto que a guardam nascem aqui, se ainda não existem."""
+    (teste de estresse). ``pessoa``: o login ou, para o ASG sem acesso
+    próprio, o ``Funcionario``. Mesmas regras da presença do posto; o
+    funcionário e o posto que a guardam nascem aqui, se ainda não existem."""
     from facilities.rotas import servico as rotas
     agora_utc = agora_utc or datetime.utcnow()
     _pode_lancar(user, rota.client_id)
     _dia_permitido(dia)
-    if not rotas._rotas_do_dia(dia, rota_ids=[rota.id]) or rotas.escalado(rota, dia) != pessoa.id:
-        raise RegraDaEquipe(f'{pessoa.name} não está escalado(a) na rota {rota.nome} '
+    sem_login = isinstance(pessoa, Funcionario)
+    nome = pessoa.nome if sem_login else pessoa.name
+    esperado = (None, pessoa.id) if sem_login else (pessoa.id, None)
+    quem = rotas.escalado_quem(rota, dia) if rotas._rotas_do_dia(dia, rota_ids=[rota.id]) \
+        else None
+    if quem is None or chave_do_escalado(*quem) != chave_do_escalado(*esperado):
+        raise RegraDaEquipe(f'{nome} não está escalado(a) na rota {rota.nome} '
                             f'em {dia.strftime("%d/%m")}.')
     if situacao not in SITUACOES_PRESENCA:
         raise RegraDaEquipe('Escolha: veio, faltou ou atrasou.')
-    func = funcionario_da_pessoa(pessoa, rota.client_id, user)
+    func = pessoa if sem_login else funcionario_da_pessoa(pessoa, rota.client_id, user)
     posto = posto_da_rota(rota)
     return _gravar_presenca(user, rota.client_id, func.id, posto.id, dia, situacao,
                             observacao, agora_utc)
@@ -874,7 +925,7 @@ def registrar_cobertura(user, presenca, dados, agora_utc=None):
 def reescalar_rota(presenca, quem_cobre, agora_utc=None):
     """As tarefas ainda previstas do dia, de quem faltou, vão para quem cobre.
     Devolve quantas passaram. Sem login, quem cobre não recebe aviso no
-    celular: as tarefas ficam sem escalado (qualquer um do local faz)."""
+    celular: as tarefas ficam no nome dele (qualquer um do local faz)."""
     from facilities.rotas import presenca as pedidos
     from facilities.rotas.models import PREVISTA, TarefaDia
     rota = presenca.posto.rota
@@ -883,10 +934,16 @@ def reescalar_rota(presenca, quem_cobre, agora_utc=None):
     de, para = presenca.funcionario.user_id, quem_cobre.user_id
     q = TarefaDia.query.filter(TarefaDia.rota_id == rota.id, TarefaDia.data == presenca.data,
                                TarefaDia.status == PREVISTA)
-    q = q.filter(TarefaDia.user_id == de) if de else q.filter(TarefaDia.user_id.is_(None))
+    if de:
+        q = q.filter(TarefaDia.user_id == de)
+    else:
+        q = q.filter(TarefaDia.user_id.is_(None),
+                     db.or_(TarefaDia.funcionario_id == presenca.funcionario_id,
+                            TarefaDia.funcionario_id.is_(None)))
     n = 0
     for t in q.all():
         t.user_id = para
+        t.funcionario_id = quem_cobre.id
         t.avisada_em = None
         n += 1
     if para:
@@ -895,25 +952,25 @@ def reescalar_rota(presenca, quem_cobre, agora_utc=None):
 
 
 def substitutos_do_dia(rota_ids, dia):
-    """{(rota_id, user_id que faltou): user_id de quem cobriu} do dia, numa
-    consulta só (o agendador gera muitas rotas de uma vez)."""
+    """{(rota_id, chave de quem faltou): (user_id, funcionario_id) de quem
+    cobriu} do dia, numa consulta só (o agendador gera muitas rotas de uma
+    vez). A chave é a de ``chave_do_escalado``."""
     if not rota_ids:
         return {}
     from sqlalchemy.orm import aliased
     falta = aliased(Funcionario)
     cobre = aliased(Funcionario)
-    linhas = (db.session.query(Posto.rota_id, falta.user_id, cobre.user_id)
+    linhas = (db.session.query(Posto.rota_id, falta.user_id, falta.id, cobre.user_id, cobre.id)
               .select_from(Cobertura)
               .join(Presenca, Presenca.id == Cobertura.presenca_id)
               .join(Posto, Posto.id == Presenca.posto_id)
               .join(falta, falta.id == Presenca.funcionario_id)
               .join(cobre, cobre.id == Cobertura.funcionario_id)
-              .filter(Posto.rota_id.in_(list(rota_ids)), Presenca.data == dia,
-                      falta.user_id.isnot(None))
+              .filter(Posto.rota_id.in_(list(rota_ids)), Presenca.data == dia)
               .order_by(Cobertura.id).all())
     saida = {}
-    for rota_id, faltou, cobriu in linhas:
-        saida.setdefault((rota_id, faltou), cobriu)
+    for rota_id, login, faltou, login_cobre, cobriu in linhas:
+        saida.setdefault((rota_id, chave_do_escalado(login, faltou)), (login_cobre, cobriu))
     return saida
 
 
@@ -1014,31 +1071,36 @@ def _linhas_das_rotas_no_mes(local_id, dias, escalas):
     if not do_local:
         return []
     feriados_do_mes = {d for d in dias if feriados.locais_em_feriado([local_id], d)}
-    previstos = {}       # (rota, pessoa) → os dias em que a rota escala a pessoa
+    previstos = {}       # (rota, chave da pessoa) → os dias em que a rota a escala
     for d in dias:
         validas = [e for e in escalas if vale_no_dia(e, d)]
         com_posto = {e.posto.rota_id for e in validas if e.posto.rota_id}
-        com_escala = {e.funcionario.user_id for e in validas if e.funcionario.user_id}
+        com_escala = _com_escala_de_posto(validas)
         for rota in do_local:
             if str(d.isoweekday()) not in rota.dias_semana or rota.id in com_posto:
                 continue
             if d in feriados_do_mes and not rota.funciona_em_feriado:
                 continue
-            uid = rotas.escalado(rota, d)
-            if uid and uid not in com_escala:
-                previstos.setdefault((rota.id, uid), set()).add(d)
+            quem = rotas.escalado_quem(rota, d)
+            if quem is None:
+                continue
+            chave = chave_do_escalado(*quem)
+            if (local_id, chave) not in com_escala:
+                previstos.setdefault((rota.id, chave), set()).add(d)
     if not previstos:
         return []
     por_id = {r.id: r for r in do_local}
     funcs = {f.user_id: f for f in Funcionario.query.filter(
-        Funcionario.user_id.in_({uid for _, uid in previstos}))}
+        Funcionario.user_id.in_([c[1] for _, c in previstos if c[0] == 'u'] or [-1]))}
     postos = _postos_das_rotas({rid for rid, _ in previstos})
     linhas = []
-    for (rid, uid), dias_previstos in previstos.items():
+    for (rid, chave), dias_previstos in previstos.items():
         rota = por_id[rid]
-        pessoa = next(e.pessoa for e in rota.escalas if e.user_id == uid)
-        func, posto = funcs.get(uid), postos.get(rid)
-        linhas.append({'escala': None, 'rota': rota, 'nome': pessoa.name,
+        pessoa, sem_login = _da_escala(rota, chave)
+        func = sem_login if pessoa is None else funcs.get(pessoa.id)
+        posto = postos.get(rid)
+        linhas.append({'escala': None, 'rota': rota,
+                       'nome': pessoa.name if pessoa is not None else func.nome,
                        'posto_nome': rotulo_da_rota(rota.nome),
                        'chave': ((func.id, posto.id)
                                  if func is not None and posto is not None else None),

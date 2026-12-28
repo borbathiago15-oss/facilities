@@ -188,7 +188,7 @@ def contexto_rota(cid, rid):
     r = _rota(loc, rid)
     return dict(local=loc, rota=r,
                 linhas=centros.linhas_da_rota(r), areas=centros.areas(loc),
-                pessoas=rotas.pessoas_escalaveis(loc.id),
+                pessoas=rotas.pessoas_do_local(loc.id),
                 dias=rotas.DIAS_DA_SEMANA, hoje=tempo.hoje().isoformat(),
                 vazias=range(8))
 
@@ -265,6 +265,6 @@ def acao_escalar(cid, rid, form):
         db.session.commit()
     except _regras() as erro:
         return _erro(erro, url_for('centros.rota', cid=loc.id, rid=r.id))
-    flash(f'{e.pessoa.name} faz esta rota.', 'success')
+    flash(f'{e.nome} faz esta rota.', 'success')
     _replanejar(r)
     return url_for('centros.rota', cid=loc.id, rid=r.id)

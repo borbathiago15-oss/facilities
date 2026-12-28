@@ -33,7 +33,8 @@ const pessoaDe = (l: LinhaDaEquipe) => l.pessoa || l.funcionario;
 
 /** A âncora da linha: a escala de posto ou, na linha da rota, rota + pessoa. */
 function ancora(l: LinhaDaEquipe) {
-  return l.da_rota ? `rota-${l.da_rota.rota_id}-${l.da_rota.user_id}` : `escala-${l.escala_id}`;
+  return l.da_rota ? `rota-${l.da_rota.rota_id}-${l.da_rota.user_id ?? 'f' + l.da_rota.funcionario_id}`
+    : `escala-${l.escala_id}`;
 }
 
 function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca }: {
@@ -48,7 +49,8 @@ function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca 
     const fd = new FormData();
     if (l.da_rota) {
       fd.append('rota_id', String(l.da_rota.rota_id));
-      fd.append('user_id', String(l.da_rota.user_id));
+      if (l.da_rota.user_id) fd.append('user_id', String(l.da_rota.user_id));
+      else fd.append('funcionario_id', String(l.da_rota.funcionario_id));
     } else {
       fd.append('escala_id', String(l.escala_id));
     }

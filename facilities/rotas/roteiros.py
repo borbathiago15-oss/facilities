@@ -107,15 +107,9 @@ def responsaveis(rota, hoje=None):
     for e in rota.escalas:
         if not e.is_active or (e.data_fim is not None and e.data_fim < hoje):
             continue
-        if e.pessoa is not None:
-            if not e.pessoa.is_active or e.pessoa.is_deleted:
-                continue
-            nome = e.pessoa.name
-        elif e.funcionario is not None:
-            nome = e.funcionario.nome
-        else:
+        if e.quem is None or (e.pessoa is not None and e.pessoa.is_deleted):
             continue
-        saida.append({'nome': nome, 'dias_semana': e.dias_semana or '',
+        saida.append({'nome': e.nome, 'dias_semana': e.dias_semana or '',
                       'desde': (tempo.dia_relativo(e.data_inicio, hoje, '%d/%m')
                                 if e.data_inicio > hoje else None)})
     return saida

@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router';
 import { chamar } from '../api';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
+import { envioDoOperador, lerOperador } from '../campo/operador';
 import { juntar } from '../nomes';
 import { LinhasDoAcompanhamento } from '../Responsavel';
 import { ouSemDados, palavra, plural } from '../textos';
@@ -426,6 +427,11 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
   const sugestao = dados.fila_da_categoria?.[categoria] ?? '';
   const fila = filaEscolhida ?? sugestao;
   const regua = previsto.pronto ? previsto.avisados?.regua : undefined;
+  // Celular compartilhado: o chamado sai no nome de quem está operando o
+  // aparelho nesta operação (a marca da casca diz de que conta é a escolha).
+  const conta = Number(document.querySelector<HTMLMetaElement>('meta[name="usuario-id"]')?.content) || 0;
+  const op = conta ? lerOperador(conta) : null;
+  const operador = op && String(op.local_id) === contrato ? op : null;
   return (
     <div data-tela-pronta="chamados-novo">
       <Migalhas itens={[['Chamados', '/novo/chamados/'], ['Abrir', null]]} />
@@ -505,6 +511,14 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
               <QuemSeraAvisado contrato={contrato} previsto={previsto} />
             </div>
           </div>
+          {operador && (
+            <div className="small mt-3" data-testid="chamado-do-operador">
+              {operador.id ? <input type="hidden" name="assumido_id" value={operador.id} />
+                : <input type="hidden" name="operador" value={JSON.stringify(envioDoOperador(operador, operador.local_id).operador)} />}
+              Este chamado sai no nome de <b>{operador.nome}</b>, que está operando este celular.{' '}
+              <Ir href="/novo/app/operador">Trocar</Ir>
+            </div>
+          )}
           <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Abrir chamado</button>
         </form>
       </div>

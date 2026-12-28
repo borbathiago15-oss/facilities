@@ -17,6 +17,8 @@ export type Funcionario = {
 export type PessoaDaEquipe = {
   /** ``f<id do cadastro>`` ou ``u<id do login>`` (quem só está na rota). */
   chave: string; nome: string; funcao: string; matricula: string; ativo: boolean;
+  /** Quem é na equipe: "ASG (executa)", "Encarregado", "Supervisor"… */
+  papel?: string; papel_rotulo?: string;
   /** cadastro = funcionário deste local; rota = está escalado numa rota daqui
    *  e ainda não tem cadastro; outro_local = o cadastro dele é de outro local. */
   origem: 'cadastro' | 'rota' | 'outro_local';
@@ -52,6 +54,8 @@ export type DadosDaEquipe = {
   /** Quantas pessoas ATIVAS há na equipe: a fonte única da contagem
    *  (equipes.servico.contar_pessoas), a mesma de Cadastros. */
   total_de_pessoas?: number;
+  /** Encarregados, supervisores e coordenadores fora da equipe (não contam). */
+  acompanham?: { nome: string; papel: string; papel_rotulo: string }[];
   rotas: { id: number; nome: string }[];
   logins: { id: number; nome: string; email: string }[];
   pode_montar: boolean;

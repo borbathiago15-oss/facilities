@@ -25,10 +25,11 @@ import { acha, CampoBusca, SemResultado } from '../../Busca';
 import { juntar } from '../../nomes';
 import { plural } from '../../textos';
 import { type Gps, gpsValido, obterGps, semLocalizacao } from '../gps';
+import { envioDoOperador, lerOperador } from '../operador';
 import { Execucao, type Envio } from './Execucao';
 import { FolhaTroca, type Material } from './Folhas';
 import {
-  apagarMarcasVencidas, chaveFeitas, chegadaDe, desdeQuando, diaDosDados, exigeChegada, feitasNoAparelho,
+  apagarMarcasVencidas, chaveFeitas, chegadaDe, comOperador, desdeQuando, donoDaChegada, diaDosDados, exigeChegada, feitasNoAparelho,
   fraseDoChamado, gravarJson, guardarTroca, hora, horaComDia, lerTroca, limparTroca, linha, localDe,
   desmarcarChegadaLocal, marcarChegadaLocal, marcarFeita, ondeDe, ondeDoPonto, quandoChegou, regrasDoTurno, resumoDasTarefas,
   type RegrasDoTurno, todasDeHoje, versoesDe,
@@ -267,8 +268,8 @@ function TelaAtraso({ dados, tela }: { dados: DadosDoTurno; tela: Extract<Tela, 
 }
 
 /** "Não deu para fazer": a tarefa inteira não foi feita (avisa a gestão). */
-function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
-  t: Tarefa; dados: DadosDoTurno; dizer: (texto: string, tipo?: string) => void;
+function NaoRealizada({ t, dados, envio, dizer, registrada, cancelar }: {
+  t: Tarefa; dados: DadosDoTurno; envio: Record<string, unknown>; dizer: (texto: string, tipo?: string) => void;
   registrada: (resposta: Record<string, unknown>) => void; cancelar: () => void;
 }) {
   const [motivo, setMotivo] = useState('');
@@ -285,7 +286,7 @@ function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
         setOcupado(true);
         enviarBruto('/app/api/tarefas/' + t.id + '/nao-realizada', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ motivo, texto, abrir_chamado: chamado }),
+          body: JSON.stringify({ motivo, texto, abrir_chamado: chamado, ...envio }),
         }).then((r) => r.json().then((x) => ({ ok: r.ok, x })))
           .then((res) => {
             if (!res.ok) { setOcupado(false); dizer(res.x.error || 'Não foi possível registrar.', 'danger'); return; }
@@ -329,7 +330,10 @@ function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
 export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
   // Os dados da tela mudam com ela aberta (a tarefa feita, a chegada, o aviso
   // resolvido), como na tela antiga: ficam aqui, e ``redesenhar`` mostra.
-  const dados = useRef(inicial).current;
+  // Quem assumiu o celular compartilhado quando a tela abriu: o que for
+  // registrado aqui leva o nome dessa pessoa.
+  const [operador] = useState(() => lerOperador(inicial.usuario));
+  const [dados] = useState(() => comOperador(inicial, operador));
   const r = useMemo(() => regrasDoTurno(dados), [dados]);
   const [, redesenhar] = useReducer((n: number) => n + 1, 0);
   const [tela, setTela] = useState<Tela | null>(null);
@@ -347,6 +351,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
   const lugar = useLocation();
   const tipoDeNavegacao = useNavigationType();
   const usuario = dados.usuario;
+  const donoDe = (localId: number | undefined) => donoDaChegada(usuario, operador, localId ?? 0);
 
   // ── Ajudantes ─────────────────────────────────────────────────────────
   const dizer = (texto: string, tipo?: string) =>
@@ -369,7 +374,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
 
   function mostrarTurno(localId: number | string, mensagem?: string, aviso = false) {
     const l = localDe(dados, localId);
-    if (l && exigeChegada(usuario, l)) { telaConfirmeChegada(l); return; }
+    if (l && exigeChegada(donoDe(l.id), l)) { telaConfirmeChegada(l); return; }
     mostrar({ tipo: 'turno', localId: String(localId), mensagem, aviso });
     if (l) atualizarTurno(l.id);
   }
@@ -378,7 +383,8 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
   // e a chegada de hoje; a lista se atualiza no lugar.
   function atualizarTurno(localId: number) {
     if (semSinal()) return;
-    enviarBruto('/app/api/turno?local=' + encodeURIComponent(localId))
+    const operando = operador && operador.local_id === localId ? operador : null;
+    enviarBruto('/app/api/turno?local=' + encodeURIComponent(localId) + (operando ? '&operando=1' : ''))
       .then((resp) => (resp.ok ? resp.json() : null))
       .then((x) => {
         if (!x || !x.tarefas) return;
@@ -387,8 +393,9 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
         dados.tarefas.forEach((t) => { porId[t.id] = t; });
         // A chegada que estava só no aparelho e o servidor já registrou: a
         // tela deixa de dizer "ainda não confirmada".
-        let mudou = !!(l && x.chegada && !l.chegada);
-        if (l && x.chegada) l.chegada = x.chegada;
+        const chegou = operando ? x.chegadas_operadores?.[operando.chave] : x.chegada;
+        let mudou = !!(l && chegou && !l.chegada);
+        if (l && chegou) l.chegada = chegou;
         x.tarefas.forEach((nt: { id: number; status: string }) => {
           const t = porId[nt.id];
           if (t && t.status !== nt.status) { t.status = nt.status; mudou = true; }
@@ -431,7 +438,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     if (p.entrada) {
       // Ler o QR da entrada NÃO registra a chegada (27/12/2026): abre a tela
       // "Confirmar chegada". Quem já chegou vai direto ao turno.
-      const ja = chegadaDe(usuario, local);
+      const ja = chegadaDe(donoDe(p.local_id), local);
       if (ja) {
         irPara('/app/turno?local=' + p.local_id, true);
         mostrarTurno(p.local_id, ja.guardada
@@ -442,7 +449,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       mostrar({ tipo: 'confirmar_chegada', codigo });
       return;
     }
-    if (exigeChegada(usuario, local)) { telaConfirmeChegada(local!); return; }
+    if (exigeChegada(donoDe(p.local_id), local)) { telaConfirmeChegada(local!); return; }
     const agora = r.tarefaDaHora(codigo);
     const troca = lerTroca(usuario);
     if (agora) { limparTroca(usuario); abrirExecucao(agora, dados.versoes[agora.versao]); return; }
@@ -507,9 +514,10 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       }
       const h = hora(esta.lido_em);
       window.TrinoFila.guardar({ tipo: 'chegada', rotulo: linha('Chegada', nome),
-        corpo: { ponto: codigo, lido_em: esta.lido_em, com_camera: esta.comCamera, gps } })
+        corpo: { ponto: codigo, lido_em: esta.lido_em, com_camera: esta.comCamera, gps,
+                 ...envioDoOperador(operador, p.local_id) } })
         .then(() => {
-          marcarChegadaLocal(usuario, p.local_id, h);
+          marcarChegadaLocal(donoDe(p.local_id), p.local_id, h);
           abrirTurno('Sem sinal: a chegada em ' + nome + ', às ' + h + ', ficou guardada no aparelho e AINDA NÃO foi ' +
             'confirmada. Ela sobe sozinha quando o sinal voltar, e o sistema confere a localização nessa hora.', true);
         }, () => {
@@ -521,7 +529,8 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       if (semSinal()) { guardar(); return; }
       return enviarBruto('/app/api/chegada', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ponto: codigo, selo_leitura: selo, com_camera: esta.comCamera, gps }),
+        body: JSON.stringify({ ponto: codigo, selo_leitura: selo, com_camera: esta.comCamera, gps,
+                               ...envioDoOperador(operador, p.local_id) }),
       }).then((resp) => {
         if (window.TrinoFila && window.TrinoFila.ehFalhaDeConexao(resp)) { guardar(); return; }
         return resp.json().then((x) => {
@@ -595,6 +604,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       concluida_em: new Date().toISOString(),
       sem_sinal: !(lt && lt.selo),
       gps: mesma ? lt!.gps : null,
+      ...envioDoOperador(operador, tarefa?.local_id ?? dados.pontos[codigo]?.local_id),
     };
     if (tarefa) corpo.tarefa_id = tarefa.id; else corpo.versao_id = versao.id;
     if (prev) corpo.chamado_id = prev.id;
@@ -764,7 +774,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       if (!d || d.tipo !== 'chegada') return;
       const ponto = d.ponto ? dados.pontos[d.ponto] : null;
       if (!ponto) return;
-      desmarcarChegadaLocal(usuario, ponto.local_id);
+      desmarcarChegadaLocal(donoDe(ponto.local_id), ponto.local_id);
       dizer('A chegada guardada NÃO foi registrada. ' + (d.mensagem || 'Confirme a chegada de novo, na operação.'),
         'danger');
       redesenhar();
@@ -787,7 +797,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
           // sem nenhuma minha, todas): o cartão não conta as dos colegas.
           const n = r.tarefasVisiveis(l.id, false).lista;
           const abertas = n.filter(r.emAberto).length;
-          const ch = chegadaDe(usuario, l);
+          const ch = chegadaDe(donoDe(l.id), l);
           // "hoje" só enquanto os dados forem de hoje (a cópia de ontem diz "ontem").
           const dia = diaDosDados(dados);
           const sub = resumoDasTarefas(abertas, n.length, dia);
@@ -860,7 +870,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
         </>
       );
     }
-    const ch = chegadaDe(usuario, l);
+    const ch = chegadaDe(donoDe(l.id), l);
     const visiveis = r.tarefasVisiveis(l.id, verColegas);
     const proxima = r.proximaTarefa(l.id, null);
     const avisos = (dados.ocorrencias || []).filter((o) => (dados.pontos[o.ponto] || {}).local_id === l.id);
@@ -1195,7 +1205,8 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
             pronto={(envio, liberar) => enviar(aberta, envio, liberar)} />
         )}
         {tela?.tipo === 'nao_realizada' && (
-          <NaoRealizada t={tela.t} dados={dados} dizer={dizer} cancelar={voltarDoPonto}
+          <NaoRealizada t={tela.t} dados={dados} envio={envioDoOperador(operador, tela.t.local_id)} dizer={dizer}
+            cancelar={voltarDoPonto}
             registrada={(resposta) => {
               // Com chamado, a mensagem diz QUEM ficou responsável — ou que
               // ficou sem responsável, e em que fila (``fraseDoChamado``).

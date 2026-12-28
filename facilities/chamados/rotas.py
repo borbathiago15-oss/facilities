@@ -17,6 +17,8 @@ from facilities.core.acesso import (ID_MAXIMO, allowed_client_ids_or_none, clien
 from facilities.core.anexos import (ANEXO_ASSINATURA, ANEXO_MAX, ANEXO_TIPOS,
                                     foto_leve, imagem_aceitavel, storage)
 from facilities.chamados import servico
+from facilities.rotas import celular
+from facilities.rotas.servico import RegraDaRota
 from facilities.chamados.models import (
     CATEGORIAS, FILA_DA_CATEGORIA, FILAS, ORDEM_DA_PRIORIDADE, PRIORIDADES, RESOLVIDO, STATUS,
     STATUS_CONTA_PRAZO, STATUS_EM_ABERTO,
@@ -225,7 +227,10 @@ def acao_criar(f, arquivos):
             categoria=f.get('categoria') or 'outro',
             prioridade=f.get('prioridade') or 'media',
             area_id=f.get('area_id') or None, fila=f.get('fila') or None)
-    except servico.RecusaChamado as ex:
+        # Celular compartilhado: o chamado sai em nome de quem está operando.
+        if criado:
+            ch.assumido = celular.resolver(current_user, ch.client_id, f)
+    except (servico.RecusaChamado, RegraDaRota) as ex:
         db.session.rollback()               # apaga também as fotos já subidas
         flash(ex.mensagem, 'danger')
         return url_for('chamados.novo', client_id=f.get('client_id') or None)

@@ -8,7 +8,9 @@ A ordem, uma só para o sistema inteiro:
 1. **a pessoa da rota** da operação no dia/turno que vale — quem tem tarefa
    aberta agora (no ponto, quando o assunto é de um ponto; senão na
    operação), ou quem foi escalado hoje, ou quem está na escala da rota que
-   roda hoje;
+   roda hoje. O ASG sem acesso próprio conta: é ele quem a tela mostra. Só
+   quem precisa de um login (quem recebe o chamado ou o aviso no celular,
+   o filtro ``serve``) passa ao próximo;
 2. sem ela, **o encarregado** da operação (ativo e ligado a ela);
 3. sem nenhum dos dois, **ninguém**: a tela mostra "Não atribuído", com o
    motivo e o que fazer. O gestor, o gerente, o coordenador e o supervisor
@@ -54,14 +56,16 @@ ACAO_SEM_NINGUEM = ('Escale alguém na rota (Rotina das operações) ou ligue um
 
 @dataclass(frozen=True)
 class QuemResolve:
-    """O resultado da regra. ``user`` é a pessoa (ou None); ``papel`` é
-    ``'rota'``, ``'encarregado'`` ou None."""
+    """O resultado da regra. ``user`` é o login da pessoa (ou None); ``papel``
+    é ``'rota'``, ``'encarregado'`` ou None. ``sem_acesso``: o cadastro da
+    equipe de quem está na rota e não tem login (ASG) — aí ``user`` é None."""
     user: object = None
     papel: str = None
+    sem_acesso: object = None
 
     @property
     def atribuido(self):
-        return self.user is not None
+        return self.user is not None or self.sem_acesso is not None
 
     @property
     def user_id(self):
@@ -69,7 +73,9 @@ class QuemResolve:
 
     @property
     def nome(self):
-        return self.user.name if self.user is not None else None
+        if self.user is not None:
+            return self.user.name
+        return self.sem_acesso.nome if self.sem_acesso is not None else None
 
     @property
     def regra(self):
@@ -118,18 +124,24 @@ def _ativos(ids):
                                                User.is_deleted.is_(False))}
 
 
-def _primeiro(ids, serve):
-    """O primeiro id da lista (na ordem dada) que está ativo e que ``serve``."""
-    vistos, ordem = set(), []
-    for i in ids:
-        if i and i not in vistos:
-            vistos.add(i)
-            ordem.append(i)
-    ativos = _ativos(ordem)
-    for i in ordem:
-        u = ativos.get(i)
-        if u is not None and (serve is None or serve(u)):
-            return u
+def _primeiro(pares, serve):
+    """A primeira pessoa da lista (na ordem dada) que está ativa e que
+    ``serve``. Cada par é ``(user_id, funcionario_id)``; sem login, vale o
+    cadastro da equipe — só quando quem chama não exige um login."""
+    from facilities.equipes.models import Funcionario
+    ativos = _ativos(list({u for u, _ in pares if u}))
+    sem_login = {f for u, f in pares if not u and f}
+    cadastros = {}
+    if sem_login and serve is None:
+        cadastros = {f.id: f for f in Funcionario.query.filter(
+            Funcionario.id.in_(sem_login), Funcionario.is_active.is_(True))}
+    for uid, fid in pares:
+        if uid:
+            u = ativos.get(uid)
+            if u is not None and (serve is None or serve(u)):
+                return u
+        elif fid in cadastros:
+            return cadastros[fid]
     return None
 
 
@@ -147,30 +159,32 @@ def _da_rota(client_id, agora_utc, ponto, serve):
     for escopo in escopos:
         # 1. Quem ainda tem tarefa aberta dentro do turno (a mais próxima) —
         #    o turno da noite que começou ontem conta.
-        abertas = (db.session.query(TarefaDia.user_id).filter(
+        com_alguem = db.or_(TarefaDia.user_id.isnot(None), TarefaDia.funcionario_id.isnot(None))
+        abertas = (db.session.query(TarefaDia.user_id, TarefaDia.funcionario_id).filter(
             escopo, TarefaDia.status == PREVISTA, TarefaDia.data.in_([hoje, ontem]),
-            TarefaDia.fim_do_turno >= agora_utc, TarefaDia.user_id.isnot(None))
+            TarefaDia.fim_do_turno >= agora_utc, com_alguem)
             .order_by(TarefaDia.previsto_para, TarefaDia.id).all())
-        u = _primeiro([uid for (uid,) in abertas], serve)
+        u = _primeiro([tuple(x) for x in abertas], serve)
         if u is not None:
             return u
         # 2. Quem foi escalado hoje, mesmo com a passada já feita (a última).
-        do_dia = (db.session.query(TarefaDia.user_id).filter(
-            escopo, TarefaDia.data == hoje, TarefaDia.user_id.isnot(None))
+        do_dia = (db.session.query(TarefaDia.user_id, TarefaDia.funcionario_id).filter(
+            escopo, TarefaDia.data == hoje, com_alguem)
             .order_by(TarefaDia.previsto_para.desc(), TarefaDia.id.desc()).all())
-        u = _primeiro([uid for (uid,) in do_dia], serve)
+        u = _primeiro([tuple(x) for x in do_dia], serve)
         if u is not None:
             return u
     # 3. Quem está na escala de uma rota da operação que roda hoje (as
     #    tarefas do dia ainda não foram geradas, ou a rota não tem horário).
     dia_semana = str(hoje.isoweekday())
-    escalas = (db.session.query(RotaEscala.user_id, RotaEscala.dias_semana, Rota.dias_semana)
+    escalas = (db.session.query(RotaEscala.user_id, RotaEscala.funcionario_id,
+                                RotaEscala.dias_semana, Rota.dias_semana)
                .join(Rota, Rota.id == RotaEscala.rota_id)
                .filter(Rota.client_id == client_id, Rota.is_active.is_(True),
                        RotaEscala.is_active.is_(True), RotaEscala.data_inicio <= hoje,
                        db.or_(RotaEscala.data_fim.is_(None), RotaEscala.data_fim >= hoje))
                .order_by(RotaEscala.id).all())
-    na_escala = [uid for uid, dias_da_escala, dias_da_rota in escalas
+    na_escala = [(uid, fid) for uid, fid, dias_da_escala, dias_da_rota in escalas
                  if dia_semana in (dias_da_escala or '') and dia_semana in (dias_da_rota or '')]
     return _primeiro(na_escala, serve)
 
@@ -202,9 +216,12 @@ def quem_resolve(client_id, agora_utc=None, ponto=None, serve=None):
     if not client_id:
         return SEM_NINGUEM
     agora_utc = agora_utc or datetime.utcnow()
+    from facilities.core.models import User
     da_rota = _da_rota(client_id, agora_utc, ponto, serve)
     if da_rota is not None:
-        return QuemResolve(da_rota, PAPEL_ROTA)
+        if isinstance(da_rota, User):
+            return QuemResolve(da_rota, PAPEL_ROTA)
+        return QuemResolve(papel=PAPEL_ROTA, sem_acesso=da_rota)
     for encarregado in encarregados_da_operacao(client_id):
         if serve is None or serve(encarregado):
             return QuemResolve(encarregado, PAPEL_ENCARREGADO)

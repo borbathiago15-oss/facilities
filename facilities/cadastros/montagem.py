@@ -360,8 +360,9 @@ def escalados_da_operacao(local, hoje=None):
                .filter(Rota.client_id == local.id, Rota.is_active.is_(True),
                        RotaEscala.is_active.is_(True),
                        db.or_(RotaEscala.data_fim.is_(None), RotaEscala.data_fim >= hoje)).all())
-    return [e.pessoa for e in escalas
-            if e.pessoa is not None and e.pessoa.is_active and not e.pessoa.is_deleted]
+    # ASG sem acesso próprio também está escalado: entra o cadastro dele.
+    return [e.pessoa if e.pessoa is not None else e.funcionario for e in escalas
+            if e.quem is not None and (e.pessoa is None or not e.pessoa.is_deleted)]
 
 
 def pendencias_da_implantacao(local):

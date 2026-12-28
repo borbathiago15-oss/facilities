@@ -209,12 +209,12 @@ def _rota(rota, dia, tarefas, execucoes, ncs, chamados, agora):
     vira = tempo.local(fim_do_turno).date() != dia
     for t in tarefas:
         conta['total'] += 1
-        if t.pessoa is not None and t.pessoa.name not in escalados:
-            escalados.append(t.pessoa.name)
+        if t.escalado_nome and t.escalado_nome not in escalados:
+            escalados.append(t.escalado_nome)
         execs = execucoes.get(t.id, ())
         for ex in execs:
-            if ex.pessoa is not None and ex.pessoa.name not in feitas_por:
-                feitas_por.append(ex.pessoa.name)
+            if ex.autor_nome and ex.autor_nome not in feitas_por:
+                feitas_por.append(ex.autor_nome)
             if ultima is None or ex.concluida_em > ultima[0]:
                 ultima = (ex.concluida_em, t)
         # Quem passou no ponto e deu a parada como não realizada também está

@@ -463,7 +463,7 @@ def api_chamados_ver(chamado_id):
         'chamado': {
             **_resumo(ch, agora),
             'client_id': ch.client_id,
-            'solicitante': ch.solicitante.name, 'aberto_em': _hora(ch.aberto_em),
+            'solicitante': ch.solicitante_nome, 'aberto_em': _hora(ch.aberto_em),
             'responsavel_id': ch.responsavel_id,
             # Sem prazo: a tela diz "Sem prazo", e ``acompanhamento.previsao``
             # traz o motivo e o que fazer (nunca um "—" mudo).

@@ -149,7 +149,12 @@ def _linha_da_equipe(linha):
     if e is None:
         # A linha que saiu da rota (teste de estresse): a presença vai pela
         # rota e pelo login de quem está escalado nela.
-        saida['da_rota'] = {'rota_id': linha['rota'].id, 'user_id': linha['pessoa'].id}
+        pessoa = linha['pessoa']
+        saida['da_rota'] = {'rota_id': linha['rota'].id,
+                            'user_id': pessoa.id if pessoa is not None else None}
+        if pessoa is None:
+            # ASG sem acesso próprio: a presença vai pelo cadastro da equipe.
+            saida['da_rota']['funcionario_id'] = func.id
     return saida
 
 

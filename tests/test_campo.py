@@ -144,11 +144,11 @@ def _lista_do_sw(sw, nome):
 def test_service_worker_guarda_as_telas_do_aplicativo():
     with open(os.path.join(RAIZ, 'facilities', 'static', 'pwa', 'sw.js'), encoding='utf-8') as f:
         sw = f.read()
-    assert "const VERSAO = 'facilities-app-v11';" in sw
+    assert "const VERSAO = 'facilities-app-v12';" in sw
     # Só as telas novas têm cópia no aparelho.
     assert _lista_do_sw(sw, 'TELAS_SEM_INTERNET') == [
         r'/^\/novo\/app\/?$/', r'/^\/novo\/app\/ler-qr\/?$/', r'/^\/novo\/app\/turno\/?$/',
-        r'/^\/novo\/passagem-de-turno\/turno\/?$/']
+        r'/^\/novo\/app\/operador\/?$/', r'/^\/novo\/passagem-de-turno\/turno\/?$/']
     # Os endereços antigos delas: rede primeiro (o servidor leva à nova) e, sem
     # internet, a cópia da tela nova — nunca uma cópia própria.
     assert _lista_do_sw(sw, 'ENDERECOS_ANTIGOS') == [
@@ -159,7 +159,7 @@ def test_service_worker_guarda_as_telas_do_aplicativo():
     assert 'cache.put' not in antigo
     assert "const nova = '/novo' + url.pathname.replace(/\\/$/, '');" in sw
     # Os dados das telas do campo — e nada da gestão.
-    assert r'/^\/api\/v1\/campo\/(inicio|turno|links)$/' in sw
+    assert r'/^\/api\/v1\/campo\/(inicio|turno|links|operadores)$/' in sw
     assert '/novo/admin' not in sw and 'api\\/v1\\/admin' not in sw
 
 

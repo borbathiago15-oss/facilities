@@ -496,7 +496,7 @@ def api_rotas_rota(rid):
         # do seletor vazio (a mesma frase da recusa do servidor); com gente,
         # ``None``.
         'sem_quem_escalar': None if c['pessoas'] else c['sem_quem_escalar'],
-        'escalas': [{'id': e.id, 'nome': e.pessoa.name, 'dias_semana': e.dias_semana or '',
+        'escalas': [{'id': e.id, 'nome': e.nome, 'dias_semana': e.dias_semana or '',
                      'desde': e.data_inicio.strftime('%d/%m/%Y'),
                      'ate': e.data_fim.strftime('%d/%m/%Y') if e.data_fim else None}
                     for e in r.escalas if e.is_active],
@@ -534,7 +534,7 @@ def api_rotas_dia(cid):
     agora, troca = c['agora'], c['motivos_troca']
 
     def execucao(ex):
-        return {'id': ex.id, 'pessoa': ex.pessoa.name, 'inicio': _hora(ex.iniciada_em, '%H:%M'),
+        return {'id': ex.id, 'pessoa': ex.autor_nome, 'inicio': _hora(ex.iniciada_em, '%H:%M'),
                 'fim': _hora(ex.concluida_em, '%H:%M'), 'sem_sinal': bool(ex.sem_sinal),
                 'nao_conformes': ex.n_nao_conformes, 'gps': _gps(ex),
                 'adiantada': bool(ex.adiantada),
@@ -553,7 +553,7 @@ def api_rotas_dia(cid):
                                'chamado': (nova(url_for('chamados.ver', chamado_id=t.chamado_id))
                                            if t.chamado_id else None)}
                               if t.status == 'nao_realizada' else None),
-            'pessoa': t.pessoa.name if t.pessoa else None,
+            'pessoa': t.escalado_nome or None,
         }
 
     def ocorrencia(o):
@@ -586,14 +586,14 @@ def api_rotas_dia(cid):
                      'texto': e.texto or '',
                      'responsavel': e.responsavel.name if e.responsavel else None}
                     for e in c['elogios']],
-        'chegadas': [{'id': x.id, 'hora': _hora(x.chegou_em, '%H:%M'), 'pessoa': x.pessoa.name,
+        'chegadas': [{'id': x.id, 'hora': _hora(x.chegou_em, '%H:%M'), 'pessoa': x.autor_nome,
                       'com_camera': bool(x.com_camera), 'gps': _gps(x)} for x in c['chegadas']],
-        'presencas': [{'id': x.id, 'hora': _hora(x.pedido_em, '%H:%M'), 'pessoa': x.pessoa.name,
+        'presencas': [{'id': x.id, 'hora': _hora(x.pedido_em, '%H:%M'), 'pessoa': x.autor_nome,
                        'rota': x.rota.nome, 'status': x.status,
                        'respondida': _hora(x.respondida_em, '%H:%M') if x.respondida_em else None}
                       for x in c['presencas']],
         'extras': [{'id': ex.id, 'hora': _hora(ex.concluida_em, '%H:%M'), 'ponto': ex.ponto.nome,
-                    'modelo': ex.versao.modelo.nome, 'pessoa': ex.pessoa.name, 'gps': _gps(ex),
+                    'modelo': ex.versao.modelo.nome, 'pessoa': ex.autor_nome, 'gps': _gps(ex),
                     'motivo_troca': troca.get(ex.motivo_troca, ex.motivo_troca) if ex.motivo_troca else '',
                     'motivo_troca_texto': ex.motivo_troca_texto or ''} for ex in c['extras']],
         'pode_atender': c['pode_atender'],
@@ -610,7 +610,7 @@ def api_rotas_execucao(eid):
         'execucao': {
             'id': ex.id, 'client_id': ex.client_id, 'ambiente': ex.ponto.ambiente.nome,
             'ponto': ex.ponto.nome, 'modelo': ex.versao.modelo.nome, 'versao': ex.versao.numero,
-            'extra': bool(ex.extra), 'pessoa': ex.pessoa.name, 'lido_em': _hora(ex.lido_em),
+            'extra': bool(ex.extra), 'pessoa': ex.autor_nome, 'lido_em': _hora(ex.lido_em),
             'concluida_em': _hora(ex.concluida_em), 'sem_sinal': bool(ex.sem_sinal),
             'recebida_em': _hora(ex.recebida_em), 'gps': _gps(ex) if ex.gps_situacao else None,
             'tarefa': {'hora': _hora(t.previsto_para, '%H:%M'), 'rota': t.rota.nome} if t else None,

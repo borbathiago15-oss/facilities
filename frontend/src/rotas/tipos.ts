@@ -145,7 +145,8 @@ export type DadosDaRota = {
   modelos: { id: number; nome: string; origem?: string | null }[];
   /** O valor do campo "Checklist" que pede o checklist de cada ponto. */
   checklist_automatico?: string;
-  pessoas: { id: number; nome: string; perfil: string }[];
+  /** ``id``: o login ou, para quem não tem acesso próprio, "f<cadastro>". */
+  pessoas: { id: number | string; nome: string; perfil: string }[];
   /** Sem ninguém para escalar: por quê e o que fazer (a frase do servidor),
    *  no lugar do seletor vazio. Com gente para escalar, ``null``. */
   sem_quem_escalar?: string | null;

@@ -376,6 +376,33 @@ class RotaEscala(db.Model):
     __table_args__ = (db.CheckConstraint(
         'user_id IS NOT NULL OR funcionario_id IS NOT NULL', name='ck_rota_escalas_quem'),)
 
+    @property
+    def nome(self):
+        if self.pessoa is not None:
+            return self.pessoa.name
+        return self.funcionario.nome if self.funcionario is not None else ''
+
+    @property
+    def quem(self):
+        """``(user_id, funcionario_id)`` de quem está nesta linha da escala,
+        se a pessoa ainda vale; senão None. O ASG sem acesso próprio vem só com
+        o ``funcionario_id``; se o acesso dele for ligado depois, a escala já
+        passa a apontar para o login."""
+        if self.user_id is not None:
+            p = self.pessoa
+            return (p.id, self.funcionario_id) if p is not None and p.is_active else None
+        f = self.funcionario
+        if f is None or not f.is_active:
+            return None
+        u = f.usuario
+        return (u.id if u is not None and u.is_active and not u.is_deleted else None, f.id)
+
+
+def _autor(registro):
+    if registro.assumido is not None:
+        return registro.assumido.nome
+    return registro.pessoa.name if registro.pessoa is not None else ''
+
 
 class TurnoAssumido(db.Model):
     """Quem está operando o celular compartilhado do armazém (regra do dono,
@@ -464,6 +491,13 @@ class TarefaDia(db.Model):
         db.Index('ix_tarefas_dia_local_data', 'client_id', 'data'),
     )
 
+    @property
+    def escalado_nome(self):
+        """O nome de quem está escalado (com acesso próprio ou não), ou ''."""
+        if self.pessoa is not None:
+            return self.pessoa.name
+        return self.funcionario.nome if self.funcionario is not None else ''
+
 
 class Execucao(db.Model):
     """O que a pessoa fez num ponto: QR, respostas, fotos. Não se edita."""
@@ -516,6 +550,12 @@ class Execucao(db.Model):
 
     tarefa = db.relationship('TarefaDia', backref='execucoes')
     assumido = db.relationship('TurnoAssumido')
+
+    @property
+    def autor_nome(self):
+        """Quem fez: quem estava operando o celular compartilhado ou, sem
+        isso, a conta que enviou."""
+        return _autor(self)
 
     @property
     def adiantada(self):
@@ -807,9 +847,14 @@ class ConfirmacaoPresenca(db.Model):
 
     rota = db.relationship('Rota')
     pessoa = db.relationship('User')
+    assumido = db.relationship('TurnoAssumido')
 
     __table_args__ = (db.UniqueConstraint('rota_id', 'user_id', 'pedido_em',
                                           name='uq_confirmacoes_presenca_pedido'),)
+
+    @property
+    def autor_nome(self):
+        return _autor(self)
 
 
 # ── Chegada no local (bloco do técnico, 22/10/2026) ───────────────────────
@@ -846,6 +891,10 @@ class Chegada(db.Model):
     assumido = db.relationship('TurnoAssumido')
     ponto = db.relationship('PontoInspecao')
     local = db.relationship('Client')
+
+    @property
+    def autor_nome(self):
+        return _autor(self)
 
     __table_args__ = (
         db.Index('uq_chegadas_pessoa_local_dia', 'user_id', 'client_id', 'data', unique=True,

@@ -224,6 +224,7 @@ def _escalados_na_rota(client_id):
     ids = {uid for (uid,) in db.session.query(RotaEscala.user_id)
            .join(Rota, Rota.id == RotaEscala.rota_id)
            .filter(Rota.client_id == client_id, Rota.is_active.is_(True),
+                   RotaEscala.user_id.isnot(None),
                    RotaEscala.is_active.is_(True), RotaEscala.data_inicio <= hoje,
                    db.or_(RotaEscala.data_fim.is_(None), RotaEscala.data_fim >= hoje))}
     return _ativos(User.query.filter(User.id.in_(ids))).all() if ids else []
@@ -1167,7 +1168,7 @@ def _proximo_passo(ch):
         return ('Em espera' + (f' ({ch.motivo_espera})' if ch.motivo_espera else '')
                 + ': o prazo está parado. Retomar o atendimento quando o que falta chegar.')
     if ch.status == RESOLVIDO:
-        quem = ch.solicitante.name if ch.solicitante else 'quem pediu'
+        quem = ch.solicitante_nome or 'quem pediu'
         return f'{quem} confere no local e confirma — ou reabre, se não ficou bom.'
     if ch.status == FECHADO:
         return 'Nenhum: o chamado está fechado.'

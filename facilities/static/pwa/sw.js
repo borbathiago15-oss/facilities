@@ -41,7 +41,9 @@
 // v11: a saída das telas antigas (Fase 6b.2) — só as telas novas têm cópia;
 //      as cópias das antigas (e os scripts delas) saem do aparelho, e o
 //      endereço antigo, sem sinal, leva sempre à cópia da nova.
-const VERSAO = 'facilities-app-v11';
+// v12: celular compartilhado — "Quem está operando" (/novo/app/operador) e a
+//      lista de nomes dela também abrem sem sinal (a troca de turno no galpão).
+const VERSAO = 'facilities-app-v12';
 const TELAS = 'trino-telas';
 const ESTATICOS = 'trino-estaticos-v3';
 const OFFLINE = '/static/pwa/offline.html';
@@ -52,6 +54,7 @@ const TELAS_SEM_INTERNET = [
   /^\/novo\/app\/?$/,                    // início do aplicativo de campo
   /^\/novo\/app\/ler-qr\/?$/,            // leitor de QR (não tem dado de ninguém)
   /^\/novo\/app\/turno\/?$/,             // meu turno: tarefas e checklists do dia
+  /^\/novo\/app\/operador\/?$/,          // quem está operando o celular compartilhado
   /^\/novo\/passagem-de-turno\/turno\/?$/,   // nova passagem de turno
 ];
 // Os endereços antigos dessas telas: no servidor, só redirecionam para a
@@ -71,10 +74,10 @@ const ESTATICOS_ANTIGOS = /^\/static\/js\/(chamados_novo|diario_config|diario_da
 // exemplo) passa direto, sem cópia.
 const DADOS_SEM_INTERNET = [
   /^\/api\/v1\/eu$/,                     // quem está logado (nome, menu)
-  /^\/api\/v1\/campo\/(inicio|turno|links)$/,
+  /^\/api\/v1\/campo\/(inicio|turno|links|operadores)$/,
   /^\/api\/v1\/passagem\/turno$/,       // a nova passagem (Fase 2a)
 ];
-const TELAS_NOVAS_DO_CAMPO = /^\/novo\/app(\/turno|\/ler-qr)?\/?$/;
+const TELAS_NOVAS_DO_CAMPO = /^\/novo\/app(\/turno|\/ler-qr|\/operador)?\/?$/;
 const TELA_NOVA_DA_PASSAGEM = /^\/novo\/passagem-de-turno\/turno\/?$/;
 // Que dado cada tela nova pode ter guardado: o /eu (todas), os do campo (só
 // as telas do campo) e o da passagem (só a nova passagem).

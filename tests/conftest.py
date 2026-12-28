@@ -181,15 +181,21 @@ def clean_transactional_data(app_module):
         # A área aponta para o checklist dela (cadastro simplificado): solta
         # antes de apagar os checklists.
         cadastros_models.PontoInspecao.query.update({'checklist_id': None})
+        # Celular compartilhado: o chamado aponta para quem estava operando, e
+        # o cadastro da equipe é apontado por tabelas das rotas.
+        chamados_models.Chamado.query.update({'assumido_id': None})
+        cadastro_da_equipe = (equipes_models.Funcionario,)
         for model in (arquivo_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + relatorios_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + portal_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + integracao_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + materiais_models.MODELOS_EM_ORDEM_DE_LIMPEZA
-                      + equipes_models.MODELOS_EM_ORDEM_DE_LIMPEZA
+                      + tuple(m for m in equipes_models.MODELOS_EM_ORDEM_DE_LIMPEZA
+                              if m not in cadastro_da_equipe)
                       + visitas_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + preventiva_models.MODELOS_EM_ORDEM_DE_LIMPEZA
                       + rotas_models.MODELOS_EM_ORDEM_DE_LIMPEZA
+                      + cadastro_da_equipe
                       + (PushInscricao, VerComoRegistro)):
             model.query.delete()
         app_module.app.extensions.pop('facilities_push', None)

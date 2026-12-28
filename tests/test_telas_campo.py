@@ -208,6 +208,9 @@ def test_turno_traz_as_tarefas_os_checklists_e_os_pontos(app_module):
     for t, hora in zip(d['tarefas'], horas):
         assert t.pop('situacao') in ('prevista', 'no_horario', 'atrasada')
         assert isinstance(t.pop('id'), int)
+        # Celular compartilhado: por onde "Sua" segue a rota de quem opera.
+        assert (t.pop('rota_id'), t.pop('user_id'), t.pop('funcionario_id')) == (
+            cena['rota'], cena['ana'], None)
         assert t == {
             'hora': hora, 'previsto': _utc(hoje, hora), 'fim_turno': _utc(hoje, '15:00'),
             'rota': 'Limpeza 2º andar — turno 1', 'local': 'Shopping Centro',

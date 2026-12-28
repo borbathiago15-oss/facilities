@@ -887,10 +887,10 @@ def dados_da_rota(c):
         'pessoas': [{'id': p.id, 'nome': p.name} for p in c['pessoas']],
         # Só quem vale: a escala encerrada e a pessoa desativada ou excluída
         # não aparecem como "quem faz".
-        'escalados': [{'nome': e.pessoa.name, 'desde': e.data_inicio.strftime('%d/%m/%Y')}
+        'escalados': [{'nome': e.nome, 'desde': e.data_inicio.strftime('%d/%m/%Y')}
                       for e in r.escalas
-                      if e.is_active and e.pessoa is not None and e.pessoa.is_active
-                      and not e.pessoa.is_deleted],
+                      if e.is_active and e.quem is not None
+                      and (e.pessoa is None or not e.pessoa.is_deleted)],
         'hoje': c['hoje'],
         'vazias': len(c['vazias']),
         'links': {'avancado': nova(url_for('rotas.rota', rid=r.id))},

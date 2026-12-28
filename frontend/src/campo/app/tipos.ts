@@ -21,7 +21,8 @@ export type LinhaDaEquipe = {
   presenca: PresencaDoDia | null;
   /** Quem está escalado na rota, sem escala de posto (teste de estresse):
    * a presença vai pela rota e pelo login da pessoa. */
-  da_rota?: { rota_id: number; user_id: number };
+  /** Sem acesso próprio (ASG), ``user_id`` vem nulo e vem o cadastro. */
+  da_rota?: { rota_id: number; user_id: number | null; funcionario_id?: number };
   /** Teste de estresse 4: quem é a pessoa da linha (``u<login>`` ou
    *  ``f<cadastro>``) e se esta linha é OUTRO TURNO da pessoa da linha de
    *  cima — a tela escreve o nome uma vez só. */

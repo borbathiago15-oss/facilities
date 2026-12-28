@@ -3,7 +3,7 @@
 // antiga abaixo de /api/v1 e chamam a mesma ação (equipes.telas.acao_*).
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
-import { juntar } from '../nomes';
+import { juntar, SEPARADOR } from '../nomes';
 import { SEM_DADOS, plural } from '../textos';
 import type { Celula, DadosDaEquipe, DadosDoMes, PessoaDaEquipe } from './tipos';
 
@@ -28,7 +28,12 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   // (equipes.servico.contar_pessoas — a mesma de Cadastros). A resposta de
   // antes não o trazia: conta-se pela mesma regra (só quem está ativo).
   const ativos = dados.total_de_pessoas ?? equipe.filter((p) => p.ativo).length;
-  const pessoas = useBusca(equipe, (p) => [p.nome, p.funcao, p.matricula, p.login?.email, p.outro_local, ...p.rotas]);
+  // Quantos de cada papel, entre os que entram na contagem: a soma é o total.
+  const porPapel = new Map<string, number>();
+  equipe.filter((p) => p.ativo && p.papel_rotulo).forEach((p) => {
+    porPapel.set(p.papel_rotulo!, (porPapel.get(p.papel_rotulo!) ?? 0) + 1);
+  });
+  const pessoas = useBusca(equipe, (p) => [p.nome, p.papel_rotulo, p.funcao, p.matricula, p.login?.email, p.outro_local, ...p.rotas]);
   const postos = useBusca(dados.postos, (x) => [x.nome, x.rota, x.hora_inicio, x.hora_fim]);
   const escalas = useBusca(dados.escalas, (e) => [e.funcionario, e.posto, e.dias]);
   return (
@@ -49,6 +54,17 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             equipe inteira escalada nas rotas, e cadastrar à mão duplicava a
             pessoa (o funcionário sem login + o login da rota). */}
         <p className="small text-muted mb-2">A equipe desta operação: quem tem cadastro aqui e quem está escalado nas rotas daqui. Cada pessoa aparece uma vez só, com o login dela (se usa o aplicativo) e as rotas em que está. Quem foi desligado continua na lista, com o selo “desligado”, e não entra na contagem.</p>
+        {porPapel.size > 0 && (
+          <p className="small fw-semibold mb-2" data-testid="equipe-por-papel">
+            {[...porPapel].map(([papel, n]) => `${papel}: ${n}`).join(SEPARADOR)}
+          </p>
+        )}
+        {!!dados.acompanham?.length && (
+          <p className="small mb-2 fc-quebra" data-testid="quem-acompanha">
+            Também acompanham esta operação (fora da contagem): {dados.acompanham.map((s) => `${s.nome} (${s.papel_rotulo})`).join(', ')}.
+          </p>
+        )}
+        <p className="small text-muted mb-2">ASG não precisa de e-mail nem senha: cadastre só o nome; no celular do armazém, a pessoa toca em “Trocar” e escolhe o nome dela.</p>
         <CampoBusca id="busca-pessoas" rotulo="Buscar pessoa" dica="Nome, função, matrícula, e-mail ou rota" busca={pessoas.busca} aoMudar={pessoas.setBusca}
           achados={pessoas.achados.length} total={equipe.length} um="registro" varios="registros" />
         {equipe.length > 0 && pessoas.achados.length === 0 && <SemResultado busca={pessoas.busca} dica="nome, função, matrícula, e-mail ou rota" limpar={() => pessoas.setBusca('')} />}
@@ -58,6 +74,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="border-top py-2" key={p.chave} data-testid={`pessoa-${p.chave}`}>
               <div className="fc-linha">
                 <span className="fw-semibold fc-quebra">{p.nome}</span>{' '}
+                {p.papel_rotulo && <span className="badge text-bg-primary">{p.papel_rotulo}</span>}{' '}
                 {p.funcao && <span className="small text-muted">{p.funcao}</span>}{' '}
                 {p.matricula && <span className="small text-muted">matrícula {p.matricula}</span>}{' '}
                 {(f ? f.usa_app : !!p.login) ? <span className="badge text-bg-light">usa o aplicativo</span> : <span className="badge text-bg-light">sem login</span>}{' '}

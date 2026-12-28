@@ -67,11 +67,50 @@ def _funcionario(f):
             'usa_app': f.usuario is not None, 'ativo': bool(f.is_active)}
 
 
+# Quem é quem na equipe (regra do dono, 28/12/2026): login é do encarregado
+# para cima; o ASG executa e não precisa de acesso próprio.
+PAPEIS_DA_EQUIPE = {'asg': 'ASG (executa)', 'encarregado': 'Encarregado',
+                    'supervisor': 'Supervisor', 'pleno': 'Coordenador', 'tecnico': 'Técnico'}
+
+
+def _papel(r):
+    """``(papel, rótulo)``: o do login; sem login, o da função escrita no
+    cadastro (sem ela, ASG)."""
+    login = r['pessoa']
+    if login is not None:
+        papel = login._effective_role()
+        return papel, PAPEIS_DA_EQUIPE.get(papel, login.perfil_rotulo)
+    funcao = (r['funcao'] or '').strip().lower()
+    papel = next((p for comeco, p in (('encarregad', 'encarregado'), ('supervisor', 'supervisor'),
+                                      ('coordenador', 'pleno'))
+                  if funcao.startswith(comeco)), 'asg')
+    return papel, PAPEIS_DA_EQUIPE[papel]
+
+
+def _quem_acompanha(client_id, registros):
+    """Encarregados, supervisores e coordenadores da operação que não estão na
+    equipe (não estão numa rota nem no cadastro): a tela mostra quem são, sem
+    somá-los à contagem de pessoas."""
+    from facilities.core.hierarquia import quem_ve_o_local
+    from facilities.core.models import User
+    ids = set(quem_ve_o_local(client_id)) - {r['pessoa'].id for r in registros
+                                            if r['pessoa'] is not None}
+    if not ids:
+        return []
+    ordem = ('encarregado', 'supervisor', 'pleno')
+    pessoas = User.query.filter(User.id.in_(ids), User.role.in_(ordem),
+                                User.is_active.is_(True), User.is_deleted.is_(False))
+    return [{'nome': u.name, 'papel': u.role, 'papel_rotulo': PAPEIS_DA_EQUIPE[u.role]}
+            for u in sorted(pessoas, key=lambda u: (ordem.index(u.role), u.name.lower()))]
+
+
 def _pessoa_da_equipe(r):
     """Um registro da equipe do local (``equipes.servico.equipe_do_local``):
     uma pessoa, com o cadastro dela (se há), o login e as rotas."""
     f, login, ligar = r['funcionario'], r['pessoa'], r['ligar']
+    papel, papel_rotulo = _papel(r)
     return {'chave': r['chave'], 'nome': r['nome'], 'funcao': r['funcao'] or '',
+            'papel': papel, 'papel_rotulo': papel_rotulo,
             'origem': r['origem'], 'outro_local': r['outro_local'], 'rotas': r['rotas'],
             # O cadastro só é editável aqui quando é deste local.
             'funcionario': _funcionario(f) if f is not None and r['origem'] == 'cadastro' else None,
@@ -100,6 +139,7 @@ def api_equipes_local(cid):
         # Quantas pessoas ATIVAS há na equipe — a fonte única da contagem
         # (``equipes.servico.contar_pessoas``), a mesma de Cadastros.
         'total_de_pessoas': c['total_de_pessoas'],
+        'acompanham': _quem_acompanha(loc.id, c['equipe']),
         'postos': [{'id': p.id, 'nome': p.nome, 'hora_inicio': _hm(p.hora_inicio),
                     'hora_fim': _hm(p.hora_fim), 'rota_id': p.rota_id,
                     'rota': p.rota.nome if p.rota else None, 'ativo': bool(p.is_active)}

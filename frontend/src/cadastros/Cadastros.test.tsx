@@ -278,8 +278,9 @@ describe('o convite', () => {
     const responde = screen.getByLabelText('Responde a');
     expect(within(responde).getByRole('option', { name: 'Sueli — Supervisor' })).toBeInTheDocument();
     expect(within(responde).queryByRole('option', { name: 'Elias — Encarregado' })).toBeNull();
-    // ASG: o encarregado entra na lista.
+    // ASG: só o nome; com acesso próprio marcado, o encarregado entra na lista.
     await userEvent.selectOptions(funcao, 'asg');
+    await userEvent.click(screen.getByLabelText(/Criar acesso próprio/));
     expect(within(responde).getByRole('option', { name: 'Elias — Encarregado' })).toBeInTheDocument();
     await userEvent.selectOptions(funcao, 'tecnico');
     expect(within(responde).queryByRole('option', { name: 'Elias — Encarregado' })).toBeNull();
@@ -294,6 +295,9 @@ describe('o convite', () => {
     d.encarregado_do_local = 4;
     abrir(<Equipe dados={d} />);
     const funcao = screen.getByLabelText('Função');
+    // ASG com acesso próprio (sem marcar, o cadastro é só o nome).
+    await userEvent.selectOptions(funcao, 'asg');
+    await userEvent.click(screen.getByLabelText(/Criar acesso próprio/));
     const responde = screen.getByLabelText('Responde a');
     // Outra função: a primeira opção (quem convida), sem a dica.
     await userEvent.selectOptions(funcao, 'encarregado');
@@ -318,13 +322,31 @@ describe('o convite', () => {
     d.encarregado_do_local = null;
     const { unmount } = abrir(<Equipe dados={d} />);
     await userEvent.selectOptions(screen.getByLabelText('Função'), 'asg');
+    await userEvent.click(screen.getByLabelText(/Criar acesso próprio/));
     expect(screen.getByLabelText('Responde a')).toHaveValue('');
     expect(screen.queryByTestId('responde-ao-encarregado')).toBeNull();
     unmount();
     abrir(<Equipe dados={{ ...d, encarregado_do_local: 4 }} />);
     await userEvent.selectOptions(screen.getByLabelText('Função'), 'asg');
+    await userEvent.click(screen.getByLabelText(/Criar acesso próprio/));
     expect(screen.getByLabelText('Responde a')).toHaveValue('4');
     expect(screen.getByTestId('responde-ao-encarregado')).not.toHaveTextContent('pendente');
+  });
+
+  it('o ASG entra na equipe só com o nome: sem e-mail, sem senha e sem convite', async () => {
+    const d = equipe();
+    d.perfis = [['encarregado', 'Encarregado'], ['asg', 'ASG']];
+    abrir(<Equipe dados={d} />);
+    await userEvent.selectOptions(screen.getByLabelText('Função'), 'asg');
+    expect(screen.queryByLabelText(/E-mail \(é com ele/)).toBeNull();
+    expect(screen.getByLabelText('Responde a')).not.toBeVisible();
+    await userEvent.type(screen.getByLabelText('Nome'), 'Joana Prado');
+    await userEvent.click(screen.getByRole('button', { name: /Cadastrar na equipe/ }));
+    await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('/novo-contrato/9/equipe'));
+    const pedido = chamadas.at(-1)!;
+    expect(pedido.url).toBe('/api/v1/equipes/locais/9/funcionarios');
+    const corpo = pedido.init!.body as FormData;
+    expect([corpo.get('nome'), corpo.get('funcao'), corpo.get('email')]).toEqual(['Joana Prado', 'ASG', null]);
   });
 
   it('a conta de pessoas: o total e, dele, quantas com convite pendente — cada pessoa uma vez (teste de estresse 3)', () => {

@@ -32,7 +32,7 @@ from facilities.rotas.models import (MOTIVOS_NAO_REALIZADA, SITUACOES, TIPOS_DE_
                                      ChecklistModelo, Execucao, ExecucaoFoto, NaoConformidade,
                                      Rota, RotaEscala, RotaItem, TarefaDia)
 from facilities.rotas.servico import RegraDaRota
-from facilities.rotas import chegadas, ocorrencias, presenca
+from facilities.rotas import celular, chegadas, ocorrencias, presenca
 from facilities.rotas.models import (MOTIVOS_ATRASO, MOTIVOS_NAO_FEITO, MOTIVOS_TROCA,
                                      OCORRENCIAS_EM_ABERTO, SITUACOES_OCORRENCIA,
                                      TIPOS_OCORRENCIA_PUBLICA, ElogioPublico,
@@ -757,7 +757,7 @@ def contexto_rota(rid):
                               for it in r.itens if it.is_active},
                 origem_do_modelo=centros.modelo_de_origem, curto=centros._curto,
                 automatico=servico.CHECKLIST_AUTOMATICO,
-                pessoas=servico.pessoas_escalaveis(r.client_id),
+                pessoas=servico.pessoas_do_local(r.client_id),
                 pode_montar=_pode_montar(), dias=servico.DIAS_DA_SEMANA,
                 # N9: sem ninguém para escalar, a tela diz por quê e o que fazer.
                 sem_quem_escalar=servico.SEM_QUEM_ESCALAR,
@@ -891,7 +891,7 @@ def acao_acertar_checklist(rid, iid=None):
 def acao_criar_escala(rid, dados):
     r = _rota(rid, montar=True)
     return _gravar(servico.salvar_escala, r, _com_dias(dados),
-                   sucesso=lambda e: f'{e.pessoa.name} entrou na escala desta rota.',
+                   sucesso=lambda e: f'{e.nome} entrou na escala desta rota.',
                    destino=url_for('rotas.rota', rid=r.id), replanejar=r)
 
 
@@ -902,7 +902,7 @@ def acao_encerrar_escala(rid, eid):
         abort(404)
     e.is_active = False
     db.session.commit()
-    flash(f'Escala de {e.pessoa.name} encerrada. O que ela já fez continua com o nome dela; '
+    flash(f'Escala de {e.nome} encerrada. O que ela já fez continua com o nome dela; '
           'as tarefas que ainda não começaram passam para a escala atual.', 'success')
     _replanejar(r)
     return url_for('rotas.rota', rid=r.id)
@@ -1146,7 +1146,10 @@ def _dados_do_turno(locais):
             'rota': t.rota.nome, 'hora': tempo.fmt(t.previsto_para, '%H:%M'),
             'previsto': t.previsto_para.isoformat() + 'Z', 'tolerancia': t.tolerancia_min,
             'fim_turno': t.fim_do_turno.isoformat() + 'Z', 'versao': t.versao_id,
-            'minha': t.user_id == current_user.id, 'escalado': t.pessoa.name if t.pessoa else '',
+            'minha': t.user_id == current_user.id, 'escalado': t.escalado_nome,
+            # Para o celular compartilhado saber, mesmo sem sinal, o que é da
+            # pessoa e da rota que assumiram o aparelho.
+            'rota_id': t.rota_id, 'user_id': t.user_id, 'funcionario_id': t.funcionario_id,
             'status': t.status, 'situacao': servico.situacao(t, agora),
             'tempo_previsto_min': t.item.tempo_previsto_min if t.item else None,
         } for t in vivas],
@@ -1177,6 +1180,7 @@ def _dados_do_turno(locais):
             'id': o.id, 'ponto': o.ponto.codigo_qr, 'ponto_nome': o.ponto.nome,
             'ambiente': o.ponto.ambiente.nome, 'tipo': o.titulo,
             'minha': o.responsavel_id == current_user.id,
+            'responsavel_id': o.responsavel_id,
             'responsavel': o.responsavel.name if o.responsavel else '',
             'texto': o.texto or '', 'hora': tempo.fmt(o.criada_em, '%H:%M'),
             'status': o.status, 'prazo': tempo.fmt(o.prazo, '%H:%M') if o.prazo else '',
@@ -1189,6 +1193,7 @@ def _locais_json(locais):
     """Um cartão por local. A entrada e a chegada de hoje de todos os locais
     saem em duas consultas (o gerente tem dezenas de locais)."""
     entradas, chegadas_hoje = chegadas.dos_locais(current_user, [c.id for c in locais])
+    operadores = chegadas.dos_operadores(current_user, [c.id for c in locais])
     saida = []
     for c in locais:
         entrada = entradas.get(c.id)
@@ -1198,6 +1203,9 @@ def _locais_json(locais):
                       'entrada_nome': entrada.nome if entrada else None,
                       'chegada': ({'id': chegada.id, 'hora': tempo.fmt(chegada.chegou_em, '%H:%M')}
                                   if chegada else None)})
+        # Celular compartilhado: só quando alguém chegou em nome próprio.
+        if operadores.get(c.id):
+            saida[-1]['chegadas_operadores'] = operadores[c.id]
     return saida
 
 
@@ -1261,7 +1269,9 @@ def api_chegada():
     try:
         c, nova = chegadas.registrar(current_user, ponto, quando,
                                      com_camera=dados.get('com_camera', True),
-                                     gps_bruto=dados.get('gps'))
+                                     gps_bruto=dados.get('gps'),
+                                     assumido=celular.resolver(current_user, ponto.client_id,
+                                                               dados))
         db.session.commit()
     except RegraDaRota as erro:
         resposta = _api_erro(erro)
@@ -1285,7 +1295,10 @@ def api_turno():
     if not bruto.isdigit():
         return jsonify({'error': 'Escolha a operação.'}), 400
     try:
-        dados = servico.turno_de_hoje(current_user, int(bruto))
+        # ``operando``: o celular compartilhado, com alguém escolhido — vêm as
+        # tarefas de todos, para a tela saber quais são da rota assumida.
+        dados = servico.turno_de_hoje(current_user, int(bruto),
+                                      operando=request.args.get('operando') == '1')
         db.session.commit()
     except RegraDaRota as erro:
         return _api_erro(erro)
@@ -1363,7 +1376,8 @@ def api_nao_realizada(tid):
     from facilities.chamados.servico import RecusaChamado
     try:
         servico.marcar_nao_realizada(t, current_user, dados.get('motivo'), dados.get('texto'),
-                                     abrir_chamado=bool(dados.get('abrir_chamado')))
+                                     abrir_chamado=bool(dados.get('abrir_chamado')),
+                                     operando=dados)
         db.session.commit()
     except RegraDaRota as erro:
         return _api_erro(erro)

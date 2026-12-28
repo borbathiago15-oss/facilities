@@ -194,6 +194,7 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
     # sem responsável — a tela diz "Não atribuído" — e a gestão é avisada
     # para atribuir. O aviso da hora vai ao campo para quem está escalado no
     # ponto e para o dono (o encarregado que assumiu sem estar na rota).
+    from facilities import responsavel
     from facilities.rotas import sla
     escalado, oc.responsavel_id = sla.responsavel_automatico(ponto, agora_utc)
     db.session.add(oc)
@@ -202,7 +203,15 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
     acompanham = _destinatarios(ponto, escalado)
     titulo = f'Checar aviso: {oc.titulo}'[:200]
     onde = nomes.onde(ponto, com_operacao=True)
-    if not oc.responsavel_id:
+    # Quem está na rota é um ASG sem acesso próprio: ele resolve, mas não
+    # recebe aviso no celular — o encarregado é avisado para passar o recado.
+    sem_acesso = (None if oc.responsavel_id else
+                  responsavel.quem_resolve(ponto.client_id, agora_utc, ponto=ponto).sem_acesso)
+    if sem_acesso is not None:
+        acompanham |= {u.id for u in responsavel.encarregados_da_operacao(ponto.client_id)}
+        onde = (f'{onde} — com {sem_acesso.nome}, que não recebe aviso no celular: '
+                'avise na operação')[:300]
+    elif not oc.responsavel_id:
         onde = f'{onde} — sem responsável: atribua a alguém da operação'[:300]
     link_campo = f'/app/turno?ponto={ponto.codigo_qr}'
     link_gestao = f'/rotas/locais/{ponto.client_id}/dia'

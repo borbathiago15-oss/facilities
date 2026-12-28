@@ -24,7 +24,7 @@ from facilities import tempo
 from facilities.extensions import db, limiter
 from facilities.core.acesso import allowed_client_ids_or_none, require_client
 from facilities.cadastros.models import PontoInspecao
-from facilities.rotas import ocorrencias, presenca
+from facilities.rotas import celular, ocorrencias, presenca
 from facilities.rotas.models import (DECISAO_VOLTAR, SITUACOES_OCORRENCIA,
                                      TIPO_ITENS_DO_CHECKLIST, TIPO_PEDIDO_DE_LIMPEZA,
                                      TIPOS_OCORRENCIA_PUBLICA, ConfirmacaoPresenca,
@@ -296,7 +296,7 @@ def presenca_agora():
     c = presenca.pendente_de(current_user)
     if c is None:
         return jsonify({'pedido': None})
-    return jsonify({'pedido': {'id': c.id, 'rota': c.rota.nome,
+    return jsonify({'pedido': {'id': c.id, 'rota': c.rota.nome, 'local_id': c.client_id,
                                'ate': tempo.fmt(c.prazo_ate, '%H:%M')}})
 
 
@@ -312,7 +312,8 @@ def presenca_confirmar(pid):
     dados = request.get_json(silent=True)
     dados = dados if isinstance(dados, dict) else {}
     try:
-        presenca.confirmar(c, current_user, gps_bruto=dados.get('gps'))
+        presenca.confirmar(c, current_user, gps_bruto=dados.get('gps'),
+                           assumido=celular.resolver(current_user, c.client_id, dados))
         db.session.commit()
     except RegraDaRota as erro:
         db.session.rollback()

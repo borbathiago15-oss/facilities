@@ -182,6 +182,16 @@ class Chamado(db.Model):
     area = db.relationship('DiarioArea')
     solicitante = db.relationship('User', foreign_keys=[solicitante_id])
     responsavel = db.relationship('User', foreign_keys=[responsavel_id])
+    assumido = db.relationship('TurnoAssumido')
+
+    @property
+    def solicitante_nome(self):
+        """Quem abriu: quem estava operando o celular compartilhado ou a
+        conta que enviou."""
+        if self.assumido is not None:
+            return self.assumido.nome
+        return self.solicitante.name if self.solicitante is not None else ''
+
     eventos = db.relationship('ChamadoEvento', backref='chamado', lazy='select',
                               order_by='ChamadoEvento.id', cascade='all, delete-orphan')
     anexos = db.relationship('ChamadoAnexo', backref='chamado', lazy='select',

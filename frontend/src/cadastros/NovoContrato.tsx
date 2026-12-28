@@ -409,11 +409,31 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const locais = useFormulario();
   const equipe = useBusca(dados.equipe, (u) => [u.nome, u.perfil, u.portal, ...u.locais_nomes]);
   const campos = camposDaFuncao(papel);
+  // ASG não precisa de acesso próprio (regra do dono, 28/12/2026): entra na
+  // equipe só com o nome. O convite com e-mail fica para quem marcar.
+  const [comAcesso, setComAcesso] = useState(false);
+  const soNome = papel === 'asg' && !comAcesso;
+  const ir = useIr();
   const convidar = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (ocupado) return;
     setOcupado(true);
     setErro(null);
+    if (soNome) {
+      const nome = String(new FormData(ev.currentTarget).get('nome') || '').trim();
+      const corpo = new FormData();
+      corpo.set('nome', nome);
+      corpo.set('funcao', 'ASG');
+      enviar(`/api/v1/equipes/locais/${loc.id}/funcionarios`, corpo).then(({ ok, dados: r }) => {
+        setOcupado(false);
+        if (!ok) { setErro(r.error || 'Algo deu errado. Tente de novo.'); window.scrollTo(0, 0); return; }
+        // A mesma tela de novo, do zero (formulário limpo e contas do servidor).
+        ir(`/novo/novo-contrato/${loc.id}/equipe`, [{ tipo: 'success',
+          texto: `${nome} entrou na equipe desta operação, sem login. No celular do armazém é só tocar em “Trocar” e escolher o nome.`,
+          link: { url: `/novo/equipes/locais/${loc.id}`, rotulo: 'Ver a equipe' } }]);
+      });
+      return;
+    }
     enviar(`${API}/novo-contrato/${loc.id}/equipe`, new FormData(ev.currentTarget)).then(({ ok, dados: r }) => {
       setOcupado(false);
       window.scrollTo(0, 0);
@@ -427,24 +447,38 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       <RecadosDoEnvio />{locais.aviso}
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       <h1 className="fc-titulo">Equipe</h1>
-      <p className="fc-sub">Convide quem vai trabalhar nesta operação{loc.cliente ? ` (cliente ${loc.cliente})` : ''}. As listas daqui mostram só as pessoas e as operações deste cliente. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
+      <p className="fc-sub">Convide quem vai trabalhar nesta operação{loc.cliente ? ` (cliente ${loc.cliente})` : ''}. As listas daqui mostram só as pessoas e as operações deste cliente. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo (o ASG não precisa: cadastre só o nome). O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
       <Passos p={dados.passos} />
 
       <div className="fc-cartao mb-3">
-        <h2 className="h6 fw-bold">Convidar uma pessoa</h2>
+        <h2 className="h6 fw-bold">{soNome ? 'Cadastrar um ASG' : 'Convidar uma pessoa'}</h2>
         <form method="post" onSubmit={convidar}>
           <div className="row g-2">
             <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="nome">Nome</label>
               <input className="form-control" id="nome" name="nome" required maxLength={100} /></div>
-            <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="email">E-mail (é com ele que a pessoa entra)</label>
-              <input className="form-control" id="email" name="email" type="email" required maxLength={150} inputMode="email" /></div>
-            <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="telefone">Celular com DDD (para o WhatsApp)</label>
-              <input className="form-control" id="telefone" name="telefone" inputMode="tel" maxLength={20} placeholder="71 99999-0000" /></div>
+            {!soNome && (<>
+              <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="email">E-mail (é com ele que a pessoa entra)</label>
+                <input className="form-control" id="email" name="email" type="email" required maxLength={150} inputMode="email" /></div>
+              <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="telefone">Celular com DDD (para o WhatsApp)</label>
+                <input className="form-control" id="telefone" name="telefone" inputMode="tel" maxLength={20} placeholder="71 99999-0000" /></div>
+            </>)}
             <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor="role">Função</label>
               <select className="form-select" id="role" name="role" required value={papel} onChange={(ev) => trocarFuncao(ev.target.value)}>
                 {dados.perfis.map(([valor, rotulo]) => <option value={valor} key={valor}>{rotulo}</option>)}
               </select></div>
-            <div className="col-md-4" data-so-equipe hidden={!campos.equipe}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
+            {papel === 'asg' && (
+              <div className="col-12">
+                <div className="form-text mb-1">ASG não precisa de e-mail nem senha: basta o nome.</div>
+                <div className="form-check">
+                  <input className="form-check-input" type="checkbox" id="asg-com-acesso" checked={comAcesso}
+                    onChange={(ev) => setComAcesso(ev.target.checked)} />
+                  <label className="form-check-label small" htmlFor="asg-com-acesso">
+                    Criar acesso próprio (só se a pessoa for usar o aplicativo no celular dela)
+                  </label>
+                </div>
+              </div>
+            )}
+            <div className="col-md-4" data-so-equipe hidden={!campos.equipe || soNome}><label className="form-label small fw-semibold" htmlFor="superior_id">Responde a</label>
               <select className="form-select" id="superior_id" name="superior_id" value={superior} onChange={(ev) => setSuperior(ev.target.value)}>
                 <option value="">{dados.eu.e_admin ? 'Ninguém (fora da cadeia)' : `Você (${dados.eu.nome})`}</option>
                 {/* Só quem pode ser o superior DESTA função, pela tabela que o
@@ -463,7 +497,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             )}
             {/* Teste de estresse 2: o gestor do portal também fica ligado aos
                 locais marcados — é o contato do cliente neles. */}
-            <div className="col-12" data-so-equipe hidden={!campos.equipe && !campos.cliente}>
+            <div className="col-12" data-so-equipe hidden={(!campos.equipe && !campos.cliente) || soNome}>
               <fieldset>
                 <legend className="form-label small fw-semibold">{campos.cliente
                   ? 'Operações de que a pessoa é o contato do cliente (marque uma ou várias; no portal ela vê todas as operações do cliente)'
@@ -472,7 +506,10 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
               </fieldset>
             </div>
           </div>
-          <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}><i className="bi bi-send" aria-hidden="true"></i> Criar convite</button>
+          <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>
+            {soNome ? <><i className="bi bi-person-plus" aria-hidden="true"></i> Cadastrar na equipe</>
+              : <><i className="bi bi-send" aria-hidden="true"></i> Criar convite</>}
+          </button>
         </form>
       </div>
 
@@ -484,6 +521,12 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                 não conta de novo como "convite". */}
             <h2 className="h6 fw-bold px-3 pt-3" data-testid="conta-da-equipe">Quem já trabalha aqui{dados.andamento ? ` (${dados.andamento.pessoas ?? dados.andamento.equipe}${dados.andamento.convites > 0 ? `, ${dados.andamento.convites} com convite pendente` : ''})` : ''}</h2>
             <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos das operações marcadas para ela. Uma pessoa pode ter várias operações, e dá para mudar depois.</p>
+            {dados.andamento?.pessoas_na_equipe !== undefined && (
+              <p className="small px-3 mb-2" data-testid="equipe-com-e-sem-login">
+                Aqui aparece quem tem acesso ao sistema. A equipe da operação, contando os ASG sem login: {dados.andamento.pessoas_na_equipe}.{' '}
+                <Ir href={`/novo/equipes/locais/${loc.id}`}>Ver a equipe</Ir>
+              </p>
+            )}
             <div className="px-3">
               <CampoBusca id="busca-equipe" rotulo="Buscar pessoa" dica="Nome, função ou operação" busca={equipe.busca} aoMudar={equipe.setBusca}
                 achados={equipe.achados.length} total={dados.equipe.length} um="pessoa" varios="pessoas" />
