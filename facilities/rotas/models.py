@@ -173,9 +173,55 @@ class ChecklistVersao(db.Model):
                                           name='uq_checklist_versoes_modelo_numero'),)
 
 
+class Roteiro(db.Model):
+    """A rota MODELO de uma operação (regra do dono, 28/12/2026): as áreas com
+    QR e o checklist de cada uma, uma vez só. Cada ``Rota`` ligada a ele é um
+    TURNO: com horário, responsável e registros próprios."""
+    __tablename__ = 'roteiros'
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id', ondelete='RESTRICT'),
+                          nullable=False, index=True)
+    nome = db.Column(db.String(150), nullable=False)
+    observacoes = db.Column(db.Text)
+    # De qual rota modelo (de outra operação) esta foi copiada. Só informa:
+    # editar a cópia não mexe na origem.
+    origem_id = db.Column(db.Integer, db.ForeignKey('roteiros.id', ondelete='RESTRICT'),
+                          nullable=True)
+    is_active = db.Column(db.Boolean, default=True, nullable=False, server_default=db.true())
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    local = db.relationship('Client')
+    itens = db.relationship('RoteiroItem', backref='roteiro', order_by='RoteiroItem.ordem')
+    turnos = db.relationship('Rota', backref='roteiro', order_by='Rota.hora_inicio')
+
+    __table_args__ = (db.UniqueConstraint('client_id', 'nome', name='uq_roteiros_local_nome'),)
+
+
+class RoteiroItem(db.Model):
+    """Uma área da rota modelo: o ponto com QR e o checklist. Os horários são
+    de cada turno (``RotaItem``)."""
+    __tablename__ = 'roteiro_itens'
+    id = db.Column(db.Integer, primary_key=True)
+    roteiro_id = db.Column(db.Integer, db.ForeignKey('roteiros.id', ondelete='RESTRICT'),
+                           nullable=False, index=True)
+    ponto_id = db.Column(db.Integer, db.ForeignKey('pontos_inspecao.id', ondelete='RESTRICT'),
+                         nullable=False)
+    modelo_id = db.Column(db.Integer, db.ForeignKey('checklist_modelos.id',
+                                                    ondelete='RESTRICT'), nullable=False)
+    ordem = db.Column(db.Integer, nullable=False, default=0)
+    tempo_previsto_min = db.Column(db.Integer)
+    is_active = db.Column(db.Boolean, default=True, nullable=False, server_default=db.true())
+
+    ponto = db.relationship('PontoInspecao')
+    modelo = db.relationship('ChecklistModelo')
+
+
 class Rota(db.Model):
+    """Um TURNO de uma rota modelo (``roteiro``)."""
     __tablename__ = 'rotas'
     id = db.Column(db.Integer, primary_key=True)
+    roteiro_id = db.Column(db.Integer, db.ForeignKey('roteiros.id', ondelete='RESTRICT'),
+                           nullable=True, index=True)
     client_id = db.Column(db.Integer, db.ForeignKey('clients.id', ondelete='RESTRICT'),
                           nullable=False, index=True)
     nome = db.Column(db.String(150), nullable=False)
@@ -230,6 +276,10 @@ class RotaItem(db.Model):
     modelo_id = db.Column(db.Integer, db.ForeignKey('checklist_modelos.id',
                                                     ondelete='RESTRICT'), nullable=False)
     ordem = db.Column(db.Integer, nullable=False, default=0)
+    # A área da rota modelo de que esta atividade é o turno.
+    roteiro_item_id = db.Column(db.Integer, db.ForeignKey('roteiro_itens.id',
+                                                          ondelete='RESTRICT'),
+                                nullable=True, index=True)
     # Horários fixos ("07:00,09:00,11:00") e/ou frequência (a cada N minutos,
     # do início ao fim do turno). Os dois podem conviver (R3).
     horarios = db.Column(db.String(300))
@@ -309,7 +359,11 @@ class RotaEscala(db.Model):
     rota_id = db.Column(db.Integer, db.ForeignKey('rotas.id', ondelete='RESTRICT'),
                         nullable=False, index=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
-                        nullable=False, index=True)
+                        nullable=True, index=True)
+    # Quem não tem acesso próprio (ASG): a pessoa da equipe.
+    funcionario_id = db.Column(db.Integer, db.ForeignKey('funcionarios.id',
+                                                         ondelete='RESTRICT'),
+                               nullable=True, index=True)
     dias_semana = db.Column(db.String(7), nullable=False, default='12345')
     data_inicio = db.Column(db.Date, nullable=False)
     data_fim = db.Column(db.Date, nullable=True)
@@ -317,6 +371,49 @@ class RotaEscala(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     pessoa = db.relationship('User')
+    funcionario = db.relationship('Funcionario')
+
+    __table_args__ = (db.CheckConstraint(
+        'user_id IS NOT NULL OR funcionario_id IS NOT NULL', name='ck_rota_escalas_quem'),)
+
+
+class TurnoAssumido(db.Model):
+    """Quem está operando o celular compartilhado do armazém (regra do dono,
+    28/12/2026): a pessoa escolhe o nome e a rota/turno, sem sair do
+    aplicativo. ``user_id`` é a conta já aberta no aparelho; o que for
+    registrado depois aponta para esta linha."""
+    __tablename__ = 'turnos_assumidos'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
+                        nullable=False, index=True)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id', ondelete='RESTRICT'),
+                          nullable=False, index=True)
+    funcionario_id = db.Column(db.Integer, db.ForeignKey('funcionarios.id',
+                                                         ondelete='RESTRICT'),
+                               nullable=True, index=True)
+    # Quando quem assumiu tem acesso próprio e não está no cadastro da equipe.
+    pessoa_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
+                          nullable=True)
+    rota_id = db.Column(db.Integer, db.ForeignKey('rotas.id', ondelete='RESTRICT'),
+                        nullable=True, index=True)
+    assumido_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    encerrado_em = db.Column(db.DateTime, nullable=True)
+
+    conta = db.relationship('User', foreign_keys=[user_id])
+    pessoa = db.relationship('User', foreign_keys=[pessoa_id])
+    funcionario = db.relationship('Funcionario')
+    rota = db.relationship('Rota')
+    local = db.relationship('Client')
+
+    __table_args__ = (db.CheckConstraint(
+        'funcionario_id IS NOT NULL OR pessoa_id IS NOT NULL',
+        name='ck_turnos_assumidos_quem'),)
+
+    @property
+    def nome(self):
+        if self.funcionario is not None:
+            return self.funcionario.nome
+        return self.pessoa.name if self.pessoa is not None else ''
 
 
 class TarefaDia(db.Model):
@@ -335,6 +432,9 @@ class TarefaDia(db.Model):
                                                     ondelete='RESTRICT'), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                         nullable=True, index=True)       # a pessoa escalada (se houver)
+    funcionario_id = db.Column(db.Integer, db.ForeignKey('funcionarios.id',
+                                                         ondelete='RESTRICT'),
+                               nullable=True, index=True)  # escalado sem acesso próprio
     data = db.Column(db.Date, nullable=False, index=True)   # o dia do TURNO, em Brasília
     previsto_para = db.Column(db.DateTime, nullable=False, index=True)   # UTC
     fim_do_turno = db.Column(db.DateTime, nullable=False)                # UTC
@@ -356,6 +456,7 @@ class TarefaDia(db.Model):
     ponto = db.relationship('PontoInspecao')
     versao = db.relationship('ChecklistVersao')
     pessoa = db.relationship('User', foreign_keys=[user_id])
+    funcionario = db.relationship('Funcionario')
 
     __table_args__ = (
         # O agendador pode rodar quantas vezes quiser: um horário, uma tarefa.
@@ -381,6 +482,10 @@ class Execucao(db.Model):
                                                     ondelete='RESTRICT'), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                         nullable=False, index=True)
+    # Celular compartilhado: quem estava operando (``TurnoAssumido``).
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
     extra = db.Column(db.Boolean, default=False, nullable=False)
     # Os horários: o QR lido, o começo e o fim (D52). Com sinal, os do
     # SERVIDOR; sem sinal, os do aparelho, com ``sem_sinal`` ligado (R4).
@@ -410,6 +515,7 @@ class Execucao(db.Model):
     gps_precisao_m = db.Column(db.Integer)
 
     tarefa = db.relationship('TarefaDia', backref='execucoes')
+    assumido = db.relationship('TurnoAssumido')
 
     @property
     def adiantada(self):
@@ -687,6 +793,10 @@ class ConfirmacaoPresenca(db.Model):
                           nullable=False, index=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                         nullable=False, index=True)
+    # Celular compartilhado: quem estava operando (``TurnoAssumido``).
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
     data = db.Column(db.Date, nullable=False, index=True)
     pedido_em = db.Column(db.DateTime, nullable=False, index=True)    # UTC
     prazo_ate = db.Column(db.DateTime, nullable=False)                # UTC
@@ -716,6 +826,10 @@ class Chegada(db.Model):
                           nullable=False)
     ponto_id = db.Column(db.Integer, db.ForeignKey('pontos_inspecao.id', ondelete='RESTRICT'),
                          nullable=False)
+    # Celular compartilhado: quem estava operando (``TurnoAssumido``).
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
     data = db.Column(db.Date, nullable=False)                 # o dia LOCAL (Brasília)
     chegou_em = db.Column(db.DateTime, nullable=False)        # UTC
     com_camera = db.Column(db.Boolean, default=True, nullable=False)
@@ -729,18 +843,25 @@ class Chegada(db.Model):
     gps_precisao_m = db.Column(db.Integer)
 
     pessoa = db.relationship('User', foreign_keys=[user_id])
+    assumido = db.relationship('TurnoAssumido')
     ponto = db.relationship('PontoInspecao')
     local = db.relationship('Client')
 
     __table_args__ = (
-        db.UniqueConstraint('user_id', 'client_id', 'data', name='uq_chegadas_pessoa_local_dia'),
+        db.Index('uq_chegadas_pessoa_local_dia', 'user_id', 'client_id', 'data', unique=True,
+                 postgresql_where=db.text('assumido_id IS NULL'),
+                 sqlite_where=db.text('assumido_id IS NULL')),
+        db.Index('uq_chegadas_assumido_dia', 'assumido_id', 'client_id', 'data', unique=True,
+                 postgresql_where=db.text('assumido_id IS NOT NULL'),
+                 sqlite_where=db.text('assumido_id IS NOT NULL')),
         db.Index('ix_chegadas_local_data', 'client_id', 'data'),
     )
 
 
 MODELOS_EM_ORDEM_DE_LIMPEZA = (Feriado, Chegada, ConfirmacaoPresenca, ElogioPublico, OcorrenciaPublica, ExecucaoCorrecao,
-                               NaoConformidade, ExecucaoFoto, Execucao, TarefaDia, RotaEscala,
-                               RotaItem, Rota, RotaModeloItem, RotaModelo,
+                               NaoConformidade, ExecucaoFoto, Execucao, TurnoAssumido, TarefaDia,
+                               RotaEscala, RotaItem, Rota, RoteiroItem, Roteiro,
+                               RotaModeloItem, RotaModelo,
                                ChecklistDocumento, ChecklistVersao,
                                ChecklistModelo,
                                AgendadorExecucao)

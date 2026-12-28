@@ -141,6 +141,10 @@ class Chamado(db.Model):
     # enquanto ele não tem responsável. Todo chamado sem responsável tem
     # fila — é a regra que acaba com o chamado "de ninguém". Ver ``FILAS``.
     fila = db.Column(db.String(20), nullable=True)
+    # Aberto no celular compartilhado: quem estava operando.
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
     prazo = db.Column(db.DateTime, nullable=True)          # UTC
     solucao = db.Column(db.Text)
     motivo_espera = db.Column(db.String(300))
