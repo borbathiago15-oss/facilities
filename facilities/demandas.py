@@ -64,7 +64,7 @@ def _acompanhamento(memo, pessoa, client_id, prazo, passo, agora, tipo):
     ``facilities.responsavel.acompanhamento``. A regra do responsável é
     consultada uma vez por (pessoa, operação): a fila tem centenas de linhas."""
     from facilities import responsavel
-    chave = (pessoa.id if pessoa is not None else None, client_id)
+    chave = ((pessoa.id or pessoa.name) if pessoa is not None else None, client_id)
     if chave not in memo:
         memo[chave] = responsavel.acompanhamento(pessoa, client_id, None, '',
                                                  agora_utc=agora)['responsavel']
@@ -139,7 +139,7 @@ def demandas(client_ids, agora=None, com_visitas=True, com_pedidos=True, acompan
             'link': f'/chamados/{ch.id}'})
     ids = client_ids if client_ids is not None else [c.id for c in clientes_visiveis()]
     for oc in abertas(ids):
-        dono = oc.quem_atendeu or oc.responsavel
+        dono = oc.quem_pegou or oc.responsavel
         itens.append({
             **base(oc.ponto.ambiente.setor.local), 'client_id': oc.client_id,
             # O aviso e onde ele é, sem repetir nome (o ambiente com o mesmo

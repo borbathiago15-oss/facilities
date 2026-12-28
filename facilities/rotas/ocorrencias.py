@@ -326,7 +326,7 @@ def _recusar_encerrado(oc):
     _recusar_legado(oc)
 
 
-def decidir(oc, user, decisao, recado=None, agora_utc=None):
+def decidir(oc, user, decisao, recado=None, agora_utc=None, assumido=None):
     """A decisão de quem resolve sobre o pedido (28/12/2026): voltar para
     limpar (segue em atendimento) ou não será realizado neste momento (pede o
     motivo e encerra, sem dizer que foi limpo). Quem pediu lê a decisão, a
@@ -343,32 +343,38 @@ def decidir(oc, user, decisao, recado=None, agora_utc=None):
     if decisao == DECISAO_VOLTAR:
         if oc.status == OCORRENCIA_ABERTA:
             oc.atendida_por, oc.atendida_em = user.id, agora_utc
+            oc.atendida_assumido = assumido
         oc.status = OCORRENCIA_EM_ATENDIMENTO
     else:
         oc.status = OCORRENCIA_NAO_REALIZADA
     oc.decisao, oc.decisao_em, oc.decisao_por = decisao, agora_utc, user.id
+    oc.decisao_assumido = assumido
     oc.mensagem_cliente = recado or MENSAGEM_DA_DECISAO[decisao]
     return oc
 
 
-def atender(oc, user, agora_utc=None):
+def atender(oc, user, agora_utc=None, assumido=None):
+    """``assumido``: quem está operando o celular compartilhado."""
     _recusar_encerrado(oc)
     if oc.status == OCORRENCIA_ABERTA:
         oc.status = OCORRENCIA_EM_ATENDIMENTO
         oc.atendida_por = user.id
         oc.atendida_em = agora_utc or datetime.utcnow()
+        oc.atendida_assumido = assumido
     return oc
 
 
-def resolver(oc, user, resolucao='', agora_utc=None):
+def resolver(oc, user, resolucao='', agora_utc=None, assumido=None):
     """Conclui o aviso. O que for escrito em ``resolucao`` é o recado de
     fechamento: fica no histórico e quem fez o pedido lê no acompanhamento."""
     _recusar_encerrado(oc)
     agora_utc = agora_utc or datetime.utcnow()
     if oc.status == OCORRENCIA_ABERTA:
         oc.atendida_por, oc.atendida_em = user.id, agora_utc
+        oc.atendida_assumido = assumido
     oc.status = OCORRENCIA_RESOLVIDA
     oc.resolvida_por, oc.resolvida_em = user.id, agora_utc
+    oc.resolvida_assumido = assumido
     oc.resolucao = _texto(resolucao)
     # Sem decisão, o campo do recado marca que este fechamento é para quem pediu
     # (``para_o_cliente``). Com decisão, o recado dela fica guardado como está.
@@ -423,8 +429,8 @@ def historico(oc, com_nomes=True):
     ``com_nomes=False`` é a página pública: quem pediu vê os passos e as
     horas, sem o nome de ninguém da equipe (o recado para ele aparece à
     parte, por ``para_o_cliente``)."""
-    def por(pessoa):
-        return f'por {pessoa.name}' if (com_nomes and pessoa) else 'pela equipe'
+    def por(nome):
+        return f'por {nome}' if (com_nomes and nome) else 'pela equipe'
 
     passos = [{'quando': oc.criada_em, 'passo': 'recebido',
                'texto': 'Recebido pelo QR'}]
@@ -432,22 +438,22 @@ def historico(oc, com_nomes=True):
     # atendimento: um passo só, o da decisão.
     if oc.atendida_em and oc.atendida_em != oc.decisao_em:
         passos.append({'quando': oc.atendida_em, 'passo': 'em_atendimento',
-                       'texto': f'Em atendimento {por(oc.quem_atendeu)}'})
+                       'texto': f'Em atendimento {por(oc.atendeu_nome)}'})
     if oc.decisao and oc.decisao_em:
         recado = para_o_cliente(oc)['decisao']['recado']
         passos.append({'quando': oc.decisao_em, 'passo': 'decisao',
                        'texto': f'{DECISOES_OCORRENCIA.get(oc.decisao, oc.decisao)} — decidido '
-                                f'{por(oc.quem_decidiu)}' + (f': {recado}' if com_nomes else '')})
+                                f'{por(oc.decidiu_nome)}' + (f': {recado}' if com_nomes else '')})
     if oc.status == OCORRENCIA_RESOLVIDA and oc.resolvida_em:
         anotacao = f': {oc.resolucao}' if (com_nomes and oc.resolucao) else ''
         passos.append({'quando': oc.resolvida_em, 'passo': 'resolvida',
-                       'texto': f'Concluído {por(oc.quem_resolveu)}{anotacao}'})
+                       'texto': f'Concluído {por(oc.resolveu_nome)}{anotacao}'})
     if oc.status == OCORRENCIA_LEGADO and oc.resolvida_em:
         # O aviso antigo tirado da fila no saneamento (teste de estresse 2):
         # o passo fica no histórico, dito como é — não foi atendido.
         passos.append({'quando': oc.resolvida_em, 'passo': 'legado',
                        'texto': 'Encerrado como legado, sem atendimento (aviso antigo, sem '
-                                f'prazo e sem responsável) {por(oc.quem_resolveu)}'})
+                                f'prazo e sem responsável) {por(oc.resolveu_nome)}'})
     return passos
 
 

@@ -72,6 +72,14 @@ describe('a próxima tarefa e o que aparece', () => {
     expect(r([colega]).tarefasVisiveis(1, false).lista).toEqual([colega]);
   });
 
+  it('no celular compartilhado, quem assumiu não herda o turno dos outros', () => {
+    const colega = tarefa(2, -30, { minha: false, escalado: 'Bia' });
+    const x = regrasDoTurno(dados([colega], { operando_local: 1 }), () => AGORA);
+    expect(x.tarefasVisiveis(1, false)).toEqual({ lista: [], minhas: 0, todas: 1 });
+    expect(x.tarefasVisiveis(1, true).lista).toEqual([colega]);
+    expect(x.proximaTarefa(1, null)).toBeNull();
+  });
+
   it('o QR abre direto a tarefa da hora desta pessoa (ou sem dono), nunca a de outra', () => {
     const daOutra = tarefa(1, 0, { minha: false, escalado: 'Bia', ponto: 'X' });
     const semDono = tarefa(2, 5, { minha: false, escalado: '', ponto: 'X' });

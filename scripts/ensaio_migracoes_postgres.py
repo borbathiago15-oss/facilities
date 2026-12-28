@@ -422,6 +422,11 @@ SEMENTES_DEPOIS_DA_CIFRA = [
     "INSERT INTO chegadas (user_id,client_id,ponto_id,data,chegou_em,com_camera,created_at,"
     "assumido_id) SELECT user_id,client_id,ponto_id,data,'2026-10-17 14:05',true,now(),"
     "(SELECT id FROM turnos_assumidos) FROM chegadas WHERE data='2026-10-17'",
+    "UPDATE movimentos_estoque SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "UPDATE pedidos_insumo SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "UPDATE ocorrencias_publicas SET atendida_assumido_id=(SELECT id FROM turnos_assumidos), "
+    "decisao_assumido_id=(SELECT id FROM turnos_assumidos), "
+    "resolvida_assumido_id=(SELECT id FROM turnos_assumidos)",
 ]
 
 

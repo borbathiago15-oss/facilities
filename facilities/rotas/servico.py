@@ -2271,7 +2271,8 @@ def _pedidos_dos_nao_feitos(user, ex, ncs):
         try:
             pedidos.append(materiais.pedir(
                 user, ex.ponto.ambiente.setor.local,
-                {'material_id': nf['material_id'], 'texto': texto[:300]}, agora_utc=ex.recebida_em))
+                {'material_id': nf['material_id'], 'texto': texto[:300]}, agora_utc=ex.recebida_em,
+                assumido=ex.assumido))
         except materiais.RegraDoMaterial as erro:
             raise RegraDaRota(f'"{it["texto"]}": {erro.mensagem}', erro.codigo)
     return pedidos

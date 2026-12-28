@@ -14,7 +14,9 @@ import { PrevisaoDoItem, Responsavel } from '../Responsavel';
 import { palavra, plural } from '../textos';
 import { AvisosCelular } from './AvisosCelular';
 import { Destino } from './CascaCampo';
+import { inicioDoOperador } from './inicioOperador';
 import { avisoDoMeuDia, rotuloDoHorario, textoDoHorario } from './meuDia';
+import { useOperador } from './operador';
 import type { InicioDoCampo, LocalDoTurno, MeuDia } from './tipos';
 import { diaDosDados, linha, quandoChegou, resumoDasTarefas } from './turno/regras';
 
@@ -127,9 +129,12 @@ function Lista<T extends { url: string }>({ titulo, icone, id, itens, vazio, lin
 }
 
 export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
-  const d = dados;
   // De que dia são os dados: "hoje", "ontem" ou "em dd/mm/aaaa".
-  const diaDosDadosIso = diaDoInicio(d);
+  const diaDosDadosIso = diaDoInicio(dados);
+  // Celular compartilhado: com alguém escolhido, a tela é a dessa pessoa.
+  const operador = useOperador(eu.id);
+  const { dados: d, ocultas } = inicioDoOperador(dados, operador, diaDosDadosIso);
+  const quem = d === dados ? null : operador;
   const dia = diaDosDados({ agora: diaDosDadosIso });
   const deHoje = dia === 'hoje';
   // As tarefas da gestão vêm de hoje e de ontem: cada uma diz o dia dela.
@@ -137,8 +142,8 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
   const tarefasSoDeHoje = d.tarefas.every((t) => (t.dia ? eHoje(t.dia) : true));
   return (
     <>
-      <h1 className="fc-titulo">{saudar(eu.saudacao, eu.primeiro_nome)}</h1>
-      <p className="fc-sub">{linha(dataBr(hojeEmBrasilia()), eu.perfil)}</p>
+      <h1 className="fc-titulo text-break">{saudar(eu.saudacao, quem ? quem.nome.split(' ')[0] : eu.primeiro_nome)}</h1>
+      <p className="fc-sub">{linha(dataBr(hojeEmBrasilia()), quem ? quem.turno : eu.perfil)}</p>
       {!deHoje && (
         <div className="alert alert-warning py-2 small" role="status" data-testid="dados-de-outro-dia">
           {`Estes dados são de ${dia === 'ontem' ? `ontem (${dataBr(diaDosDadosIso)})` : dia.replace(/^em /, '')}, não de hoje. `}
@@ -159,6 +164,12 @@ export function InicioCampo({ eu, dados }: { eu: Eu; dados: InicioDoCampo }) {
             {deHoje ? 'Meu turno de hoje' : dia === 'ontem' ? 'Meu turno de ontem' : `Meu turno ${dia}`}
           </h2>
           {d.turno.map((l) => <CartaoDoLocal l={l} dia={dia} key={l.local_id} />)}
+          {ocultas > 0 && (
+            <p className="small text-muted mb-0" data-testid="operacoes-ocultas">
+              {`Aqui aparece só o turno de ${quem?.nome}. Para ver ${palavra(ocultas, 'a outra operação', 'as outras operações')} `
+                + 'deste celular, toque em “Trocar” e depois em “Deixar de operar”.'}
+            </p>
+          )}
         </section>
       )}
 

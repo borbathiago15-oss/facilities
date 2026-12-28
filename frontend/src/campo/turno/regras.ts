@@ -151,6 +151,12 @@ export function comOperador(dados: DadosDoTurno, op: Operador | null): DadosDoTu
   if (!op) return dados;
   return {
     ...dados,
+    // Na operação assumida a lista é SÓ a da pessoa: sem tarefa dela, não
+    // aparecem as de outro turno no lugar.
+    operando_local: op.local_id,
+    preventivas: (dados.preventivas || []).map((x) => (dados.pontos[x.ponto]?.local_id !== op.local_id ? x : {
+      ...x, minha: !!op.user_id && x.responsavel_id === op.user_id,
+    })),
     tarefas: dados.tarefas.map((t) => (t.local_id !== op.local_id ? t : {
       ...t,
       minha: op.rota_id ? t.rota_id === op.rota_id
@@ -175,6 +181,7 @@ export function regrasDoTurno(dados: DadosDoTurno, agora = () => Date.now()) {
     return s === 'prevista' || s === 'no_horario' || s === 'atrasada';
   };
   const porHora = (a: Tarefa, b: Tarefa) => Date.parse(a.previsto) - Date.parse(b.previsto);
+  const operando = (localId: number | string) => String(dados.operando_local ?? '') === String(localId);
   const tarefasDoLocal = (localId: number | string) =>
     dados.tarefas.filter((t) => String(t.local_id) === String(localId)).sort(porHora);
   return {
@@ -187,20 +194,24 @@ export function regrasDoTurno(dados: DadosDoTurno, agora = () => Date.now()) {
     tarefasVisiveis(localId: number | string, verColegas: boolean) {
       const doLocal = tarefasDoLocal(localId);
       const minhas = doLocal.filter((t) => t.minha);
-      return { lista: minhas.length && !verColegas ? minhas : doLocal, minhas: minhas.length,
+      // No celular compartilhado, quem assumiu não vê o turno dos outros
+      // como se fosse o dele: as dos colegas, só num toque.
+      const soMinhas = operando(localId) || minhas.length > 0;
+      return { lista: soMinhas && !verColegas ? minhas : doLocal, minhas: minhas.length,
                todas: doLocal.length };
     },
     /** A próxima da rota depois de ``feita``: a atrasada ou a da hora
      * primeiro, senão a primeira que ainda vai chegar. */
     proximaTarefa(localId: number | string, feita: Tarefa | null): Tarefa | null {
-      const abertas = tarefasDoLocal(localId).filter((t) => emAberto(t) && (!feita || t.id !== feita.id));
+      const abertas = tarefasDoLocal(localId).filter((t) => emAberto(t) && (!feita || t.id !== feita.id)
+        && (!operando(localId) || t.minha));
       return abertas.filter(podeFazer)[0] || abertas[0] || null;
     },
     /** A tarefa da hora neste ponto, se é desta pessoa (ou sem dono): abre
      * direto no checklist. A de outra pessoa fica na tela do ponto. */
     tarefaDaHora(codigo: string): Tarefa | undefined {
       return dados.tarefas.filter((t) => t.ponto === codigo && podeFazer(t) && (t.minha || !t.escalado))
-        .sort(porHora)[0];
+        .sort((a, b) => Number(b.minha) - Number(a.minha) || porHora(a, b))[0];
     },
     /** A próxima tarefa ainda fora da janela do horário neste ponto (desta
      * pessoa ou sem dono): a que "adiantar" conclui. */

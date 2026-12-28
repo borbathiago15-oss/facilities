@@ -184,6 +184,8 @@ def como_json(linha):
         'rota_id': linha.rota_id,
         'rota': linha.rota.nome if linha.rota else None,
         'turno': linha.rota.turno if linha.rota else None,
+        'inicio': linha.rota.hora_inicio.strftime('%H:%M') if linha.rota else None,
+        'fim': linha.rota.hora_fim.strftime('%H:%M') if linha.rota else None,
         'em': linha.assumido_em.isoformat() + 'Z',
         'hora': tempo.fmt(linha.assumido_em, '%H:%M'),
     }

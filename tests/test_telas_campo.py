@@ -31,10 +31,16 @@ def test_inicio_traz_o_turno_de_cada_local_da_pessoa(app_module):
         a = fabrica.local(LOCAL_A).id
     c = fabrica.entrar(app_module, 'campo.ana@trino.com')
     d = c.get('/api/v1/campo/inicio').get_json()
-    assert d['turno'] == [{'local': LOCAL_A, 'local_id': a, 'situacao': 'sem_entrada',
-                           'entrada': None, 'chegou_as': None, 'chegou_dia': None,
-                           'tarefas': 0, 'abertas': 0, 'de_ontem': 0,
-                           'url': f'/novo/app/turno?local={a}'}]
+    cartao = dict(d['turno'][0])
+    # Para o celular compartilhado: o endereço e o supervisor da operação.
+    posto = cartao.pop('posto')
+    assert posto['endereco']['texto'] and posto['supervisor']['texto']
+    assert [cartao] == [{'local': LOCAL_A, 'local_id': a, 'situacao': 'sem_entrada',
+                         'entrada': None, 'chegou_as': None, 'chegou_dia': None,
+                         'tarefas': 0, 'abertas': 0, 'de_ontem': 0,
+                         'url': f'/novo/app/turno?local={a}',
+                         'url_turno': f'/novo/app/turno?local={a}',
+                         'por_rota': {}, 'chegadas_operadores': {}}]
     # O dia (de Brasília) em que os dados saíram: a tela só escreve "hoje"
     # enquanto este for o dia de hoje.
     assert d['data'] == tempo.hoje().isoformat() and d['hoje'] == f'{tempo.hoje():%d/%m/%Y}'

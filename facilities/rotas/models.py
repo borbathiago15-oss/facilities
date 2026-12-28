@@ -22,6 +22,7 @@ Decisões que este arquivo segue (MODELO_ROTAS, R1 a R7; D49, D51 a D53):
 """
 import json
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 from facilities.extensions import db
 
@@ -404,6 +405,13 @@ def _autor(registro):
     return registro.pessoa.name if registro.pessoa is not None else ''
 
 
+def _quem_agiu(assumido, conta):
+    """O nome de quem fez: quem operava o celular compartilhado ou a conta."""
+    if assumido is not None:
+        return assumido.nome
+    return conta.name if conta is not None else None
+
+
 class TurnoAssumido(db.Model):
     """Quem está operando o celular compartilhado do armazém (regra do dono,
     28/12/2026): a pessoa escolhe o nome e a rota/turno, sem sair do
@@ -763,13 +771,54 @@ class OcorrenciaPublica(db.Model):
     decisao_por = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                             nullable=True)
     mensagem_cliente = db.Column(db.String(300))
+    # Celular compartilhado: quem estava operando quando o aviso foi pego,
+    # decidido e concluído (cada passo pode ser de um turno).
+    atendida_assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                               ondelete='RESTRICT'),
+                                     nullable=True, index=True)
+    decisao_assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                              ondelete='RESTRICT'),
+                                    nullable=True, index=True)
+    resolvida_assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                                ondelete='RESTRICT'),
+                                      nullable=True, index=True)
 
     ponto = db.relationship('PontoInspecao')
+    atendida_assumido = db.relationship('TurnoAssumido', foreign_keys=[atendida_assumido_id])
+    decisao_assumido = db.relationship('TurnoAssumido', foreign_keys=[decisao_assumido_id])
+    resolvida_assumido = db.relationship('TurnoAssumido', foreign_keys=[resolvida_assumido_id])
     quem_decidiu = db.relationship('User', foreign_keys=[decisao_por])
     quem_atendeu = db.relationship('User', foreign_keys=[atendida_por])
     quem_resolveu = db.relationship('User', foreign_keys=[resolvida_por])
     autor = db.relationship('User', foreign_keys=[autor_id])
     responsavel = db.relationship('User', foreign_keys=[responsavel_id])
+
+    @property
+    def atendeu_nome(self):
+        return _quem_agiu(self.atendida_assumido, self.quem_atendeu)
+
+    @property
+    def decidiu_nome(self):
+        return _quem_agiu(self.decisao_assumido, self.quem_decidiu)
+
+    @property
+    def resolveu_nome(self):
+        return _quem_agiu(self.resolvida_assumido, self.quem_resolveu)
+
+    @property
+    def quem_pegou(self):
+        """Quem está com o aviso, para a regra do responsável: quem operava o
+        celular compartilhado quando ele foi pego (mesmo sem acesso próprio)
+        ou a conta que pegou."""
+        a = self.atendida_assumido
+        if a is None:
+            return self.quem_atendeu
+        if a.funcionario is None:
+            return a.pessoa
+        f = a.funcionario
+        return f.usuario or SimpleNamespace(id=None, name=f.nome, role='asg',
+                                            is_active=f.is_active, is_deleted=False,
+                                            perfil_rotulo=f.funcao or 'ASG')
 
     @property
     def itens(self):

@@ -36,10 +36,13 @@ export function quemFaz(lista: Responsavel[], dias: Dias): string {
 const minutos = (h: string) => { const [a, b] = h.split(':').map(Number); return a * 60 + b; };
 const hora = (m: number) => { const t = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
 
-/** O turno novo vem sugerido logo depois do último, com a mesma duração. */
+/** O turno novo vem sugerido logo depois do último, com a mesma duração.
+ * Depois de um turno de dia inteiro não há o que sugerir ("23:59 às 23:58"):
+ * os horários ficam em branco, para quem inclui escrever. */
 function sugestao(turnos: Turno[]): { inicio: string; fim: string } {
   const ultimo = turnos.filter((t) => t.ativa).at(-1) ?? turnos[0];
   const duracao = (minutos(ultimo.fim) - minutos(ultimo.inicio) + 1440) % 1440 || 480;
+  if (duracao >= 23 * 60) return { inicio: '', fim: '' };
   return { inicio: ultimo.fim, fim: hora(minutos(ultimo.fim) + duracao) };
 }
 

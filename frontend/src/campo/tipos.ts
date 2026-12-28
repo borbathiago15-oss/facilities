@@ -17,6 +17,12 @@ export type LocalDoTurno = {
   /** Quantas das tarefas são do turno que começou ontem e ainda corre. */
   de_ontem?: number;
   url: string;
+  url_turno?: string;
+  /** Celular compartilhado: as contagens de cada rota/turno (todas as
+   *  tarefas, não as da conta) e a chegada de cada operador. */
+  por_rota?: Record<string, { total: number; abertas: number; de_ontem: number }>;
+  chegadas_operadores?: Record<string, { hora: string; dia?: string }>;
+  posto?: Pick<OperacaoDoMeuDia, 'onde' | 'endereco' | 'supervisor'>;
 };
 
 /** Um horário de trabalho de quem está no posto (`campo/meu_dia.py`). */
@@ -51,6 +57,7 @@ export type Ocorrencia = {
   /** Operação · área · ponto numa linha, sem repetir nome (`nomes.onde`). */
   onde?: string;
   hora: string | null; texto: string; sua: boolean; url: string;
+  responsavel_id?: number | null;
   /** O horário por extenso: "aberto às 10:15" ou "aberto em 20/12 às 10:15". */
   aberto?: string;
 };

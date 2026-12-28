@@ -11,7 +11,9 @@ O que entra:
   (``rota_itens.roteiro_item_id``);
 * ``turnos_assumidos`` — quem está operando o celular compartilhado, e a
   marca disso (``assumido_id``) na execução, na chegada, na confirmação de
-  presença e no chamado;
+  presença, no chamado, no consumo de material e no pedido de insumo; no
+  aviso do público, quem pegou, quem decidiu e quem concluiu
+  (``atendida_/decisao_/resolvida_assumido_id``);
 * ``funcionario_id`` na escala e na tarefa — escalar quem é só da equipe
   (ASG, sem acesso próprio). A escala passa a aceitar ``user_id`` vazio;
 * a chegada passa a ser uma por pessoa, operação e dia TAMBÉM no aparelho
@@ -42,17 +44,24 @@ depends_on = None
 
 # pais antes dos filhos (a ordem de devolver)
 TABELAS = ('roteiros', 'roteiro_itens', 'turnos_assumidos')
+COM_ASSUMIDO = ('execucoes', 'chegadas', 'confirmacoes_presenca', 'chamados',
+                'movimentos_estoque', 'pedidos_insumo')
+# O aviso do público tem três momentos, e cada um pode ser de um turno.
+DO_AVISO = ('atendida_assumido_id', 'decisao_assumido_id', 'resolvida_assumido_id')
+# tabela → as colunas novas dela (para a quarentena e a devolução).
 COLUNAS = {
-    'rotas': ('roteiro_id', 'roteiro_id IS NOT NULL'),
-    'rota_itens': ('roteiro_item_id', 'roteiro_item_id IS NOT NULL'),
-    'rota_escalas': ('funcionario_id', 'funcionario_id IS NOT NULL'),
-    'tarefas_dia': ('funcionario_id', 'funcionario_id IS NOT NULL'),
-    'execucoes': ('assumido_id', 'assumido_id IS NOT NULL'),
-    'chegadas': ('assumido_id', 'assumido_id IS NOT NULL'),
-    'confirmacoes_presenca': ('assumido_id', 'assumido_id IS NOT NULL'),
-    'chamados': ('assumido_id', 'assumido_id IS NOT NULL'),
+    'rotas': ('roteiro_id',),
+    'rota_itens': ('roteiro_item_id',),
+    'rota_escalas': ('funcionario_id',),
+    'tarefas_dia': ('funcionario_id',),
+    **{tabela: ('assumido_id',) for tabela in COM_ASSUMIDO},
+    'ocorrencias_publicas': DO_AVISO,
 }
-COM_ASSUMIDO = ('execucoes', 'chegadas', 'confirmacoes_presenca', 'chamados')
+
+
+def _com_valor(colunas):
+    """O filtro das linhas que têm algo nas colunas novas."""
+    return ' OR '.join(f'{col} IS NOT NULL' for col in colunas)
 
 # O nome do turno dentro do nome da rota ("Limpeza - 2º Turno" → "Limpeza").
 _TURNO_NO_NOME = re.compile(
@@ -221,6 +230,12 @@ def upgrade():
                                  ['assumido_id'], ['id'], ondelete='RESTRICT')
             if tabela == 'chegadas':
                 b.drop_constraint('uq_chegadas_pessoa_local_dia', type_='unique')
+    with op.batch_alter_table('ocorrencias_publicas', schema=None) as b:
+        for col in DO_AVISO:
+            b.add_column(sa.Column(col, sa.Integer(), nullable=True))
+            b.create_index(b.f(f'ix_ocorrencias_publicas_{col}'), [col], unique=False)
+            b.create_foreign_key(f'fk_ocorrencias_publicas_{col}', 'turnos_assumidos',
+                                 [col], ['id'], ondelete='RESTRICT')
     # Os índices parciais entram DEPOIS do lote: no SQLite o lote refaz a
     # tabela e perderia o filtro deles.
     op.create_index('uq_chegadas_pessoa_local_dia', 'chegadas',
@@ -238,9 +253,11 @@ def upgrade():
         restaurar_tabela(op, tabela, revision)
     bind = op.get_bind()
     nomes = sa.inspect(bind).get_table_names()
-    for tabela, (col, _filtro) in COLUNAS.items():
+    for tabela, colunas in COLUNAS.items():
         q = nome_quarentena(tabela, revision)
-        if q in nomes:
+        if q not in nomes:
+            continue
+        for col in colunas:
             bind.execute(sa.text(
                 f'UPDATE {tabela} SET {col} = (SELECT x.{col} FROM {q} x WHERE x.id = {tabela}.id) '
                 f'WHERE id IN (SELECT id FROM {q})'))
@@ -257,7 +274,8 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     nomes = sa.inspect(bind).get_table_names()
-    for tabela, (_col, filtro) in COLUNAS.items():
+    for tabela, colunas in COLUNAS.items():
+        filtro = _com_valor(colunas)
         # A linha que já não tem valor na coluna nova não pode voltar com o
         # valor de uma volta antiga: só a cópia velha sai da quarentena.
         q = nome_quarentena(tabela, revision)
@@ -287,6 +305,11 @@ def downgrade():
             if tabela == 'chegadas':
                 b.create_unique_constraint('uq_chegadas_pessoa_local_dia',
                                            ['user_id', 'client_id', 'data'])
+    with op.batch_alter_table('ocorrencias_publicas', schema=None) as b:
+        for col in DO_AVISO:
+            b.drop_index(b.f(f'ix_ocorrencias_publicas_{col}'))
+            b.drop_constraint(f'fk_ocorrencias_publicas_{col}', type_='foreignkey')
+            b.drop_column(col)
     with op.batch_alter_table('tarefas_dia', schema=None) as b:
         b.drop_index(b.f('ix_tarefas_dia_funcionario_id'))
         b.drop_constraint('fk_tarefas_dia_funcionario_id', type_='foreignkey')

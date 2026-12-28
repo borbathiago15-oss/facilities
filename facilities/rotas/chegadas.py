@@ -107,7 +107,7 @@ def _do_operador_agora(assumido, client_id, agora_utc):
 
 
 def dos_operadores(conta, client_ids, agora_utc=None):
-    """``{local: {chave da pessoa: {'id', 'hora', 'com_camera'}}}`` para quem
+    """``{local: {chave da pessoa: {'id', 'hora', 'dia', 'com_camera'}}}`` para quem
     assumiu este aparelho de ontem para cá — o aplicativo mostra a chegada de
     quem está operando, não a da conta."""
     agora_utc = agora_utc or datetime.utcnow()
@@ -124,7 +124,8 @@ def dos_operadores(conta, client_ids, agora_utc=None):
         c = _do_operador_agora(a, a.client_id, agora_utc)
         if c is not None:
             saida.setdefault(a.client_id, {})[chave] = {
-                'id': c.id, 'hora': tempo.fmt(c.chegou_em, '%H:%M'), 'com_camera': c.com_camera}
+                'id': c.id, 'hora': tempo.fmt(c.chegou_em, '%H:%M'), 'com_camera': c.com_camera,
+                'dia': tempo.local(c.chegou_em).date().isoformat()}
     return saida
 
 

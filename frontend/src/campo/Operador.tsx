@@ -116,7 +116,7 @@ function Operador({ conta }: { conta: number }) {
           <div className="text-break">
             Agora: <b>{op.nome}</b>{op.rota ? `, na rota ${op.rota}` : ''} ({op.local}).
           </div>
-          <button type="button" className="btn btn-outline-secondary btn-sm mt-2"
+          <button type="button" className="btn btn-outline-primary btn-sm mt-2 bg-white"
             onClick={() => { void voltarParaAConta(conta); navegar('/app'); }}>
             Deixar de operar como {op.nome}
           </button>

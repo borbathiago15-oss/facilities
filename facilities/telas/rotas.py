@@ -565,7 +565,7 @@ def api_rotas_dia(cid):
             'status': o.status, 'situacao': c['situacoes_ocorrencia'][o.status],
             'atrasada': bool(c['atrasada'](o, agora)),
             'prazo': _hora(o.prazo, '%H:%M') if o.prazo else None,
-            'resolvida': ({'quem': o.quem_resolveu.name, 'hora': _hora(o.resolvida_em, '%H:%M'),
+            'resolvida': ({'quem': o.resolveu_nome, 'hora': _hora(o.resolvida_em, '%H:%M'),
                            'resolucao': o.resolucao or ''} if o.status == 'resolvida' else None),
             # O aviso antigo tirado da fila no saneamento (teste de estresse
             # 2): não se atende por aqui — reabre-se nas Demandas.

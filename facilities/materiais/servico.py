@@ -215,6 +215,17 @@ def movimentar(user, local, dados, tipo, agora_utc=None, chamado=None, rota=None
     return mov
 
 
+def _operando(user, local, dados):
+    """Celular compartilhado: quem estava com o aparelho no envio (ou None:
+    a conta). A recusa sai como as outras recusas do material."""
+    from facilities.rotas import celular
+    from facilities.rotas.servico import RegraDaRota
+    try:
+        return celular.resolver(user, local.id, dados)
+    except RegraDaRota as erro:
+        raise RegraDoMaterial(erro.mensagem, erro.codigo)
+
+
 def consumir(user, local, dados, agora_utc=None):
     """O consumo do aplicativo / site: ligado a uma OS ou a uma rota do local
     (opcional)."""
@@ -231,7 +242,10 @@ def consumir(user, local, dados, agora_utc=None):
         rota = db.session.get(Rota, _id(dados, 'rota_id'))
         if rota is None or rota.client_id != local.id:
             raise RegraDoMaterial('Escolha uma rota desta operação.')
-    return movimentar(user, local, dados, CONSUMO, agora_utc, chamado=chamado, rota=rota)
+    assumido = _operando(user, local, dados)
+    mov = movimentar(user, local, dados, CONSUMO, agora_utc, chamado=chamado, rota=rota)
+    mov.assumido = assumido
+    return mov
 
 
 def consumos_do_chamado(chamado_id):
@@ -414,13 +428,16 @@ def alertar_administradores(pedido, local, autor):
     (quem pediu não recebe: a tela já disse a ele)."""
     return _avisar_administradores(
         autor, TIPO_PEDIDO_SEM_AVISO, 'Pedido de insumo sem ninguém avisado',
-        f'{nomes.hierarquia(local)}: o pedido "{pedido.resumo}", de {autor.name}, '
+        f'{nomes.hierarquia(local)}: o pedido "{pedido.resumo}", de '
+        f'{pedido.assumido.nome if pedido.assumido is not None else autor.name}, '
         'foi registrado e ninguém recebeu o aviso, porque não há gestão ativa '
         'ligada a esta operação. Veja o pedido em Materiais › Pedidos e ligue um '
         'gestor à operação em Pessoas e acessos.', '/materiais/pedidos')
 
 
-def pedir(user, local, dados, foto=None, agora_utc=None):
+def pedir(user, local, dados, foto=None, agora_utc=None, assumido=None):
+    """``assumido``: quem operava o celular compartilhado, quando quem chama
+    já sabe (o pedido que nasce do checklist); senão vem do próprio envio."""
     from facilities.chamados.servico import gestores_do_contrato
     from facilities.core import push
     from facilities.core.rotas import avisar
@@ -435,6 +452,12 @@ def pedir(user, local, dados, foto=None, agora_utc=None):
     texto = _texto(dados, 'texto')
     if mat is None and not texto:
         raise RegraDoMaterial('Diga o que está faltando: escolha o material ou escreva.')
+    if assumido is None:
+        assumido = _operando(user, local, dados)
+    # O "quem" do pedido repetido é a pessoa, não a conta do aparelho: dois
+    # turnos pedindo o mesmo são dois pedidos.
+    do_mesmo = (PedidoInsumo.assumido_id.is_(None) if assumido is None
+                else PedidoInsumo.assumido_id == assumido.id)
     # A foto sobe ANTES da trava do local (auditoria, Fase 4): o R2 lento não
     # segura o consumo de material do local inteiro.
     foto_subida = _subir_foto(*_ler_foto(foto)) if foto is not None else None
@@ -444,7 +467,7 @@ def pedir(user, local, dados, foto=None, agora_utc=None):
     _travar(local.id)
     repetido = (PedidoInsumo.query
                 .filter(PedidoInsumo.client_id == local.id, PedidoInsumo.user_id == user.id,
-                        PedidoInsumo.status == PEDIDO_ABERTO,
+                        PedidoInsumo.status == PEDIDO_ABERTO, do_mesmo,
                         PedidoInsumo.material_id == (mat.id if mat else None),
                         PedidoInsumo.texto == texto,
                         PedidoInsumo.criado_em >= agora_utc - JANELA_DE_REENVIO)
@@ -457,6 +480,7 @@ def pedir(user, local, dados, foto=None, agora_utc=None):
     p = PedidoInsumo(client_id=local.id, material_id=mat.id if mat else None, quantidade=qtd,
                      texto=texto, user_id=user.id, criado_em=agora_utc, status=PEDIDO_ABERTO,
                      prazo=agora_utc + timedelta(hours=prazo_do_pedido_h(local.id)))
+    p.assumido = assumido
     db.session.add(p)
     db.session.flush()
     if foto_subida is not None:
@@ -464,7 +488,8 @@ def pedir(user, local, dados, foto=None, agora_utc=None):
         p.foto_nao_guardada = p.foto_key is None
     quem = gestores_do_contrato(local.id)
     titulo = nomes.juntar('Pedido de insumo', local.name)
-    quem = avisar(quem, titulo, f'{p.resumo} — pedido por {user.name}.', '/materiais/pedidos',
+    quem = avisar(quem, titulo, f'{p.resumo} — pedido por {p.pessoa_nome if assumido else user.name}.',
+                  '/materiais/pedidos',
                   tipo='insumo', client_id=local.id)
     push.avisar_ao_gravar(quem, titulo, p.resumo, '/materiais/pedidos', marca=f'pedido-{p.id}')
     # Para a tela dizer a verdade: quem recebeu o aviso. Sem ninguém (a

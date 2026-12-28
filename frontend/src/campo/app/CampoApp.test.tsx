@@ -308,6 +308,20 @@ describe('o material', () => {
     expect(screen.getByText(/catálogo de materiais ainda está vazio/)).toBeInTheDocument();
   });
 
+  it('celular compartilhado: o envio leva quem está operando e a tela diz', async () => {
+    localStorage.setItem('trino-operador-7', JSON.stringify({ id: 31, local_id: 1, local: 'GL Armazém 1',
+      chave: 'f4', nome: 'Joana Prado', rota_id: 4, em: new Date().toISOString() }));
+    abrir(<Materiais dados={materiais()} conta={7} />);
+    expect(screen.getAllByTestId('em-nome-de')[0]).toHaveTextContent('Sai no nome de Joana Prado.');
+    expect(screen.getByRole('heading', { name: 'Últimos pedidos deste celular' })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('O que precisa'), 'saco de lixo');
+    await userEvent.click(screen.getByRole('button', { name: /Avisar a gestão/ }));
+    await waitFor(() => expect(chamadas.length).toBeGreaterThan(0));
+    const corpo = chamadas.at(-1)!.init!.body as FormData;
+    expect(corpo.get('assumido_id')).toBe('31');
+    localStorage.clear();
+  });
+
   it('o campo do registro "clients" chama-se "Operação" (não "Local")', () => {
     abrir(<Materiais dados={materiais()} />);
     const campos = screen.getAllByLabelText('Operação');

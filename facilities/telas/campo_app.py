@@ -271,9 +271,12 @@ def api_materiais_app():
                      for ch in c['chamados']],
         'rotas': [{'id': r.id, 'rotulo': nomes.juntar(r.local.name, r.nome)}
                   for r in c['rotas']],
+        # No celular compartilhado os pedidos são de várias pessoas: cada um
+        # diz de quem é.
         'meus': [{'id': p.id, 'resumo': p.resumo,
-                  'detalhe': nomes.SEPARADOR.join((
-                      p.local.name, _hora(p.criado_em, '%d/%m %H:%M'), p.situacao_rotulo))}
+                  'detalhe': nomes.SEPARADOR.join(x for x in (
+                      p.local.name, _hora(p.criado_em, '%d/%m %H:%M'), p.situacao_rotulo,
+                      f'pedido por {p.assumido.nome}' if p.assumido else None) if x)}
                  for p in c['meus']],
         'links': _links(),
     })

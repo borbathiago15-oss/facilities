@@ -69,7 +69,7 @@ export type Ponto = {
 
 export type Preventiva = {
   id: number; numero: string; titulo: string; ponto: string; ponto_nome: string;
-  ambiente: string; versao: number; vence: string; atrasada: boolean; minha: boolean;
+  ambiente: string; versao: number; vence: string; atrasada: boolean; minha: boolean; responsavel_id?: number | null;
 };
 
 export type OcorrenciaDoPonto = {
@@ -122,6 +122,9 @@ export type DadosDoTurno = {
   locais: LocalDaCarteira[];
   situacoes: Vocabulario;
   ocorrencias: OcorrenciaDoPonto[];
+  /** A operação em que alguém assumiu o celular compartilhado (preenchido no
+   *  aparelho, ``comOperador``). */
+  operando_local?: number;
 };
 
 export type LinksDoCampo = {

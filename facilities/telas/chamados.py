@@ -361,7 +361,7 @@ def avisos_do_qr(contratos, client_id, agora, visao='abertos'):
     saida = []
     for o in ocorrencias.abertas(ids):
         ponto = o.ponto
-        dono = o.quem_atendeu or o.responsavel
+        dono = o.quem_pegou or o.responsavel
         if visao == 'atrasados' and not ocorrencias.atrasada(o, agora):
             continue
         if visao == 'meus' and current_user.id not in (o.atendida_por, o.responsavel_id):
@@ -455,7 +455,7 @@ def api_chamados_ver(chamado_id):
     def consumo(x):
         mov = x.movimento
         return {'quantidade': fmt_qtd(-mov.quantidade), 'unidade': mov.material.unidade,
-                'material': mov.material.nome, 'pessoa': mov.pessoa.name,
+                'material': mov.material.nome, 'pessoa': mov.pessoa_nome,
                 'quando': _hora(mov.criado_em, '%d/%m %H:%M'),
                 'valor': ((materiais.reais(mov.valor) if mov.valor is not None else 'sem preço')
                           if ve_custo else None)}

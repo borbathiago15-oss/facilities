@@ -182,21 +182,30 @@ def _do_envio(nome):
     return valor if isinstance(valor, str) else None
 
 
+def _operando(client_id):
+    """Celular compartilhado: quem estava com o aparelho (ou None: a conta)."""
+    corpo = request.get_json(silent=True)
+    return celular.resolver(current_user, client_id,
+                            corpo if isinstance(corpo, dict) else request.values)
+
+
 def _agir(oc, acao):
     """A ação de quem atende; devolve o recado para a tela."""
+    if acao not in ('atender', 'decidir', 'resolver'):
+        abort(404)
+    assumido = _operando(oc.client_id)
     if acao == 'atender':
-        ocorrencias.atender(oc, current_user)
+        ocorrencias.atender(oc, current_user, assumido=assumido)
         return 'Ocorrência em atendimento.'
     if acao == 'decidir':
-        ocorrencias.decidir(oc, current_user, _do_envio('decisao'), _do_envio('recado'))
+        ocorrencias.decidir(oc, current_user, _do_envio('decisao'), _do_envio('recado'),
+                            assumido=assumido)
         return ('Pedido marcado para voltar para limpar. Quem pediu vê isso no acompanhamento.'
                 if oc.decisao == DECISAO_VOLTAR else
                 'Pedido respondido: não será realizado neste momento. Quem pediu vê o motivo no '
                 'acompanhamento.')
-    if acao == 'resolver':
-        ocorrencias.resolver(oc, current_user, _do_envio('resolucao'))
-        return 'Ocorrência resolvida.'
-    abort(404)
+    ocorrencias.resolver(oc, current_user, _do_envio('resolucao'), assumido=assumido)
+    return 'Ocorrência resolvida.'
 
 
 @bp.post('/app/api/ocorrencias/<int:oid>/<acao>')
@@ -208,7 +217,7 @@ def api_ocorrencia(oid, acao):
         db.session.commit()
     except RegraDaRota as erro:
         db.session.rollback()
-        return jsonify({'error': erro.mensagem}), erro.codigo
+        return jsonify(erro.como_json()), erro.codigo
     return jsonify({'ok': True, 'status': oc.status,
                     'situacao': SITUACOES_OCORRENCIA[oc.status]})
 

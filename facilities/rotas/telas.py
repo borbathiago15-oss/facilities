@@ -1117,7 +1117,8 @@ def _dados_do_turno(locais):
             'ponto': ordem.plano.ponto.codigo_qr, 'ponto_nome': ordem.plano.ponto.nome,
             'ambiente': ordem.plano.ponto.ambiente.nome, 'versao': versao.id,
             'vence': ordem.vencimento.strftime('%d/%m'),
-            'atrasada': ch.atrasado(agora), 'minha': ch.responsavel_id == current_user.id})
+            'atrasada': ch.atrasado(agora), 'minha': ch.responsavel_id == current_user.id,
+            'responsavel_id': ch.responsavel_id})
 
     # Os documentos de todos os checklists que vão na tela, numa consulta só.
     from facilities.rotas.models import ChecklistDocumento

@@ -358,3 +358,128 @@ def test_tela_de_equipe_diz_quem_e_quem_sem_somar_quem_so_supervisiona(app_modul
     fora = {p['nome']: p['papel_rotulo'] for p in dados['acompanham']}
     assert fora == {'Mariana': 'Encarregado', 'Sueli': 'Supervisor'}
     assert not set(fora) & set(quem)
+
+
+# ── Material, aviso do público e a tela inicial ───────────────────────────
+
+def _material(app_module, cena):
+    """Sabão líquido com 10 L em estoque na operação."""
+    from app import db
+    from facilities.core.models import User
+    from facilities.materiais import servico as materiais
+    with app_module.app.app_context():
+        mat = materiais.salvar_material(None, {'nome': 'Sabão líquido', 'unidade': 'L'})
+        gestor = User.query.filter(User.role == 'master').first()
+        materiais.movimentar(gestor, fabrica.local(), {'material_id': str(mat.id),
+                                                       'quantidade': '10'}, 'entrada')
+        db.session.commit()
+        return mat.id
+
+
+def test_consumo_e_pedido_de_material_saem_no_nome_de_quem_opera(app_module, cena):
+    from facilities.materiais.models import MovimentoEstoque, PedidoInsumo
+    mat = _material(app_module, cena)
+    c = _aparelho(app_module)
+    joana = _assumir(c, cena, f"f{cena['joana']}")['operador']
+
+    def mandar(caminho, **campos):
+        r = c.post(f'/api/v1/campo/materiais/{caminho}',
+                   data={'client_id': cena['local'], 'material_id': mat, **campos})
+        assert r.status_code == 200, r.get_data(as_text=True)[:300]
+        return r.get_json()
+
+    mandar('consumo', quantidade='1', assumido_id=joana['id'])
+    mandar('pedido', texto='acabando', assumido_id=joana['id'])
+    bruno = _assumir(c, cena, f"f{cena['bruno']}", anterior=joana['id'])['operador']
+    # O mesmo pedido, de outra pessoa, é outro pedido; e a troca sem sinal
+    # também vale.
+    mandar('pedido', texto='acabando', assumido_id=bruno['id'])
+    mandar('consumo', quantidade='2', operador=json.dumps(
+        {'local': cena['local'], 'chave': f"f{cena['joana']}", 'rota_id': cena['rota']}))
+    mandar('consumo', quantidade='3')                      # ninguém escolhido
+
+    with app_module.app.app_context():
+        consumos = MovimentoEstoque.query.filter_by(tipo='consumo').order_by(MovimentoEstoque.id)
+        assert [m.pessoa_nome for m in consumos] == ['Joana Prado', 'Joana Prado', 'Ana']
+        assert {m.user_id for m in consumos} == {cena['ana']}
+        assert [p.pessoa_nome for p in PedidoInsumo.query.order_by(PedidoInsumo.id)] \
+            == ['Joana Prado', 'Bruno Lima']
+    meus = fabrica.ler(c, '/api/v1/campo/materiais')['meus']
+    assert [m['detalhe'].rsplit('pedido por ', 1)[1] for m in meus] == ['Bruno Lima',
+                                                                         'Joana Prado']
+
+
+def test_material_recusa_turno_assumido_que_nao_e_deste_aparelho(app_module, cena):
+    from facilities.materiais.models import MovimentoEstoque
+    mat = _material(app_module, cena)
+    dela = _assumir(_aparelho(app_module), cena, f"f{cena['joana']}")['operador']
+    mariana = fabrica.entrar(app_module, 'mariana.rota@trino.com')
+    for valor in (dela['id'], 'x', 10 ** 30):
+        r = mariana.post('/api/v1/campo/materiais/consumo',
+                         data={'client_id': cena['local'], 'material_id': mat,
+                               'quantidade': '1', 'assumido_id': valor})
+        assert r.status_code < 500
+        assert any('quem está operando' in x['texto'] for x in r.get_json()['recados'])
+    with app_module.app.app_context():
+        assert MovimentoEstoque.query.filter_by(tipo='consumo').count() == 0
+
+
+def _avisar(app_module, cena):
+    from app import db
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import ocorrencias
+    with app_module.app.app_context():
+        ponto = db.session.get(PontoInspecao, cena['ponto'])
+        oc = ocorrencias.abrir(ponto, 'limpeza', 'chão molhado')
+        db.session.commit()
+        return oc.id
+
+
+def test_atendimento_do_aviso_sai_no_nome_de_quem_opera(app_module, cena):
+    from app import db
+    from facilities.rotas import ocorrencias
+    from facilities.rotas.models import OcorrenciaPublica
+    primeiro, segundo = _avisar(app_module, cena), _avisar(app_module, cena)
+    c = _aparelho(app_module)
+    joana = _assumir(c, cena, f"f{cena['joana']}")['operador']
+
+    def agir(oid, acao, **corpo):
+        r = c.post(f'/app/api/ocorrencias/{oid}/{acao}', json=corpo)
+        assert r.status_code == 200, r.get_data(as_text=True)[:300]
+
+    agir(primeiro, 'atender', assumido_id=joana['id'])
+    bruno = _assumir(c, cena, f"f{cena['bruno']}", anterior=joana['id'])['operador']
+    agir(primeiro, 'resolver', assumido_id=bruno['id'])    # o turno seguinte conclui
+    agir(segundo, 'decidir', decisao='voltar', assumido_id=bruno['id'])
+
+    with app_module.app.app_context():
+        a, b = db.session.get(OcorrenciaPublica, primeiro), db.session.get(OcorrenciaPublica,
+                                                                           segundo)
+        assert (a.atendeu_nome, a.resolveu_nome) == ('Joana Prado', 'Bruno Lima')
+        assert (b.atendeu_nome, b.decidiu_nome) == ('Bruno Lima', 'Bruno Lima')
+        assert {a.atendida_por, a.resolvida_por, b.decisao_por} == {cena['ana']}
+        textos = [p['texto'] for p in ocorrencias.historico(a)]
+        assert textos[1:] == ['Em atendimento por Joana Prado', 'Concluído por Bruno Lima']
+        # Quem pediu não vê o nome de ninguém da equipe.
+        assert not any('Joana' in p['texto'] for p in ocorrencias.historico(a, com_nomes=False))
+        # Em aberto, quem está com o aviso é quem o pegou — mesmo sem login.
+        assert b.quem_pegou.name == 'Bruno Lima'
+    # Corpo que não é um objeto não vira erro 500.
+    assert c.post(f'/app/api/ocorrencias/{segundo}/atender', json=[1]).status_code < 500
+
+
+def test_inicio_traz_o_turno_de_cada_rota_e_de_cada_operador(app_module, cena):
+    """O cartão de quem assumiu o aparelho sai daqui: as contagens da rota
+    dele e a chegada dele, não as da conta nem as de outro turno."""
+    _sem_feriado_nem_fim_de_semana(app_module, cena)
+    _gerar(app_module)
+    c = _aparelho(app_module)
+    joana = _assumir(c, cena, f"f{cena['joana']}")['operador']
+    assert (joana['inicio'], joana['fim']) == ('00:00', '23:59')
+    dados = fabrica.ler(c, '/api/v1/campo/inicio')
+    cartao = next(x for x in dados['turno'] if x['local_id'] == cena['local'])
+    da_rota = cartao['por_rota'][str(cena['rota'])]
+    assert da_rota['total'] == 3 and da_rota['abertas'] == 3
+    assert cartao['chegadas_operadores'] == {}
+    assert cartao['url_turno'].endswith(f"/app/turno?local={cena['local']}")
+    assert cartao['posto']['supervisor']['texto'] and cartao['posto']['endereco']['texto']

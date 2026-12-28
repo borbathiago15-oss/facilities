@@ -696,7 +696,9 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
 
   function agirNaOcorrencia(o: OcorrenciaDoPonto, acao: string, corpo?: Record<string, string>) {
     return enviarBruto('/app/api/ocorrencias/' + o.id + '/' + acao, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      // Celular compartilhado: o atendimento sai no nome de quem está com ele.
+      body: JSON.stringify({ ...(corpo || {}), ...envioDoOperador(operador, dados.pontos[o.ponto]?.local_id) }),
     }).then((resp) => resp.json().then((x) => ({ ok: resp.ok, x })))
       .then((res) => {
         if (!res.ok) { dizer(res.x.error || 'Não foi possível.', 'danger'); return { ok: false }; }
@@ -872,6 +874,9 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     }
     const ch = chegadaDe(donoDe(l.id), l);
     const visiveis = r.tarefasVisiveis(l.id, verColegas);
+    // Há tarefas de colegas escondidas? Com alguém assumido no aparelho, mesmo
+    // sem nenhuma tarefa dessa pessoa.
+    const temColegas = visiveis.minhas < visiveis.todas && (visiveis.minhas > 0 || dados.operando_local === l.id);
     const proxima = r.proximaTarefa(l.id, null);
     const avisos = (dados.ocorrencias || []).filter((o) => (dados.pontos[o.ponto] || {}).local_id === l.id);
     const prevs = (dados.preventivas || []).filter((x) => (dados.pontos[x.ponto] || {}).local_id === l.id);
@@ -913,7 +918,14 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
           </div>
         )}
         {!visiveis.lista.length ? (
-          <div className="fc-cartao fc-vazio">{'Nenhuma tarefa da rota para você aqui ' + diaDosDados(dados) + '.'}</div>
+          <>
+            <div className="fc-cartao fc-vazio">{'Nenhuma tarefa da rota para você aqui ' + diaDosDados(dados) + '.'}</div>
+            {temColegas && (
+              <button type="button" className="btn btn-link w-100 mt-1" onClick={() => setVerColegas(true)}>
+                {'Ver as tarefas dos colegas (' + visiveis.todas + ')'}
+              </button>
+            )}
+          </>
         ) : (
           <>
             <CampoBusca id="busca-tarefa" rotulo="Buscar tarefa" dica="Área, horário ou rota" busca={buscaTarefa}
@@ -927,7 +939,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
                 ))}
               </div>
             )}
-            {visiveis.minhas > 0 && visiveis.minhas < visiveis.todas && (
+            {temColegas && (
               <button type="button" className="btn btn-link w-100 mt-1" onClick={() => {
                 setVerColegas(!verColegas);
                 mostrarTurno(l.id);

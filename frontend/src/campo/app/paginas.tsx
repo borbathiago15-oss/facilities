@@ -21,7 +21,7 @@ export function PaginaEquipeDoCampo({ eu }: { eu: Eu }) {
 export function PaginaMateriaisDoCampo({ eu }: { eu: Eu }) {
   return (
     <PaginaDoCampo<DadosDosMateriais> eu={eu} api="/campo/materiais" titulo="Material">
-      {(d) => <Materiais dados={d} />}
+      {(d) => <Materiais dados={d} conta={eu.id} />}
     </PaginaDoCampo>
   );
 }

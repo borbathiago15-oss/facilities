@@ -23,6 +23,9 @@ export type Operador = {
   rota_id: number | null;
   rota: string | null;
   turno: string | null;
+  /** O horário do turno escolhido ("06:00"). */
+  inicio?: string | null;
+  fim?: string | null;
   /** O instante da troca (ISO). */
   em: string;
   /** A troca anterior deste aparelho, que esta encerra. */
@@ -107,6 +110,7 @@ export async function assumir(
     id: null, local_id: local.id, local: local.nome, chave: pessoa.chave, nome: pessoa.nome,
     user_id: pessoa.user_id, funcionario_id: pessoa.funcionario_id,
     rota_id: rota?.id ?? null, rota: rota?.nome ?? null, turno: rota?.turno ?? null,
+    inicio: rota?.inicio ?? null, fim: rota?.fim ?? null,
     em: new Date().toISOString(), anterior: atual?.id ?? atual?.anterior ?? null,
   };
   try {
