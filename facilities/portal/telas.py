@@ -19,7 +19,7 @@ from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
 from facilities.extensions import db
-from facilities.core.acesso import allowed_client_ids_or_none, require_client
+from facilities.core.acesso import allowed_client_ids_or_none, id_do_caminho, require_client
 from facilities.portal import servico
 from facilities.portal.models import ABERTA, FECHADA, RESPONDIDA, STATUS, Cobranca
 from facilities.portal.servico import RegraDaCobranca
@@ -151,6 +151,23 @@ def _imagem(storage_key, mime):
     except Exception:
         abort(404)
     return send_file(io.BytesIO(dados), mimetype=mime)
+
+
+@bp.get('/fotos/aviso/<int:oid>')
+@login_required
+def foto_aviso(oid):
+    """A foto que veio com o aviso pelo QR, para o cliente daquela operação —
+    a mesma porta da foto do chamado. A equipe continua na rota dela
+    (``publico.foto_da_ocorrencia``)."""
+    from facilities.rotas.models import OcorrenciaPublica
+    _so_cliente()
+    o = db.session.get(OcorrenciaPublica, id_do_caminho(oid))
+    if o is None:
+        abort(404)
+    _local(o.client_id)
+    if not o.foto_key:
+        abort(404)
+    return _imagem(o.foto_key, o.foto_mime or 'image/jpeg')
 
 
 @bp.get('/fotos/chamado/<int:anexo_id>')

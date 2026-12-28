@@ -1131,3 +1131,167 @@ def test_ocorrencia_aberta_por_outro_pedido_no_mesmo_instante_devolve_o_mesmo(
     with app_module.app.app_context():
         assert Chamado.query.filter_by(origem='ocorrencia', origem_id=oid).count() == 1
         assert Notification.query.count() == avisos_antes
+
+
+# ── Urgente nunca fica sem dono em silêncio (28/12/2026) ─────────────────
+
+ALERTA = 'Chamado urgente não atribuído'
+
+
+@pytest.fixture()
+def celular(monkeypatch):
+    """O que iria para o celular: ``[(ids, título)]``."""
+    from facilities.core import push
+    enviados = []
+    monkeypatch.setattr(push, 'avisar_ao_gravar',
+                        lambda ids, titulo, *a, **k: enviados.append((set(ids), titulo)))
+    return enviados
+
+
+def test_urgente_aberto_a_mao_nasce_com_responsavel_e_vai_ao_celular(app_module, cena, celular):
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    assert _abrir(tec, cena, prioridade='urgente').status_code == 200
+    with app_module.app.app_context():
+        ch = _ultimo()
+        assert ch.responsavel_id == cena['enc']
+        assert celular == [({cena['enc'], cena['gestora']}, f'Urgente: {ch.numero}')]
+
+
+def test_urgente_sem_ninguem_leva_o_alerta_na_criacao_na_lista_e_no_detalhe(
+        app_module, cena, celular):
+    _sem_encarregado(app_module, cena)
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    # A fila é obrigatória, como em todo chamado sem responsável automático.
+    assert _recusa(_abrir(tec, cena, prioridade='urgente')) == servico.MSG_ESCOLHA_A_FILA
+    r = _abrir(tec, cena, prioridade='urgente', fila='limpeza')
+    [(tom, texto)] = _recados(r)
+    assert tom == 'warning'
+    assert 'ATENÇÃO: chamado urgente não atribuído — está na fila' in texto
+    with app_module.app.app_context():
+        ch = _ultimo()
+        ch_id = ch.id
+        assert ch.responsavel_id is None
+        assert ch.eventos[1].texto.startswith(f'{ALERTA}: ficou na fila Limpeza e conservação.')
+        aviso = Notification.query.filter_by(user_id=cena['gestora'],
+                                             notification_type='chamado').one()
+        assert aviso.title == f'{ch.numero} · {ALERTA}: Torneira vazando no banheiro'
+        assert f'{ALERTA} — fila Limpeza e conservação.' in aviso.message
+        assert celular == [({cena['gestora']}, f'{ALERTA}: {ch.numero}')]
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    [linha] = _lista(gestora)['chamados']
+    assert (linha['prioridade'], linha['sem_responsavel']) == ('urgente', True)
+    d = ler(gestora, f'/api/v1/chamados/{ch_id}')['chamado']
+    assert (d['prioridade'], d['sem_responsavel']) == ('urgente', True)
+
+
+def test_virar_urgente_sem_responsavel_atribui_pela_regra(app_module, cena, celular):
+    _sem_encarregado(app_module, cena)
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    _abrir(tec, cena, fila='limpeza')
+    with app_module.app.app_context():
+        from app import User, db
+        ch_id = _ultimo().id
+        db.session.get(User, cena['enc']).is_active = True
+        db.session.commit()
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    r = _acao(gestora, ch_id, 'prioridade', prioridade='urgente')
+    [(tom, texto)] = _recados(r)
+    assert tom == 'success'
+    assert 'Responsável automático: Encarregado Bia (encarregado da operação).' in texto
+    with app_module.app.app_context():
+        ch = _ultimo()
+        assert ch.responsavel_id == cena['enc']
+        assert 'atribuido_auto' in [e.tipo for e in ch.eventos]
+        assert _avisos(cena['enc']) == [
+            f'{ch.numero} · Chamado urgente atribuído a você: Torneira vazando no banheiro']
+        assert celular == [({cena['enc']}, f'Urgente: {ch.numero}')]
+
+
+def test_virar_urgente_sem_ninguem_avisa_a_gestao_com_o_alerta(app_module, cena, celular):
+    _sem_encarregado(app_module, cena)
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    _abrir(tec, cena, fila='limpeza')
+    with app_module.app.app_context():
+        ch_id = _ultimo().id
+    # Quem muda a prioridade é a própria gestora: ela lê o alerta na tela.
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    r = _acao(gestora, ch_id, 'prioridade', prioridade='urgente')
+    [(tom, texto)] = _recados(r)
+    assert tom == 'warning' and f'{ALERTA}: ' in texto
+    assert 'Atribua o chamado a alguém da equipe.' in texto
+    with app_module.app.app_context():
+        ch = _ultimo()
+        assert ch.responsavel_id is None
+        assert ch.eventos[-1].tipo == 'sem_responsavel'
+        assert ch.eventos[-1].texto.startswith(f'{ALERTA}: está na fila Limpeza e conservação.')
+
+
+def test_urgente_reaberto_com_o_responsavel_desativado_nao_fica_orfao(app_module, cena, celular):
+    enc = _entrar(app_module, 'enc.ch@trino.com')
+    _abrir(enc, cena, prioridade='urgente')
+    with app_module.app.app_context():
+        ch_id = _ultimo().id
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    assert _acao(gestora, ch_id, 'iniciar').status_code == 200
+    assert _acao(gestora, ch_id, 'resolver', texto='Registro fechado.').status_code == 200
+    _sem_encarregado(app_module, cena)
+    r = _acao(gestora, ch_id, 'reabrir', texto='Voltou a vazar.')
+    assert any(f'{ALERTA}: ' in t for _, t in _recados(r)), _recados(r)
+    with app_module.app.app_context():
+        assert _ultimo().eventos[-1].tipo == 'sem_responsavel'
+
+
+# ── Sem gestão na operação, o administrador fica sabendo ─────────────────
+
+def _sem_gestao(app_module, cena):
+    """A operação fica sem gestor nem supervisor ativo (a encarregada fica)."""
+    from app import User, db
+    with app_module.app.app_context():
+        db.session.get(User, cena['gestora']).is_active = False
+        db.session.commit()
+
+
+def _alertas_ao_administrador(ch_id):
+    return Notification.query.filter_by(notification_type=servico.TIPO_SEM_AVISO,
+                                        link=f'/chamados/{ch_id}').all()
+
+
+def test_so_o_responsavel_avisado_e_sem_gestao_o_administrador_e_alertado(app_module, cena):
+    _sem_gestao(app_module, cena)
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    r = _abrir(tec, cena, prioridade='urgente')
+    [(tom, texto)] = _recados(r)
+    assert tom == 'warning' and 'Ninguém da gestão foi avisado' in texto
+    assert 'O administrador recebeu um aviso para ligar um gestor ou um supervisor' in texto
+    with app_module.app.app_context():
+        ch = _ultimo()
+        assert _avisos(cena['enc']) == [
+            f'{ch.numero} · Chamado atribuído a você: Torneira vazando no banheiro']
+        alertas = _alertas_ao_administrador(ch.id)
+        assert alertas
+        assert {n.title for n in alertas} == {f'{ch.numero} · Aberto sem a gestão avisada'}
+        assert ('só o responsável (Encarregado Bia (encarregado da operação)) recebeu o aviso'
+                in alertas[0].message)
+
+
+def test_virar_urgente_sem_gestao_na_operacao_alerta_o_administrador(app_module, cena):
+    from app import db
+    _sem_encarregado(app_module, cena)
+    _sem_gestao(app_module, cena)
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    _abrir(tec, cena, fila='limpeza')
+    with app_module.app.app_context():
+        from app import User
+        ch_id = _ultimo().id
+        antes = len(_alertas_ao_administrador(ch_id))
+        db.session.get(User, cena['enc']).is_active = True
+        _pessoa(app_module, 'adm2.ch@trino.com', 'master', [], 'Administradora Dois')
+        outro = _pessoa(app_module, 'adm3.ch@trino.com', 'master', [], 'Administrador Três')
+        outro_id = outro.id
+        db.session.commit()
+    adm = _entrar(app_module, 'adm2.ch@trino.com')
+    assert _acao(adm, ch_id, 'prioridade', prioridade='urgente').status_code == 200
+    with app_module.app.app_context():
+        novos = _alertas_ao_administrador(ch_id)[antes:]
+        assert outro_id in {n.user_id for n in novos}
+        assert {n.title.split(' · ')[1] for n in novos} == {'Urgente sem a gestão avisada'}

@@ -467,8 +467,8 @@ def test_trocar_o_checklist_da_area_acerta_a_rota_ja_montada(app_module, dois_cl
     banheiro = next(m for m in tela['biblioteca'] if m['nome'].startswith('Limpeza de banheiro'))
     j = enviar(c, f"{CENTROS}/{cid}/areas/{area['id']}/checklist",
                {'checklist_id': banheiro['id']})
-    assert frases(j) == ['Ponto 9: checklist "Limpeza de banheiro — padrão Trino". 1 linha(s) '
-                         'de rota desta área passaram para ele; as tarefas que ainda não '
+    assert frases(j) == ['Ponto 9: checklist "Limpeza de banheiro — padrão Trino". 1 linha '
+                         'de rota desta área passou para ele; as tarefas que ainda não '
                          'começaram já saem com o checklist novo.']
     novo = _area(ler(c, f'{CENTROS}/{cid}'), 'Ponto 9')['checklist_id']
     assert novo != area['checklist_id']
@@ -718,8 +718,8 @@ def test_avisos_antigos_do_qr_ganham_responsavel_e_prazo_em_massa(app_module, qr
     j = enviar(c, SANEAR, {'acao': 'prazo', 'dias': '2', 'local': str(d['a1'])})
     assert j['destino'] == f"/novo/demandas/?tipo=publico&local={d['a1']}"
     frase = frases(j)[0]
-    assert frase.startswith('3 aviso(s) do QR agora têm responsável e prazo até ')
-    assert frase.endswith('(1 pessoa(s) avisada(s) no sino).')
+    assert frase.startswith('3 avisos do QR agora têm responsável e prazo até ')
+    assert frase.endswith('(1 pessoa avisada no sino).')
     with app_module.app.app_context():
         for oid in antigos:
             o = db.session.get(OcorrenciaPublica, oid)
@@ -737,12 +737,19 @@ def test_avisos_antigos_do_qr_ganham_responsavel_e_prazo_em_massa(app_module, qr
         assert len(sinos) == sinos_antes + 1
         novo = max(sinos, key=lambda n: n.id)
         assert novo.user_id == d['sup_a']
-        assert novo.title == '3 aviso(s) antigo(s) do público ficaram com você'
+        assert novo.title == '3 avisos antigos do público ficaram com você'
         assert 'Prazo para tratar:' in novo.message and novo.link == '/demandas/?tipo=publico'
     # A fila mostra o dono e o prazo; não sobra nada para sanear no local.
     tela = ler(c, f"{DEMANDAS}?local={d['a1']}&tipo=publico")
     assert tela['saneamento']['total'] == 0
-    assert all(i['responsavel'] == 'Supervisor Alfa' for i in tela['itens'])
+    # Os saneados têm dono. O aviso de hoje, numa operação sem rota nem
+    # encarregado, fica "Não atribuído" (quem resolve é a rota ou o
+    # encarregado) — e a tela diz isso, não fica em branco.
+    assert {i['responsavel'] for i in tela['itens']} == {'', 'Supervisor Alfa'}
+    for i in tela['itens']:
+        if not i['responsavel']:
+            assert i['acompanhamento']['responsavel']['rotulo'] == 'Não atribuído', i
+            assert i['acompanhamento']['responsavel']['acao']
     assert sum(1 for i in tela['itens'] if i['prazo']) >= 4
     # Repetir não faz nada (e diz).
     j = enviar(c, SANEAR, {'acao': 'prazo', 'local': str(d['a1'])})
@@ -768,7 +775,7 @@ def test_avisos_antigos_do_qr_viram_legado_sem_perder_o_historico(app_module, qr
                  for o in [db.session.get(OcorrenciaPublica, oid)]}
     assert _saneamento(c, d['a1'])['antigos'] == 2
     j = enviar(c, SANEAR, {'acao': 'legado', 'local': str(d['a1'])})
-    assert frases(j) == ['2 aviso(s) do QR com mais de 7 dias, sem prazo e sem responsável, '
+    assert frases(j) == ['2 avisos do QR com mais de 7 dias, sem prazo e sem responsável, '
                          'marcados como legado: saíram da fila, continuam gravados e podem ser '
                          'reabertos aqui.']
     with app_module.app.app_context():
@@ -808,7 +815,7 @@ def test_avisos_antigos_do_qr_viram_legado_sem_perder_o_historico(app_module, qr
     assert 'encerrado sem atendimento registrado' in texto and 'Resolvido às' not in texto
     # Reabrir devolve os dois à fila, como estavam.
     j = enviar(c, SANEAR, {'acao': 'reabrir', 'local': str(d['a1'])})
-    assert frases(j) == ['2 aviso(s) legado(s) voltaram à fila, sem prazo e sem responsável.']
+    assert frases(j) == ['2 avisos legados voltaram à fila, sem prazo e sem responsável.']
     with app_module.app.app_context():
         for oid in velhos:
             o = db.session.get(OcorrenciaPublica, oid)
@@ -839,7 +846,7 @@ def test_saneamento_respeita_a_carteira_o_perfil_e_os_casos_limite(app_module, q
     # O supervisor do Beta não age no local do Alfa.
     cb = fabrica.entrar(app_module, 'sup.beta@trino.com')
     j = enviar(cb, SANEAR, {'acao': 'legado', 'local': str(d['a1'])}, status=400)
-    assert j['error'] == 'Esta operação não está entre as suas.'
+    assert j['error'] == 'Esta operação não está entre as suas operações.'
     assert situacao(do_alfa) == ('aberta', None, None)
     # Sem local, age só na carteira dele: o do Alfa continua como estava.
     enviar(cb, SANEAR, {'acao': 'legado'})
@@ -863,7 +870,7 @@ def test_saneamento_respeita_a_carteira_o_perfil_e_os_casos_limite(app_module, q
              'Escolha o que fazer com os avisos: dar prazo e responsável, marcar como legado '
              'ou reabrir os legados.'),
             ({'acao': 'prazo', 'local': '99999999999999999999'},
-             'Esta operação não está entre as suas.')):
+             'Esta operação não está entre as suas operações.')):
         assert enviar(c, SANEAR, dados, status=400)['error'] == frase
     assert situacao(do_alfa) == ('aberta', None, None)
     # A categoria que o cliente deixou SEM prazo ganha só o responsável.
@@ -871,15 +878,15 @@ def test_saneamento_respeita_a_carteira_o_perfil_e_os_casos_limite(app_module, q
         db.session.get(Contratante, d['alfa']).prazos_ocorrencia_json = '{"sujo": 0}'
         db.session.commit()
     j = enviar(c, SANEAR, {'acao': 'prazo', 'local': str(d['a1'])})
-    assert frases(j) == ['1 aviso(s) do QR agora têm responsável (1 pessoa(s) avisada(s) no '
-                         'sino). 1 ficaram só com responsável: o cliente definiu que essa '
+    assert frases(j) == ['1 aviso do QR agora tem responsável (1 pessoa avisada no '
+                         'sino). 1 ficou só com responsável: o cliente definiu que essa '
                          'categoria não tem prazo.']
     assert situacao(do_alfa) == ('aberta', None, d['sup_a'])
     # Local sem ninguém para assumir: o aviso fica como está, e a tela diz.
     monkeypatch.setattr(sla, 'quem_assume', lambda client_id: None)
     j = enviar(c, SANEAR, {'acao': 'prazo', 'local': str(d['b1'])})
-    assert frases(j) == [f'1 ficaram como estavam: Beta Loja 1 {s} não tem supervisor, '
-                         'coordenador nem gerente para assumir. Ligue alguém ao local e repita.']
+    assert frases(j) == [f'1 ficou como estava: Beta Loja 1 {s} não tem supervisor, '
+                         'coordenador nem gerente para assumir. Ligue alguém à operação em Pessoas e acessos e repita.']
     assert situacao(do_beta) == ('aberta', None, None)
 
 

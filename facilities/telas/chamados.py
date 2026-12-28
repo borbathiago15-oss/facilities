@@ -22,6 +22,8 @@ PDF) continua servido pelo servidor (``/chamados/anexos/<id>``). O "Material
 usado" do chamado chama a mesma ação do formulário antigo
 (``materiais.telas.acao_consumo``). Sem cópia no aparelho (gestão).
 """
+from datetime import datetime
+
 from flask import abort, current_app, flash, request, url_for
 from flask_login import current_user, login_required
 
@@ -48,6 +50,8 @@ ROTULO_EVENTO = {
     # Teste 360 (27/12/2026): a atribuição automática da abertura e o chamado
     # que nasceu sem responsável (o autor é o "Sistema").
     'atribuido_auto': 'escolheu o responsável', 'sem_responsavel': 'não achou responsável',
+    # A preventiva que passou do prazo e escalou sozinha.
+    'preventiva_vencida': 'avisou que a ordem venceu',
 }
 
 
@@ -197,6 +201,10 @@ def selo_do_prazo(ch, agora):
     if ch.status == 'aguardando':
         return {'tipo': 'parado', 'perto': False, 'texto': 'prazo parado'}
     if agora > ch.prazo:
+        # A ordem preventiva diz "Vencida há N dias" (na lista e no detalhe).
+        vencida = prv.servico.vencida_ha(ch, agora)
+        if vencida:
+            return {'tipo': 'atrasado', 'perto': False, 'texto': vencida}
         h = int((agora - ch.prazo).total_seconds() // 3600)
         if h < 24:
             quanto = f"{h if h > 0 else 'menos de 1'}h"
@@ -565,6 +573,9 @@ def api_demandas_painel():
                    # fila em que ele espera.
                    'sem_responsavel': bool(i.get('sem_responsavel')),
                    'fila_rotulo': i.get('fila_rotulo'),
+                   # O urgente sem dono tem alerta próprio; a preventiva
+                   # vencida diz há quantos dias.
+                   'urgente': bool(i.get('urgente')), 'vencida': i.get('vencida'),
                    # N6: responsável, previsão e próximo passo — sempre.
                    'acompanhamento': i.get('acompanhamento'),
                    # O pedido de insumo: quem PEDIU (não é o responsável).
@@ -637,10 +648,18 @@ def api_preventiva_local(cid):
             'pode_abrir_agora': bool(c['pode_abrir'] and p.is_active and ciclo is None),
         }
 
+    agora = datetime.utcnow()
+
     def ciclo(x):
         ch = x.chamado
         quando = prv.servico.quando_vence(x.vencimento, hoje)
+        # A ordem vencida e não feita: há quantos dias, quem resolve, a
+        # previsão e o próximo passo.
+        atraso = prv.servico.vencida_ha(ch, agora)
         return {'vencimento': x.vencimento.strftime('%d/%m/%Y'),
+                'atraso': atraso,
+                'acompanhamento': (chr_.servico.acompanhamento_do_chamado(ch, agora)
+                                   if atraso else None),
                 # "Venceu em …" só para a data que passou; a do futuro "Vence".
                 'quando': quando[0].upper() + quando[1:],
                 'vencido': x.vencimento < hoje,
@@ -673,7 +692,9 @@ def api_preventiva_local(cid):
             # "Não atribuído" com o motivo e o que fazer.
             'quem_recebe': responsavel.exibir(p.responsavel if ativo else None, loc.id,
                                               ponto=p.ponto),
-            'ciclos': [ciclo(x) for x in p.ciclos[:3]],
+            # Os três últimos e toda ordem vencida mais antiga que eles.
+            'ciclos': [ciclo(x) for i, x in enumerate(p.ciclos)
+                       if i < 3 or prv.servico.vencida_ha(x.chamado, agora)],
             **abertura(p),
         }
     return _sem_cache({

@@ -370,6 +370,171 @@ def test_app_consumo_e_pedido_com_foto(app_module, cena):
         assert mat.saldo(cena['local'], cena['det']) == Decimal('8')
 
 
+# ── Reposição: zerado, mínimo, aviso e pedido pela web ────────────────────
+
+def _avisos_de_estoque(user_id):
+    from facilities.core.models import Notification
+    return (Notification.query.filter_by(user_id=user_id, notification_type='estoque_baixo')
+            .order_by(Notification.id).all())
+
+
+def _gastar(cena, material, qtd, local=None):
+    from app import db
+    from facilities.materiais import servico as mat
+    mat.consumir(_u(cena['coord']), _loc(local or cena['local']),
+                 {'material_id': str(material), 'quantidade': qtd})
+    db.session.commit()
+
+
+def _minimo(cena, material, minimo, quem='coord'):
+    from app import db
+    from facilities.materiais import servico as mat
+    r = mat.definir_minimo(_u(cena[quem]), _loc(cena['local']),
+                           {'material_id': str(material), 'minimo': minimo})
+    db.session.commit()
+    return r
+
+
+def test_abaixo_do_minimo_e_zerado_avisam_a_gestao_uma_vez(app_module, cena):
+    with app_module.app.app_context():
+        _entrada(cena, cena['det'], '10')
+        _minimo(cena, cena['det'], '5')
+        _gastar(cena, cena['det'], '4')                     # 6: ainda acima do mínimo
+        assert _avisos_de_estoque(cena['coord']) == []
+        _gastar(cena, cena['det'], '1')                     # 5: chegou no mínimo
+        [aviso] = _avisos_de_estoque(cena['coord'])
+        assert aviso.title == 'Estoque para repor · Shopping Centro'
+        assert aviso.message.startswith('Detergente neutro: abaixo do mínimo (mínimo 5). '
+                                        'Saldo agora: 5 L.')
+        assert aviso.link == f'/materiais/locais/{cena["local"]}'
+        _gastar(cena, cena['det'], '2')                     # continua abaixo: não repete
+        _gastar(cena, cena['det'], '3')                     # zerou: é o mesmo episódio
+        assert len(_avisos_de_estoque(cena['coord'])) == 1
+        # Quem não é gestão da operação não recebe (supervisor, encarregado, outro local).
+        assert [_avisos_de_estoque(cena[x]) for x in ('sup', 'ana', 'fora')] == [[], [], []]
+        _entrada(cena, cena['det'], '20')                   # reposto…
+        _gastar(cena, cena['det'], '16')                    # …e gasto de novo: avisa de novo
+        assert len(_avisos_de_estoque(cena['coord'])) == 2
+
+
+def test_operacao_sem_minimo_so_alerta_no_zero(app_module, cena):
+    from app import db
+    from facilities.materiais import servico as mat
+    with app_module.app.app_context():
+        _entrada(cena, cena['pano'], '3')
+        _gastar(cena, cena['pano'], '2')                    # 1: sem mínimo, sem aviso
+        assert _avisos_de_estoque(cena['coord']) == []
+        # A saída (perda) que zera também avisa, não só o consumo.
+        mat.movimentar(_u(cena['coord']), _loc(cena['local']),
+                       {'material_id': str(cena['pano']), 'quantidade': '1', 'motivo': 'rasgou'},
+                       'saida')
+        db.session.commit()
+        [aviso] = _avisos_de_estoque(cena['coord'])
+        assert aviso.message.startswith('Pano de chão: zerado. Saldo agora: 0 un.')
+    c = fabrica.entrar(app_module, 'coord.mat@trino.com')
+    [pano] = fabrica.ler(c, f'/api/v1/materiais/locais/{cena["local"]}')['com_saldo']
+    assert (pano['alerta'], pano['minimo'], pano['sugerida']) == ('Zerado', None, '')
+
+
+def test_a_tela_mostra_o_alerta_e_a_gestao_define_o_minimo(app_module, cena):
+    from facilities.materiais.models import EstoqueMinimo
+    with app_module.app.app_context():
+        _entrada(cena, cena['det'], '3')
+    a = cena['local']
+    api = f'/api/v1/materiais/locais/{a}'
+    coord = fabrica.entrar(app_module, 'coord.mat@trino.com')
+
+    def linhas():
+        return {m['nome']: (m['saldo'], m['minimo'], m['alerta'], m['sugerida'])
+                for m in fabrica.ler(coord, api)['com_saldo']}
+    assert linhas() == {'Detergente neutro': ('3', None, None, '')}
+    corpo = fabrica.enviar(coord, f'{api}/minimo', {'material_id': cena['det'], 'minimo': '4,5'})
+    assert fabrica.frases(corpo) == ['Detergente neutro: mínimo de 4,5 L nesta operação.']
+    assert corpo['destino'] == f'/novo/materiais/locais/{a}'
+    # O material nunca lançado, mas com mínimo, aparece zerado (e sugere o mínimo).
+    fabrica.enviar(coord, f'{api}/minimo', {'material_id': cena['pano'], 'minimo': '6'})
+    assert linhas() == {
+        'Detergente neutro': ('3', '4,5', 'Abaixo do mínimo (mínimo 4,5)', '1,5'),
+        'Pano de chão': ('0', '6', 'Zerado', '6')}
+    # Uma linha por operação e material: definir de novo troca o número.
+    fabrica.enviar(coord, f'{api}/minimo', {'material_id': cena['det'], 'minimo': '2'})
+    with app_module.app.app_context():
+        assert EstoqueMinimo.query.filter_by(client_id=a, material_id=cena['det']).count() == 1
+    assert linhas()['Detergente neutro'] == ('3', '2', None, '')
+    # Em branco (ou zero) tira o mínimo.
+    corpo = fabrica.enviar(coord, f'{api}/minimo', {'material_id': cena['det'], 'minimo': ''})
+    assert fabrica.frases(corpo) == ['Detergente neutro: sem mínimo nesta operação. '
+                                     'O aviso sai quando o saldo zerar.']
+    fabrica.enviar(coord, f'{api}/minimo', {'material_id': cena['pano'], 'minimo': '0'})
+    with app_module.app.app_context():
+        assert EstoqueMinimo.query.count() == 0
+    # As recusas: não é número, negativo, material que não existe.
+    for ruim, frase in (
+            ({'material_id': cena['det'], 'minimo': 'muito'}, 'O mínimo: use só números (ex.: 1,5).'),
+            ({'material_id': cena['det'], 'minimo': '-1'},
+             'O mínimo: não pode ser menor que zero. Deixe em branco para tirar o mínimo.'),
+            ({'material_id': '9' * 30, 'minimo': '1'}, 'Escolha um material do catálogo.')):
+        assert fabrica.enviar(coord, f'{api}/minimo', ruim, 400)['error'] == frase
+    # O supervisor vê o alerta, mas não define o mínimo nem pede por aqui.
+    sup = fabrica.entrar(app_module, 'sup.mat@trino.com')
+    assert fabrica.ler(sup, api)['pode_montar'] is False
+    for rota in ('minimo', 'reposicao'):
+        fabrica.enviar(sup, f'{api}/{rota}', {'material_id': cena['det'], 'minimo': '1'}, 403)
+    with app_module.app.app_context():
+        from facilities.materiais.models import PedidoInsumo
+        assert EstoqueMinimo.query.count() == 0 and PedidoInsumo.query.count() == 0
+
+
+def test_o_minimo_de_outra_operacao_nao_vaza(app_module, cena):
+    with app_module.app.app_context():
+        _entrada(cena, cena['det'], '3')
+        _entrada(cena, cena['det'], '3', cena['hosp'])
+        _minimo(cena, cena['det'], '5')                     # só no Shopping
+    c = fabrica.entrar(app_module, 'coord.mat@trino.com')
+    [det] = fabrica.ler(c, f'/api/v1/materiais/locais/{cena["hosp"]}')['com_saldo']
+    assert det['minimo'] is None and det['alerta'] is None
+    with app_module.app.app_context():
+        _gastar(cena, cena['det'], '1', cena['hosp'])
+        assert _avisos_de_estoque(cena['coord']) == []
+
+
+def test_pedido_de_reposicao_pela_web(app_module, cena):
+    from facilities.materiais.models import PedidoInsumo
+    with app_module.app.app_context():
+        _entrada(cena, cena['det'], '1')
+        _minimo(cena, cena['det'], '5')
+    a = cena['local']
+    api = f'/api/v1/materiais/locais/{a}'
+    coord = fabrica.entrar(app_module, 'coord.mat@trino.com')
+    assert fabrica.enviar(coord, f'{api}/reposicao', {'texto': 'x'}, 400)['error'] == \
+        'Escolha o material a repor.'
+    corpo = fabrica.enviar(coord, f'{api}/reposicao',
+                           {'material_id': cena['det'], 'quantidade': '4', 'texto': 'para a semana'})
+    assert fabrica.frases(corpo) == ['Pedido enviado à gestão da operação. '
+                                     'Prazo para a resposta: 48 h.']
+    assert corpo['destino'] == f'/novo/materiais/locais/{a}'
+    with app_module.app.app_context():
+        [p] = PedidoInsumo.query.all()
+        assert (p.client_id, p.material_id, p.quantidade, p.texto, p.user_id, p.status) == \
+            (a, cena['det'], Decimal('4'), 'para a semana', cena['coord'], 'aberto')
+        assert p.prazo == p.criado_em + timedelta(hours=48)
+    # Na mesma lista dos pedidos, com quem pediu e quando; no alerta, o aviso
+    # de que já foi pedido.
+    [linha] = fabrica.ler(coord, '/api/v1/materiais/pedidos')['pedidos']
+    assert linha['resumo'] == '4 L de Detergente neutro · para a semana'
+    assert linha['pessoa'] == 'Coordenação' and linha['criado_em']
+    [det] = fabrica.ler(coord, api)['com_saldo']
+    assert det['pedido_aberto']['pessoa'] == 'Coordenação' and det['pedido_aberto']['quando']
+    # A quantidade é opcional; e de outro local não se pede.
+    with app_module.app.app_context():
+        _entrada(cena, cena['pano'], '1')
+    fabrica.enviar(coord, f'{api}/reposicao', {'material_id': cena['pano']})
+    fora = fabrica.entrar(app_module, 'fora.mat@trino.com')
+    fabrica.enviar(fora, f'{api}/reposicao', {'material_id': cena['det']}, 403)
+    with app_module.app.app_context():
+        assert PedidoInsumo.query.count() == 2
+
+
 # ── Quem vê o custo ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize('email, pode', [

@@ -59,13 +59,20 @@ export function linhaDoChamado(ch: ResumoDoChamado): string {
   return ch.linha ?? juntar(ch.operacao ?? ch.contrato, ch.area, ch.onde ?? ch.local, ch.categoria_rotulo);
 }
 
+/** O nome do alerta do chamado sem dono — o urgente tem o dele (a mesma regra
+ * de ``chamados.servico.alerta_sem_dono``). */
+export function alertaSemDono(urgente: boolean | undefined): string {
+  return urgente ? 'Chamado urgente não atribuído' : 'Chamado não atribuído';
+}
+
 /** O selo do chamado em aberto sem ninguém que possa atender: diz que não
  * foi atribuído e em que fila ele espera. */
 export function SeloSemResponsavel({ ch }: { ch: ResumoDoChamado }) {
   if (!ch.sem_responsavel) return null;
+  const urgente = ch.prioridade === 'urgente';
   return (
-    <span className="badge text-bg-warning" data-testid="sem-responsavel">
-      <i className="bi bi-exclamation-triangle" aria-hidden="true"></i> Chamado não atribuído{ch.fila_rotulo && ` · fila ${ch.fila_rotulo}`}
+    <span className={urgente ? 'badge text-bg-danger' : 'badge text-bg-warning'} data-testid="sem-responsavel">
+      <i className="bi bi-exclamation-triangle" aria-hidden="true"></i> {alertaSemDono(urgente)}{ch.fila_rotulo && ` · fila ${ch.fila_rotulo}`}
     </span>
   );
 }
@@ -104,6 +111,8 @@ export function Lista({ dados }: { dados: DadosDaLista }) {
   const { busca, setBusca, achados } = useBusca(dados.chamados, (ch) => [
     ch.numero, ch.titulo, linhaDoChamado(ch), ch.responsavel, ch.acompanhamento?.responsavel.rotulo,
     ch.fila_rotulo, ch.status_rotulo, ch.prioridade_rotulo]);
+  const qr = useBusca(dados.avisos_do_qr ?? [], (a) => [
+    a.titulo, a.onde, a.situacao, a.responsavel, a.acompanhamento?.responsavel.rotulo]);
   // A lista vazia diz por quê (a aba, a operação e o filtro) e o que fazer.
   const comFiltro = !!(prioridade || categoria);
   const ondeVale = (cid ? 'Vale para a operação escolhida' : 'Vale para todas as suas operações')
@@ -221,8 +230,13 @@ export function Lista({ dados }: { dados: DadosDaLista }) {
         <section className="mt-4" aria-labelledby="tit-avisos-qr" data-testid="avisos-do-qr">
           <h2 className="h6 fw-bold" id="tit-avisos-qr"><i className="bi bi-qr-code" aria-hidden="true"></i> {tituloDosAvisos} ({dados.avisos_do_qr.length})</h2>
           <p className="small text-muted mb-2">Quem está no local avisou pelo QR do ponto. O aviso não vira chamado: toque nele para atender onde ele é resolvido.</p>
+          <CampoBusca id="busca-avisos-qr" rotulo="Buscar aviso" dica="Problema, local, situação ou responsável"
+            busca={qr.busca} aoMudar={qr.setBusca} achados={qr.achados.length} total={dados.avisos_do_qr.length} um="aviso" varios="avisos" />
+          {!qr.achados.length && (
+            <SemResultado busca={qr.busca} dica="problema, local, situação ou responsável" limpar={() => qr.setBusca('')} />
+          )}
           <div className="ch-lista">
-            {dados.avisos_do_qr.map((a) => (
+            {qr.achados.map((a) => (
               <Ir className={a.atrasada ? 'ch-item atrasado' : 'ch-item'} href={a.url} key={a.id}>
                 <div className="ch-item-topo flex-wrap">
                   <span className="ch-num-os">Aviso do QR</span>
@@ -343,9 +357,10 @@ export function QuemSeraAvisado({ contrato, previsto }: { contrato: string; prev
  * regra ao lado. Sem nenhum dos dois, o alerta "Chamado não atribuído", com
  * o motivo e o que fazer — e a fila de atendimento passa a ser obrigatória
  * (o campo aparece aqui dentro). Nenhum chamado nasce sem dono e sem fila. */
-export function QuemSeraOResponsavel({ contrato, previsto, filas, fila, sugestao, aoEscolherFila }: {
+export function QuemSeraOResponsavel({ contrato, previsto, filas, fila, sugestao, aoEscolherFila, urgente }: {
   contrato: string; previsto: Previsto & { pronto: boolean };
   filas: [string, string][]; fila: string; sugestao: string; aoEscolherFila: (fila: string) => void;
+  urgente?: boolean;
 }) {
   const titulo = <h2 className="h6 fw-bold mb-1" id="quem-responsavel">Quem será o responsável</h2>;
   if (!contrato) {
@@ -388,8 +403,8 @@ export function QuemSeraOResponsavel({ contrato, previsto, filas, fila, sugestao
     );
   }
   return (
-    <section className="fc-quem-avisado alert alert-warning small mb-0" role="alert" aria-labelledby="quem-responsavel" data-testid="chamado-nao-atribuido">{titulo}
-      <strong>Chamado não atribuído.</strong> Este chamado vai nascer sem responsável: {resp.motivo}. Escolha a fila de atendimento: ele fica nela, com o alerta de não atribuído, e a gestão e a supervisão da operação são avisadas para atribuir. {resp.acao}
+    <section className={`fc-quem-avisado alert ${urgente ? 'alert-danger' : 'alert-warning'} small mb-0`} role="alert" aria-labelledby="quem-responsavel" data-testid="chamado-nao-atribuido">{titulo}
+      <strong>{alertaSemDono(urgente)}.</strong> Este chamado vai nascer sem responsável: {resp.motivo}. Escolha a fila de atendimento: ele fica nela, com o alerta de não atribuído, e a gestão e a supervisão da operação são avisadas para atribuir. {resp.acao}
       {campo(true)}
     </section>
   );
@@ -404,6 +419,7 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
   const [area, setArea] = useState('');
   const [categoria, setCategoria] = useState('outro');
   const [filaEscolhida, setFila] = useState<string | null>(null);
+  const [prioridade, setPrioridade] = useState('media');
   const areas = dados.areas[contrato] || [];
   const previsto = usePrevisto(contrato, area, dados.avisados ?? null);
   // A fila sugerida é a da categoria; quem escolhe outra fica com a escolha.
@@ -460,7 +476,7 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
             </div>
             <div className="col-md-3">
               <label className="form-label small fw-semibold" htmlFor="prioridade">Prioridade</label>
-              <select className="form-select" id="prioridade" name="prioridade" defaultValue="media">
+              <select className="form-select" id="prioridade" name="prioridade" value={prioridade} onChange={(ev) => setPrioridade(ev.target.value)}>
                 {dados.prioridades.map(([k, v]) => <option value={k} key={k}>{v}</option>)}
               </select>
             </div>
@@ -483,7 +499,7 @@ export function Novo({ dados }: { dados: DadosDoNovo }) {
             </div>
             <div className="col-12">
               <QuemSeraOResponsavel contrato={contrato} previsto={previsto} filas={dados.filas ?? []}
-                fila={fila} sugestao={sugestao} aoEscolherFila={setFila} />
+                fila={fila} sugestao={sugestao} aoEscolherFila={setFila} urgente={prioridade === 'urgente'} />
             </div>
             <div className="col-12">
               <QuemSeraAvisado contrato={contrato} previsto={previsto} />
@@ -513,6 +529,7 @@ function Acao({ nome, url, enviar, children, ...resto }: {
 export function Ver({ dados }: { dados: DadosDoChamado }) {
   const { submeter, ocupado, aviso } = useFormulario();
   const { chamado: ch, acoes } = dados;
+  const historico = useBusca(dados.eventos, (e) => [e.autor, e.rotulo, e.quando, e.texto]);
   const url = `${API}/${ch.id}/acao`;
   const tem = (a: string) => acoes.includes(a);
   const antes = dados.anexos.filter((a) => a.momento === 'antes');
@@ -537,8 +554,8 @@ export function Ver({ dados }: { dados: DadosDoChamado }) {
         <h1 className="fc-titulo mt-2">{ch.titulo}</h1>
         {/* O alerta do chamado sem dono: em que fila está, por quê e o que fazer. */}
         {semDono && ['aberto', 'em_atendimento', 'aguardando'].includes(ch.status) && (
-          <div className="alert alert-warning py-2 small" role="alert" data-testid="chamado-nao-atribuido">
-            <strong>Chamado não atribuído.</strong>{ch.fila_rotulo && <> Está na fila <b>{ch.fila_rotulo}</b>.</>}
+          <div className={`alert ${ch.prioridade === 'urgente' ? 'alert-danger' : 'alert-warning'} py-2 small`} role="alert" data-testid="chamado-nao-atribuido">
+            <strong>{alertaSemDono(ch.prioridade === 'urgente')}.</strong>{ch.fila_rotulo && <> Está na fila <b>{ch.fila_rotulo}</b>.</>}
             {quem && !quem.atribuido && <> Motivo: {quem.motivo}. {quem.acao}</>}
             {ch.responsavel_inativo && <> O responsável gravado, {ch.responsavel_inativo}, está inativo ou não cuida mais desta operação.</>}
           </div>
@@ -684,8 +701,13 @@ export function Ver({ dados }: { dados: DadosDoChamado }) {
         <div className="col-lg-7">
           <div className="fc-cartao">
             <h2 className="h6 fw-bold mb-3">Histórico</h2>
+            <CampoBusca id="busca-historico" rotulo="Buscar no histórico" dica="Pessoa, o que fez, data ou texto"
+              busca={historico.busca} aoMudar={historico.setBusca} achados={historico.achados.length} total={dados.eventos.length} um="registro" varios="registros" />
+            {!!dados.eventos.length && !historico.achados.length && (
+              <SemResultado busca={historico.busca} dica="pessoa, o que fez, data ou texto" limpar={() => historico.setBusca('')} />
+            )}
             <ol className="ch-trilha">
-              {dados.eventos.map((e, i) => (
+              {historico.achados.map((e, i) => (
                 <li className={`ev-${e.tipo}`} key={i}>
                   <div><b>{e.autor}</b> {e.rotulo} <time>{e.quando}</time></div>
                   {e.texto && <p>{e.texto}</p>}

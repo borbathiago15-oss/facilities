@@ -4,7 +4,9 @@ As telas, nos mesmos endereços das antigas, abaixo de ``/novo``:
 
 * ``/novo/materiais/`` (o catálogo e o estoque por local);
 * ``/novo/materiais/locais/<id>`` (o saldo, a entrada/saída/ajuste, o
-  consumo e os últimos lançamentos) e ``/novo/materiais/locais/<id>/mes``;
+  consumo, os últimos lançamentos e a reposição: o que está zerado ou abaixo
+  do mínimo, o mínimo por material e o pedido de reposição) e
+  ``/novo/materiais/locais/<id>/mes``;
 * ``/novo/materiais/custo?de=&ate=`` (o custo operacional por cliente,
   estado e local) e ``/novo/materiais/pedidos`` (os pedidos de insumo).
 
@@ -85,6 +87,20 @@ def api_materiais_local(cid):
     c = mtt.contexto_local(cid)
     loc, saldos = c['local'], c['saldos']
 
+    def material_com_saldo(m):
+        nivel = c['niveis'].get(m.id) or {}
+        aberto = c['pedidos_abertos'].get(m.id) if nivel.get('alerta') else None
+        return {'id': m.id, 'nome': m.nome, 'unidade': m.unidade,
+                'saldo': fmt_qtd(saldos[m.id]), 'negativo': saldos[m.id] < 0,
+                # A reposição: o mínimo definido, o alerta ("Zerado" ou
+                # "Abaixo do mínimo…"), a quantidade sugerida para o pedido e
+                # o pedido que já está em aberto.
+                'minimo': fmt_qtd(nivel['minimo']) if nivel.get('minimo') is not None else None,
+                'alerta': nivel.get('alerta'),
+                'sugerida': fmt_qtd(nivel.get('sugerida')),
+                'pedido_aberto': ({'pessoa': aberto.pessoa.name, 'quando': _hora(aberto.criado_em)}
+                                  if aberto else None)}
+
     def movimento(mv):
         return {'dia': mv.data.strftime('%d/%m'), 'tipo_rotulo': mv.tipo_rotulo,
                 'material': mv.material.nome,
@@ -95,9 +111,7 @@ def api_materiais_local(cid):
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
         'materiais': [{'id': m.id, 'nome': m.nome, 'unidade': m.unidade} for m in c['materiais']],
-        'com_saldo': [{'id': m.id, 'nome': m.nome, 'unidade': m.unidade,
-                       'saldo': fmt_qtd(saldos[m.id]), 'negativo': saldos[m.id] < 0}
-                      for m in c['com_saldo']],
+        'com_saldo': [material_com_saldo(m) for m in c['com_saldo']],
         'movimentos': [movimento(mv) for mv in c['movimentos']],
         'rotas': [{'id': r.id, 'nome': r.nome} for r in c['rotas']],
         'tipos': [[k, v] for k, v in c['tipos'].items() if k != 'consumo'],
@@ -209,6 +223,18 @@ def api_materiais_editar(mid):
 @login_required
 def api_materiais_movimento(cid):
     return _feito(mtt.acao_movimento(cid, _dados()))
+
+
+@api.post('/materiais/locais/<int:cid>/minimo')
+@login_required
+def api_materiais_minimo(cid):
+    return _feito(mtt.acao_minimo(cid, _dados()))
+
+
+@api.post('/materiais/locais/<int:cid>/reposicao')
+@login_required
+def api_materiais_reposicao(cid):
+    return _feito(mtt.acao_reposicao(cid, _dados()))
 
 
 @api.post('/materiais/pedidos/<int:pid>/visto')

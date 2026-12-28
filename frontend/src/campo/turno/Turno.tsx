@@ -30,7 +30,7 @@ import { FolhaTroca, type Material } from './Folhas';
 import {
   apagarMarcasVencidas, chaveFeitas, chegadaDe, desdeQuando, diaDosDados, exigeChegada, feitasNoAparelho,
   fraseDoChamado, gravarJson, guardarTroca, hora, horaComDia, lerTroca, limparTroca, linha, localDe,
-  marcarChegadaLocal, marcarFeita, ondeDe, ondeDoPonto, quandoChegou, regrasDoTurno, resumoDasTarefas,
+  desmarcarChegadaLocal, marcarChegadaLocal, marcarFeita, ondeDe, ondeDoPonto, quandoChegou, regrasDoTurno, resumoDasTarefas,
   type RegrasDoTurno, todasDeHoje, versoesDe,
 } from './regras';
 import type {
@@ -720,6 +720,23 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     window.addEventListener('trino-fila:enviado', subiu);
     return () => window.removeEventListener('trino-fila:enviado', subiu);
   }, [usuario]);
+
+  // A chegada guardada sem sinal foi RECUSADA quando subiu (fora do raio, sem
+  // posição precisa): ela não existe. A tela tira o "guardada" e diz por quê.
+  useEffect(() => {
+    const recusou = (ev: Event) => {
+      const d = (ev as CustomEvent).detail;
+      if (!d || d.tipo !== 'chegada') return;
+      const ponto = d.ponto ? dados.pontos[d.ponto] : null;
+      if (!ponto) return;
+      desmarcarChegadaLocal(usuario, ponto.local_id);
+      dizer('A chegada guardada NÃO foi registrada. ' + (d.mensagem || 'Confirme a chegada de novo, na operação.'),
+        'danger');
+      redesenhar();
+    };
+    window.addEventListener('trino-fila:recusado', recusou);
+    return () => window.removeEventListener('trino-fila:recusado', recusou);
+  });
 
   // ── Desenho ───────────────────────────────────────────────────────────
   function desenharLocais() {

@@ -13,6 +13,7 @@ import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { SEPARADOR, juntar } from '../nomes';
 import { AbasDasCobrancas, AvisosPeloQr, Filtros, Trilha } from '../portal/comum';
+import { VerPortalComoCliente } from '../portal/previa';
 import { LinhasDoAcompanhamento } from '../Responsavel';
 import { plural } from '../textos';
 import type { DadosDaCobranca, DadosDaLista, DadosDaListaOuAvisos, DadosDosAvisosDaEquipe, Vazio } from './tipos';
@@ -64,6 +65,7 @@ function Lista({ dados }: { dados: DadosDaLista }) {
       <h1 className="fc-titulo">Cobranças do cliente</h1>
       <p className="fc-sub">O que o cliente pediu pelo portal, com a data que ele escolheu. A coordenação responde; só o cliente encerra ou reabre.</p>
       <AbasDasCobrancas abas={dados.abas} ativa="cobrancas" />
+      {dados.previa_do_portal && <VerPortalComoCliente contas={dados.previa_do_portal} />}
       <Filtros filtros={dados.filtros} />
       <CampoBusca id="busca-cobrancas" rotulo="Buscar cobrança" dica="Número, título, operação, cliente ou responsável"
         busca={busca} aoMudar={setBusca} achados={achados.length} total={dados.itens.length} um="cobrança" varios="cobranças" />

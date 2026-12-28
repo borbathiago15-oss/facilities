@@ -1,6 +1,7 @@
 // O que as telas do portal e as cobranças da equipe têm em comum (Fase 5):
 // as abas da tela de cobranças, os filtros, os avisos pelo QR e a trilha
 // (``templates/portal/_abas_cobrancas.html`` e ``_trilha.html``).
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir } from '../cadastros/comum';
 import { SEPARADOR } from '../nomes';
 import { LinhasDoAcompanhamento } from '../Responsavel';
@@ -45,13 +46,19 @@ const SEM_AVISOS: Vazio = {
 /** A lista dos avisos pelo QR: o cliente vê o resolvido e a resolução; a
  * equipe, o "Fora do prazo", quem ficou com a tarefa e o link para o dia.
  * O aviso EM ABERTO mostra quem resolve, a previsão e o próximo passo (para
- * o cliente, a função no lugar do nome). A foto de quem avisou: a equipe a
- * abre pelo endereço que já é dela; o cliente fica sabendo que ela veio (a
- * foto do aviso não tem endereço no portal). */
+ * o cliente, a função no lugar do nome); o cliente vê também o que foi
+ * decidido. A foto de quem avisou aparece em miniatura, cada um pelo seu
+ * endereço. Lista longa tem busca. */
 export function AvisosPeloQr({ avisos, vazio }: { avisos: AvisoPeloQr[]; vazio?: Vazio | null }) {
+  const { busca, setBusca, achados, buscando } = useBusca(avisos,
+    (o) => [o.titulo, o.onde, o.texto, o.situacao, o.quando]);
   return (
+    <>
+    <CampoBusca id="busca-aviso" rotulo="Buscar aviso" dica="Lugar, problema, situação ou dia" busca={busca} aoMudar={setBusca}
+      achados={achados.length} total={avisos.length} um="aviso" varios="avisos" />
     <div className="fc-cartao p-0">
-      {avisos.length ? avisos.map((o) => {
+      {buscando && !achados.length && <SemResultado busca={busca} dica="o lugar, o problema, a situação ou o dia" limpar={() => setBusca('')} />}
+      {avisos.length ? achados.map((o) => {
         const dentro = (
           <>
             <span className={`badge fc-sit fc-ocor-${o.status}`}>{o.situacao}</span>
@@ -70,11 +77,13 @@ export function AvisosPeloQr({ avisos, vazio }: { avisos: AvisoPeloQr[]; vazio?:
             {o.url
               ? <Ir className={`${classe} text-reset text-decoration-none`} href={o.url}>{dentro}</Ir>
               : <div className={classe}>{dentro}</div>}
-            {(o.acompanhamento || o.tem_foto || o.foto) && (
+            {(o.acompanhamento || o.decisao || o.foto) && (
               <div className="px-3 pb-2">
-                {o.foto
-                  ? <a className="d-inline-block mb-2" href={o.foto} target="_blank" rel="noopener"><img className="fc-miniatura" src={o.foto} alt="Foto enviada por quem avisou" loading="lazy" /></a>
-                  : o.tem_foto && <p className="small text-muted mb-1" data-testid="aviso-com-foto"><i className="bi bi-camera" aria-hidden="true"></i> Quem avisou mandou uma foto: a equipe recebeu.</p>}
+                {o.decisao && (
+                  <p className="small mb-2" data-testid="aviso-decisao"><i className="bi bi-chat-left-text" aria-hidden="true"></i>{' '}
+                    <strong>{o.decisao.rotulo}</strong> <span className="text-muted">({o.decisao.quando})</span>{o.decisao.recado && `${SEPARADOR}${o.decisao.recado}`}</p>
+                )}
+                {o.foto && <a className="d-inline-block mb-2" href={o.foto} target="_blank" rel="noopener"><img className="fc-miniatura" src={o.foto} alt="Foto enviada por quem avisou" loading="lazy" /></a>}
                 {o.acompanhamento && <LinhasDoAcompanhamento dados={o.acompanhamento} />}
               </div>
             )}
@@ -82,6 +91,7 @@ export function AvisosPeloQr({ avisos, vazio }: { avisos: AvisoPeloQr[]; vazio?:
         );
       }) : <ListaVazia vazio={vazio ?? SEM_AVISOS} />}
     </div>
+    </>
   );
 }
 

@@ -259,7 +259,7 @@ def test_gestao_so_mexe_nos_locais_da_carteira_dela(app_module, equipe_do_gerent
     assert r['error'] == 'Uma das operações escolhidas não está entre as suas.'
     # Sem nenhum local: recusa (quem trabalha por local fica com ao menos um).
     r = fabrica.enviar(c, url, {}, status=400)
-    assert 'precisa ficar com ao menos um local' in r['error']
+    assert 'precisa ficar com ao menos uma operação' in r['error']
     with app_module.app.app_context():
         u = db.session.get(User, enc)
         assert [x.name for x in u.clients] == ['Shopping Centro']
@@ -284,7 +284,7 @@ def test_quem_altera_os_locais_segue_a_regra_do_convite(app_module, equipe_do_ge
     # …e o envio direto é recusado.
     r = fabrica.enviar(coord, f"{NC}/{e['shopping']}/equipe/{e['ger']}/locais",
                        {'locais': [str(e['shopping'])]}, status=400)
-    assert r['error'].startswith('Você só altera os locais de quem você pode convidar')
+    assert r['error'].startswith('Você só altera as operações de quem você pode convidar')
     # O encarregado ele altera (é quem ele convida).
     assert _na_equipe(coord, e['shopping'], e['enc'])['pode_alterar'] is True
     # Quem é do posto não abre a tela nem envia.
@@ -326,7 +326,7 @@ def test_gestao_inclui_no_local_quem_ja_tem_acesso(app_module, equipe_do_gerente
     r = fabrica.enviar(c, url, {'email': 'ninguem.t360@trino.com'}, status=400)
     assert r['error'].startswith('Não há ninguém com este e-mail no sistema.')
     r = fabrica.enviar(c, url, {'email': 't360.dir@trino.com'}, status=400)
-    assert 'são alterados pelo administrador' in r['error']
+    assert 'são alteradas pelo administrador' in r['error']
 
 
 # ── 3 (chamado). Antes de salvar, quem será avisado ───────────────────────
@@ -388,7 +388,7 @@ def test_antes_de_salvar_a_tela_diz_quem_sera_avisado_e_o_aviso_cumpre(app_modul
     # O que a tela prometeu é o que o aviso faz: as MESMAS pessoas.
     r = fabrica.enviar(c, f'{CH}/', {'client_id': shopping, 'titulo': 'Vazamento na copa',
                                      'prioridade': 'media', 'categoria': 'outro'})
-    assert 'Os gestores do contrato foram avisados.' in ' '.join(fabrica.frases(r))
+    assert 'A gestão da operação foi avisada.' in ' '.join(fabrica.frases(r))
     avisos = _avisos_do_chamado(app_module, _id_do_chamado(r))
     assert set(avisos) == set(nomes)
     assert set(avisos.values()) == {'chamado'}
@@ -409,11 +409,13 @@ def test_sem_ninguem_para_avisar_a_tela_avisa_antes_e_o_administrador_e_alertado
     salvar que ninguém será avisado, e depois o administrador recebe o alerta."""
     c, sul = posto_com_gestao['c'], posto_com_gestao['sul']
     d = fabrica.ler(c, f'{CH}/avisados?client_id={sul}')
-    assert d == {'client_id': sul, 'pessoas': [], 'so_voce': False}
+    assert (d['client_id'], d['pessoas'], d['so_voce']) == (sul, [], False)
+    # O encarregado que abre é o próprio responsável automático.
+    assert d['responsavel']['e_voce'] is True
     r = fabrica.enviar(c, f'{CH}/', {'client_id': sul, 'titulo': 'Portão não fecha',
                                      'prioridade': 'alta', 'categoria': 'outro'})
     [recado] = r['recados']
-    assert recado['tipo'] == 'warning' and 'ninguém foi avisado' in recado['texto']
+    assert recado['tipo'] == 'warning' and 'Ninguém da gestão foi avisado' in recado['texto']
     assert 'O administrador recebeu um aviso' in recado['texto']
     chamado = _id_do_chamado(r)
     avisos = _avisos_do_chamado(app_module, chamado)
@@ -439,15 +441,17 @@ def test_quando_so_quem_abre_cuida_do_local_nao_ha_alerta(app_module, posto_com_
         fabrica.pessoa(app_module, 't360.ch.so@trino.com', 'gerente', nome='Gerente Sozinho',
                        locais=['Condomínio Sul'])
     c = fabrica.entrar(app_module, 't360.ch.so@trino.com')
-    assert fabrica.ler(c, f'{CH}/avisados?client_id={sul}') == {
-        'client_id': sul, 'pessoas': [], 'so_voce': True}
+    d = fabrica.ler(c, f'{CH}/avisados?client_id={sul}')
+    assert (d['client_id'], d['pessoas'], d['so_voce']) == (sul, [], True)
     # Um contrato só: a lista já vem com o formulário.
     assert fabrica.ler(c, f'{CH}/novo')['avisados']['so_voce'] is True
     r = fabrica.enviar(c, f'{CH}/', {'client_id': sul, 'titulo': 'Trocar lâmpada do hall',
                                      'prioridade': 'baixa', 'categoria': 'eletrica'})
     [recado] = r['recados']
-    assert recado['tipo'] == 'success' and 'Ninguém mais foi avisado' in recado['texto']
-    assert _avisos_do_chamado(app_module, _id_do_chamado(r)) == {}
+    # O chamado nasce com o encarregado do local, que recebe o aviso dele; o
+    # gerente que abriu é a gestão: nenhum alerta ao administrador.
+    assert recado['tipo'] == 'success' and 'que já recebeu o aviso' in recado['texto']
+    assert _avisos_do_chamado(app_module, _id_do_chamado(r)) == {'Encarregado': 'chamado'}
     # E o encarregado do mesmo local agora tem a quem avisar.
     outro = posto_com_gestao['c']
     assert [p['nome'] for p in fabrica.ler(outro, f'{CH}/avisados?client_id={sul}')['pessoas']] \
@@ -466,6 +470,8 @@ def test_administrador_que_abre_nao_alerta_a_si_mesmo(app_module, auth_client, p
     avisos = _avisos_do_chamado(app_module, _id_do_chamado(r))
     assert avisos['Outra Administradora'] == 'chamado_sem_aviso'
     assert 'Administrador' not in avisos
+    # O encarregado (responsável automático) recebe o dele; gestão não há.
+    assert avisos.pop('Encarregado') == 'chamado'
     assert set(avisos.values()) == {'chamado_sem_aviso'}
 
 

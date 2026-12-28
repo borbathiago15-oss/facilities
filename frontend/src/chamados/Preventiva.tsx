@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Confirmacao, Ir, Migalhas, QuandoAbre, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { juntar } from '../nomes';
-import { Responsavel } from '../Responsavel';
+import { LinhasDoAcompanhamento, Responsavel } from '../Responsavel';
 import { plural } from '../textos';
 import type { DadosDaPreventiva, PlanoPreventivo } from './tipos';
 
@@ -183,7 +183,12 @@ export function Preventiva({ dados }: { dados: DadosDaPreventiva }) {
                 {p.ciclos.map((c, i) => (
                   // "Venceu" só para a data que já passou; a do futuro "Vence".
                   <li key={i}>{c.quando ?? `Vencimento em ${c.vencimento}`} ·{' '}
-                    {c.chamado ? <><Ir href={c.chamado.url}>{c.chamado.numero}</Ir> — {c.chamado.status_rotulo}</> : 'sem ordem'}</li>
+                    {c.chamado ? <><Ir href={c.chamado.url}>{c.chamado.numero}</Ir> — {c.chamado.status_rotulo}</> : 'sem ordem'}
+                    {/* A ordem vencida e não feita: há quantos dias, quem
+                        resolve, a previsão e o próximo passo. */}
+                    {c.atraso && <> <span className="badge text-bg-danger" data-testid="ordem-vencida">{c.atraso}</span></>}
+                    {c.acompanhamento && <div className="mt-1"><LinhasDoAcompanhamento dados={c.acompanhamento} /></div>}
+                  </li>
                 ))}
               </ul>
             )}

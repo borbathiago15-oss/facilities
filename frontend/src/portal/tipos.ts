@@ -75,16 +75,22 @@ export type DadosDoRelatorio = {
   links: { inicio: string; pdf: string; xlsx: string };
 };
 
+/** Uma conta de cliente que o administrador pode abrir na prévia (só leitura). */
+export type ContaDaPrevia = { id: number; nome: string; cliente: string; url: string };
+
 export type AvisoPeloQr = {
   id: number; status: string; situacao: string; titulo: string; onde: string; texto: string | null; quando: string;
   // Do cliente:
   resolvido?: string | null; resolucao?: string | null;
+  /** O que quem resolve decidiu sobre o aviso, quando e o recado. */
+  decisao?: { rotulo: string; quando: string; recado: string | null } | null;
   // Da equipe:
   atrasada?: boolean; responsavel?: string | null; url?: string;
   /** Do aviso em aberto: quem resolve, a previsão e o próximo passo (para o
    *  cliente, a função no lugar do nome). Nulo no aviso que já teve desfecho. */
   acompanhamento?: Acompanhamento | null;
-  /** Quem avisou mandou foto. O endereço dela (``foto``) só vem para a equipe. */
+  /** Quem avisou mandou foto; ``foto`` é o endereço dela para quem pode ver
+   *  (a equipe e o cliente têm cada um o seu). */
   tem_foto?: boolean; foto?: string | null;
 };
 

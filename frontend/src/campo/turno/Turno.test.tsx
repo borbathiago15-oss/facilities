@@ -171,6 +171,19 @@ describe('Meu turno', () => {
     expect(JSON.parse(localStorage.getItem('trino-turno-feitas-7')!))
       .toEqual({ 1: 'Enviada', 2: 'Guardada no aparelho' });
   });
+
+  it('a chegada guardada e recusada ao subir sai do cartão, com o motivo', async () => {
+    abrir('');
+    await screen.findByText('Você está em: GL 2');
+    localStorage.setItem('trino-turno-chegada-7',
+      JSON.stringify({ 9: { hora: '07:02', data: '2026-12-27', em: Date.now(), guardada: true } }));
+    window.dispatchEvent(new CustomEvent('trino-fila:recusado', {
+      detail: { tipo: 'chegada', ponto: 'QR9', mensagem: 'A chegada não foi confirmada: fora do raio.' },
+    }));
+    expect(await screen.findByText(
+      /A chegada guardada NÃO foi registrada\. A chegada não foi confirmada: fora do raio\./)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('trino-turno-chegada-7')!)).toEqual({});
+  });
 });
 
 // ── A chegada (27/12/2026) ────────────────────────────────────────────────

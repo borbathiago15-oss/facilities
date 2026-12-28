@@ -129,6 +129,10 @@ export type ItemDaDemanda = {
   operacao?: string;
   /** O chamado em aberto sem ninguém que possa atender, e a fila dele. */
   sem_responsavel?: boolean; fila_rotulo?: string | null;
+  /** Prioridade urgente (o alerta de sem responsável tem nome próprio). */
+  urgente?: boolean;
+  /** "Vencida há N dias": a ordem preventiva que passou do prazo. */
+  vencida?: string | null;
   /** Responsável, previsão e próximo passo — os três, sempre (N6). */
   acompanhamento?: Acompanhamento | null;
   /** O pedido de insumo: quem pediu (não é o responsável pelo pedido). */
@@ -171,6 +175,9 @@ export type PlanoPreventivo = {
   quem_recebe?: QuemResolve;
   // ``quando``: "Vence em 05/11/2026" / "Venceu em 01/10/2026" / "Vence hoje".
   ciclos: { vencimento: string; quando?: string; vencido?: boolean;
+    /** Só na ordem vencida e não feita: "Vencida há N dias" e o
+     *  responsável, a previsão e o próximo passo dela. */
+    atraso?: string | null; acompanhamento?: Acompanhamento | null;
     chamado: { url: string; numero: string; status_rotulo: string } | null }[];
   // Quando a ordem do próximo vencimento abre: o dia; se já está aberta (pelo
   // "Abrir agora"), se abre hoje, se a data de abrir já passou (atrasada) ou

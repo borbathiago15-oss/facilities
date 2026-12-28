@@ -62,7 +62,7 @@ def test_centro_de_custo_do_local_nao_se_repete(app_module, base):  # noqa: F811
     ctid = _novo_cliente(c, base, nome='Cliente Um do Estresse')
     codigo = f'EST-{uuid.uuid4().hex[:6].upper()}'
     j = _novo_local(c, base, ctid, codigo, nome=f'Armazém {codigo}')
-    assert 'cadastrado' in frases(j)[0]
+    assert 'cadastrada' in frases(j)[0]
     esperado = (f'O centro de custo "{codigo}" já é da operação "Armazém {codigo}" (cliente '
                 'Cliente Um do Estresse). Cada operação tem o seu código: use outro ou deixe o '
                 'campo em branco.')
@@ -80,8 +80,8 @@ def test_centro_de_custo_do_local_nao_se_repete(app_module, base):  # noqa: F811
     with app_module.app.app_context():
         assert Client.query.filter_by(cost_center=codigo).count() == 1
     # Sem código, ou com outro código, entra.
-    assert 'cadastrado' in frases(_novo_local(c, base, outro, ''))[0]
-    assert 'cadastrado' in frases(_novo_local(c, base, outro, codigo + '-B'))[0]
+    assert 'cadastrada' in frases(_novo_local(c, base, outro, ''))[0]
+    assert 'cadastrada' in frases(_novo_local(c, base, outro, codigo + '-B'))[0]
 
 
 def test_centro_de_custo_na_administracao_de_locais(app_module, auth_client):
@@ -94,7 +94,7 @@ def test_centro_de_custo_na_administracao_de_locais(app_module, auth_client):
     nome_a, nome_b = f'Local A {codigo}', f'Local B {codigo}'
     enviar(auth_client, api, {'name': nome_a, 'cost_center': codigo})
     j = enviar(auth_client, api, {'name': nome_b, 'cost_center': codigo.lower()}, status=400)
-    assert j['error'] == (f'O centro de custo "{codigo}" já é da operação "{nome_a}". Cada local '
+    assert j['error'] == (f'O centro de custo "{codigo}" já é da operação "{nome_a}". Cada operação '
                           'tem o seu código: use outro ou deixe o campo em branco.')
     enviar(auth_client, api, {'name': nome_b, 'cost_center': codigo + '-2'})
     with app_module.app.app_context():
@@ -500,10 +500,11 @@ def test_presenca_e_cobertura_de_quem_esta_escalado_na_rota(app_module, supervis
     # Corrigir para falta e registrar quem cobriu: a Carla ainda não tinha
     # cadastro de funcionário — vai pelo login, e as tarefas da rota passam a ela.
     assert frases(enviar(d['cs'], f'{EQUIPE}/presenca', {**envio, 'situacao': 'faltou'})) == [
-        'Ana da Rota: faltou. Registre quem cobriu, se alguém cobriu.']
+        'Ana da Rota: faltou. Falta sem cobertura: as tarefas da rota de hoje continuam no '
+        'nome de Ana da Rota até alguém cobrir. Registre quem cobriu.']
     j = enviar(d['cs'], f'{EQUIPE}/presencas/{presenca_id}/cobertura',
                {'user_id': str(d['carla']), 'motivo': 'atestado médico'})
-    assert frases(j) == ['Cobertura registrada: Carla Reserva. 2 tarefa(s) da rota passaram '
+    assert frases(j) == ['Cobertura registrada: Carla Reserva. 2 tarefas da rota passaram '
                          'para Carla Reserva.']
     with app_module.app.app_context():
         carla = Funcionario.query.filter_by(user_id=d['carla']).one()
@@ -1246,13 +1247,13 @@ def test_os_27_estados_aparecem_no_cadastro_do_local(app_module, dois_clientes):
 def test_etiqueta_do_qr_diz_o_cliente_e_o_local(app_module, qr_do_sla):
     """O erro: na etiqueta o cliente só aparecia no cabeçalho (e sumia quando
     havia logo) e o local ia sem dizer o que era. Agora: "Cliente: …" e
-    "Local: …", no PDF e na prévia da tela."""
+    "Operação: …", no PDF e na prévia da tela."""
     import io
     from pypdf import PdfReader
     from facilities.cadastros import etiquetas
     assert etiquetas.linhas_de_cliente_e_local('Grupo Alfa', 'Armazém 1') == [
-        ('Cliente:', 'Grupo Alfa'), ('Local:', 'Armazém 1')]
-    assert etiquetas.linhas_de_cliente_e_local(None, 'Armazém 1') == [('Local:', 'Armazém 1')]
+        ('Cliente:', 'Grupo Alfa'), ('Operação:', 'Armazém 1')]
+    assert etiquetas.linhas_de_cliente_e_local(None, 'Armazém 1') == [('Operação:', 'Armazém 1')]
     d = qr_do_sla
     with app_module.app.app_context():
         from app import Client, db
@@ -1262,7 +1263,7 @@ def test_etiqueta_do_qr_diz_o_cliente_e_o_local(app_module, qr_do_sla):
     assert r.status_code == 200 and r.headers['Content-Type'] == 'application/pdf'
     texto = ' '.join(p.extract_text() or '' for p in PdfReader(io.BytesIO(r.data)).pages)
     texto = ' '.join(texto.split())
-    assert f'Cliente: {nome_cliente}' in texto and f'Local: {nome_local}' in texto
+    assert f'Cliente: {nome_cliente}' in texto and f'Operação: {nome_local}' in texto
     # A prévia da tela recebe os dois nomes.
     previa = ler(d['c'], f'{CADASTROS}/locais/{d["a1"]}/etiquetas')
     assert previa['cliente'] == nome_cliente and previa['local']['nome'] == nome_local

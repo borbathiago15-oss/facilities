@@ -5,7 +5,8 @@
 //
 // Cada demanda diz quem resolve, para quando e o que acontece agora
 // (``acompanhamento``, N6); o chamado em aberto sem ninguém que possa atender
-// leva o selo "Chamado não atribuído · fila X".
+// leva o selo "Chamado não atribuído · fila X" (o urgente, "Chamado urgente
+// não atribuído"), e a preventiva vencida diz há quantos dias.
 import { useNavigate } from 'react-router';
 import { useState } from 'react';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
@@ -13,7 +14,7 @@ import { Confirmacao, Ir, RecadosDoEnvio, useFormulario } from '../cadastros/com
 import { juntar } from '../nomes';
 import { LinhasDoAcompanhamento } from '../Responsavel';
 import { plural } from '../textos';
-import { buscaDoFormulario } from './Chamados';
+import { alertaSemDono, buscaDoFormulario } from './Chamados';
 import type { DadosDasDemandas } from './tipos';
 
 /** O ``url_for('demandas.painel', situacao=k, local=cid, tipo=tipo)`` da
@@ -188,10 +189,11 @@ export function Demandas({ dados }: { dados: DadosDasDemandas }) {
             <span className={`badge fc-dem fc-dem-${i.situacao}`}>{rotuloSituacao[i.situacao]}</span>
             <span className="badge text-bg-light">{i.tipo_rotulo}</span>
             {i.sem_responsavel && (
-              <span className="badge text-bg-warning" data-testid="demanda-sem-responsavel">
-                <i className="bi bi-exclamation-triangle" aria-hidden="true"></i> Chamado não atribuído{i.fila_rotulo && ` · fila ${i.fila_rotulo}`}
+              <span className={i.urgente ? 'badge text-bg-danger' : 'badge text-bg-warning'} data-testid="demanda-sem-responsavel">
+                <i className="bi bi-exclamation-triangle" aria-hidden="true"></i> {alertaSemDono(i.urgente)}{i.fila_rotulo && ` · fila ${i.fila_rotulo}`}
               </span>
             )}
+            {i.vencida && <span className="badge text-bg-danger" data-testid="demanda-vencida">{i.vencida}</span>}
             {i.de_teste && <span className="badge text-bg-secondary" data-testid="de-teste">{i.de_teste}</span>}
             {i.numero && <span className="small fw-semibold">{i.numero}</span>}
             <span className="fw-semibold">{i.titulo}</span>

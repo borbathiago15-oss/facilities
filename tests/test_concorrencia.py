@@ -381,9 +381,11 @@ def test_confirmar_a_mesma_presenca_em_duas_threads_e_uma_confirmacao(app_module
         cid = c.id
     aparelho_a = fabrica.entrar(app_module, 'ana.conc@trino.com')
     aparelho_b = fabrica.entrar(app_module, 'ana.conc@trino.com')
+    # A presença só é confirmada com a posição do aparelho.
+    gps = {'gps': {'lat': -12.977749, 'lng': -38.501630, 'precisao': 20}}
     saida = _em_paralelo(app_module.app,
-                         lambda: aparelho_a.post(f'/app/api/presenca/{cid}'),
-                         lambda: aparelho_b.post(f'/app/api/presenca/{cid}'))
+                         lambda: aparelho_a.post(f'/app/api/presenca/{cid}', json=gps),
+                         lambda: aparelho_b.post(f'/app/api/presenca/{cid}', json=gps))
     assert not _erros(saida), _erros(saida)
     respostas = _oks(saida)
     assert [r.status_code for r in respostas] == [200, 200], \
@@ -600,7 +602,9 @@ def test_resolver_e_reabrir_ao_mesmo_tempo_deixam_estado_e_trilha_coerentes(app_
         ch = db.session.get(Chamado, c['ch'])
         eventos = (ChamadoEvento.query.filter_by(chamado_id=ch.id)
                    .order_by(ChamadoEvento.id).all())
-        tipos = [e.tipo for e in eventos]
+        # A atribuição automática da abertura (o encarregado) vem antes da
+        # gestora passar o chamado ao técnico; a disputa é o que vem depois.
+        tipos = [e.tipo for e in eventos if e.tipo != 'atribuido_auto']
         assert tipos[:4] == ['aberto', 'atribuido', 'iniciado', 'resolvido']
         assert tipos.count('reaberto') == 1, tipos
         assert tipos[4] == 'reaberto', tipos

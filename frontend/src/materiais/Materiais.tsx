@@ -4,13 +4,14 @@
 // mesmo caminho da antiga abaixo de /api/v1 e chamam a mesma ação
 // (materiais.telas.acao_*). A foto do pedido continua no servidor; o
 // aplicativo de quem usa o material é o do campo (/novo/app/materiais, Fase 1d).
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { LinhasDoAcompanhamento } from '../Responsavel';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { juntar } from '../nomes';
 import { SEM_DADOS, plural } from '../textos';
-import type { DadosDoCatalogo, DadosDoConsumoDoMes, DadosDoCusto, DadosDoEstoque, DadosDosPedidos, Pedido } from './tipos';
+import type { DadosDoCatalogo, DadosDoConsumoDoMes, DadosDoCusto, DadosDoEstoque, DadosDosPedidos, MaterialComSaldo, Pedido } from './tipos';
 
 const API = '/api/v1/materiais';
 
@@ -90,12 +91,81 @@ export function Catalogo({ dados }: { dados: DadosDoCatalogo }) {
 
 // ── Estoque do local ──────────────────────────────────────────────────────
 
+type Submeter = ReturnType<typeof useFormulario>['submeter'];
+
+function SeloDoAlerta({ alerta }: { alerta: string }) {
+  return <span className={`badge ${alerta === 'Zerado' ? 'text-bg-danger' : 'text-bg-warning'}`}>{alerta}</span>;
+}
+
+/** O que está zerado ou abaixo do mínimo, com o pedido de reposição direto
+ *  do alerta (o mesmo pedido de insumo do aplicativo). */
+function Reposicao({ dados, itens, submeter, ocupado }: {
+  dados: DadosDoEstoque; itens: MaterialComSaldo[]; submeter: Submeter; ocupado: boolean;
+}) {
+  const repor = useBusca(itens, (m) => [m.nome, m.unidade, m.alerta]);
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby="tit-repor" data-testid="reposicao">
+      <h2 className="h6 fw-bold" id="tit-repor"><i className="bi bi-exclamation-triangle" aria-hidden="true"></i> {plural(itens.length, 'material pede reposição', 'materiais pedem reposição')}</h2>
+      <CampoBusca id="busca-reposicao" rotulo="Buscar na reposição" dica="Nome do material ou “zerado”" busca={repor.busca} aoMudar={repor.setBusca}
+        achados={repor.achados.length} total={itens.length} um="material" varios="materiais" />
+      {repor.achados.length === 0 && <SemResultado busca={repor.busca} dica="nome do material" limpar={() => repor.setBusca('')} />}
+      {repor.achados.map((m) => (
+        <div className="border-top py-2" key={m.id} data-testid={`repor-${m.id}`}>
+          <div className="d-flex flex-wrap gap-2 align-items-center">
+            <span className="fw-semibold fc-quebra">{m.nome}</span>
+            <SeloDoAlerta alerta={m.alerta || ''} />
+            <span className="small text-muted ms-auto text-nowrap">Saldo: {m.saldo} {m.unidade}</span>
+          </div>
+          {m.pedido_aberto && (
+            <p className="small mb-1">Reposição já pedida por {m.pedido_aberto.pessoa} em {m.pedido_aberto.quando}, aguardando a gestão. <Ir href={dados.links.pedidos}>Ver pedidos</Ir></p>
+          )}
+          {dados.pode_montar && (
+            <details className="mt-1"><summary className="small fw-semibold">Pedir reposição</summary>
+              <form method="post" className="row g-2 mt-1" onSubmit={submeter(`${API}/locais/${dados.local.id}/reposicao`)}>
+                <input type="hidden" name="material_id" value={m.id} />
+                <div className="col-sm-4"><label className="form-label small" htmlFor={`rq${m.id}`}>Quantidade ({m.unidade}, opcional)</label>
+                  <input className="form-control" id={`rq${m.id}`} name="quantidade" inputMode="decimal" defaultValue={m.sugerida} />
+                  {m.sugerida !== '' && <div className="form-text">Sugerido: o que falta para voltar ao mínimo.</div>}</div>
+                <div className="col-sm-8"><label className="form-label small" htmlFor={`rt${m.id}`}>Recado (opcional)</label>
+                  <input className="form-control" id={`rt${m.id}`} name="texto" maxLength={300} /></div>
+                <div className="col-12"><button className="btn btn-primary btn-sm fw-bold" type="submit" disabled={ocupado}>Enviar pedido de reposição</button></div>
+              </form>
+            </details>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** A gestão define o mínimo por material nesta operação. */
+function Minimo({ dados, submeter, ocupado }: { dados: DadosDoEstoque; submeter: Submeter; ocupado: boolean }) {
+  const [material, setMaterial] = useState(String(dados.materiais[0]?.id ?? ''));
+  const atual = dados.com_saldo.find((m) => String(m.id) === material)?.minimo || '';
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby="tit-min">
+      <h2 className="h6 fw-bold" id="tit-min"><i className="bi bi-bell" aria-hidden="true"></i> Estoque mínimo</h2>
+      <form method="post" className="row g-2 align-items-end" onSubmit={submeter(`${API}/locais/${dados.local.id}/minimo`)}>
+        <div className="col-md-5"><label className="form-label small" htmlFor="mnm">Material</label>
+          <select className="form-select" id="mnm" name="material_id" required value={material} onChange={(ev) => setMaterial(ev.target.value)}>
+            {dados.materiais.map((m) => <option value={m.id} key={m.id}>{m.nome} ({m.unidade})</option>)}
+          </select></div>
+        <div className="col-md-3"><label className="form-label small" htmlFor="mnq">Mínimo</label>
+          <input className="form-control" id="mnq" name="minimo" inputMode="decimal" key={material} defaultValue={atual} placeholder="Ex.: 5" /></div>
+        <div className="col-md-4"><button className="btn btn-outline-primary fw-bold" type="submit" disabled={ocupado}>Salvar mínimo</button></div>
+        <div className="col-12"><p className="form-text mt-0 mb-0">Quando uma saída ou um consumo deixar o saldo nesse número ou abaixo dele, a gestão da operação recebe um aviso. Deixe em branco para tirar o mínimo: aí o aviso é só quando zerar.</p></div>
+      </form>
+    </section>
+  );
+}
+
 export function Estoque({ dados }: { dados: DadosDoEstoque }) {
   const { submeter, ocupado, aviso } = useFormulario();
   const loc = dados.local;
   const saldos = useBusca(dados.com_saldo, (m) => [m.nome, m.unidade]);
   const movimentos = useBusca(dados.movimentos, (m) => [m.dia, m.tipo_rotulo, m.material, m.pessoa, m.motivo]);
   const opcoesDeMaterial = dados.materiais.map((m) => <option value={m.id} key={m.id}>{m.nome} ({m.unidade})</option>);
+  const aRepor = dados.com_saldo.filter((m) => m.alerta);
   return (
     <div data-tela-pronta="materiais-local">
       <Migalhas itens={[['Materiais', dados.links.catalogo], [loc.nome, null]]} />
@@ -104,17 +174,22 @@ export function Estoque({ dados }: { dados: DadosDoEstoque }) {
       <p className="fc-sub">O saldo é a soma de tudo que entrou e saiu. O consumo do dia a dia é lançado no aplicativo, por quem usou.</p>
       <div className="d-flex flex-wrap gap-2 mb-3">
         <Ir className="btn btn-primary btn-sm" href={dados.links.mes}><i className="bi bi-calendar3"></i> Consumo do mês</Ir>
+        <Ir className="btn btn-outline-secondary btn-sm" href={dados.links.pedidos}><i className="bi bi-cart"></i> Pedidos de insumo</Ir>
       </div>
+      {aRepor.length > 0 && <Reposicao dados={dados} itens={aRepor} submeter={submeter} ocupado={ocupado} />}
       <section className="fc-cartao mb-3" aria-labelledby="tit-saldo">
         <h2 className="h6 fw-bold" id="tit-saldo"><i className="bi bi-box-seam"></i> Saldo</h2>
         <CampoBusca id="busca-saldos" rotulo="Buscar no saldo" dica="Nome do material" busca={saldos.busca} aoMudar={saldos.setBusca}
           achados={saldos.achados.length} total={dados.com_saldo.length} um="material" varios="materiais" />
         {dados.com_saldo.length > 0 && saldos.achados.length === 0 && <SemResultado busca={saldos.busca} dica="nome do material" limpar={() => saldos.setBusca('')} />}
         {dados.com_saldo.length ? saldos.achados.map((m) => (
-          <div className="d-flex border-top py-2 gap-2" key={m.id}><span className="fw-semibold fc-quebra">{m.nome}</span>
+          <div className="d-flex flex-wrap align-items-center border-top py-2 gap-2" key={m.id} data-testid={`saldo-${m.id}`}><span className="fw-semibold fc-quebra">{m.nome}</span>
+            {m.alerta && <SeloDoAlerta alerta={m.alerta} />}
+            {m.minimo && (!m.alerta || m.alerta === 'Zerado') && <span className="small text-muted">mínimo {m.minimo} {m.unidade}</span>}
             <span className={`ms-auto fw-bold text-nowrap${m.negativo ? ' text-danger' : ''}`}>{m.saldo} {m.unidade}</span></div>
         )) : <p className="small text-muted">Nenhum material lançado nesta operação ainda.</p>}
       </section>
+      {dados.pode_montar && dados.materiais.length > 0 && <Minimo dados={dados} submeter={submeter} ocupado={ocupado} />}
       {dados.pode_montar && dados.materiais.length > 0 && (
         <section className="fc-cartao mb-3" aria-labelledby="tit-mov">
           <h2 className="h6 fw-bold" id="tit-mov"><i className="bi bi-arrow-left-right"></i> Lançar entrada, saída ou ajuste</h2>

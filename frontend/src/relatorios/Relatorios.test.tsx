@@ -253,7 +253,7 @@ describe('o relatório do mês', () => {
     expect(screen.getByText('Nota do mês: 85,3 → 80,1')).toBeInTheDocument();
     expect(screen.getByText('Elogios do público: Sem dados → 3')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Liberar a versão atual/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Recolher do portal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retirar do cliente' })).toBeInTheDocument();
     expect(screen.getByText('Recado da coordenação')).toBeInTheDocument();
     expect(screen.getByLabelText('Recado ao cliente (opcional)')).toHaveValue('Reforço no 2º andar');
     expect(screen.getByRole('button', { name: 'Voltar para a amostra automática' })).toBeInTheDocument();
@@ -262,7 +262,7 @@ describe('o relatório do mês', () => {
   it('liberado sem mudança: só o recolher; mês aberto: o aviso do dia 1º', () => {
     const { unmount } = abrir(<RelatorioDoCliente dados={relatorio({ liberado_em: '02/10/2026 09:15' })} />);
     expect(screen.queryByRole('button', { name: /Liberar/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Recolher do portal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retirar do cliente' })).toBeInTheDocument();
     unmount();
     abrir(<RelatorioDoCliente dados={relatorio({ mes_fechado: false })} />);
     expect(screen.getByText(/O mês ainda não acabou: a liberação abre no dia 1º do mês seguinte\./)).toBeInTheDocument();
@@ -271,27 +271,60 @@ describe('o relatório do mês', () => {
     expect(screen.getByRole('link', { name: /Ver como o cliente vê \(prévia\)/ })).toHaveAttribute('href', '/relatorios/cliente/3/2026-09/previa');
   });
 
-  it('a liberação real pede confirmação com o cliente, o mês e a operação; sem confirmar, não libera', async () => {
-    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('a liberação real pede confirmação na própria tela; só o "Sim" libera, sem a janela do navegador', async () => {
+    // A janela do navegador pode ser suprimida (aplicativo instalado): o
+    // clique não podia depender dela — era o botão que "não fazia nada".
+    const janela = vi.spyOn(window, 'confirm').mockReturnValue(false);
     abrir(<RelatorioDoCliente dados={relatorio()} />, '/relatorios/cliente/3/2026-09');
     expect(screen.getByRole('heading', { name: /Liberação real/ })).toBeInTheDocument();
     expect(screen.getByText(/Liberar é de verdade/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Liberar para o cliente/ }));
-    const pergunta = confirma.mock.calls[0][0] as string;
-    expect(pergunta).toContain('LIBERAÇÃO REAL — não é prévia nem teste.');
-    expect(pergunta).toContain('Grupo GL passa a ver no portal o relatório de Setembro de 2026 da operação CD 1');
+    const pergunta = screen.getByRole('alertdialog', { name: 'Confirmação' });
+    expect(pergunta).toHaveTextContent('LIBERAÇÃO REAL — não é prévia nem teste.');
+    expect(pergunta).toHaveTextContent('Grupo GL passa a ver no portal o relatório de Setembro de 2026 da operação CD 1');
     expect(chamadas).toHaveLength(0);
-    confirma.mockReturnValue(true);
+    await userEvent.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(chamadas).toHaveLength(0);
     await userEvent.click(screen.getByRole('button', { name: /Liberar para o cliente/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, liberar para o cliente' }));
     await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/relatorios/cliente/3/2026-09/liberar']));
+    expect(chamadas[0].init!.method).toBe('POST');
+    expect(janela).not.toHaveBeenCalled();
   });
 
-  it('liberar de novo (a versão atual) também pede a confirmação', async () => {
-    const confirma = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('liberar de novo (a versão atual) e retirar do cliente também pedem a confirmação', async () => {
     abrir(<RelatorioDoCliente dados={relatorio({ liberado_em: '02/10/2026 09:15', mudou: [['Nota do mês', '85.3', '80.1']] })} />);
     await userEvent.click(screen.getByRole('button', { name: /Liberar a versão atual/ }));
-    expect(confirma).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('LIBERAÇÃO REAL');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Retirar do cliente' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Grupo GL deixa de ver no portal o relatório de Setembro de 2026 da operação CD 1. A versão que ele tinha é descartada');
     expect(chamadas).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, retirar do cliente' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toEqual(['/api/v1/relatorios/cliente/3/2026-09/recolher']));
+  });
+
+  it('liberado: diz o mês, para quem, quando e por quem — e o que ainda impede o cliente de ver', () => {
+    abrir(<RelatorioDoCliente dados={relatorio({ liberado_em: '02/10/2026 09:15', liberacao: {
+      texto: 'Relatório de setembro de 2026 liberado para Grupo GL em 02/10/2026 às 09:15 por Admin.',
+      impedimentos: ['Grupo GL ainda não tem acesso ao portal: ninguém de lá consegue abrir o relatório. Crie o acesso em Pessoas e acessos, com o perfil Cliente.'] } })} />);
+    const estado = screen.getByTestId('liberacao');
+    expect(estado).toHaveTextContent('Relatório de setembro de 2026 liberado para Grupo GL em 02/10/2026 às 09:15 por Admin.');
+    expect(estado).toHaveTextContent('Crie o acesso em Pessoas e acessos, com o perfil Cliente.');
+  });
+
+  it('a recusa da liberação aparece na tela, com o motivo, e nada muda', async () => {
+    respostas['/api/v1/relatorios/cliente/3/2026-09/liberar'] = { status: 400, corpo: {
+      error: 'O mês ainda não acabou: libere a partir do dia 1º do mês seguinte.',
+      recados: [], destino: '/relatorios/cliente/3/2026-09' } };
+    window.history.replaceState(null, '', '/relatorios/cliente/3/2026-09');
+    abrir(<RelatorioDoCliente dados={relatorio()} />, '/relatorios/cliente/3/2026-09');
+    await userEvent.click(screen.getByRole('button', { name: /Liberar para o cliente/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, liberar para o cliente' }));
+    expect(await screen.findByText('O mês ainda não acabou: libere a partir do dia 1º do mês seguinte.')).toBeInTheDocument();
+    expect(screen.getByText('Ainda não liberado ao cliente')).toBeInTheDocument();
+    window.history.replaceState(null, '', '/');
   });
 
   it('quem só lê também tem a prévia', () => {
@@ -458,7 +491,6 @@ describe('o relatório do mês', () => {
   });
 
   it('as ações vão ao mesmo caminho da antiga, com o formulário', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     abrir(<RelatorioDoCliente dados={relatorio()} />, '/relatorios/cliente/3/2026-09');
     await userEvent.type(screen.getByLabelText('Recado ao cliente (opcional)'), 'Oi');
     await userEvent.click(screen.getByRole('button', { name: 'Salvar recado' }));
@@ -471,6 +503,7 @@ describe('o relatório do mês', () => {
     expect(chamadas[1].url).toBe('/api/v1/relatorios/cliente/3/2026-09/fotos');
     expect((chamadas[1].init!.body as FormData).getAll('foto')).toEqual(['chamado:9', 'execucao:5']);
     await userEvent.click(screen.getByRole('button', { name: /Liberar para o cliente/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, liberar para o cliente' }));
     await waitFor(() => expect(chamadas).toHaveLength(3));
     expect(chamadas[2].url).toBe('/api/v1/relatorios/cliente/3/2026-09/liberar');
   });

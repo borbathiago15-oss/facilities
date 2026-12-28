@@ -19,7 +19,7 @@ export function Materiais({ dados }: { dados: DadosDosMateriais }) {
     <div data-tela-pronta="campo-materiais">
       {aviso}
       <h1 className="fc-titulo">Material</h1>
-      <p className="fc-sub">Lance o que usou e avise o gestor do que está faltando.</p>
+      <p className="fc-sub">Lance o que usou e avise a gestão do que está faltando.</p>
       {!dados.locais.length ? <div className="fc-cartao fc-vazio">Você ainda não tem operação liberada. Peça ao seu supervisor ou à gestão.</div> : (
         <>
           <section className="fc-cartao mb-3" aria-labelledby="tit-usei">
@@ -53,7 +53,7 @@ export function Materiais({ dados }: { dados: DadosDosMateriais }) {
               <input className="form-control mb-2" id="pt" name="texto" maxLength={300} placeholder="Ex.: saco de lixo 100 L acabou" />
               <label className="form-label small fw-semibold" htmlFor="pf">Foto (opcional)</label>
               <input className="form-control mb-3" id="pf" name="foto" type="file" accept="image/*" capture="environment" />
-              <button className="btn btn-outline-primary btn-lg w-100 fc-app-acao" type="submit" disabled={ocupado}><i className="bi bi-send" aria-hidden="true"></i> Avisar o gestor</button>
+              <button className="btn btn-outline-primary btn-lg w-100 fc-app-acao" type="submit" disabled={ocupado}><i className="bi bi-send" aria-hidden="true"></i> Avisar a gestão</button>
             </form>
             {dados.meus.length > 0 && (
               <>

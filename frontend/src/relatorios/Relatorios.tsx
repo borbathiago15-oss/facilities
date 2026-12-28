@@ -4,8 +4,9 @@
 // mesmo caminho da antiga abaixo de /api/v1 e chamam a mesma ação
 // (relatorios.telas.acao_agir). O PDF, o Excel e as fotos continuam servidos
 // pelo servidor (só links); o portal do cliente continua o antigo.
+import { useState } from 'react';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
-import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
+import { Confirmacao, Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { juntar } from '../nomes';
 import { Seta } from '../paineis/Painel';
 import { SEM_DADOS, ouSemDados, plural } from '../textos';
@@ -306,17 +307,27 @@ export function perguntaDaLiberacao(dados: DadosDoRelatorio): string {
   return `LIBERAÇÃO REAL — não é prévia nem teste.\n\n${dados.cliente || 'O cliente'} passa a ver no portal o relatório de ${dados.nome_do_mes} da operação ${dados.local.nome}, com os números, as fotos e o recado de agora. A versão fica congelada como está.\n\nLiberar para o cliente?`;
 }
 
+/** A pergunta antes de tirar o relatório do cliente: a versão que ele tinha
+ *  é descartada, e isso não se desfaz. */
+export function perguntaDaRetirada(dados: DadosDoRelatorio): string {
+  return `${dados.cliente || 'O cliente'} deixa de ver no portal o relatório de ${dados.nome_do_mes} da operação ${dados.local.nome}. A versão que ele tinha é descartada: se liberar de novo, vão os números de agora.\n\nRetirar do cliente?`;
+}
+
 export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
-  const { submeter, enviarFormulario, ocupado, aviso } = useFormulario();
+  const { submeter, mandar, ocupado, aviso } = useFormulario();
   const loc = dados.local;
-  const agir = (acao: string) => submeter(`${API}/cliente/${loc.id}/${dados.mes}/${acao}`);
-  // A liberação é de verdade: pede a confirmação com o cliente, o mês e a
-  // operação escritos. A prévia (o botão ao lado) não passa por aqui.
-  const liberar = (ev: React.FormEvent<HTMLFormElement>) => {
-    ev.preventDefault();
-    if (!window.confirm(perguntaDaLiberacao(dados))) return;
-    enviarFormulario(`${API}/cliente/${loc.id}/${dados.mes}/liberar`, ev.currentTarget);
-  };
+  const caminho = (acao: string) => `${API}/cliente/${loc.id}/${dados.mes}/${acao}`;
+  const agir = (acao: string) => submeter(caminho(acao));
+  // Liberar e retirar mudam o que o cliente vê: a confirmação aparece na
+  // própria tela. (A janela do navegador pode ser suprimida — no aplicativo
+  // instalado, por exemplo —, e o botão parecia não fazer nada.) A prévia não
+  // passa por aqui.
+  const [pedindo, setPedindo] = useState<'' | 'liberar' | 'recolher'>('');
+  const pedir = (acao: 'liberar' | 'recolher') => () => setPedindo(acao);
+  const confirmacao = (sim: string, pergunta: string) => (
+    <Confirmacao pergunta={<span className="d-block fc-texto-livre">{pergunta}</span>} sim={sim} ocupado={ocupado}
+      aoConfirmar={() => mandar(caminho(pedindo), new FormData())} aoCancelar={() => setPedindo('')} />
+  );
   const e = dados.escolha;
   return (
     <div data-tela-pronta="relatorio-cliente">
@@ -358,16 +369,25 @@ export function RelatorioDoCliente({ dados }: { dados: DadosDoRelatorio }) {
                         <ul className="mb-1">{dados.mudou.map(([oQue, antes, agora]) => <li key={oQue}>{oQue}: {antes} → {agora}</li>)}</ul>
                         Se a correção deve chegar ao cliente, libere de novo.
                       </div>
-                      <form method="post" onSubmit={liberar}><button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar a versão atual</button></form>
+                      {pedindo !== 'liberar' && <button className="btn btn-primary fw-bold" type="button" disabled={ocupado} onClick={pedir('liberar')}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar a versão atual</button>}
                     </>
                   )}
-                  <form method="post" onSubmit={agir('recolher')}><button className="btn btn-outline-danger" type="submit" disabled={ocupado}>Recolher do portal</button></form>
+                  {pedindo !== 'recolher' && <button className="btn btn-outline-danger" type="button" disabled={ocupado} onClick={pedir('recolher')}>Retirar do cliente</button>}
                 </>
               ) : (
-                <form method="post" onSubmit={liberar}><button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar para o cliente</button></form>
+                pedindo !== 'liberar' && <button className="btn btn-primary fw-bold" type="button" disabled={ocupado} onClick={pedir('liberar')}><i className="bi bi-send-check" aria-hidden="true"></i> Liberar para o cliente</button>
               )}
+              {pedindo === 'liberar' && confirmacao('Sim, liberar para o cliente', perguntaDaLiberacao(dados))}
+              {pedindo === 'recolher' && confirmacao('Sim, retirar do cliente', perguntaDaRetirada(dados))}
             </div>
           ) : <p className="small text-muted mb-0">O mês ainda não acabou: a liberação abre no dia 1º do mês seguinte. Até lá, a prévia mostra como o cliente veria.</p>}
+          {/* O estado de agora, para quem volta à tela depois. */}
+          {dados.liberacao && (
+            <div className="mt-2" data-testid="liberacao">
+              <p className="small mb-1"><i className="bi bi-check-circle-fill text-success" aria-hidden="true"></i> {dados.liberacao.texto}</p>
+              {dados.liberacao.impedimentos.map((motivo) => <p className="alert alert-warning small mb-1" key={motivo}>{motivo}</p>)}
+            </div>
+          )}
         </section>
       )}
 

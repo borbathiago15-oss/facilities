@@ -257,7 +257,8 @@ def _recado_da_abertura(ch, criado):
         # O mesmo envio chegando de novo: o primeiro já avisou (ou não). A
         # tela só repete com quem o chamado está.
         if servico.sem_responsavel(ch):
-            return (f'ATENÇÃO: chamado não atribuído — está na fila {ch.fila_rotulo}. '
+            return (f'ATENÇÃO: {servico.alerta_sem_dono(ch).lower()} — está na fila '
+                    f'{ch.fila_rotulo}. '
                     'Atribua a alguém da equipe.', 'warning')
         return f'Responsável: {ch.responsavel.name}.', 'success'
     avisados = set(getattr(ch, 'avisados_na_abertura', None) or ())
@@ -277,11 +278,14 @@ def _recado_da_abertura(ch, criado):
             # D3: o chamado tem responsável, mas ninguém da gestão ficou
             # sabendo dele — a tela diz isso em tom de atenção, não de "tudo
             # certo" (como já dizia antes de o chamado nascer com responsável).
+            if alerta:
+                alerta = (' O administrador recebeu um aviso para ligar um gestor ou um '
+                          'supervisor à operação.')
             texto += (' Ninguém da gestão foi avisado: não há gestor nem supervisor ligado a '
                       f'esta operação.{alerta}')
             return texto, 'warning'
         return texto, 'success'
-    texto = (f'ATENÇÃO: chamado não atribuído — está na fila {ch.fila_rotulo}. '
+    texto = (f'ATENÇÃO: {servico.alerta_sem_dono(ch).lower()} — está na fila {ch.fila_rotulo}. '
              f'Motivo: {quem.motivo}.')
     if avisados:
         nomes_ = sorted(u.name for u in User.query.filter(User.id.in_(avisados)))

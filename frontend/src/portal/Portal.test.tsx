@@ -393,20 +393,20 @@ describe('as cobranças', () => {
     expect(screen.getByText('CD 1 · Banheiro · Pia · "Pia entupida"')).toBeInTheDocument();
     expect(screen.getByText(/resolvido 01\/11 09:00: Desentupida/)).toBeInTheDocument();
     expect(screen.queryByText(/tarefa de/)).toBeNull();
-    // O aviso que já teve desfecho não tem acompanhamento nem foto a dizer.
+    // O aviso que já teve desfecho não tem acompanhamento; sem foto, nada de imagem.
     expect(screen.queryByTestId('acompanhamento')).toBeNull();
-    expect(screen.queryByTestId('aviso-com-foto')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Foto enviada por quem avisou' })).toBeNull();
     expect(screen.getByText(/pelo QR das suas operações/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Todos' })).toHaveClass('btn-primary');
     await userEvent.click(screen.getByRole('link', { name: 'Resolvida' }));
     expect(screen.getByTestId('onde')).toHaveTextContent('/cliente/cobrancas?aba=qr&situacao=resolvida');
   });
 
-  it('o aviso em aberto: quem resolve, a previsão, o próximo passo e a foto que veio (sem o nome nem o endereço da equipe)', () => {
+  it('o aviso em aberto: quem resolve, a previsão, o próximo passo e a miniatura da foto (pelo endereço do portal)', () => {
     const avisos: DadosDosAvisos = {
       aba: 'qr', situacao: '', abas: cobrancas().abas, filtros: [['Todos', '/novo/cliente/cobrancas?aba=qr', true]], vazio: null,
       avisos: [{ id: 5, status: 'aberta', situacao: 'Recebida', titulo: 'Vazamento', onde: 'CD 1 · Banheiro · Pia', texto: null,
-        quando: '02/11 08:00', resolvido: null, resolucao: null, tem_foto: true,
+        quando: '02/11 08:00', resolvido: null, resolucao: null, tem_foto: true, foto: '/cliente/fotos/aviso/5',
         acompanhamento: acompanha({ proximo_passo: 'A equipe vai ao ponto resolver.',
           previsao: { quando: '2026-11-02T15:00:00', texto: 'hoje às 12:00', tem: true, vencida: false, motivo: null, acao: null } }) }] };
     abrir(<CobrancasDoPortal dados={avisos} />, '/cliente/cobrancas?aba=qr');
@@ -414,10 +414,38 @@ describe('as cobranças', () => {
     expect(aviso.getByTestId('responsavel')).toHaveTextContent('Equipe da operação');
     expect(aviso.getByTestId('previsao')).toHaveTextContent('hoje às 12:00');
     expect(aviso.getByTestId('proximo-passo')).toHaveTextContent('A equipe vai ao ponto resolver.');
-    // A foto do aviso não tem endereço no portal: o cliente fica sabendo que ela veio.
-    expect(aviso.getByTestId('aviso-com-foto')).toHaveTextContent('Quem avisou mandou uma foto: a equipe recebeu.');
-    expect(aviso.queryByRole('img')).toBeNull();
-    expect(document.body).not.toHaveTextContent('/rotas/ocorrencias');
+    // A foto em miniatura, pelo endereço do portal (nunca o da equipe).
+    const foto = aviso.getByRole('img', { name: 'Foto enviada por quem avisou' });
+    expect(foto).toHaveAttribute('src', '/cliente/fotos/aviso/5');
+    expect(foto.closest('a')).toHaveAttribute('href', '/cliente/fotos/aviso/5');
+    expect(document.body.innerHTML).not.toContain('/rotas/ocorrencias');
+  });
+
+  it('o cliente vê o que foi decidido sobre o aviso, quando e o recado', () => {
+    const avisos: DadosDosAvisos = {
+      aba: 'qr', situacao: '', abas: cobrancas().abas, filtros: [['Todos', '/novo/cliente/cobrancas?aba=qr', true]], vazio: null,
+      avisos: [{ id: 7, status: 'nao_realizada', situacao: 'Não será realizado neste momento', titulo: 'Local sujo', onde: 'CD 1 · Pátio', texto: null,
+        quando: '02/11 08:00', resolvido: null, resolucao: null, acompanhamento: null,
+        decisao: { rotulo: 'Não será realizado neste momento', quando: '02/11 10:15', recado: 'O pátio está em obra.' } }] };
+    abrir(<CobrancasDoPortal dados={avisos} />, '/cliente/cobrancas?aba=qr');
+    expect(within(screen.getByTestId('aviso-7')).getByTestId('aviso-decisao'))
+      .toHaveTextContent('Não será realizado neste momento (02/11 10:15) · O pátio está em obra.');
+  });
+
+  it('lista longa de avisos tem busca pelo lugar ou problema', async () => {
+    const avisos: DadosDosAvisos = {
+      aba: 'qr', situacao: '', abas: cobrancas().abas, filtros: [['Todos', '/novo/cliente/cobrancas?aba=qr', true]], vazio: null,
+      avisos: Array.from({ length: 9 }, (_, n) => ({ id: n + 1, status: 'aberta', situacao: 'Recebida', titulo: n === 4 ? 'Vazamento' : 'Local sujo',
+        onde: `CD 1 · Sala ${n + 1}`, texto: null, quando: '02/11 08:00' })) };
+    abrir(<CobrancasDoPortal dados={avisos} />, '/cliente/cobrancas?aba=qr');
+    expect(screen.getAllByTestId(/^aviso-\d+$/)).toHaveLength(9);
+    await userEvent.type(screen.getByLabelText('Buscar aviso'), 'vazamento');
+    expect(screen.getAllByTestId(/^aviso-\d+$/).map((x) => x.dataset.testid)).toEqual(['aviso-5']);
+    await userEvent.clear(screen.getByLabelText('Buscar aviso'));
+    await userEvent.type(screen.getByLabelText('Buscar aviso'), 'piscina');
+    expect(screen.queryAllByTestId(/^aviso-\d+$/)).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: /Limpar/ }));
+    expect(screen.getAllByTestId(/^aviso-\d+$/)).toHaveLength(9);
   });
 
   it('os avisos vazios dizem por quê e o que fazer', () => {
@@ -522,3 +550,52 @@ describe('o portal abre pelo seu pedaço do build', () => {
     expect(screen.getAllByText('Portal do cliente').length).toBeGreaterThan(0);
   });
 });
+
+describe('lista longa do portal tem busca', () => {
+  const dez = <T,>(f: (n: number) => T) => Array.from({ length: 10 }, (_, i) => f(i + 1));
+  async function filtra(rotulo: string, texto: string, some: string, fica: string, contagem: string) {
+    const campo = screen.getByLabelText(rotulo);
+    await userEvent.type(campo, texto);
+    expect(screen.queryByText(some)).toBeNull();
+    expect(screen.getByText(fica)).toBeInTheDocument();
+    expect(screen.getByText(contagem)).toBeInTheDocument();
+    await userEvent.clear(campo);
+    await userEvent.type(campo, 'nada disso');
+    expect(screen.getByTestId('busca-sem-resultado')).toHaveTextContent('Nada encontrado com “nada disso”');
+    await userEvent.click(screen.getByRole('button', { name: 'Limpar a busca' }));
+    expect(screen.getByText(some)).toBeInTheDocument();
+  }
+
+  it('operações e cobranças em andamento, na primeira tela', async () => {
+    abrir(<InicioDoPortal dados={inicio({
+      cobrancas: dez((n) => ({ ...COB, id: n, titulo: `Assunto ${n}` })),
+      linhas: dez((n) => ({ id: n, nome: `Armazém ${n}`, nota: null, abertos: 0, url: `/novo/cliente/locais/${n}` })),
+    })} />);
+    await filtra('Buscar operação', 'armazem 7', 'Armazém 2', 'Armazém 7', '1 de 10 operações');
+    await filtra('Buscar cobrança', 'assunto 7', 'Assunto 2', 'Assunto 7', '1 de 10 cobranças');
+  });
+
+  it('as cobranças', async () => {
+    abrir(<CobrancasDoPortal dados={cobrancas({ cobrancas: dez((n) => ({ ...COB, id: n, titulo: `Assunto ${n}` })) })} />);
+    await filtra('Buscar cobrança', 'assunto 7', 'Assunto 2', 'Assunto 7', '1 de 10 cobranças');
+  });
+
+  it('os relatórios', async () => {
+    abrir(<RelatoriosDoPortal dados={{ relatorios: dez((n) => ({ id: `${n}`, mes: '11/2026', local: `Armazém ${n}`, url: `/novo/cliente/relatorios/${n}/2026-11`, pdf: `/cliente/relatorios/${n}/2026-11/arquivo.pdf` })) } as never} />);
+    await filtra('Buscar relatório', 'armazem 7', 'Armazém 2', 'Armazém 7', '1 de 10 relatórios');
+  });
+
+  it('chamados, checklists, visitas e procedimentos da operação', async () => {
+    abrir(<LocalDoPortal dados={local({
+      chamados: dez((n) => ({ id: n, numero: `CH-${n}`, titulo: `Chamado ${n}`, situacao: 'Aberto', atrasado: false, quando: '01/11', fotos: 0, url: `/novo/cliente/chamados/${n}` })),
+      execucoes: dez((n) => ({ id: n, onde: `Sala ${n}`, detalhe: '01/11', nao_conformes: 0, fotos: [] })),
+      visitas: dez((n) => ({ id: n, nome: `Visita ${n}`, detalhe: '01/11', nao_conformes: 0, fotos: [] })),
+      documentos: dez((n) => ({ id: n, modelo: `POP ${n}`, nome: `pop${n}.pdf`, url: `/cliente/documentos/${n}` })),
+    })} />);
+    await filtra('Buscar chamado', 'chamado 7', 'Chamado 2', 'Chamado 7', '1 de 10 chamados');
+    await filtra('Buscar checklist', 'sala 7', 'Sala 2', 'Sala 7', '1 de 10 checklists');
+    await filtra('Buscar visita', 'visita 7', 'Visita 2', 'Visita 7', '1 de 10 visitas');
+    await filtra('Buscar procedimento', 'pop 7', 'POP 2', 'POP 7', '1 de 10 procedimentos');
+  });
+});
+

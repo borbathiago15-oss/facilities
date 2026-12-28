@@ -943,6 +943,45 @@ def recolher(local_id, primeiro, user):
     return rel
 
 
+def frase_da_liberacao(registro, local):
+    """O que a gestão lê depois de liberar: o mês, para quem, quando e por quem.
+    Só para as telas da equipe (o cliente nunca vê o nome de quem é dela)."""
+    cliente = local.contratante.nome if local.contratante else f'o cliente de {local.name}'
+    quem = registro.quem_liberou.name if registro.quem_liberou else 'uma pessoa não registrada'
+    quando = tempo.fmt(registro.liberado_em, '%d/%m/%Y às %H:%M')
+    return (f'Relatório de {nome_do_mes(registro.mes)} liberado para {cliente} em {quando} '
+            f'por {quem}.')
+
+
+def por_que_o_cliente_nao_ve(local):
+    """Liberar não basta para o cliente ver: as frases (motivo e o que fazer)
+    do que ainda o impede de abrir o portal. Lista vazia: ele já vê."""
+    from facilities.core.models import User
+    from facilities.portal import servico as portal
+    motivos = []
+    if not portal.liberado():
+        motivos.append('O portal do cliente ainda está desligado neste sistema: o cliente só '
+                       'vai ver quando ele for ligado. Peça ao responsável pelo sistema para '
+                       'ligar o portal do cliente.')
+    if not local.is_active or local.is_deleted:
+        motivos.append('Esta operação está desativada, e o portal só mostra operações ativas. '
+                       'Se o serviço continua, reative em Cadastros › Operações.')
+    contratante = local.contratante
+    if contratante is None:
+        motivos.append('Esta operação não está ligada a um cliente, então ninguém vai ver no '
+                       'portal. Ligue a operação ao cliente em Cadastros › Operações.')
+    elif not contratante.is_active:
+        motivos.append(f'O cliente {contratante.nome} está desativado, e as contas dele não '
+                       'entram no portal. Se o contrato continua, reative em Cadastros › '
+                       'Clientes.')
+    elif not User.query.filter_by(cliente_id=contratante.id, role=portal.PERFIL_CLIENTE,
+                                  is_active=True, is_deleted=False).first():
+        motivos.append(f'{contratante.nome} ainda não tem acesso ao portal: ninguém de lá '
+                       'consegue abrir o relatório. Crie o acesso em Pessoas e acessos, com o '
+                       'perfil Cliente.')
+    return motivos
+
+
 # ── A versão congelada ────────────────────────────────────────────────────
 
 def _para_json(v):

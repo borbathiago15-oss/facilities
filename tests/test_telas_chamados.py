@@ -768,7 +768,9 @@ def test_as_demandas_trazem_os_dados(app_module, cena, auth_client):
               for i in d['itens']]
     # O histórico é do pedido do QR público (teste 360-2) e o "pedido por",
     # do pedido de insumo; aqui, vazios.
-    comum = {'estado': 'Aberto', 'historico': [], 'pedido_por': None, 'de_teste': None}
+    comum = {'estado': 'Aberto', 'historico': [], 'pedido_por': None, 'de_teste': None,
+             # Nada urgente nem preventiva vencida neste cenário.
+             'urgente': False, 'vencida': None}
     assert linhas == [
         {'tipo': 'preventiva', 'tipo_rotulo': 'Preventiva', 'situacao': 'hoje',
          'situacao_rotulo': 'Vence hoje', 'numero': f'OS-{prev:05d}',
@@ -842,6 +844,8 @@ def test_a_preventiva_traz_os_dados(app_module, cena, auth_client):
         'quem_recebe': {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO},
         'ciclos': [{'vencimento': hoje.strftime('%d/%m/%Y'), 'quando': 'Vence hoje',
                     'vencido': False,
+                    # Só a ordem vencida e não feita traz o atraso e o acompanhamento.
+                    'atraso': None, 'acompanhamento': None,
                     'chamado': {'url': f"/novo/chamados/{cena['preventiva']}",
                                 'numero': f"OS-{cena['preventiva']:05d}",
                                 'status_rotulo': 'Aberto'}}],

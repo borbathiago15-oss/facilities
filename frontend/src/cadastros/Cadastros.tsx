@@ -13,6 +13,8 @@ import type {
 } from './tipos';
 
 const API = '/api/v1/cadastros';
+/** Quantas alterações o servidor manda no histórico (``cadastros/servico.eventos``). */
+const TETO_DA_TRILHA = 200;
 
 // ── Início ────────────────────────────────────────────────────────────────
 
@@ -379,6 +381,8 @@ export function PaginaClientes() {
 export function Trilha({ dados }: { dados: DadosDaTrilha }) {
   const navegar = useNavigate();
   const local = dados.local;
+  const { busca, setBusca, achados, buscando } = useBusca(dados.eventos,
+    (ev) => [ev.entidade, ev.acao, ev.autor, ev.quando, ...ev.mudancas.flat()]);
   const filtrar = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     const v = new FormData(ev.currentTarget).get('entidade') || '';
@@ -402,8 +406,13 @@ export function Trilha({ dados }: { dados: DadosDaTrilha }) {
           <button className="btn btn-outline-primary" type="submit">Filtrar</button>
         </form>
       )}
+      <CampoBusca id="busca-trilha" rotulo="Buscar no histórico" dica="Quem fez, o que mudou ou a data" busca={busca} aoMudar={setBusca}
+        achados={achados.length} total={dados.eventos.length} um="alteração" varios="alterações" />
+      {dados.eventos.length >= TETO_DA_TRILHA && (
+        <p className="small text-muted">Aqui aparecem as {TETO_DA_TRILHA} alterações mais recentes; a busca olha só nelas.</p>)}
+      {buscando && !achados.length && !!dados.eventos.length && <SemResultado busca={busca} dica="quem fez, o que mudou ou a data" />}
       <div className="fc-cartao p-0">
-        {dados.eventos.length ? dados.eventos.map((ev) => (
+        {dados.eventos.length ? achados.map((ev) => (
           <div className="border-bottom px-3 py-2" key={ev.id}>
             <div className="d-flex flex-wrap gap-2 align-items-center">
               <span className="badge text-bg-light">{ev.entidade}</span>

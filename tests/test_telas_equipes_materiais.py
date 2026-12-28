@@ -155,8 +155,9 @@ def _rotas_novas(app_module):
 
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
-    # Com o "Abrir agora" da visita (teste 360, 26/12/2026).
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 13
+    # Com o "Abrir agora" da visita (teste 360, 26/12/2026) e, do estoque, o
+    # mínimo por material e o pedido de reposição (28/12/2026).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 15
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 8
     assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 8
     for metodo, url in rotas:
@@ -521,11 +522,12 @@ def test_o_estoque_do_local_traz_os_dados_da_tela(app_module, cena, auth_client)
     d = fabrica.ler(c, f'/api/v1/materiais/locais/{a}')
     assert d['local'] == {'id': a, 'nome': LOCAL_A}
     # O saldo: 10 − 1,5 de detergente e 3 − 1 de pano, com a vírgula.
+    sem_alerta = {'minimo': None, 'alerta': None, 'sugerida': '', 'pedido_aberto': None}
     assert d['com_saldo'] == [
         {'id': cena['detergente'], 'nome': 'Detergente neutro', 'unidade': 'L', 'saldo': '8,5',
-         'negativo': False},
+         'negativo': False, **sem_alerta},
         {'id': cena['pano'], 'nome': 'Pano de chão', 'unidade': 'un', 'saldo': '2',
-         'negativo': False}]
+         'negativo': False, **sem_alerta}]
 
     # Os últimos lançamentos: o dia, o tipo, a quantidade com o sinal e a
     # unidade, o valor (o material sem preço fica com o traço), quem e o motivo.

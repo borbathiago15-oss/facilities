@@ -725,7 +725,7 @@ def test_planilha_previa_recusa_e_criar(app_module, cena):
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=a).count() == 9
     j3 = enviar(c, url + '/criar', {'chave': j['chave']}, status=400)
-    assert 'Já existe neste local' in j3['error'] and 'Substituir as rotas que já existem' in j3['error']
+    assert 'Já existe nesta operação' in j3['error'] and 'Substituir as rotas que já existem' in j3['error']
     assert j3['destino'] == f'/novo/rotas/locais/{a}/importar-plano'
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=a).count() == 9

@@ -399,3 +399,179 @@ def test_painel_junta_chamados_e_preventivas_atrasado_primeiro(app_module, cena)
         ('preventiva', 'Preventiva: Filtro do secador')]
     fora = fabrica.entrar(app_module, 'fora.prev@trino.com')
     assert ler(fora, '/api/v1/demandas/')['itens'] == []
+
+
+# ── A ordem vencida escala sozinha (28/12/2026) ──────────────────────────
+
+def _desativar(*ids):
+    from app import User, db
+    for uid in ids:
+        db.session.get(User, uid).is_active = False
+    db.session.commit()
+
+
+def _vencer(ch, dias=3):
+    """A ordem com o prazo ``dias`` dias atrás (no relógio de verdade, que é
+    o das telas)."""
+    from app import db
+    ch.prazo = datetime.utcnow() - timedelta(days=dias)
+    db.session.commit()
+
+
+def _sobre_o_vencimento(uid):
+    return [t for t in _avisos(uid) if 'Preventiva vencida' in t or 'Prazo vencido' in t]
+
+
+def test_preventiva_vencida_avisa_a_gestao_uma_vez_so(app_module, cena):
+    from app import db
+    from facilities.chamados import servico
+    with app_module.app.app_context():
+        ch = _ordem(app_module, cena)
+        assert servico.avisar_prazos(ch.prazo - timedelta(days=2)) == 0
+        assert _sobre_o_vencimento(cena['coord']) == []
+        # Vencida há mais de um dia (a rotina parada, ou a ordem que já nasceu
+        # vencida): escala do mesmo jeito — não é silenciada como o resto.
+        assert servico.avisar_prazos(ch.prazo + timedelta(days=2)) == 1
+        db.session.commit()
+        assert servico.avisar_prazos(ch.prazo + timedelta(days=2, minutes=15)) == 0
+        assert servico.avisar_prazos(ch.prazo + timedelta(days=9)) == 0
+        db.session.commit()
+        alerta = [f'{ch.numero} · Preventiva vencida: Filtro do secador']
+        assert _sobre_o_vencimento(cena['coord']) == alerta
+        assert _sobre_o_vencimento(cena['caio']) == alerta
+        assert [e.tipo for e in ch.eventos].count('preventiva_vencida') == 1
+        # O prazo andou e venceu de novo (reaberta, em espera): escala de novo.
+        ch.prazo = ch.prazo + timedelta(days=20)
+        db.session.commit()
+        assert servico.avisar_prazos(ch.prazo + timedelta(hours=1)) == 1
+        db.session.commit()
+        assert len(_sobre_o_vencimento(cena['coord'])) == 2
+
+
+def test_preventiva_vencida_mostra_dias_responsavel_previsao_e_proximo_passo(app_module, cena):
+    with app_module.app.app_context():
+        ch = _ordem(app_module, cena)
+        _vencer(ch)
+        ch_id = ch.id
+    coord = fabrica.entrar(app_module, 'coord.prev@trino.com')
+    passo = ('Caio faz o checklist no aplicativo, lendo o QR do ponto: a preventiva está '
+             'vencida.')
+
+    def confere(acompanhamento):
+        assert acompanhamento['responsavel']['rotulo'] == 'Caio'
+        assert acompanhamento['previsao']['tem'] and acompanhamento['previsao']['vencida']
+        assert acompanhamento['proximo_passo'] == passo
+
+    for dados in (ler(coord, '/api/v1/chamados/')['chamados'][0],
+                  ler(coord, f'/api/v1/chamados/{ch_id}')['chamado']):
+        assert dados['prazo_selo']['texto'] == 'Vencida há 3 dias' and dados['atrasado']
+        confere(dados['acompanhamento'])
+    [item] = ler(coord, '/api/v1/demandas/?tipo=preventiva')['itens']
+    assert item['vencida'] == 'Vencida há 3 dias'
+    confere(item['acompanhamento'])
+    [plano] = ler(coord, f"/api/v1/preventiva/locais/{cena['local']}")['planos']
+    [ciclo] = plano['ciclos']
+    assert ciclo['atraso'] == 'Vencida há 3 dias'
+    confere(ciclo['acompanhamento'])
+
+
+def test_preventiva_vencida_sem_quem_atenda_ganha_o_encarregado(app_module, cena):
+    from app import db
+    from facilities.chamados import servico
+    with app_module.app.app_context():
+        ch = _ordem(app_module, cena)
+        _desativar(cena['caio'])
+        enc = fabrica.pessoa(app_module, 'enc.prev@trino.com', 'encarregado',
+                             locais=['Shopping Centro'], nome='Encarregada')
+        _vencer(ch, 1)
+        assert servico.avisar_prazos(datetime.utcnow()) == 1
+        db.session.commit()
+        assert ch.responsavel_id == enc
+        assert _sobre_o_vencimento(enc) == _sobre_o_vencimento(cena['coord']) != []
+        [evento] = [e for e in ch.eventos if e.tipo == 'preventiva_vencida']
+        assert evento.texto.startswith('Vencida há 1 dia: ')
+        assert 'Coordenação' in evento.texto and 'Encarregada' in evento.texto
+
+
+@pytest.mark.parametrize('prioridade,alerta', [
+    ('media', 'Chamado não atribuído'), ('urgente', 'Chamado urgente não atribuído')])
+def test_preventiva_sem_ninguem_avisa_a_gestao_para_atribuir(app_module, cena, monkeypatch,
+                                                             prioridade, alerta):
+    from app import db
+    from facilities.chamados import servico
+    from facilities.chamados.models import ORIGEM_PREVENTIVA, Chamado
+    from facilities.core import push
+    from facilities.core.models import Notification
+    from facilities.preventiva import servico as prev
+    celular = []
+    monkeypatch.setattr(push, 'avisar_ao_gravar',
+                        lambda ids, titulo, *a, **k: celular.append((set(ids), titulo)))
+    with app_module.app.app_context():
+        _plano(cena, prioridade=prioridade, responsavel_id='')
+        assert prev.gerar_ordens(HOJE, _agora()) == 1
+        db.session.commit()
+        ch = Chamado.query.filter_by(origem=ORIGEM_PREVENTIVA).one()
+        assert ch.responsavel_id is None
+        [nasceu] = [e for e in ch.eventos if e.tipo == 'sem_responsavel']
+        assert nasceu.texto.startswith(f'{alerta}: ficou na fila Manutenção.')
+        # A urgente vai também para o celular, com o nome do alerta.
+        assert celular == ([({cena['coord']}, f'{alerta}: {ch.numero}')]
+                           if prioridade == 'urgente' else [])
+        _vencer(ch, 1)
+        assert servico.avisar_prazos(datetime.utcnow()) == 1
+        db.session.commit()
+        assert servico.avisar_prazos(datetime.utcnow()) == 0
+        [aviso] = Notification.query.filter(
+            Notification.user_id == cena['coord'],
+            Notification.title.contains('Preventiva vencida')).all()
+        assert f'{alerta} — fila Manutenção: atribua a alguém da equipe.' in aviso.message
+        assert 'Vencida há 1 dia: ' in aviso.message
+
+
+def test_preventiva_urgente_do_plano_vai_para_o_celular(app_module, cena, monkeypatch):
+    from facilities.core import push
+    celular = []
+    monkeypatch.setattr(push, 'avisar_ao_gravar',
+                        lambda ids, titulo, *a, **k: celular.append((set(ids), titulo)))
+    with app_module.app.app_context():
+        from app import db
+        from facilities.preventiva import servico as prev
+        _plano(cena, prioridade='urgente')
+        assert prev.gerar_ordens(HOJE, _agora()) == 1
+        db.session.commit()
+        [(quem, titulo)] = celular
+        assert quem == {cena['caio']} and titulo.startswith('Urgente: OS-')
+
+
+def test_preventiva_feita_nao_escala(app_module, cena):
+    from app import db
+    from facilities.chamados import servico
+    with app_module.app.app_context():
+        ch = _ordem(app_module, cena)
+        _executar(cena['caio'], ch, cena['qr'])
+        db.session.commit()
+        assert servico.avisar_prazos(ch.prazo + timedelta(days=2)) == 0
+        assert _sobre_o_vencimento(cena['coord']) == []
+
+
+def test_ordem_sem_gestao_na_operacao_alerta_o_administrador(app_module, cena):
+    """O responsável do plano recebe a ordem, mas não há gestor nem supervisor:
+    o administrador fica sabendo."""
+    from facilities.chamados import servico
+    from facilities.core.models import Notification
+    with app_module.app.app_context():
+        _desativar(cena['coord'])
+        from app import User, db
+        from facilities.preventiva import servico as prev
+        prev.salvar_plano(fabrica.local(), None, {
+            'nome': 'Filtro do secador', 'ponto_id': cena['ponto'], 'modelo_id': cena['modelo'],
+            'intervalo_dias': '30', 'antecedencia_dias': '2', 'prioridade': 'media',
+            'proxima_em': (HOJE + timedelta(days=2)).isoformat(),
+            'responsavel_id': cena['caio']}, db.session.get(User, cena['coord']))
+        db.session.commit()
+        assert prev.gerar_ordens(HOJE, _agora()) == 1
+        db.session.commit()
+        assert any('Preventiva' in t for t in _avisos(cena['caio']))
+        alertas = Notification.query.filter_by(notification_type=servico.TIPO_SEM_AVISO).all()
+        assert alertas and all(n.title.endswith('Aberto sem a gestão avisada') for n in alertas)
+        assert 'só o responsável (Caio (responsável do plano))' in alertas[0].message

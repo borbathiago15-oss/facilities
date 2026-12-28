@@ -69,7 +69,7 @@ export type Ambiente = {
 };
 export type Setor = { id: number; nome: string; ativo: boolean; ambientes: Ambiente[] };
 export type DadosDoLocal = {
-  local: { id: number; nome: string; cliente: string | null; estado: string | null; subcentro: string };
+  local: DaOperacao & { id: number; nome: string; cliente: string | null; estado: string | null; subcentro: string };
   setores: Setor[];
   todos_setores: { id: number; nome: string; ambientes: Id[] }[];
   com_inativos: boolean;
@@ -245,12 +245,21 @@ export type DadosDosConvites = {
 export type EtiquetaDoQr = {
   id: number; nome: string; ambiente: string; setor: string; codigo: string; numero: number | null;
   entrada: boolean; link_publico: string;
+  /** A linha "ambiente · setor" pronta, a mesma do PDF ('' não ganha linha). */
+  onde: string;
   // As casas do QR, linha a linha ('1' = escura): as mesmas do PDF.
   qr: string[];
+};
+/** As linhas "Cliente:/Contrato:/Operação:" e os textos fixos da etiqueta, os
+ *  mesmos do PDF (facilities/cadastros/etiquetas.py). */
+export type TextosDaEtiqueta = {
+  linhas: { rotulo: string; valor: string }[]; faixa_da_entrada: string; rodape: string;
 };
 export type DadosDasEtiquetas = {
   local: Id;
   cliente: string | null;
+  contrato?: string | null;
+  textos: TextosDaEtiqueta;
   so_alguns: boolean;
   etiquetas: EtiquetaDoQr[];
   links: { abrir: string; baixar: string; todas: string; local: string };

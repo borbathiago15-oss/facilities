@@ -32,6 +32,11 @@ resolve para o cliente é quem está na rota ou o encarregado —
 atendimento (``Chamado.fila``), a tela e o aviso dizem "Chamado não
 atribuído" com o motivo e o que fazer, e quem distribui é avisado para
 atribuir. Quem abre à mão sem responsável automático ESCOLHE a fila.
+
+URGENTE sem dono (28/12/2026) tem nome próprio — "Chamado urgente não
+atribuído" — na criação, na trilha, no aviso, na lista e no detalhe, em toda
+origem; e o chamado que VIRA urgente (ou é reaberto urgente) sem responsável
+passa pela mesma regra (``garantir_dono_do_urgente``).
 """
 from collections import namedtuple
 from datetime import datetime, timedelta
@@ -44,8 +49,8 @@ from facilities.core.models import MODULO_CHAMADOS, Client, Notification, User
 from facilities import nomes
 from facilities.chamados.models import (
     ABERTO, AGUARDANDO, CANCELADO, CATEGORIAS, EM_ATENDIMENTO, FECHADO, FILA_DA_CATEGORIA,
-    FILA_PADRAO, FILAS, ORIGEM_MANUAL, ORIGEM_OCORRENCIA, PRAZO_POR_PRIORIDADE, PRIORIDADES,
-    RESOLVIDO, STATUS_EM_ABERTO, Chamado, ChamadoEvento)
+    FILA_PADRAO, FILAS, ORIGEM_MANUAL, ORIGEM_OCORRENCIA, ORIGEM_PREVENTIVA,
+    PRAZO_POR_PRIORIDADE, PRIORIDADES, RESOLVIDO, STATUS_EM_ABERTO, Chamado, ChamadoEvento)
 from facilities.textos import plural
 
 TIPO_AVISO = 'chamado'
@@ -54,6 +59,16 @@ TITULO_MAX = 200
 # A mesma ação, da mesma pessoa, com o mesmo texto, dentro desta janela, é o
 # MESMO pedido chegando duas vezes (duplo clique, rede que repete o POST).
 JANELA_REENVIO = timedelta(minutes=2)
+
+URGENTE = 'urgente'
+ALERTA_SEM_DONO = 'Chamado não atribuído'
+ALERTA_URGENTE_SEM_DONO = 'Chamado urgente não atribuído'
+
+
+def alerta_sem_dono(ch):
+    """O nome do alerta do chamado sem responsável (o urgente tem o dele)."""
+    return ALERTA_URGENTE_SEM_DONO if ch.prioridade == URGENTE else ALERTA_SEM_DONO
+
 
 # Que passo da trilha cada ação grava — é por ele que se reconhece o reenvio.
 EVENTO_DA_ACAO = {
@@ -632,12 +647,6 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     db.session.flush()
     _evento(ch, 'aberto', user, f'Prioridade {PRIORIDADES[prioridade].lower()}.')
     avisados, cuidam = _trilha_e_avisos_da_abertura(ch, contrato, quem, autor=user)
-    if prioridade == 'urgente':
-        # Urgente não espera alguém abrir o sino: vai também para o celular.
-        from facilities.core import push
-        push.avisar_ao_gravar(avisados, f'Urgente: {ch.numero}',
-                              nomes.juntar(nomes.hierarquia(contrato), ch.titulo),
-                              f'/chamados/{ch.id}', marca=f'novo-{ch.id}')
     # Para a tela dizer a verdade (D3): sem ninguém avisado, ela não promete —
     # e diz com quem o chamado ficou (ou que não foi atribuído).
     ch.atribuicao = quem
@@ -645,12 +654,100 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     # Quem abriu é da gestão ou da supervisão da operação? Então "ninguém mais
     # foi avisado" não é chamado perdido: quem cuida dela é quem abriu.
     ch.autor_cuida_do_local = user.id in cuidam
-    # Ninguém avisado e quem abriu não cuida da operação: o chamado ficaria sem
-    # ninguém saber. O administrador recebe o alerta (teste 360, 26/12/2026).
+    # Ninguém da GESTÃO avisado e quem abriu não cuida da operação: o chamado
+    # ficaria sem a gestão saber — mesmo que o responsável automático tenha
+    # recebido o dele. O administrador recebe o alerta (teste 360, 26/12/2026).
     ch.administradores_alertados = set()
-    if not avisados and not ch.autor_cuida_do_local:
-        ch.administradores_alertados = alertar_administradores(ch, contrato, exceto=user.id)
+    if not (avisados & cuidam) and not ch.autor_cuida_do_local:
+        ch.administradores_alertados = alertar_sem_gestao(
+            ch, contrato, avisados, _texto_do_responsavel(quem), exceto=user.id)
     return ch
+
+
+def alertar_sem_gestao(ch, contrato, avisados, responsavel, exceto=None, **extra):
+    """A abertura não chegou à gestão da operação (nem gestor nem supervisor
+    ficou sabendo): o alerta ao administrador diz se ninguém recebeu o aviso ou
+    só o responsável (``responsavel``: "Nome (regra)"). → quem foi alertado."""
+    if avisados:
+        extra.update(assunto='Aberto sem a gestão avisada',
+                     o_que=f'foi aberto e só o responsável ({responsavel}) recebeu o aviso')
+    else:
+        extra['assunto'] = assunto_sem_aviso(ch)
+    return alertar_administradores(ch, contrato, exceto=exceto, **extra)
+
+
+def assunto_sem_aviso(ch):
+    """O assunto do alerta ao administrador quando a abertura não avisou
+    ninguém: o urgente sem dono leva o nome do alerta dele."""
+    if ch.prioridade == URGENTE and ch.responsavel_id is None:
+        return ALERTA_URGENTE_SEM_DONO
+    return 'Aberto sem ninguém avisado'
+
+
+def urgente_no_celular(ch, contrato, avisados):
+    """Urgente não espera alguém abrir o sino: vai também para o celular de
+    quem o sino avisou (só sai depois de o chamado ser gravado)."""
+    if ch.prioridade != URGENTE or not avisados:
+        return
+    from facilities.core import push
+    titulo = ALERTA_URGENTE_SEM_DONO if ch.responsavel_id is None else 'Urgente'
+    push.avisar_ao_gravar(avisados, f'{titulo}: {ch.numero}',
+                          nomes.juntar(nomes.hierarquia(contrato), ch.titulo),
+                          f'/chamados/{ch.id}', marca=f'novo-{ch.id}')
+
+
+def garantir_dono_do_urgente(ch, por, agora, ponto=None):
+    """O chamado que VIRA urgente (mudança de prioridade) ou é reaberto
+    urgente sem ninguém que possa atender passa pela mesma regra da abertura:
+    a pessoa da rota ou o encarregado; sem os dois, a fila, o alerta
+    "Chamado urgente não atribuído" e o aviso à gestão.
+
+    → o ``QuemResolve`` usado, ou ``None`` (não é urgente, ou já tem quem
+    atenda). ``por``: quem fez a ação (não recebe aviso dela)."""
+    if ch.prioridade != URGENTE or not sem_responsavel(ch):
+        return None
+    quem = responsavel_automatico(ch.client_id, ponto=ponto, agora=agora)
+    ch.fila = ch.fila or fila_do_chamado(None, ch.categoria)
+    resumo = nomes.juntar(nomes.hierarquia(ch.contrato), onde_do_chamado(ch))
+    cuidam = avisados_de_chamado_novo(ch.client_id)
+    if quem.atribuido:
+        ch.responsavel = quem.user
+        ch.responsavel_id = quem.user_id
+        _evento(ch, 'atribuido_auto', None,
+                f'Atribuído automaticamente a {_texto_do_responsavel(quem)}: o chamado é '
+                'urgente e estava sem responsável.')
+        avisados = _avisar([quem.user_id], ch, f'Chamado urgente atribuído a você: {ch.titulo}',
+                           f'{resumo}. Atribuição automática ({quem.regra}). '
+                           f'Prazo: {_prazo_txt(ch)}.', exceto=por.id)
+        avisados |= _avisar(cuidam - {quem.user_id}, ch, f'Chamado urgente atribuído: {ch.titulo}',
+                            f'{resumo}. Responsável: {_texto_do_responsavel(quem)}, por '
+                            'atribuição automática.', exceto=por.id)
+    else:
+        rotulo = FILAS[ch.fila]
+        _evento(ch, 'sem_responsavel', None,
+                f'{ALERTA_URGENTE_SEM_DONO}: está na fila {rotulo}. Motivo: {quem.motivo}.')
+        avisados = _avisar(cuidam, ch, f'{ALERTA_URGENTE_SEM_DONO}: {ch.titulo}',
+                           f'{resumo}. Está na fila {rotulo}. Motivo: {quem.motivo}. Atribua a '
+                           'alguém da equipe.', exceto=por.id)
+    # A mesma régua da abertura: ninguém da gestão soube (e quem fez a ação não
+    # é dela) → o administrador é alertado.
+    if not (avisados & cuidam) and por.id not in cuidam:
+        assunto, o_que = (
+            ('Urgente sem a gestão avisada', 'é urgente e a gestão não recebeu o aviso; o '
+             f'responsável é {_texto_do_responsavel(quem)}') if quem.atribuido else
+            (ALERTA_URGENTE_SEM_DONO, 'é urgente, está sem responsável e ninguém recebeu o aviso'))
+        alertar_administradores(ch, ch.contrato, exceto=por.id, assunto=assunto, o_que=o_que,
+                                uma_vez=True)
+    urgente_no_celular(ch, ch.contrato, avisados)
+    return quem
+
+
+def _recado_do_urgente(quem):
+    """O que a tela acrescenta quando ``garantir_dono_do_urgente`` agiu."""
+    if quem.atribuido:
+        return f' Responsável automático: {_texto_do_responsavel(quem)}.'
+    return (f' {ALERTA_URGENTE_SEM_DONO}: {quem.motivo}. Atribua o chamado a alguém da equipe. '
+            f'Para o próximo já nascer com responsável: {quem.acao[0].lower()}{quem.acao[1:]}')
 
 
 MSG_ESCOLHA_A_FILA = (
@@ -699,13 +796,16 @@ def _trilha_e_avisos_da_abertura(ch, contrato, quem, autor=None, resumo=None):
                             'atribuição automática. Troque o responsável se outra pessoa '
                             'for atender.', exceto=exceto)
     else:
+        alerta = alerta_sem_dono(ch)
         _evento(ch, 'sem_responsavel', None,
-                f'Chamado não atribuído: ficou na fila {ch.fila_rotulo}. Motivo: '
+                f'{alerta}: ficou na fila {ch.fila_rotulo}. Motivo: '
                 f'{quem.motivo}.')
-        avisados |= _avisar(cuidam, ch, f'Novo chamado: {ch.titulo}',
-                            f'{resumo}. Chamado não atribuído — fila {ch.fila_rotulo}. '
+        titulo = alerta if ch.prioridade == URGENTE else 'Novo chamado'
+        avisados |= _avisar(cuidam, ch, f'{titulo}: {ch.titulo}',
+                            f'{resumo}. {alerta} — fila {ch.fila_rotulo}. '
                             f'Motivo: {quem.motivo}. Atribua a alguém da equipe.',
                             exceto=exceto)
+    urgente_no_celular(ch, contrato, avisados)
     return avisados, cuidam
 
 
@@ -871,6 +971,7 @@ def executar(user, ch, acao, form):
             f'(situação atual: {ch.status_rotulo.lower()}).')
     agora = datetime.utcnow()
     mensagem = CONFIRMACAO.get(acao)
+    tom = 'success'
 
     if acao == 'comentar':
         _exigir(texto, 'Escreva o comentário.', 400)
@@ -927,12 +1028,19 @@ def executar(user, ch, acao, form):
         # Quem atende precisa saber que a régua mudou: o urgente que ninguém
         # avisou fica na fila do "média" até estourar.
         atrasado = ' — já está atrasado' if ch.atrasado(agora) else ''
-        # Quem pediu também: o prazo que lhe foi prometido mudou.
-        _avisar([ch.responsavel_id, ch.solicitante_id], ch, f'Prioridade mudou: {ch.titulo}',
+        # Virou urgente sem ninguém que possa atender? Vale a regra da abertura.
+        quem = garantir_dono_do_urgente(ch, user, agora, ponto=_ponto_do_chamado(ch))
+        # Quem pediu também: o prazo que lhe foi prometido mudou. (Quem acabou
+        # de receber o urgente já tem o aviso de "atribuído a você".)
+        _avisar([None if quem and quem.atribuido else ch.responsavel_id, ch.solicitante_id],
+                ch, f'Prioridade mudou: {ch.titulo}',
                 f'Agora {PRIORIDADES[nova].lower()} · prazo {_prazo_txt(ch)}{atrasado}.'
                 + (f' Motivo: {texto[:200]}' if texto else ''), exceto=user.id)
         mensagem = (f'Prioridade alterada para {PRIORIDADES[nova].lower()}. '
                     f'Novo prazo: {_prazo_txt(ch)}.')
+        if quem is not None:
+            mensagem += _recado_do_urgente(quem)
+            tom = 'success' if quem.atribuido else 'warning'
 
     elif acao == 'iniciar':
         if ch.responsavel_id is None:
@@ -995,6 +1103,10 @@ def executar(user, ch, acao, form):
         _evento(ch, 'reaberto', user, f'{texto} — novo prazo: {_prazo_txt(ch)}.')
         _avisar(quem_atende(ch), ch, f'Chamado reaberto: {ch.titulo}', texto[:300],
                 exceto=user.id)
+        quem = garantir_dono_do_urgente(ch, user, agora, ponto=_ponto_do_chamado(ch))
+        if quem is not None:
+            mensagem += _recado_do_urgente(quem)
+            tom = 'success' if quem.atribuido else 'warning'
 
     elif acao == 'cancelar':
         _exigir(texto, 'Diga por que o chamado está sendo cancelado.', 400)
@@ -1007,7 +1119,15 @@ def executar(user, ch, acao, form):
 
     else:  # pragma: no cover - acoes_disponiveis já barra
         raise RecusaChamado('Ação desconhecida.', 400)
-    return Feito(mensagem, True, 'success')
+    return Feito(mensagem, True, tom)
+
+
+def _ponto_do_chamado(ch):
+    """O ponto (área com QR) do chamado, quando o sistema o guarda: o da
+    ordem preventiva (o do plano)."""
+    from facilities.preventiva.servico import ordem_do_chamado
+    ciclo = ordem_do_chamado(ch)
+    return ciclo.plano.ponto if ciclo is not None else None
 
 
 # N9: trocar ou atribuir responsável sem ninguém disponível. A mesma frase
@@ -1127,6 +1247,9 @@ def acompanhamento_do_chamado(ch, agora=None, memo=None):
     passo = _proximo_passo(ch)
     if not quem['atribuido']:
         passo = 'Atribuir um responsável: ' + quem['acao']
+    elif ch.origem == ORIGEM_PREVENTIVA and ch.atrasado(agora):
+        passo = (f'{quem["nome"]} faz o checklist no aplicativo, lendo o QR do ponto: a '
+                 'preventiva está vencida.')
     return {'responsavel': quem, 'previsao': previsao, 'proximo_passo': passo}
 
 
@@ -1233,11 +1356,16 @@ def avisar_prazos(agora=None):
     from facilities import tempo
     from facilities.core import push
     from facilities.chamados.models import STATUS_CONTA_PRAZO
+    from facilities.preventiva.servico import escalar_vencidas
     agora = agora or datetime.utcnow()
-    n = 0
+    # A ordem preventiva vencida tem a escalada dela (responsável pela regra e
+    # aviso à gestão), e não este "Prazo vencido": um aviso só.
+    n = escalar_vencidas(agora)
     for ch in Chamado.query.filter(Chamado.status.in_(STATUS_CONTA_PRAZO),
                                    Chamado.prazo.isnot(None),
                                    Chamado.aviso_vencido_em.is_(None)).all():
+        if ch.origem == ORIGEM_PREVENTIVA and agora > ch.prazo:
+            continue
         link = f'/chamados/{ch.id}'
         quem = quem_atende(ch)
         if agora - ch.prazo > VENCIDO_HA_MUITO:

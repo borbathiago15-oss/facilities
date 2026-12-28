@@ -23,10 +23,19 @@ export type Movimento = {
   pessoa: string; motivo: string; autorizou: string | null;
 };
 
+export type MaterialComSaldo = {
+  id: number; nome: string; unidade: string; saldo: string; negativo: boolean;
+  // A reposição: o mínimo definido, o alerta ("Zerado" ou "Abaixo do mínimo
+  // (mínimo 5)"), a quantidade sugerida para o pedido ("" sem sugestão) e o
+  // pedido que já está em aberto.
+  minimo: string | null; alerta: string | null; sugerida: string;
+  pedido_aberto: { pessoa: string; quando: string } | null;
+};
+
 export type DadosDoEstoque = {
   local: Local;
   materiais: { id: number; nome: string; unidade: string }[];
-  com_saldo: { id: number; nome: string; unidade: string; saldo: string; negativo: boolean }[];
+  com_saldo: MaterialComSaldo[];
   movimentos: Movimento[];
   rotas: { id: number; nome: string }[];
   tipos: Pares;

@@ -14,6 +14,10 @@
   distribui é avisado.
 * Fazer o checklist da preventiva no aplicativo resolve a ordem; a gestão
   confere e fecha, como em qualquer chamado.
+* A ordem que passa do prazo sem ser feita ESCALA sozinha (28/12/2026,
+  ``escalar_vencidas``, na rodada dos prazos): sem quem atenda, ganha
+  responsável pela regra; a gestão é avisada uma vez; a tela diz "Vencida há
+  N dias" (``vencida_ha``).
 """
 from datetime import datetime, time, timedelta
 
@@ -172,22 +176,123 @@ def _abrir_ordem(plano, vencimento, agora_utc, por=None):
                          f'Atribuído a {plano.responsavel.name}, responsável do plano preventivo.')
         avisados = chamados._avisar({resp}, ch, f'Preventiva: {plano.nome}',
                                     f'{resumo}. A ordem está com você, pelo plano preventivo.')
+        chamados.urgente_no_celular(ch, plano.local, avisados)
     else:
         if plano.responsavel_id:
             resumo += ('. O responsável do plano não pode mais atender esta operação: troque o '
                        'responsável no plano')
         avisados, _cuidam = chamados._trilha_e_avisos_da_abertura(
             ch, plano.local, quem, resumo=resumo)
-    # A ordem nasceu e ninguém ficou sabendo (sem responsável e sem gestor nem
+    # A ordem nasceu e não há quem da GESTÃO fique sabendo (nenhum gestor nem
     # supervisor ligado à operação): o administrador recebe o alerta (teste
-    # 360, 26/12/2026) — como no chamado aberto à mão.
+    # 360, 26/12/2026), mesmo que o responsável tenha recebido o dele — como
+    # no chamado aberto à mão. (A ordem de rotina com responsável no plano não
+    # avisa a gestão que existe: por isso a conta é de quem receberia.)
     ch.atribuicao = quem
     ch.avisados_na_abertura = avisados
-    if not avisados:
-        chamados.alertar_administradores(
-            ch, plano.local, porque='a ordem ficou sem responsável e não há gestor nem '
-                                    'supervisor ativo ligado a esta operação')
+    ch.sem_gestao = not chamados._quem_recebe(
+        chamados.avisados_de_chamado_novo(plano.client_id), plano.client_id)
+    if ch.sem_gestao:
+        porque = {} if avisados else {
+            'porque': 'a ordem ficou sem responsável e não há gestor nem supervisor ativo '
+                      'ligado a esta operação'}
+        chamados.alertar_sem_gestao(
+            ch, plano.local, avisados,
+            f'{plano.responsavel.name} (responsável do plano)' if do_plano
+            else chamados._texto_do_responsavel(quem), **porque)
     return ch
+
+
+# ── A ordem vencida escala sozinha ──────────────────────────────────────
+
+# O passo da trilha que marca "já escalei este vencimento" (um por prazo: se o
+# prazo andar para frente — reaberta, em espera — e vencer de novo, escala de
+# novo).
+EVENTO_VENCIDA = 'preventiva_vencida'
+
+
+def vencida_ha(ch, agora_utc=None):
+    """"Vencida há 3 dias" (ou "Vencida hoje") para a ordem preventiva que
+    passou do prazo sem ser feita, com o relógio andando; ``None`` para as
+    outras."""
+    from facilities.chamados.models import ORIGEM_PREVENTIVA
+    agora_utc = agora_utc or datetime.utcnow()
+    if ch is None or ch.origem != ORIGEM_PREVENTIVA or not ch.atrasado(agora_utc):
+        return None
+    dias = (tempo.local(agora_utc).date() - tempo.local(ch.prazo).date()).days
+    return f'Vencida há {plural(dias, "dia", "dias")}' if dias > 0 else 'Vencida hoje'
+
+
+def escalar_vencidas(agora_utc=None):
+    """A parte do agendador (chamada por ``chamados.servico.avisar_prazos``):
+    cada ordem preventiva vencida e não feita é escalada UMA vez — inclusive a
+    que já nasceu vencida ou venceu com a rotina parada. Devolve quantas."""
+    from facilities.chamados.models import (ORIGEM_PREVENTIVA, STATUS_CONTA_PRAZO, Chamado,
+                                            ChamadoEvento)
+    agora_utc = agora_utc or datetime.utcnow()
+    vencidas = (Chamado.query.filter(Chamado.origem == ORIGEM_PREVENTIVA,
+                                     Chamado.status.in_(STATUS_CONTA_PRAZO),
+                                     Chamado.prazo.isnot(None), Chamado.prazo < agora_utc)
+                .order_by(Chamado.id).all())
+    n = 0
+    for ch in vencidas:
+        operacao = ch.contrato
+        if operacao is None or not operacao.is_active or operacao.is_deleted:
+            continue
+        ja = ChamadoEvento.query.filter(ChamadoEvento.chamado_id == ch.id,
+                                        ChamadoEvento.tipo == EVENTO_VENCIDA,
+                                        ChamadoEvento.created_at >= ch.prazo).first()
+        if ja is None:
+            n += _escalar(ch, agora_utc)
+    return n
+
+
+def _escalar(ch, agora_utc):
+    """Responsável pela regra (se não há quem atenda), aviso à gestão e ao
+    responsável, e a marca na trilha. Sem NINGUÉM para receber, o
+    administrador é alertado (uma vez) e a próxima rodada tenta de novo."""
+    from facilities.chamados import servico as chamados
+    from facilities.chamados.models import ChamadoEvento
+    from facilities.core import push
+    ciclo = ordem_do_chamado(ch)
+    plano = ciclo.plano if ciclo is not None else None
+    if not chamados.responsavel_ativo(ch.responsavel_id, ch.client_id):
+        quem = chamados.responsavel_automatico(
+            ch.client_id, ponto=plano.ponto if plano else None, agora=agora_utc)
+        if quem.atribuido:
+            ch.responsavel = quem.user
+            ch.responsavel_id = quem.user_id
+            chamados._evento(ch, 'atribuido_auto', None,
+                             f'Atribuído automaticamente a {quem.nome} ({quem.regra}): a '
+                             'preventiva venceu sem ninguém para atender.')
+    atraso = vencida_ha(ch, agora_utc)
+    tem_dono = not chamados.sem_responsavel(ch)
+    gestao = chamados.avisados_de_chamado_novo(ch.client_id)
+    situacao = (f'Responsável: {ch.responsavel.name}.' if tem_dono else
+                f'{chamados.alerta_sem_dono(ch)} — fila {chamados.fila_de(ch)[1]}: atribua a '
+                'alguém da equipe.')
+    resumo = nomes.juntar(nomes.hierarquia(ch.contrato), chamados.onde_do_chamado(ch))
+    avisados = chamados._avisar(
+        gestao | ({ch.responsavel_id} if tem_dono else set()), ch,
+        f'Preventiva vencida: {plano.nome if plano else ch.titulo}',
+        f'{resumo}. {atraso}: o prazo era {tempo.fmt(ch.prazo, "%d/%m %H:%M")} e o checklist '
+        f'não foi feito. {situacao}')
+    if not avisados & gestao:
+        chamados.alertar_administradores(
+            ch, ch.contrato, assunto='Preventiva vencida sem gestão avisada', uma_vez=True,
+            o_que='venceu sem o checklist feito e a gestão não recebeu o aviso',
+            porque='não há gestor nem supervisor ativo ligado a esta operação')
+    if not avisados:
+        return 0
+    push.avisar_ao_gravar(avisados, f'Preventiva vencida: {ch.numero}', ch.titulo,
+                          f'/chamados/{ch.id}', marca=f'prazo-{ch.id}')
+    nomes_ = sorted(u.name for u in chamados._quem_recebe(avisados, ch.client_id))
+    db.session.add(ChamadoEvento(
+        chamado=ch, tipo=EVENTO_VENCIDA, created_at=agora_utc,
+        texto=f'{atraso}: o checklist não foi feito no prazo. Avisados: {", ".join(nomes_)}.'))
+    ch.aviso_vencido_em = agora_utc
+    ch.aviso_vencendo_em = ch.aviso_vencendo_em or agora_utc
+    return 1
 
 
 def abre_em(plano):

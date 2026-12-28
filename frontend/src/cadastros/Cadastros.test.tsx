@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Estados } from './Cadastros';
+import { Estados, Trilha } from './Cadastros';
 import { Centro, Rota as RotaSimples } from './Centros';
 import { DesenhoDoQr, Etiquetas } from './Etiquetas';
 import { Local } from './Local';
@@ -79,9 +79,13 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
 describe('as etiquetas de QR do local (teste 360-2)', () => {
   function etiquetas(extra: Partial<DadosDasEtiquetas> = {}): DadosDasEtiquetas {
     return {
-      local: { id: 1, nome: 'CD 1' }, cliente: 'Grupo GL', so_alguns: false,
-      etiquetas: [{ id: 4, nome: 'Pia', ambiente: 'Copa', setor: 'Administrativo', codigo: 'abc123def456', numero: 7,
-        entrada: false, link_publico: 'https://facilities.exemplo/q/abc123def456', qr: ['101', '010', '111'] }],
+      local: { id: 1, nome: 'CD 1' }, cliente: 'Grupo GL', contrato: 'Armazenagem', so_alguns: false,
+      textos: { linhas: [{ rotulo: 'Cliente:', valor: 'Grupo GL' }, { rotulo: 'Contrato:', valor: 'Armazenagem' },
+        { rotulo: 'Operação:', valor: 'CD 1' }],
+      faixa_da_entrada: 'ENTRADA DO LOCAL — leia ao chegar',
+      rodape: 'Viu um problema aqui? Aponte a câmera do celular para o QR.' },
+      etiquetas: [{ id: 4, nome: 'Pia', ambiente: 'Copa', setor: 'Administrativo', onde: 'Administrativo · Copa',
+        codigo: 'abc123def456', numero: 7, entrada: false, link_publico: 'https://facilities.exemplo/q/abc123def456', qr: ['101', '010', '111'] }],
       links: { abrir: '/cadastros/locais/1/etiquetas.pdf', baixar: '/cadastros/locais/1/etiquetas.pdf?baixar=1',
         todas: '/novo/cadastros/locais/1/etiquetas', local: '/novo/cadastros/locais/1' },
       ...extra,
@@ -95,7 +99,10 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
     expect(previa).toHaveTextContent('Administrativo · Copa');
     // De quem é e onde fica, por extenso — como no PDF (teste de estresse).
     expect(previa).toHaveTextContent('Cliente: Grupo GL');
+    expect(previa).toHaveTextContent('Contrato: Armazenagem');
     expect(previa).toHaveTextContent('Operação: CD 1');
+    expect(previa).toHaveTextContent('Viu um problema aqui? Aponte a câmera do celular para o QR.');
+    expect(previa).not.toHaveTextContent('ENTRADA DO LOCAL');
     expect(previa).toHaveTextContent('abc123def456');
     expect(screen.getByRole('img', { name: 'QR de Pia' })).toBeInTheDocument();
     // Baixar (o caminho que funciona em todo aparelho) e abrir em outra aba.
@@ -129,6 +136,15 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
 });
 
 describe('a estrutura do local', () => {
+  it('o cabeçalho diz o cliente e o contrato; o contrato com o nome do cliente não se repete', () => {
+    const base = local().local;
+    const { unmount } = abrir(<Local dados={local({ local: { ...base, contrato: 'Armazenagem' } })} />);
+    expect(screen.getByText('Cliente Grupo GL · Contrato Armazenagem · Bahia · subcentro GL-01')).toBeInTheDocument();
+    unmount();
+    abrir(<Local dados={local({ local: { ...base, contrato: 'grupo gl' } })} />);
+    expect(screen.getByText('Cliente Grupo GL · Bahia · subcentro GL-01')).toBeInTheDocument();
+  });
+
   it('esconde os desativados como a antiga, e a diretoria não vê as ações', () => {
     const { unmount } = abrir(<Local dados={local()} />);
     expect(screen.getByText('Pia')).toBeInTheDocument();
@@ -200,6 +216,38 @@ function equipe(): DadosDaEquipe {
     links: { concluir: '/rotas/locais/9' },
   };
 }
+
+describe('a busca das listas longas', () => {
+  it('na equipe do passo 4, a partir de oito pessoas', async () => {
+    const d = equipe();
+    d.equipe = Array.from({ length: 9 }, (_, n) => ({
+      id: n + 1, nome: n === 4 ? 'Ana Lúcia' : `Pessoa ${n + 1}`, perfil: 'ASG', locais: [9], locais_nomes: ['CD 9'],
+      todos_os_locais: false, pode_alterar: false }));
+    abrir(<Equipe dados={d} />);
+    await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'ana lucia');
+    expect(screen.getByTestId('busca-equipe-achados')).toHaveTextContent('1 de 9 pessoas');
+    expect(screen.getByText('Ana Lúcia')).toBeInTheDocument();
+    expect(screen.queryByText('Pessoa 1')).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Buscar pessoa'));
+    await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'zzz');
+    expect(screen.getByTestId('busca-sem-resultado')).toBeInTheDocument();
+  });
+
+  it('no histórico: por quem fez ou pelo que mudou', async () => {
+    abrir(<Trilha dados={{ local: null, entidade: null, entidades: [],
+      eventos: Array.from({ length: 8 }, (_, n) => ({
+        id: n + 1, entidade: 'Ponto', acao: 'alterou', entidade_id: n + 1, quando: '27/12 10:00',
+        autor: n === 2 ? 'Sueli' : 'Gerente', com_antes: true,
+        mudancas: [['Nome', 'Pia', n === 5 ? 'Bebedouro' : 'Copa']] as [string, string, string][] })) }} />);
+    const campo = screen.getByLabelText('Buscar no histórico');
+    await userEvent.type(campo, 'sueli');
+    expect(screen.getByTestId('busca-trilha-achados')).toHaveTextContent('1 de 8 alterações');
+    await userEvent.clear(campo);
+    await userEvent.type(campo, 'bebedouro');
+    expect(screen.getByTestId('busca-trilha-achados')).toHaveTextContent('1 de 8 alterações');
+    expect(screen.queryByText(/200 alterações mais recentes/)).not.toBeInTheDocument();
+  });
+});
 
 describe('o convite', () => {
   it('cada função mostra os seus campos; o local do passo já vem marcado', async () => {

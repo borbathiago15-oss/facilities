@@ -663,8 +663,9 @@ def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
     aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
              'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida', 'quando': quando,
              'resolvido': resolvido, 'resolucao': 'Desentupida',
-             # Já resolvido: nada a acompanhar. O público não mandou foto.
-             'acompanhamento': None, 'tem_foto': False}
+             # Já resolvido: nada a acompanhar. O público não mandou foto e
+             # ninguém registrou decisão.
+             'acompanhamento': None, 'tem_foto': False, 'foto': None, 'decisao': None}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
                  ('resolvida', 'Resolvida'),
                  ('nao_realizada', 'Não será realizado neste momento'),
@@ -689,8 +690,8 @@ def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
                      'qr': '/novo/cliente/cobrancas?aba=qr'},
         }, busca
     # O aviso EM ABERTO, com foto: o cliente vê quem resolve (a função, sem o
-    # nome), para quando e o próximo passo; sabe que veio foto, e não recebe
-    # o endereço dela (a foto do aviso é servida só à equipe da carteira).
+    # nome), para quando e o próximo passo, e a foto pelo endereço do portal
+    # (a rota da equipe continua só da equipe).
     from facilities.cadastros.models import PontoInspecao
     from facilities.rotas import ocorrencias
     from tests.test_rotas_servico import Arquivo
@@ -703,7 +704,8 @@ def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
     r = c.get('/api/v1/cliente/cobrancas?aba=qr&situacao=aberta')
     _sem_nada_da_equipe(_corpo(r))
     [aberto] = r.get_json()['avisos']
-    assert (aberto['id'], aberto['tem_foto']) == (nid, True) and 'foto' not in aberto
+    assert (aberto['id'], aberto['tem_foto']) == (nid, True)
+    assert aberto['foto'] == f'/cliente/fotos/aviso/{nid}' and aberto['decisao'] is None
     assert aberto['resolvido'] is None and 'responsavel' not in aberto
     acomp = aberto['acompanhamento']
     assert acomp['responsavel']['nome'] == acomp['responsavel']['rotulo'] == EQUIPE
@@ -711,6 +713,64 @@ def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
     assert acomp['previsao']['tem'] is True and acomp['previsao']['texto']
     assert acomp['proximo_passo'] == 'A equipe vai ao ponto resolver.'
     assert c.get(f'/rotas/ocorrencias/{nid}/foto').status_code == 403
+
+
+def _aviso_com_foto(app_module, mais):
+    from app import db
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import ocorrencias
+    from tests.test_rotas_servico import Arquivo
+    with app_module.app.app_context():
+        novo = ocorrencias.abrir(db.session.get(PontoInspecao, mais['ponto']), 'lixo', None,
+                                 Arquivo())
+        db.session.commit()
+        return novo.id
+
+
+def test_a_foto_do_aviso_so_para_o_cliente_daquela_operacao(app_module, mais):
+    """A foto de quem avisou pelo QR, no portal: a mesma porta da foto do
+    chamado. O cliente da operação vê; o de outro contratante, a equipe (que
+    tem a rota dela) e quem não entrou, não."""
+    nid = _aviso_com_foto(app_module, mais)
+    url = f'/cliente/fotos/aviso/{nid}'
+    coord = fabrica.entrar(app_module, 'coord.gl@trino.com')
+    da_equipe = coord.get(f'/rotas/ocorrencias/{nid}/foto')
+    assert da_equipe.status_code == 200
+    cli = _cliente(app_module)
+    r = cli.get(url)
+    # A mesma foto que a equipe vê.
+    assert r.status_code == 200 and r.mimetype.startswith('image/') and r.data == da_equipe.data
+    outro = fabrica.entrar_com_codigo(app_module, 'cliente@hn.com')
+    r = outro.get(url)
+    assert r.status_code == 404 and r.data != da_equipe.data
+    r = app_module.app.test_client().get(url)
+    assert r.status_code == 302 and '/login' in r.headers['Location']
+    assert coord.get(url).status_code == 403
+    # Sem foto, aviso que não existe e número absurdo: 404, nunca 500.
+    for ruim in (mais['aviso'], 999999, 10 ** 30):
+        assert cli.get(f'/cliente/fotos/aviso/{ruim}').status_code == 404, ruim
+
+
+@pytest.mark.parametrize('decisao, recado, situacao', (
+    ('voltar', None, 'Em atendimento'),
+    ('nao_agora', 'O banheiro está em obra.', 'Não será realizado neste momento')))
+def test_o_cliente_le_a_decisao_sobre_o_aviso(app_module, mais, decisao, recado, situacao):
+    from app import User, db
+    from facilities.rotas import ocorrencias
+    from facilities.rotas.models import MENSAGEM_DA_DECISAO, OcorrenciaPublica
+    nid = _aviso_com_foto(app_module, mais)
+    with app_module.app.app_context():
+        oc = db.session.get(OcorrenciaPublica, nid)
+        ocorrencias.decidir(oc, db.session.get(User, mais['coord']), decisao, recado)
+        db.session.commit()
+        quando = tempo.fmt(oc.decisao_em, '%d/%m %H:%M')
+    r = _cliente(app_module).get('/api/v1/cliente/cobrancas?aba=qr')
+    _sem_nada_da_equipe(_corpo(r))
+    [aviso] = [a for a in r.get_json()['avisos'] if a['id'] == nid]
+    assert aviso['situacao'] == situacao
+    assert aviso['decisao'] == {
+        'rotulo': situacao if decisao == 'nao_agora' else 'Voltar para limpar',
+        'quando': quando, 'recado': recado or MENSAGEM_DA_DECISAO[decisao]}
 
 
 def test_a_cobranca_traz_a_trilha_com_coordenacao(app_module, mais):
@@ -1067,3 +1127,78 @@ def test_nova_leva_o_portal_e_as_cobrancas_as_telas_novas(app_module):
                         '/cliente/relatorios/3/2026-09/arquivo.pdf',
                         '/cliente/relatorios/3/2026-09/arquivo.xlsx'):
             assert nova(arquivo) == arquivo
+
+
+# ── A prévia do portal: o administrador no "Ver como" de um cliente ───────
+
+def _leituras_do_portal(c, mais, nid):
+    """O que as telas do portal pedem: os dados e, à parte, os arquivos."""
+    a, mes = mais['local'], mais['mes']
+    lidas = {u: fabrica.ler(c, u) for u in (
+        '/api/v1/cliente/', f'/api/v1/cliente/locais/{a}',
+        f"/api/v1/cliente/chamados/{mais['chamado']}", '/api/v1/cliente/relatorios',
+        f'/api/v1/cliente/relatorios/{a}/{mes}', '/api/v1/cliente/cobrancas',
+        '/api/v1/cliente/cobrancas?aba=qr', f"/api/v1/cliente/cobrancas/{mais['cobranca']}")}
+    for u in (f'/cliente/relatorios/{a}/{mes}/arquivo.pdf', f'/cliente/fotos/aviso/{nid}'):
+        assert c.get(u).status_code == 200, u
+    return lidas
+
+
+def _tudo_o_que_esta_gravado(app_module):
+    """Todas as tabelas, linha a linha, menos o registro do próprio "Ver como"."""
+    from app import db
+    from sqlalchemy import inspect, text
+    with app_module.app.app_context():
+        return {t: sorted(str(tuple(r)) for r in
+                          db.session.execute(text(f'SELECT * FROM "{t}"')).fetchall())
+                for t in inspect(db.engine).get_table_names() if t != 'ver_como_registros'}
+
+
+def test_a_previa_do_administrador_e_a_tela_do_cliente_e_nao_grava_nada(app_module, mais,
+                                                                        auth_client):
+    """Antes de ligar o portal, o administrador confere o que o cliente vai
+    ver: o mesmo conteúdo, sem cobrança, resposta nem aviso criados."""
+    from app import User
+    from facilities.core.ver_como import MSG_SO_VER_CLIENTE
+    nid = _aviso_com_foto(app_module, mais)
+    do_cliente = _leituras_do_portal(_cliente(app_module), mais, nid)
+    with app_module.app.app_context():
+        conta = User.query.filter_by(email='cliente@gl.com').one().id
+    app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = False
+    antes = _tudo_o_que_esta_gravado(app_module)
+    fabrica.enviar(auth_client, f'/api/v1/admin/usuarios/{conta}/ver-como')
+    assert _leituras_do_portal(auth_client, mais, nid) == do_cliente
+    # A tela sabe que é a prévia pelo "quem sou eu".
+    eu = fabrica.ler(auth_client, '/api/v1/eu')
+    assert eu['cliente'] is True and eu['ver_como']['admin']
+    cob = f"/api/v1/cliente/cobrancas/{mais['cobranca']}"
+    for url, corpo in (
+            ('/api/v1/cliente/cobrancas', {'client_id': mais['local'], 'titulo': 'Teste',
+                                           'texto': 'Não grava', 'prazo': _data(3)}),
+            (cob + '/confirmar', {'texto': 'Não grava'}),
+            (cob + '/reabrir', {'texto': 'Não grava', 'prazo': _data(3)}),
+            ('/api/v1/avisos/ler-todos', {})):
+        r = auth_client.post(url, json=corpo)
+        assert r.status_code == 403 and r.get_json()['error'] == MSG_SO_VER_CLIENTE, url
+    depois = _tudo_o_que_esta_gravado(app_module)
+    assert [t for t in antes if antes[t] != depois[t]] == []
+
+
+def test_o_atalho_da_previa_e_so_do_administrador(app_module, mais, auth_client):
+    from app import db
+    from facilities.cadastros.models import Contratante
+    contas = fabrica.ler(auth_client, '/api/v1/cobrancas/')['previa_do_portal']
+    assert [(x['cliente'], x['nome']) for x in contas] == [('Grupo GL', 'Cliente'),
+                                                           ('Grupo HN', 'Cliente')]
+    assert contas[0]['url'] == f"/api/v1/admin/usuarios/{contas[0]['id']}/ver-como"
+    # Cliente desativado não tem o que mostrar: a conta sai da lista.
+    with app_module.app.app_context():
+        Contratante.query.filter_by(nome='Grupo HN').one().is_active = False
+        db.session.commit()
+    [gl] = fabrica.ler(auth_client, '/api/v1/cobrancas/')['previa_do_portal']
+    assert gl['cliente'] == 'Grupo GL'
+    # A equipe que não é administrador não recebe o atalho (nem as contas).
+    coord = fabrica.entrar(app_module, 'coord.gl@trino.com')
+    assert 'previa_do_portal' not in fabrica.ler(coord, '/api/v1/cobrancas/')
+    assert coord.post(gl['url']).status_code == 403
+    assert fabrica.enviar(auth_client, gl['url'])['destino'] == '/novo/cliente/'

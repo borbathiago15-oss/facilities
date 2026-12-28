@@ -32,10 +32,10 @@ de cliente abrir só estas páginas e estas APIs das telas novas (e o
 ``/api/v1/eu`` da casca): ``ENDPOINTS_DO_CLIENTE``.
 """
 from flask import request, url_for
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from facilities import de_teste, nomes
-from facilities.extensions import limiter
+from facilities.extensions import db, limiter
 from facilities.portal import servico as pts
 from facilities.portal import telas as ptl
 from facilities.portal.models import ABERTA, FECHADA, RESPONDIDA
@@ -149,6 +149,13 @@ def _abas(rota):
     return {'cobrancas': nova(url_for(rota)), 'qr': nova(url_for(rota, aba='qr'))}
 
 
+def _decisao_para_o_cliente(o):
+    """``{rotulo, quando, recado}`` da decisão sobre o aviso, ou None."""
+    from facilities.rotas import ocorrencias
+    d = ocorrencias.para_o_cliente(o)['decisao']
+    return d and dict(d, quando=_hora(d['quando'], '%d/%m %H:%M'))
+
+
 def _avisos(c, rota, interno):
     from datetime import datetime
     situacoes = c['situacoes']
@@ -183,7 +190,13 @@ def _avisos(c, rota, interno):
             # e a anotação dizem o que houve — teste de estresse 2.)
             x.update(resolvido=(_hora(o.resolvida_em, '%d/%m %H:%M')
                                 if o.resolvida_em and o.status == 'resolvida' else None),
-                     resolucao=o.resolucao or None)
+                     resolucao=o.resolucao or None,
+                     # A foto de quem avisou, pelo endereço do portal (a mesma
+                     # porta da foto do chamado: só quem é cliente da operação).
+                     foto=(url_for('portal.foto_aviso', oid=o.id) if o.foto_key else None),
+                     # A decisão de quem resolve e o recado, como quem pediu
+                     # também lê na página de acompanhamento (uma regra só).
+                     decisao=_decisao_para_o_cliente(o))
         return x
     return {
         'aba': 'qr', 'situacao': c['situacao'],
@@ -444,6 +457,23 @@ def _situacao_interna(c, agora):
     return {'classe': classe, 'texto': 'Atrasada' if c.atrasada(agora) else c.status_rotulo}
 
 
+def _contas_para_a_previa():
+    """As contas de cliente que o administrador pode abrir no "Ver como",
+    que é só leitura: a mesma regra e o mesmo envio da tela de Pessoas
+    (``core/ver_como.py``); aqui é só o atalho."""
+    from facilities.cadastros.models import Contratante
+    from facilities.core import ver_como
+    from facilities.core.models import User
+    admin = current_user._get_current_object()
+    contas = []
+    for u in User.query.filter_by(role=pts.PERFIL_CLIENTE, is_active=True, is_deleted=False):
+        if ver_como.pode_ser_vista(admin, u) is None:
+            contas.append({'id': u.id, 'nome': u.name,
+                           'cliente': db.session.get(Contratante, u.cliente_id).nome,
+                           'url': url_for('api_v1.api_ver_como_entrar', uid=u.id)})
+    return sorted(contas, key=lambda x: (x['cliente'], x['nome']))
+
+
 @api.get('/cobrancas/')
 @login_required
 def api_cobrancas_lista():
@@ -452,7 +482,11 @@ def api_cobrancas_lista():
         return _sem_cache(_avisos(c, 'cobrancas.lista', interno=True))
     agora, status = c['agora'], c['status']
     memo = {}
+    # Só o administrador: conferir o portal como o cliente vê (prévia).
+    previa = ({'previa_do_portal': _contas_para_a_previa()}
+              if current_user._effective_role() == 'master' else {})
     return _sem_cache({
+        **previa,
         'aba': 'cobrancas', 'status': status,
         # Por que a lista está vazia (filtro, carteira, portal desligado…).
         'vazio': c.get('vazio'),

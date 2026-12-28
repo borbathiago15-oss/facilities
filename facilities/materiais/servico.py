@@ -9,6 +9,13 @@
   48 h (ou o do cliente); a compra é em outro sistema — aqui a gestão só
   marca que viu (F7-3). Sem ninguém para receber, o pedido fica registrado,
   quem pediu fica sabendo e os administradores são alertados (teste 360).
+  A gestão também pede a reposição pelo site, do próprio alerta de estoque
+  (28/12/2026): é o MESMO pedido, na mesma lista.
+* Reposição (28/12/2026): saldo zerado (ou negativo) sempre pede reposição;
+  saldo igual ou abaixo do mínimo (``EstoqueMinimo``, por operação e
+  material) também. Quando uma saída leva o material a esse ponto, a gestão
+  da operação é avisada UMA vez: enquanto ele continuar lá, os próximos
+  consumos não repetem o aviso; reposto e gasto de novo, avisa de novo.
 * Custo operacional = soma do valor dos CONSUMOS no período, por operação,
   cliente e estado. Supervisor, gestão e diretoria veem; cliente, encarregado
   e técnico, não (F7-4). Nunca alimenta o DRE (D37). Consumo de material sem
@@ -21,10 +28,11 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from facilities import de_teste, nomes, tempo, textos
 from facilities.extensions import db
+from facilities.core.acesso import ID_MAXIMO
 from facilities.core.models import Client
 from facilities.materiais.models import (AJUSTE, CONSUMO, ENTRADA, PEDIDO_ABERTO, PEDIDO_VISTO,
-                                         SAIDA, Consumo, Material, MovimentoEstoque,
-                                         PedidoInsumo, fmt_qtd)
+                                         SAIDA, Consumo, EstoqueMinimo, Material,
+                                         MovimentoEstoque, PedidoInsumo, fmt_qtd)
 
 PERFIS_QUE_VEEM_CUSTO = ('master', 'gerente', 'pleno', 'supervisor', 'visualizador')
 PERFIS_QUE_CONSOMEM = ('encarregado', 'asg', 'tecnico', 'supervisor', 'pleno', 'gerente',
@@ -48,8 +56,25 @@ def ve_custo(user):
 
 
 def _id(dados, campo):
+    """O id que veio da tela; 0 quando não é um id (texto, vazio ou um
+    número que não cabe na coluna — registro que não existe)."""
     bruto = str(dados.get(campo) or '').strip()
-    return int(bruto) if bruto.isdigit() else 0
+    if not bruto.isdecimal() or len(bruto) > 10 or int(bruto) > ID_MAXIMO:
+        return 0
+    return int(bruto)
+
+
+def _texto(dados, campo, limite=300):
+    """O texto digitado, aparado e cortado no tamanho da coluna, sem o byte
+    nulo (o Postgres recusa e a tela mostraria erro 500)."""
+    return str(dados.get(campo) or '').replace('\x00', '').strip()[:limite] or None
+
+
+def _material_ativo(dados, frase='Escolha um material do catálogo.'):
+    mat = db.session.get(Material, _id(dados, 'material_id'))
+    if mat is None or not mat.is_active:
+        raise RegraDoMaterial(frase)
+    return mat
 
 
 def decimal_de(bruto, rotulo, casas=MILESIMO, positivo=True, obrigatorio=True):
@@ -145,9 +170,7 @@ def movimentar(user, local, dados, tipo, agora_utc=None, chamado=None, rota=None
         raise RegraDoMaterial('Entrada, saída e ajuste de estoque são da gestão.', 403)
     if tipo == CONSUMO and user._effective_role() not in PERFIS_QUE_CONSOMEM:
         raise RegraDoMaterial('Seu perfil não lança consumo.', 403)
-    mat = db.session.get(Material, _id(dados, 'material_id'))
-    if mat is None or not mat.is_active:
-        raise RegraDoMaterial('Escolha um material do catálogo.')
+    mat = _material_ativo(dados)
     if tipo == AJUSTE:
         qtd = decimal_de(dados.get('quantidade'), 'a quantidade', positivo=False)
         if qtd == 0:
@@ -155,7 +178,7 @@ def movimentar(user, local, dados, tipo, agora_utc=None, chamado=None, rota=None
     else:
         qtd = decimal_de(dados.get('quantidade'), 'a quantidade')
     delta = qtd if tipo in (ENTRADA, AJUSTE) else -qtd
-    motivo = (dados.get('motivo') or '').strip()[:300] or None
+    motivo = _texto(dados, 'motivo')
     if tipo in (SAIDA, AJUSTE) and not motivo:
         raise RegraDoMaterial('Diga o motivo (ex.: produto vencido, contagem do inventário).')
     _travar(local.id)
@@ -187,6 +210,8 @@ def movimentar(user, local, dados, tipo, agora_utc=None, chamado=None, rota=None
                                chamado_id=chamado.id if chamado else None,
                                rota_id=rota.id if rota else None))
         db.session.flush()
+    if delta < 0:
+        avisar_reposicao(user, local, mat, antes=atual, depois=atual + delta)
     return mov
 
 
@@ -213,6 +238,100 @@ def consumos_do_chamado(chamado_id):
     return (Consumo.query.filter_by(chamado_id=chamado_id)
             .join(MovimentoEstoque, MovimentoEstoque.id == Consumo.movimento_id)
             .order_by(MovimentoEstoque.criado_em).all())
+
+
+# ── Reposição: o mínimo, o alerta e o aviso ───────────────────────────────
+
+ZERADO = 'Zerado'
+# O aviso no sino de que um material chegou ao ponto de repor.
+TIPO_ESTOQUE_BAIXO = 'estoque_baixo'
+
+
+def minimos(client_id):
+    """{material_id: mínimo} da operação (só os que têm mínimo definido)."""
+    return {x.material_id: Decimal(x.minimo).quantize(MILESIMO)
+            for x in EstoqueMinimo.query.filter_by(client_id=client_id)}
+
+
+def minimo_de(client_id, material_id):
+    linha = EstoqueMinimo.query.filter_by(client_id=client_id, material_id=material_id).first()
+    return Decimal(linha.minimo).quantize(MILESIMO) if linha is not None else None
+
+
+def alerta_do_saldo(saldo_atual, minimo=None):
+    """O que a tela escreve ao lado do saldo que pede reposição, ou ``None``.
+    Zero (ou negativo) alerta sempre; o mínimo, só onde foi definido."""
+    if saldo_atual <= 0:
+        return ZERADO
+    if minimo is not None and saldo_atual <= minimo:
+        return f'Abaixo do mínimo (mínimo {fmt_qtd(minimo)})'
+    return None
+
+
+def sugestao_de_reposicao(saldo_atual, minimo):
+    """Quanto falta para o saldo voltar ao mínimo (``None``: sem mínimo, ou
+    já no mínimo — quem pede escreve a quantidade, se quiser)."""
+    if minimo is None or minimo <= saldo_atual:
+        return None
+    return minimo - saldo_atual
+
+
+def definir_minimo(user, local, dados, agora_utc=None):
+    """Grava (ou tira, com o campo vazio ou zero) o mínimo de um material na
+    operação. A mesma porta de quem movimenta o estoque: a gestão, na
+    carteira dela. → ``(material, mínimo ou None)``."""
+    _carteira(user, local.id)
+    if not user.e_gestao():
+        raise RegraDoMaterial('O estoque mínimo é definido pela gestão.', 403)
+    mat = _material_ativo(dados)
+    minimo = decimal_de(dados.get('minimo'), 'o mínimo', positivo=False, obrigatorio=False)
+    if minimo is not None and minimo < 0:
+        raise RegraDoMaterial('O mínimo: não pode ser menor que zero. Deixe em branco para '
+                              'tirar o mínimo.')
+    _travar(local.id)
+    linha = EstoqueMinimo.query.filter_by(client_id=local.id, material_id=mat.id).first()
+    if not minimo:
+        if linha is not None:
+            db.session.delete(linha)
+            db.session.flush()
+        return mat, None
+    if linha is None:
+        linha = EstoqueMinimo(client_id=local.id, material_id=mat.id)
+        db.session.add(linha)
+    linha.minimo, linha.atualizado_por = minimo, user.id
+    linha.atualizado_em = agora_utc or datetime.utcnow()
+    db.session.flush()
+    return mat, minimo
+
+
+def avisar_reposicao(autor, local, mat, antes, depois):
+    """Avisa a gestão da operação quando ESTA saída leva o material ao ponto
+    de repor. Só na passagem de um lado para o outro: enquanto o saldo
+    continuar zerado ou abaixo do mínimo, os próximos consumos não repetem o
+    aviso (o saldo anterior já pedia reposição); reposto e gasto de novo,
+    avisa de novo. Sem gestão ativa, os administradores são alertados.
+    → os ids avisados."""
+    from facilities.chamados.servico import gestores_do_contrato
+    from facilities.core import push
+    from facilities.core.rotas import avisar
+    minimo = minimo_de(local.id, mat.id)
+    if alerta_do_saldo(antes, minimo) or not alerta_do_saldo(depois, minimo):
+        return set()
+    titulo = nomes.juntar('Estoque para repor', local.name)
+    texto = (f'{mat.nome}: {alerta_do_saldo(depois, minimo).lower()}. Saldo agora: '
+             f'{fmt_qtd(depois)} {mat.unidade}.')
+    link = f'/materiais/locais/{local.id}'
+    quem = avisar(gestores_do_contrato(local.id), titulo,
+                  f'{texto} Peça a reposição na tela de estoque.', link,
+                  tipo=TIPO_ESTOQUE_BAIXO, client_id=local.id)
+    if not quem:
+        return _avisar_administradores(
+            autor, TIPO_ESTOQUE_BAIXO, 'Estoque para repor sem ninguém avisado',
+            f'{nomes.hierarquia(local)}: {texto} Não há gestão ativa ligada a esta operação. '
+            'Veja o estoque em Materiais e ligue um gestor à operação em Pessoas e acessos.',
+            link)
+    push.avisar_ao_gravar(quem, titulo, texto, link, marca=f'estoque-{local.id}-{mat.id}')
+    return quem
 
 
 # ── Pedido de insumo ──────────────────────────────────────────────────────
@@ -269,12 +388,10 @@ MSG_PEDIDO_SEM_NINGUEM = (
     'outro meio.')
 
 
-def alertar_administradores(pedido, local, autor):
-    """Pedido de insumo que NINGUÉM recebeu (teste 360, 27/12/2026): os
-    administradores ativos ficam sabendo, no sino — é quem pode ligar um
-    gestor à operação. O mesmo padrão do chamado aberto sem ninguém avisado
-    (``chamados.servico.alertar_administradores``). Devolve os ids avisados
-    (quem pediu não recebe: a tela já disse a ele)."""
+def _avisar_administradores(autor, tipo, titulo, mensagem, link):
+    """O aviso que não tinha gestão para receber vai, no sino, aos
+    administradores ativos (menos quem fez a ação: a tela já disse a ele).
+    → os ids avisados."""
     from facilities.core.models import Notification, User
     avisados = set()
     admins = User.query.filter(User.role == 'master', User.is_active.is_(True),
@@ -283,15 +400,24 @@ def alertar_administradores(pedido, local, autor):
         if a.id == autor.id:
             continue
         db.session.add(Notification(
-            user_id=a.id, notification_type=TIPO_PEDIDO_SEM_AVISO,
-            title='Pedido de insumo sem ninguém avisado'[:150],
-            message=(f'{nomes.hierarquia(local)}: o pedido "{pedido.resumo}", de {autor.name}, '
-                     'foi registrado e ninguém recebeu o aviso, porque não há gestão ativa '
-                     'ligada a esta operação. Veja o pedido em Materiais › Pedidos e ligue um '
-                     'gestor à operação em Pessoas e acessos.'),
-            link='/materiais/pedidos', status='unread'))
+            user_id=a.id, notification_type=tipo, title=titulo[:150], message=mensagem,
+            link=link, status='unread'))
         avisados.add(a.id)
     return avisados
+
+
+def alertar_administradores(pedido, local, autor):
+    """Pedido de insumo que NINGUÉM recebeu (teste 360, 27/12/2026): os
+    administradores ativos ficam sabendo, no sino — é quem pode ligar um
+    gestor à operação. O mesmo padrão do chamado aberto sem ninguém avisado
+    (``chamados.servico.alertar_administradores``). Devolve os ids avisados
+    (quem pediu não recebe: a tela já disse a ele)."""
+    return _avisar_administradores(
+        autor, TIPO_PEDIDO_SEM_AVISO, 'Pedido de insumo sem ninguém avisado',
+        f'{nomes.hierarquia(local)}: o pedido "{pedido.resumo}", de {autor.name}, '
+        'foi registrado e ninguém recebeu o aviso, porque não há gestão ativa '
+        'ligada a esta operação. Veja o pedido em Materiais › Pedidos e ligue um '
+        'gestor à operação em Pessoas e acessos.', '/materiais/pedidos')
 
 
 def pedir(user, local, dados, foto=None, agora_utc=None):
@@ -304,11 +430,9 @@ def pedir(user, local, dados, foto=None, agora_utc=None):
         raise RegraDoMaterial('Seu perfil não faz pedido de insumo.', 403)
     mat = None
     if _id(dados, 'material_id'):
-        mat = db.session.get(Material, _id(dados, 'material_id'))
-        if mat is None or not mat.is_active:
-            raise RegraDoMaterial('Escolha um material do catálogo (ou descreva no texto).')
+        mat = _material_ativo(dados, 'Escolha um material do catálogo (ou descreva no texto).')
     qtd = decimal_de(dados.get('quantidade'), 'a quantidade', obrigatorio=False)
-    texto = (dados.get('texto') or '').strip()[:300] or None
+    texto = _texto(dados, 'texto')
     if mat is None and not texto:
         raise RegraDoMaterial('Diga o que está faltando: escolha o material ou escreva.')
     # A foto sobe ANTES da trava do local (auditoria, Fase 4): o R2 lento não
@@ -351,6 +475,30 @@ def pedir(user, local, dados, foto=None, agora_utc=None):
     if not p.avisados:
         p.administradores_alertados = alertar_administradores(p, local, user)
     return p
+
+
+def pedir_reposicao(user, local, dados, agora_utc=None):
+    """O pedido feito pela gestão na tela de estoque, a partir do alerta: o
+    mesmo ``pedir`` do aplicativo (mesma lista, mesmo prazo, mesmo aviso),
+    com o material obrigatório."""
+    if not user.e_gestao():
+        raise RegraDoMaterial('O pedido de reposição pela tela de estoque é da gestão.', 403)
+    if not _id(dados, 'material_id'):
+        raise RegraDoMaterial('Escolha o material a repor.')
+    return pedir(user, local, {k: dados.get(k) for k in ('material_id', 'quantidade', 'texto')},
+                 agora_utc=agora_utc)
+
+
+def pedidos_abertos_por_material(client_id):
+    """{material_id: o pedido em aberto mais recente} da operação — para a
+    tela dizer que a reposição já foi pedida, e por quem."""
+    por_material = {}
+    for p in (PedidoInsumo.query
+              .filter(PedidoInsumo.client_id == client_id, PedidoInsumo.status == PEDIDO_ABERTO,
+                      PedidoInsumo.material_id.isnot(None))
+              .order_by(PedidoInsumo.criado_em, PedidoInsumo.id)):
+        por_material[p.material_id] = p
+    return por_material
 
 
 def gestao_da_operacao(client_id):

@@ -227,8 +227,13 @@ def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo, contrato=No
         c.drawString(tx, y_linha, rotulo)
         from reportlab.pdfbase.pdfmetrics import stringWidth
         recuo = stringWidth(rotulo + ' ', 'Helvetica-Bold', 8.5)
-        c.setFont('Helvetica', 8.5)
-        c.drawString(tx + recuo, y_linha, _caber(valor, 'Helvetica', 8.5, largura_texto - recuo))
+        # Nome comprido encolhe a letra antes de ser cortado: quem cola a
+        # etiqueta precisa ler de que operação ela é.
+        sobra, tamanho = largura_texto - recuo, 8.5
+        while tamanho > 6.5 and stringWidth(valor, 'Helvetica', tamanho) > sobra:
+            tamanho -= 0.5
+        c.setFont('Helvetica', tamanho)
+        c.drawString(tx + recuo, y_linha, _caber(valor, 'Helvetica', tamanho, sobra))
         y_linha -= passo
 
     # Rodapé: o que fazer e o código.

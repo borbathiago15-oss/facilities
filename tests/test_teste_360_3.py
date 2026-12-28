@@ -476,7 +476,7 @@ def test_tarefa_para_um_turno_sem_modelo_diz_o_que_falta(app_module, auth_client
         'turno': '', 'titulo': 'Conferir a câmara', 'forma_resposta': 'sim_nao'})
     assert r.status_code == 400
     erro = r.get_json()['error']
-    assert erro.startswith('Este contrato ainda não tem um modelo de passagem.')
+    assert erro.startswith('Esta operação ainda não tem um modelo de passagem.')
     assert 'Sem o modelo não dá para atribuir tarefa a um turno' in erro
     assert 'cadastrar o modelo de passagem' in erro
     with app_module.app.app_context():
@@ -557,8 +557,9 @@ def test_abrir_chamado_oferece_as_areas_com_qr_do_local(app_module, montado):  #
     # O chamado aberto com a área do QR: o nome dela vai para "Onde?", na
     # frente do que a pessoa escreveu; a coluna da área da Passagem fica vazia.
     def abrir(titulo, **campos):
+        # Operação sem rota nem encarregado: quem abre escolhe a fila.
         j = enviar(c, '/api/v1/chamados/', {'client_id': str(cid), 'titulo': titulo,
-                                            'prioridade': 'media', **campos},
+                                            'prioridade': 'media', 'fila': 'manutencao', **campos},
                    content_type='multipart/form-data')
         assert frases(j)[0].startswith('Chamado OS-'), j
         with app_module.app.app_context():
@@ -594,7 +595,7 @@ def test_area_com_qr_de_outro_local_nao_entra_no_chamado(app_module, montado):  
         j = enviar(c, '/api/v1/chamados/', {'client_id': str(cid), 'titulo': 'Área de fora',
                                             'prioridade': 'media', 'area_id': area},
                    status=400, content_type='multipart/form-data')
-        assert j['error'] == 'A área escolhida não é deste contrato.', (area, j)
+        assert j['error'] == 'A área escolhida não é desta operação.', (area, j)
     with app_module.app.app_context():
         assert Chamado.query.filter_by(client_id=cid, titulo='Área de fora').count() == 0
 

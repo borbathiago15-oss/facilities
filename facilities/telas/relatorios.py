@@ -289,6 +289,11 @@ def api_relatorios_cliente(cid, mes):
         'local': {'id': loc.id, 'nome': loc.name}, 'cliente': d['cliente'],
         'mes': mes, 'nome_do_mes': d['nome_do_mes'].capitalize(),
         'liberado_em': _hora(registro.liberado_em) if liberado else None,
+        # A confirmação que fica na tela (quem liberou o quê, para quem) e o
+        # que ainda impede o cliente de abrir, com o que fazer.
+        'liberacao': {'texto': rel.frase_da_liberacao(registro, loc),
+                      'impedimentos': rel.por_que_o_cliente_nao_ve(loc)}
+        if liberado else None,
         'recado': registro.recado if registro and registro.recado else '',
         'pode_gerir': pode_gerir, 'mes_fechado': c['mes_fechado'],
         'mudou': [[o_que, _valor_que_mudou(antes), _valor_que_mudou(agora)]

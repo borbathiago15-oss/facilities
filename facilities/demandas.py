@@ -106,6 +106,7 @@ def demandas(client_ids, agora=None, com_visitas=True, com_pedidos=True, acompan
     from facilities.chamados import servico as chamados
     from facilities.chamados.models import (AGUARDANDO, ORIGEM_PREVENTIVA, STATUS_EM_ABERTO,
                                             Chamado)
+    from facilities.preventiva.servico import vencida_ha
     from facilities.rotas.models import SITUACOES_OCORRENCIA
     from facilities.rotas.ocorrencias import abertas, historico
     agora = agora or datetime.utcnow()
@@ -131,6 +132,7 @@ def demandas(client_ids, agora=None, com_visitas=True, com_pedidos=True, acompan
             # O chamado em aberto sem ninguém que possa atender, e a fila em
             # que ele espera — a fila mostra o selo, não um campo em branco.
             'sem_responsavel': sem_dono, 'fila_rotulo': chamados.fila_de(ch)[1],
+            'urgente': ch.prioridade == chamados.URGENTE, 'vencida': vencida_ha(ch, agora),
             'acompanhamento': chamados.acompanhamento_do_chamado(ch, agora, memo_do_chamado),
             'prazo': ch.prazo, 'estado': ch.status_rotulo,
             'situacao': _situacao(ch.prazo, agora, ch.status == AGUARDANDO),

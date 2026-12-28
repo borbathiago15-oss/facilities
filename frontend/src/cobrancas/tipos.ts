@@ -1,7 +1,7 @@
 // Os dados das telas das cobranças do cliente vistas pela equipe (Fase 5),
 // como a API /api/v1/cobrancas/... entrega (as datas já escritas como a
 // tela antiga escreve).
-import type { Abas, DadosDosAvisos, Evento, Filtro, Selo } from '../portal/tipos';
+import type { Abas, DadosDosAvisos, Evento, Filtro, Selo, ContaDaPrevia } from '../portal/tipos';
 import type { Acompanhamento } from '../Responsavel';
 
 /** Por que a lista está vazia e o que fazer (``portal.servico.lista_vazia_da_equipe``
@@ -21,6 +21,8 @@ export type DadosDaLista = {
   itens: CobrancaNaLista[];
   abas: Abas;
   vazio?: Vazio | null;
+  /** Só do administrador: as contas para conferir o portal na prévia. */
+  previa_do_portal?: ContaDaPrevia[];
 };
 
 /** A aba dos avisos pelo QR, com o motivo da lista vazia que a API manda. */

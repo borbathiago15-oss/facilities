@@ -12,12 +12,14 @@
 // o que não tem o que medir diz "Sem dados" (não zero); e a lista vazia diz
 // por quê e o que fazer.
 import { useLocation, useNavigate } from 'react-router';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, buscaDoFormulario, useFormulario } from '../cadastros/comum';
 import { SEPARADOR } from '../nomes';
 import { CorpoDoRelatorioDoMes } from '../relatorios/Relatorios';
 import { LinhasDoAcompanhamento } from '../Responsavel';
 import { SEM_DADOS, ouSemDados, plural } from '../textos';
 import { AbasDasCobrancas, AvisosPeloQr, Filtros, ListaVazia, Trilha } from './comum';
+import { NadaEEnviado, usePrevia } from './previa';
 import type {
   CobrancaNaLista, DadosDaCobranca, DadosDasCobrancas, DadosDoChamado, DadosDoInicio, DadosDoLocal,
   DadosDoRelatorio, DadosDosAvisos, DadosDosRelatorios, Nota, Selo, SemNota,
@@ -80,9 +82,21 @@ function LinhaDaCobranca({ c, borda }: { c: CobrancaNaLista; borda: string }) {
   );
 }
 
+const DICA_DA_COBRANCA = 'o número, o assunto, a operação ou a situação';
+const textosDaCobranca = (c: CobrancaNaLista) => [c.numero, c.titulo, c.local, c.situacao.texto, c.prazo];
+
+function BuscaDeCobrancas({ id, lista, total }: { id: string; lista: ReturnType<typeof useBusca<CobrancaNaLista>>; total: number }) {
+  return (
+    <CampoBusca id={id} rotulo="Buscar cobrança" dica="Número, assunto, operação ou situação" busca={lista.busca} aoMudar={lista.setBusca}
+      achados={lista.achados.length} total={total} um="cobrança" varios="cobranças" />
+  );
+}
+
 // ── Suas operações ────────────────────────────────────────────────────────
 
 export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
+  const operacoes = useBusca(dados.linhas, (x) => [x.nome, x.de_teste]);
+  const cobrancas = useBusca(dados.cobrancas, textosDaCobranca);
   return (
     <div data-tela-pronta="portal-inicio">
       <RecadosDoEnvio />
@@ -93,7 +107,9 @@ export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
       {dados.cobrancas.length > 0 && (
         <section className="fc-cartao p-0 mb-3" aria-labelledby="tit-cob">
           <h2 className="h6 fw-bold px-3 pt-3" id="tit-cob">Cobranças em andamento</h2>
-          {dados.cobrancas.map((c) => <LinhaDaCobranca c={c} borda="border-top" key={c.id} />)}
+          <div className="px-3"><BuscaDeCobrancas id="busca-cobranca-em-andamento" lista={cobrancas} total={dados.cobrancas.length} /></div>
+          {cobrancas.achados.map((c) => <LinhaDaCobranca c={c} borda="border-top" key={c.id} />)}
+          {cobrancas.buscando && !cobrancas.achados.length && <SemResultado busca={cobrancas.busca} dica={DICA_DA_COBRANCA} limpar={() => cobrancas.setBusca('')} />}
         </section>
       )}
 
@@ -101,8 +117,12 @@ export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
       {!dados.linhas.length ? (
         <div className="fc-cartao fc-vazio" data-testid="portal-vazio">Nenhuma operação ligada à sua conta ainda, por isso não há nota nem chamado para mostrar. Fale com o seu gerente na Trino para ligar a sua conta às operações do seu contrato.</div>
       ) : (
+        <>
+        <CampoBusca id="busca-operacao" rotulo="Buscar operação" dica="Nome da operação" busca={operacoes.busca} aoMudar={operacoes.setBusca}
+          achados={operacoes.achados.length} total={dados.linhas.length} um="operação" varios="operações" />
         <div className="fc-cartao p-0">
-          {dados.linhas.map((x) => (
+          {operacoes.buscando && !operacoes.achados.length && <SemResultado busca={operacoes.busca} dica="o nome da operação" limpar={() => operacoes.setBusca('')} />}
+          {operacoes.achados.map((x) => (
             <Ir className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-3 text-reset text-decoration-none" href={x.url} key={x.id}>
               <span className="fw-semibold">{x.nome}</span>
               <SeloDeTeste rotulo={x.de_teste} />
@@ -118,6 +138,7 @@ export function InicioDoPortal({ dados }: { dados: DadosDoInicio }) {
             </Ir>
           ))}
         </div>
+        </>
       )}
       <p className="small text-muted mt-2">Período de {dados.de_br} a {dados.ate_br}. A nota é a média dos indicadores que tiveram movimento no período; com o período ainda aberto e poucos itens apurados, ela espera a base para não enganar.</p>
     </div>
@@ -142,6 +163,10 @@ function Miniaturas({ fotos }: { fotos: { id: number; url: string; alt: string }
 }
 
 export function LocalDoPortal({ dados }: { dados: DadosDoLocal }) {
+  const chamados = useBusca(dados.chamados, (c) => [c.numero, c.titulo, c.situacao, c.quando]);
+  const checklists = useBusca(dados.execucoes, (e) => [e.onde, e.detalhe]);
+  const visitas = useBusca(dados.visitas, (v) => [v.nome, v.detalhe]);
+  const documentos = useBusca(dados.documentos, (d) => [d.modelo, d.nome]);
   return (
     <div data-tela-pronta="portal-local">
       <Migalhas itens={[[OPERACOES, dados.links.inicio], [dados.local.nome, null]]} />
@@ -174,8 +199,11 @@ export function LocalDoPortal({ dados }: { dados: DadosDoLocal }) {
       <section className="mb-4" aria-labelledby="tit-ch">
         <h2 className="h5 fw-bold" id="tit-ch">Chamados</h2>
         <p className="small text-muted">Os em aberto e os abertos nos últimos 90 dias.</p>
+        <CampoBusca id="busca-chamado" rotulo="Buscar chamado" dica="Número, assunto ou situação" busca={chamados.busca} aoMudar={chamados.setBusca}
+          achados={chamados.achados.length} total={dados.chamados.length} um="chamado" varios="chamados" />
         <div className="fc-cartao p-0">
-          {dados.chamados.length ? dados.chamados.map((ch) => (
+          {chamados.buscando && !chamados.achados.length && <SemResultado busca={chamados.busca} dica="o número, o assunto ou a situação" limpar={() => chamados.setBusca('')} />}
+          {dados.chamados.length ? chamados.achados.map((ch) => (
             <div className="border-bottom" key={ch.id} data-testid={`chamado-${ch.id}`}>
               <Ir className="d-flex flex-wrap gap-2 align-items-center px-3 py-2 text-reset text-decoration-none" href={ch.url}>
                 <span className="small fw-semibold">{ch.numero}</span>
@@ -203,8 +231,11 @@ export function LocalDoPortal({ dados }: { dados: DadosDoLocal }) {
 
       <section aria-labelledby="tit-ex">
         <h2 className="h5 fw-bold" id="tit-ex">Checklists dos últimos 30 dias</h2>
+        <CampoBusca id="busca-checklist" rotulo="Buscar checklist" dica="Lugar, data ou quem fez" busca={checklists.busca} aoMudar={checklists.setBusca}
+          achados={checklists.achados.length} total={dados.execucoes.length} um="checklist" varios="checklists" />
         <div className="fc-cartao p-0">
-          {dados.execucoes.length ? dados.execucoes.map((ex) => (
+          {checklists.buscando && !checklists.achados.length && <SemResultado busca={checklists.busca} dica="o lugar ou a data" limpar={() => checklists.setBusca('')} />}
+          {dados.execucoes.length ? checklists.achados.map((ex) => (
             <div className="border-bottom px-3 py-2" key={ex.id}>
               <div className="d-flex flex-wrap gap-2 align-items-center">
                 <span className="fw-semibold">{ex.onde}</span>
@@ -219,8 +250,11 @@ export function LocalDoPortal({ dados }: { dados: DadosDoLocal }) {
 
       <section className="mt-4" aria-labelledby="tit-vis">
         <h2 className="h5 fw-bold" id="tit-vis">Visitas de supervisão dos últimos 30 dias</h2>
+        <CampoBusca id="busca-visita" rotulo="Buscar visita" dica="Nome ou data" busca={visitas.busca} aoMudar={visitas.setBusca}
+          achados={visitas.achados.length} total={dados.visitas.length} um="visita" varios="visitas" />
         <div className="fc-cartao p-0">
-          {dados.visitas.length ? dados.visitas.map((v) => (
+          {visitas.buscando && !visitas.achados.length && <SemResultado busca={visitas.busca} dica="o nome ou a data" limpar={() => visitas.setBusca('')} />}
+          {dados.visitas.length ? visitas.achados.map((v) => (
             <div className="border-bottom px-3 py-2" key={v.id}>
               <div className="d-flex flex-wrap gap-2 align-items-center">
                 <span className="fw-semibold">{v.nome}</span>
@@ -235,8 +269,11 @@ export function LocalDoPortal({ dados }: { dados: DadosDoLocal }) {
       {dados.documentos.length > 0 && (
         <section className="mt-4" aria-labelledby="tit-docs">
           <h2 className="h5 fw-bold" id="tit-docs">Procedimentos (POP/FIT)</h2>
+          <CampoBusca id="busca-documento" rotulo="Buscar procedimento" dica="Nome do procedimento" busca={documentos.busca} aoMudar={documentos.setBusca}
+            achados={documentos.achados.length} total={dados.documentos.length} um="procedimento" varios="procedimentos" />
           <div className="fc-cartao p-0">
-            {dados.documentos.map((d) => (
+            {documentos.buscando && !documentos.achados.length && <SemResultado busca={documentos.busca} dica="o nome do procedimento" limpar={() => documentos.setBusca('')} />}
+            {documentos.achados.map((d) => (
               <a className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2 text-reset text-decoration-none" href={d.url} key={d.id}>
                 <i className="bi bi-file-earmark-text" aria-hidden="true"></i>
                 <span className="fw-semibold">{d.modelo}</span>
@@ -295,12 +332,16 @@ export function ChamadoDoPortal({ dados }: { dados: DadosDoChamado }) {
 // ── Os relatórios ─────────────────────────────────────────────────────────
 
 export function RelatoriosDoPortal({ dados }: { dados: DadosDosRelatorios }) {
+  const { busca, setBusca, achados, buscando } = useBusca(dados.relatorios, (r) => [r.local, r.mes]);
   return (
     <div data-tela-pronta="portal-relatorios">
       <h1 className="fc-titulo">Relatórios mensais</h1>
       <p className="fc-sub">O resumo de cada mês das suas operações: a nota, as rotinas feitas, os chamados e as fotos. Abra na tela ou baixe em PDF.</p>
+      <CampoBusca id="busca-relatorio" rotulo="Buscar relatório" dica="Operação ou mês" busca={busca} aoMudar={setBusca}
+        achados={achados.length} total={dados.relatorios.length} um="relatório" varios="relatórios" />
       <div className="fc-cartao p-0">
-        {dados.relatorios.length ? dados.relatorios.map((r) => (
+        {buscando && !achados.length && <SemResultado busca={busca} dica="o nome da operação ou o mês" limpar={() => setBusca('')} />}
+        {dados.relatorios.length ? achados.map((r) => (
           <div className="fc-fila-item" key={r.id}>
             <span className="badge text-bg-light">{r.mes}</span>
             <span className="fc-fila-tit">{r.local}</span>
@@ -351,6 +392,8 @@ function AvisosDoPortal({ dados }: { dados: DadosDosAvisos }) {
 
 function ListaDeCobrancas({ dados }: { dados: DadosDasCobrancas }) {
   const { submeter, ocupado, aviso } = useFormulario();
+  const previa = usePrevia();
+  const lista = useBusca(dados.cobrancas, textosDaCobranca);
   // Por que a lista está vazia e o que fazer (o servidor manda; a resposta
   // antiga, sem os dois, recebe os daqui).
   const vazio = dados.vazio ?? (dados.locais.length
@@ -384,14 +427,17 @@ function ListaDeCobrancas({ dados }: { dados: DadosDasCobrancas }) {
               <div className="col-12"><label className="form-label small fw-semibold" htmlFor="ctex">O que precisa ser feito</label>
                 <textarea className="form-control" id="ctex" name="texto" rows={4} maxLength={4000} required></textarea></div>
             </div>
-            <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Enviar à coordenação</button>
+            <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado || previa}>Enviar à coordenação</button>
+            <NadaEEnviado />
           </form>
         </details>
       )}
 
+      <BuscaDeCobrancas id="busca-cobranca" lista={lista} total={dados.cobrancas.length} />
       <div className="fc-cartao p-0">
+        {lista.buscando && !lista.achados.length && <SemResultado busca={lista.busca} dica={DICA_DA_COBRANCA} limpar={() => lista.setBusca('')} />}
         {dados.cobrancas.length
-          ? dados.cobrancas.map((c) => <LinhaDaCobranca c={c} borda="border-bottom" key={c.id} />)
+          ? lista.achados.map((c) => <LinhaDaCobranca c={c} borda="border-bottom" key={c.id} />)
           : <ListaVazia vazio={vazio} />}
       </div>
     </div>
@@ -400,6 +446,7 @@ function ListaDeCobrancas({ dados }: { dados: DadosDasCobrancas }) {
 
 export function CobrancaDoPortal({ dados }: { dados: DadosDaCobranca }) {
   const { submeter, ocupado, aviso } = useFormulario();
+  const previa = usePrevia();
   const agir = (acao: string) => submeter(`${API}/cobrancas/${dados.id}/${acao}`);
   return (
     <div data-tela-pronta="portal-cobranca">
@@ -419,7 +466,8 @@ export function CobrancaDoPortal({ dados }: { dados: DadosDaCobranca }) {
             <form method="post" onSubmit={agir('confirmar')}>
               <label className="form-label small" htmlFor="ctex">Comentário (opcional)</label>
               <textarea className="form-control mb-2" id="ctex" name="texto" rows={2} maxLength={4000}></textarea>
-              <button className="btn btn-success fw-bold" type="submit" disabled={ocupado}>Confirmar e encerrar</button>
+              <button className="btn btn-success fw-bold" type="submit" disabled={ocupado || previa}>Confirmar e encerrar</button>
+              <NadaEEnviado />
             </form>
           </div></div>
           <div className="col-md-6"><div className="fc-cartao h-100">
@@ -429,7 +477,8 @@ export function CobrancaDoPortal({ dados }: { dados: DadosDaCobranca }) {
               <textarea className="form-control mb-2" id="rtex" name="texto" rows={2} maxLength={4000} required></textarea>
               <label className="form-label small" htmlFor="rprazo">Novo prazo (a partir de {dados.minimo_br})</label>
               <input className="form-control mb-2" id="rprazo" name="prazo" type="date" min={dados.minimo} required />
-              <button className="btn btn-outline-danger fw-bold" type="submit" disabled={ocupado}>Reabrir</button>
+              <button className="btn btn-outline-danger fw-bold" type="submit" disabled={ocupado || previa}>Reabrir</button>
+              <NadaEEnviado />
             </form>
           </div></div>
         </div>

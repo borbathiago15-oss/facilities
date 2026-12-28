@@ -415,7 +415,8 @@ def _valor_do_parametro(nome, ids, entidade=None, endpoint=''):
         por_portal = {'cid': ids['local'], 'chamado_id': ids['chamado'], 'fid': ids['foto'],
                       'cobid': ids['cobranca'], 'acao': 'confirmar',
                       'vfid': ids['foto_visita'], 'mes': ids['mes_relatorio'],
-                      'formato': 'pdf', 'did': ids['documento']}
+                      'formato': 'pdf', 'did': ids['documento'],
+                      'oid': ids['ocorrencia_publica']}
         if nome in por_portal:
             return por_portal[nome]
     mapa = {

@@ -784,6 +784,7 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-ocor-em_atendimento { background: var(--info); color: #fff; }
 .fc-ocor-resolvida { background: var(--ok); color: #fff; }
 .fc-ocor-legado { background: #6c757d; color: #fff; }
+.fc-ocor-nao_realizada { background: var(--perigo-fundo); color: var(--perigo); border: 1px solid var(--perigo-borda); }
 /* Elogio pelo QR (27/10/2026): cinco estrelas grandes, sem JavaScript. A
    fila está virada (5 → 1 no HTML): a escolhida acende ela e as de antes.
    Teste 360-3: a estrela por escolher é um CONTORNO escuro (era cinza-claro

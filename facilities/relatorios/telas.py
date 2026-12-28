@@ -198,22 +198,29 @@ def acao_agir(cid, mes, acao, dados):
                     'Voltou para a amostra automática de fotos.'),
         'recado': (lambda: rel.salvar_recado(loc.id, primeiro, dados.get('recado'),
                                              current_user), 'Recado salvo.'),
-        'liberar': (lambda: rel.liberar(loc.id, primeiro, current_user),
-                    'Relatório liberado: o cliente já vê no portal, nesta versão.'),
+        'liberar': (lambda: rel.liberar(loc.id, primeiro, current_user), None),
         'recolher': (lambda: rel.recolher(loc.id, primeiro, current_user),
-                     'Relatório recolhido: o cliente deixa de ver até liberar de novo.'),
+                     'Relatório retirado do cliente: ele deixa de ver até você liberar de novo.'),
     }
     if acao not in passos:
         abort(404)
     fazer, ok = passos[acao]
     try:
-        fazer()
+        feito = fazer()
         db.session.commit()
     except RegraDoRelatorio as erro:
         db.session.rollback()
         flash(erro.mensagem, 'danger')
         return destino
-    flash(ok, 'success')
+    if acao != 'liberar':
+        flash(ok, 'success')
+        return destino
+    # A confirmação diz o que foi liberado, para quem, quando e por quem. Se o
+    # cliente ainda não consegue abrir, a tela não promete que ele já vê.
+    impedimentos = rel.por_que_o_cliente_nao_ve(loc)
+    flash(rel.frase_da_liberacao(feito, loc), 'success')
+    for motivo in impedimentos:
+        flash(motivo, 'warning')
     return destino
 
 

@@ -3,6 +3,7 @@
 // templates/cadastros/local.html, com os mesmos textos, campos e classes).
 // A gestão cadastra nos locais da carteira; a diretoria só consulta.
 import { useLocation, useParams } from 'react-router';
+import { ROTULO_CLIENTE, ROTULO_CONTRATO, juntar, mesmoNome } from '../nomes';
 import { CodigoDoQr, Ir, Migalhas, Pagina, RecadosDoEnvio, useFormulario } from './comum';
 import { Trilha } from './Cadastros';
 import type { Ambiente, DadosDaTrilha, DadosDoLocal, Equipamento, Ponto, Setor } from './tipos';
@@ -198,9 +199,14 @@ export function Local({ dados: d }: { dados: DadosDoLocal }) {
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">{loc.nome}</h1>
       <p className="fc-sub">
-        {loc.cliente ? `Cliente ${loc.cliente}` : 'Sem cliente ligado'}
-        {loc.estado && ` · ${loc.estado}`}
-        {loc.subcentro && ` · subcentro ${loc.subcentro}`}
+        {/* Cliente › Contrato › Operação (o título). O contrato com o nome do
+            cliente não se repete, como na etiqueta. */}
+        {juntar(
+          loc.cliente ? `${ROTULO_CLIENTE} ${loc.cliente}` : 'Sem cliente ligado',
+          loc.contrato && !mesmoNome(loc.contrato, loc.cliente) ? `${ROTULO_CONTRATO} ${loc.contrato}` : null,
+          loc.estado,
+          loc.subcentro ? `subcentro ${loc.subcentro}` : null,
+        )}
       </p>
 
       <div className="d-flex flex-wrap gap-2 mb-3">

@@ -121,6 +121,23 @@ describe('a lista das cobranças da equipe', () => {
       'Nenhum aviso pelo QR nas suas operações. Os avisos aparecem aqui quando alguém lê o QR de um ponto e avisa um problema.');
   });
 
+  it('a lista longa dos avisos pelo QR tem busca: acha pelo local ou pelo problema', async () => {
+    const avisos: DadosDosAvisosDaEquipe = {
+      aba: 'qr', situacao: '', abas: ABAS, filtros: [['Todos', '/novo/cobrancas/?aba=qr', true]],
+      avisos: Array.from({ length: 9 }, (_, i) => ({ id: 60 + i, status: 'recebida', situacao: 'Recebida',
+        titulo: i === 4 ? 'Vaso entupido' : `Sujeira ${i}`, onde: i === 4 ? 'CD 1 · Vestiário' : 'CD 1 · Copa',
+        texto: null, quando: '27/12 08:00' })) };
+    abrir(<ListaDasCobrancas dados={avisos} />);
+    await userEvent.type(screen.getByLabelText('Buscar aviso'), 'vestiario');
+    expect(screen.getByText('Vaso entupido')).toBeInTheDocument();
+    expect(screen.queryByText('Sujeira 0')).toBeNull();
+    await userEvent.clear(screen.getByLabelText('Buscar aviso'));
+    await userEvent.type(screen.getByLabelText('Buscar aviso'), 'nada disso');
+    expect(screen.getByTestId('busca-sem-resultado')).toBeInTheDocument();
+    // A lista escondida pela busca não é "nenhum aviso".
+    expect(screen.queryByTestId('lista-vazia')).toBeNull();
+  });
+
   it('cada cobrança traz responsável, previsão e próximo passo; sem quem responda, o alerta', () => {
     const base = lista().itens[0];
     abrir(<ListaDasCobrancas dados={lista({ itens: [

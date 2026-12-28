@@ -105,6 +105,13 @@ export function marcarChegadaLocal(usuario: number, localId: number, h: string, 
   c[localId] = { hora: h, data: hojeEmBrasilia(new Date(agora)), em: agora, guardada: true };
   gravarJson(chaveChegada(usuario), c);
 }
+/** O servidor recusou a chegada que estava só no aparelho: a marca sai, e a
+ * pessoa volta a ter de confirmar. */
+export function desmarcarChegadaLocal(usuario: number, localId: number) {
+  const c = lerJson<Record<string, Chegada>>(chaveChegada(usuario));
+  delete c[localId];
+  gravarJson(chaveChegada(usuario), c);
+}
 /** "às 07:02" — ou "ontem às 22:05", quando a chegada guardada não é de hoje
  * (a do servidor traz só a hora). */
 export function quandoChegou(ch: Chegada, agora = new Date()): string {

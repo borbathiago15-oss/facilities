@@ -196,6 +196,27 @@ describe('a lista', () => {
     expect(screen.getByTestId('busca-sem-resultado')).toBeInTheDocument();
   });
 
+  it('o urgente sem responsável leva o nome do alerta dele na linha do chamado', () => {
+    abrir(<Lista dados={lista({ chamados: [resumo({ ...NA_FILA, prioridade: 'urgente', prioridade_rotulo: 'Urgente' })] })} />, '/chamados/');
+    expect(screen.getByTestId('sem-responsavel')).toHaveTextContent('Chamado urgente não atribuído · fila Manutenção');
+    expect(screen.getByTestId('sem-responsavel')).toHaveClass('badge', 'text-bg-danger');
+  });
+
+  it('a lista longa dos avisos do QR tem busca: acha pelo local ou pelo problema', async () => {
+    const avisos = Array.from({ length: 9 }, (_, i) => ({ id: 40 + i, titulo: i === 4 ? 'Vaso entupido' : `Sujeira ${i}`,
+      onde: i === 4 ? 'CD 1 · Vestiário' : 'CD 1 · Copa', situacao: 'Recebida', quando: '27/12 08:00', prazo: null,
+      atrasada: false, responsavel: null, url: '/novo/rotas/locais/3/dia' }));
+    abrir(<Lista dados={lista({ avisos_do_qr: avisos })} />, '/chamados/');
+    const secao = screen.getByTestId('avisos-do-qr');
+    await userEvent.type(within(secao).getByLabelText('Buscar aviso'), 'vestiario');
+    expect(within(secao).getByText('Vaso entupido')).toBeInTheDocument();
+    expect(within(secao).queryByText('Sujeira 0')).toBeNull();
+    expect(within(secao).getByTestId('busca-avisos-qr-achados')).toHaveTextContent('1 de 9 avisos');
+    await userEvent.clear(within(secao).getByLabelText('Buscar aviso'));
+    await userEvent.type(within(secao).getByLabelText('Buscar aviso'), 'nada disso');
+    expect(within(secao).getByTestId('busca-sem-resultado')).toBeInTheDocument();
+  });
+
   it('o filtro vai ao endereço com o formulário inteiro, como o GET da antiga', async () => {
     abrir(<Lista dados={lista()} />, '/chamados/');
     await userEvent.selectOptions(screen.getByLabelText('Categoria'), 'eletrica');
@@ -356,6 +377,15 @@ describe('abrir', () => {
     expect((chamadas[0].init!.body as FormData).get('fila')).toBe('limpeza');
   });
 
+  it('escolhida a prioridade urgente, o alerta antes de salvar é o do urgente', async () => {
+    abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, so_voce: false,
+      pessoas: [{ nome: 'Gustavo', perfil: 'Gerente' }], responsavel: NINGUEM, regua: REGUA } }} />, '/chamados/novo');
+    expect(screen.getByTestId('chamado-nao-atribuido')).toHaveTextContent('Chamado não atribuído.');
+    await userEvent.selectOptions(screen.getByLabelText('Prioridade'), 'urgente');
+    expect(screen.getByTestId('chamado-nao-atribuido')).toHaveTextContent('Chamado urgente não atribuído.');
+    expect(screen.getByLabelText(/Fila de atendimento/)).toBeRequired();
+  });
+
   it('envia o formulário (com as fotos) e vai ao chamado com o recado', async () => {
     respostas['/api/v1/chamados/'] = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Chamado OS-00009 aberto.' }], destino: '/novo/chamados/9' } };
     abrir(<Novo dados={{ ...dados, client_id: 3, avisados: { client_id: 3, pessoas: [], so_voce: true } }} />, '/chamados/novo');
@@ -450,6 +480,23 @@ describe('o chamado', () => {
     expect(within(linhas).getByTestId('proximo-passo')).toHaveTextContent('Atribuir um responsável');
     expect(screen.getByText('Fila').nextElementSibling).toHaveTextContent('Manutenção');
     expect(screen.getByText('Operação').nextElementSibling).toHaveTextContent('Grupo GL · CD 1 · Limpeza');
+  });
+
+  it('o urgente sem responsável traz no detalhe o alerta do urgente', () => {
+    abrir(<Ver dados={chamado({ chamado: { ...chamado().chamado, ...NA_FILA, prioridade: 'urgente', prioridade_rotulo: 'Urgente' } })} />, '/chamados/7');
+    const alerta = screen.getByTestId('chamado-nao-atribuido');
+    expect(alerta).toHaveTextContent('Chamado urgente não atribuído. Está na fila Manutenção.');
+    expect(alerta).toHaveClass('alert-danger');
+  });
+
+  it('o histórico comprido tem busca: acha pela pessoa ou pelo texto', async () => {
+    const eventos = Array.from({ length: 9 }, (_, i) => ({ tipo: 'comentario', autor: i === 4 ? 'Sueli' : 'Ana',
+      rotulo: 'comentou', quando: '01/11/2026 08:00', texto: i === 4 ? 'Peça encomendada' : `Passo ${i}` }));
+    abrir(<Ver dados={chamado({ eventos })} />, '/chamados/7');
+    await userEvent.type(screen.getByLabelText('Buscar no histórico'), 'encomendada');
+    expect(screen.getByText('Peça encomendada')).toBeInTheDocument();
+    expect(screen.queryByText('Passo 0')).toBeNull();
+    expect(screen.getByTestId('busca-historico-achados')).toHaveTextContent('1 de 9 registros');
   });
 
   it('com responsável, sem alerta: a ação vira "Trocar responsável", fechada, com o atual escolhido', () => {
@@ -648,6 +695,18 @@ describe('as demandas', () => {
     expect(screen.getAllByText('Atrasada')[0].closest('a')).toHaveAttribute('aria-current', 'true');
   });
 
+  it('o urgente sem dono leva o alerta do urgente, e a preventiva vencida diz há quantos dias', () => {
+    abrir(<Demandas dados={{ ...dados, itens: [
+      { ...dados.itens[0], urgente: true, sem_responsavel: true, fila_rotulo: 'Manutenção' },
+      { ...dados.itens[0], tipo: 'preventiva', tipo_rotulo: 'Preventiva', titulo: 'Preventiva: Filtro', link: '/novo/chamados/8',
+        vencida: 'Vencida há 3 dias' }] }} />);
+    const torneira = screen.getByText('Torneira').closest('a')!;
+    expect(within(torneira).getByTestId('demanda-sem-responsavel')).toHaveTextContent('Chamado urgente não atribuído · fila Manutenção');
+    expect(within(torneira).queryByTestId('demanda-vencida')).toBeNull();
+    const filtro = screen.getByText('Preventiva: Filtro').closest('a')!;
+    expect(within(filtro).getByTestId('demanda-vencida')).toHaveTextContent('Vencida há 3 dias');
+  });
+
   it('a fila vazia diz por quê: nada esperando, ou o filtro escondeu — e o que fazer', () => {
     const { unmount } = abrir(<Demandas dados={{ ...dados, itens: [], situacao: '' }} />);
     expect(screen.getByTestId('demandas-vazias')).toHaveTextContent('Nenhuma demanda esperando. Tudo em dia.');
@@ -684,6 +743,24 @@ describe('a preventiva', () => {
       rotina: { a_cada_min: 5, parada: false, ultima: '02/11/2026 às 09:35' }, pode_abrir: true,
       links: { pontos: '/novo/cadastros/locais/3', checklists: '/novo/rotas/locais/3' }, ...extra };
   }
+
+  it('a ordem vencida e não feita mostra há quantos dias, o responsável, a previsão e o próximo passo', () => {
+    const base = prev();
+    abrir(<Preventiva dados={prev({ planos: [{ ...base.planos[0], ciclos: [
+      { vencimento: '30/10/2026', quando: 'Venceu em 30/10/2026', vencido: true, atraso: 'Vencida há 3 dias',
+        acompanhamento: { responsavel: COM_O_CAIO, previsao: { ...PREVISAO, texto: '30/10/2026 às 23:59', vencida: true },
+          proximo_passo: 'Caio faz o checklist no aplicativo, lendo o QR do ponto: a preventiva está vencida.' },
+        chamado: { url: '/novo/chamados/8', numero: 'OS-00008', status_rotulo: 'Aberto' } },
+      base.planos[0].ciclos[0]] }] })} />);
+    const ordem = screen.getByRole('link', { name: 'OS-00008' }).closest('li')!;
+    expect(within(ordem).getByTestId('ordem-vencida')).toHaveTextContent('Vencida há 3 dias');
+    expect(within(ordem).getByTestId('responsavel')).toHaveTextContent('Caio');
+    expect(within(ordem).getByTestId('previsao')).toHaveTextContent('30/10/2026 às 23:59 (vencida)');
+    expect(within(ordem).getByTestId('proximo-passo')).toHaveTextContent('a preventiva está vencida');
+    // A ordem em dia continua numa linha só.
+    expect(screen.getAllByTestId('ordem-vencida')).toHaveLength(1);
+    expect(screen.getAllByTestId('acompanhamento')).toHaveLength(1);
+  });
 
   it('diz o dia e a hora em que a ordem abre, e a última passada da rotina', () => {
     abrir(<Preventiva dados={prev()} />);

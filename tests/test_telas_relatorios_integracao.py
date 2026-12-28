@@ -421,7 +421,7 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
     assert d == {
         'mes': MES, 'nome_do_mes': 'Setembro de 2026', 'cliente': 'Grupo GL',
         'local': {'id': a, 'nome': 'Shopping Centro'}, 'liberado_em': None,
-        'pode_gerir': True, 'mes_fechado': True, 'mudou': [], 'recado': '',
+        'liberacao': None, 'pode_gerir': True, 'mes_fechado': True, 'mudou': [], 'recado': '',
         # O PDF e o Excel: os endereços de sempre, no servidor.
         'links': {'inicio': f'/novo/relatorios/?mes={MES}', 'pdf': url + '/arquivo.pdf',
                   'xlsx': url + '/arquivo.xlsx',
@@ -516,11 +516,19 @@ def test_os_envios_do_relatorio_gravam_e_recusam(app_module, cena, auth_client):
     with app_module.app.app_context():
         assert rel.relatorio_do_mes(a, tempo.hoje().replace(day=1)) is None
     # Liberar; depois um número muda, e a tela avisa o que mudou desde a liberação.
-    envia('liberar', 'success', 'Relatório liberado: o cliente já vê no portal, nesta versão.')
+    r, j = _nova(c, f'{api}/liberar')
+    assert r.status_code == 200 and j['destino'] == volta and 'error' not in j, j
     with app_module.app.app_context():
         r = rel.relatorio_do_mes(a, SETEMBRO)
         assert r.liberado_em is not None and r.congelado_json
         liberado_em = tempo.fmt(r.liberado_em)
+        confirmacao = ('Relatório de setembro de 2026 liberado para Grupo GL em '
+                       f'{tempo.fmt(r.liberado_em, "%d/%m/%Y às %H:%M")} por '
+                       f'{r.quem_liberou.name}.')
+    # A confirmação; e, sem portal ligado nem conta de cliente, os dois avisos.
+    assert j['recados'][0] == {'tipo': 'success', 'texto': confirmacao}
+    assert [x['tipo'] for x in j['recados'][1:]] == ['warning', 'warning']
+    with app_module.app.app_context():
         db.session.add(ElogioPublico(client_id=a, ponto_id=cena['ponto'], nota=5,
                                      criado_em=datetime(2026, 9, 20, 15)))
         db.session.commit()
@@ -528,7 +536,8 @@ def test_os_envios_do_relatorio_gravam_e_recusam(app_module, cena, auth_client):
     assert d['liberado_em'] == liberado_em and re.fullmatch(r'\d\d/\d\d/\d{4} \d\d:\d\d',
                                                            liberado_em)
     assert d['mudou'] == [['Elogios do público', '0', '1']]
-    envia('recolher', 'success', 'Relatório recolhido: o cliente deixa de ver até liberar de novo.')
+    envia('recolher', 'success',
+          'Relatório retirado do cliente: ele deixa de ver até você liberar de novo.')
     with app_module.app.app_context():
         assert rel.relatorio_do_mes(a, SETEMBRO).liberado_em is None
     assert fabrica.ler(c, api)['liberado_em'] is None

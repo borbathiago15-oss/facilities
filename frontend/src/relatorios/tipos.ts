@@ -100,6 +100,9 @@ export type CorpoDoRelatorio = {
 export type DadosDoRelatorio = {
   local: { id: number; nome: string }; cliente: string | null; mes: string; nome_do_mes: string;
   liberado_em: string | null; recado: string; pode_gerir: boolean; mes_fechado: boolean;
+  /** Quem liberou o quê, para quem e quando; ``impedimentos`` = o que ainda
+   *  impede o cliente de abrir o portal (com o que fazer). Nulo sem liberação. */
+  liberacao?: { texto: string; impedimentos: string[] } | null;
   mudou: [string, string, string][];
   corpo: CorpoDoRelatorio;
   escolha: { todas: (Foto & { escolhida: boolean })[]; automatica: boolean; fotos_max: number } | null;

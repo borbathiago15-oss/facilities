@@ -407,6 +407,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   // Os locais de quem já trabalha aqui e "incluir quem já tem acesso": o
   // envio comum (recado e volta à tela), não o do convite.
   const locais = useFormulario();
+  const equipe = useBusca(dados.equipe, (u) => [u.nome, u.perfil, u.portal, ...u.locais_nomes]);
   const campos = camposDaFuncao(papel);
   const convidar = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
@@ -483,7 +484,12 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                 não conta de novo como "convite". */}
             <h2 className="h6 fw-bold px-3 pt-3" data-testid="conta-da-equipe">Quem já trabalha aqui{dados.andamento ? ` (${dados.andamento.pessoas ?? dados.andamento.equipe}${dados.andamento.convites > 0 ? `, ${dados.andamento.convites} com convite pendente` : ''})` : ''}</h2>
             <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos das operações marcadas para ela. Uma pessoa pode ter várias operações, e dá para mudar depois.</p>
-            {dados.equipe.length ? dados.equipe.map((u) => (
+            <div className="px-3">
+              <CampoBusca id="busca-equipe" rotulo="Buscar pessoa" dica="Nome, função ou operação" busca={equipe.busca} aoMudar={equipe.setBusca}
+                achados={equipe.achados.length} total={dados.equipe.length} um="pessoa" varios="pessoas" />
+            </div>
+            {equipe.buscando && !equipe.achados.length && !!dados.equipe.length && <SemResultado busca={equipe.busca} dica="nome, função ou operação" />}
+            {dados.equipe.length ? equipe.achados.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>
                 <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span>{u.pendente && <span className="badge text-bg-warning">convite pendente</span>}</div>
                 {u.portal

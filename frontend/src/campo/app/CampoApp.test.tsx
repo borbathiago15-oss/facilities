@@ -325,7 +325,7 @@ describe('o material', () => {
     const foto = new File(['x'], 'f.jpg', { type: 'image/jpeg' });
     await userEvent.upload(screen.getByLabelText('Foto (opcional)'), foto);
     await userEvent.type(screen.getByLabelText('O que precisa'), 'saco de lixo');
-    await userEvent.click(screen.getByRole('button', { name: /Avisar o gestor/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Avisar a gestão/ }));
     await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/campo/materiais/pedido')).toBe(true));
     const p = corpo('/api/v1/campo/materiais/pedido');
     expect(p.get('texto')).toBe('saco de lixo');

@@ -9,7 +9,8 @@ from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.core.acesso import allowed_client_ids_or_none, clientes_visiveis, require_client
+from facilities.core.acesso import (allowed_client_ids_or_none, clientes_visiveis, id_do_caminho,
+                                    require_client)
 from facilities.core.models import Client
 from facilities.materiais import servico
 from facilities.materiais.models import (CONSUMO, TIPOS_MOVIMENTO, Material, MovimentoEstoque,
@@ -30,7 +31,7 @@ def _so_gestao():
 
 
 def _local(cid):
-    loc = db.get_or_404(Client, cid)
+    loc = db.get_or_404(Client, id_do_caminho(cid))
     if loc.is_deleted:
         abort(404)
     require_client(loc.id)
@@ -109,10 +110,27 @@ def contexto_local(cid):
     _so_quem_ve_custo()
     loc = _local(cid)
     saldos = servico.saldos(loc.id)
+    minimos = servico.minimos(loc.id)
     materiais = Material.query.filter_by(is_active=True).order_by(Material.nome).all()
+    # O saldo lista o que já teve movimento e o que tem mínimo definido (nunca
+    # lançado = saldo zero: pede reposição).
+    com_saldo = [m for m in Material.query.order_by(Material.nome)
+                 if m.id in saldos or (m.is_active and m.id in minimos)]
+    for m in com_saldo:
+        saldos.setdefault(m.id, servico.Decimal('0.000'))
+    # O alerta é só do material ativo: o desativado saiu das listas.
+    niveis = {}
+    for m in com_saldo:
+        if not m.is_active:
+            continue
+        minimo = minimos.get(m.id)
+        alerta = servico.alerta_do_saldo(saldos[m.id], minimo)
+        niveis[m.id] = {
+            'minimo': minimo, 'alerta': alerta,
+            'sugerida': servico.sugestao_de_reposicao(saldos[m.id], minimo) if alerta else None}
     return dict(
-        local=loc, materiais=materiais, saldos=saldos,
-        com_saldo=[m for m in Material.query.order_by(Material.nome) if m.id in saldos],
+        local=loc, materiais=materiais, saldos=saldos, com_saldo=com_saldo, niveis=niveis,
+        pedidos_abertos=servico.pedidos_abertos_por_material(loc.id),
         movimentos=MovimentoEstoque.query.filter_by(client_id=loc.id)
         .order_by(MovimentoEstoque.criado_em.desc()).limit(50).all(),
         rotas=Rota.query.filter_by(client_id=loc.id, is_active=True).order_by(Rota.nome).all(),
@@ -136,6 +154,39 @@ def acao_movimento(cid, dados):
           f'{mov.material.nome}. Saldo agora: '
           f'{fmt_qtd(servico.saldo(loc.id, mov.material_id))} {mov.material.unidade}.',
           'success')
+    return destino
+
+
+def acao_minimo(cid, dados):
+    """A gestão define (ou tira) o mínimo de um material na operação."""
+    loc = _local(cid)
+    _so_gestao()
+    destino = url_for('materiais.local', cid=loc.id)
+    try:
+        mat, minimo = servico.definir_minimo(current_user, loc, dados)
+        db.session.commit()
+    except RegraDoMaterial as erro:
+        return _recusa(erro, destino)
+    if minimo is None:
+        flash(f'{mat.nome}: sem mínimo nesta operação. O aviso sai quando o saldo zerar.',
+              'success')
+    else:
+        flash(f'{mat.nome}: mínimo de {fmt_qtd(minimo)} {mat.unidade} nesta operação.',
+              'success')
+    return destino
+
+
+def acao_reposicao(cid, dados):
+    """O pedido de reposição feito na tela de estoque, do alerta."""
+    loc = _local(cid)
+    _so_gestao()
+    destino = url_for('materiais.local', cid=loc.id)
+    try:
+        p = servico.pedir_reposicao(current_user, loc, dados)
+        db.session.commit()
+    except RegraDoMaterial as erro:
+        return _recusa(erro, destino)
+    flash(*servico.recado_do_pedido(p))
     return destino
 
 

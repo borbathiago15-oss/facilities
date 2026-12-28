@@ -305,7 +305,7 @@ def test_servidor_recusa_a_mesma_pessoa_e_o_mesmo_login_duas_vezes(app_module,
     # A mesma pessoa, escrita de outro jeito (caixa, acento, espaços).
     for nome in ('Bia Lima', '  bia   LIMA ', 'Bía Lima'):
         j = enviar(c, api, {'nome': nome, 'funcao': 'ASG'}, status=400)
-        assert j['error'].startswith('Bia Lima já está na equipe deste local.'), nome
+        assert j['error'].startswith('Bia Lima já está na equipe desta operação.'), nome
     # Homônimos de verdade: as duas matrículas distinguem.
     enviar(c, api, {'nome': 'Fábio Dias', 'matricula': '100'})
     enviar(c, api, {'nome': 'Fabio Dias', 'matricula': '200'})
@@ -977,7 +977,9 @@ def test_migracao_sem_os_clientes_do_teste_nao_faz_nada(app_module):
 def test_migracao_confere_todas_as_tabelas_que_apontam_para_o_cliente(app_module):
     """A conferência de "está vazio" lê do banco TODA chave estrangeira para
     ``contratantes`` — se nascer uma tabela nova ligada ao cliente, ela entra
-    sozinha. Hoje são estas três."""
+    sozinha. As três que existiam quando a limpeza rodou têm rótulo;
+    ``contratos`` nasceu depois (migração c3f9a1d5e7b2), quando a limpeza já
+    tinha acontecido."""
     from app import db
     with app_module.app.app_context():
         insp = sa.inspect(db.engine)
@@ -985,9 +987,9 @@ def test_migracao_confere_todas_as_tabelas_que_apontam_para_o_cliente(app_module
                          if not t.startswith('_quarentena_')
                          for fk in insp.get_foreign_keys(t) if fk['referred_table'] == 'contratantes'
                          for c in fk['constrained_columns'])
-    assert apontam == [('clients', 'contratante_id'), ('convites', 'cliente_id'),
-                       ('users', 'cliente_id')]
-    assert set(MIG.ROTULOS) == set(apontam)
+    assert apontam == [('clients', 'contratante_id'), ('contratos', 'contratante_id'),
+                       ('convites', 'cliente_id'), ('users', 'cliente_id')]
+    assert set(apontam) - set(MIG.ROTULOS) == {('contratos', 'contratante_id')}
     assert MIG.NOMES == (MU, NU, XI) and MIG.down_revision == 'a9c4e7f1b2d6'
 
 
