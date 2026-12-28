@@ -3,9 +3,10 @@
 // As mesmas classes da tela antiga (campo/base_app.html).
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { Eu } from '../api';
+import { chamar, type Eu } from '../api';
 import { copiaDeOutroDia, quandoDaCopia, useCopiaEmUso } from '../copia';
 import { useComSinal } from '../sinal';
+import { sincronizarOperador, useOperador } from './operador';
 import { Presenca } from './Presenca';
 
 type Links = { ler_qr: string; site: string; instalar: string; passagem: string | null; chamados: string | null };
@@ -44,6 +45,17 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
     };
   }, []);
 
+  // Celular compartilhado: a troca feita sem sinal é registrada assim que ele
+  // volta, e a lista de nomes fica guardada no aparelho para trocar sem sinal.
+  const conta = eu.id;
+  const operador = useOperador(conta);
+  useEffect(() => {
+    if (!comSinal || !conta) return;
+    void sincronizarOperador(conta);
+    chamar('/campo/operadores').catch(() => {});
+  }, [comSinal, conta]);
+
+  const noOperador = /^\/app\/operador\/?$/.test(local.pathname);
   const noInicio = local.pathname === '/app' || local.pathname === '/app/';
   const noLeitor = /^\/app\/ler-qr\/?$/.test(local.pathname);
 
@@ -95,10 +107,22 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
             {' '}O que você fizer fica guardado no aparelho e sobe sozinho quando o sinal voltar.
           </div>
         )}
+        {/* Sempre à vista: quem está operando o aparelho e como trocar. */}
+        {!noOperador && (
+          <div className="d-flex align-items-center gap-2 border rounded bg-white px-2 py-1 mb-2 small" data-testid="quem-opera">
+            <i className="bi bi-person-badge" aria-hidden="true"></i>
+            <span className="text-break flex-grow-1">
+              Operando: <b>{operador ? operador.nome : eu.nome}</b>
+              {operador?.rota ? `, na rota ${operador.rota}` : ''}
+              {operador ? '' : ' (a conta deste aparelho)'}
+            </span>
+            <Link className="btn btn-outline-primary btn-sm fw-semibold" to="/app/operador">Trocar</Link>
+          </div>
+        )}
         {children}
       </main>
 
-      <Presenca />
+      <Presenca conta={conta} />
       <nav className="fc-app-nav" aria-label="Aplicativo de campo">
         <Link to="/app" className={noInicio ? 'ativo' : undefined} aria-current={noInicio ? 'page' : undefined}>
           <i className="bi bi-house" aria-hidden="true"></i><span>Início</span>

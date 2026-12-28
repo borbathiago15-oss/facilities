@@ -6,6 +6,7 @@ import { diaDe, diaRelativo, eHoje, hojeEmBrasilia } from '../../datas';
 import { juntar, semRepetir, SEPARADOR } from '../../nomes';
 import { plural } from '../../textos';
 import type { DadosDoTurno, ItemDoChecklist, LocalDaCarteira, Chegada, Tarefa, Troca, Versao } from './tipos';
+import type { Operador } from '../operador';
 
 export type Situacao = { cod: string; rotulo: string };
 /** As tarefas que este aparelho já guardou/enviou: id → rótulo. */
@@ -14,7 +15,7 @@ export type Feitas = Record<string, string>;
 // ── As chaves do aparelho: as MESMAS da tela antiga, para as duas telas
 // conviverem no mesmo celular. ───────────────────────────────────────────
 export const chaveFeitas = (usuario: number) => `trino-turno-feitas-${usuario}`;
-export const chaveChegada = (usuario: number) => `trino-turno-chegada-${usuario}`;
+export const chaveChegada = (usuario: number | string) => `trino-turno-chegada-${usuario}`;
 export const chaveTroca = (usuario: number) => `trino-turno-troca-${usuario}`;
 // O motivo escolhido antes de ir ler o QR da outra área vale por 30 min.
 export const VALIDADE_TROCA_MS = 30 * 60000;
@@ -90,7 +91,8 @@ export const VALIDADE_CHEGADA_MS = 12 * 60 * 60000;
 /** A chegada no local: a do servidor, ou a guardada no aparelho (sem sinal)
  * hoje — ou ontem, há menos de ``VALIDADE_CHEGADA_MS`` (o turno que vira a
  * noite). ``agora``: para o teste. */
-export function chegadaDe(usuario: number, local: LocalDaCarteira | null, agora = Date.now()): Chegada | null {
+export function chegadaDe(usuario: number | string, local: LocalDaCarteira | null,
+                          agora = Date.now()): Chegada | null {
   if (!local) return null;
   if (local.chegada) return local.chegada;
   const m = lerJson<Record<string, Chegada>>(chaveChegada(usuario))[local.id];
@@ -100,14 +102,14 @@ export function chegadaDe(usuario: number, local: LocalDaCarteira | null, agora 
 }
 /** A chegada confirmada SEM SINAL: fica marcada no aparelho como guardada —
  * a tela diz que ainda não foi confirmada, até o servidor registrá-la. */
-export function marcarChegadaLocal(usuario: number, localId: number, h: string, agora = Date.now()) {
+export function marcarChegadaLocal(usuario: number | string, localId: number, h: string, agora = Date.now()) {
   const c = lerJson<Record<string, Chegada>>(chaveChegada(usuario));
   c[localId] = { hora: h, data: hojeEmBrasilia(new Date(agora)), em: agora, guardada: true };
   gravarJson(chaveChegada(usuario), c);
 }
 /** O servidor recusou a chegada que estava só no aparelho: a marca sai, e a
  * pessoa volta a ter de confirmar. */
-export function desmarcarChegadaLocal(usuario: number, localId: number) {
+export function desmarcarChegadaLocal(usuario: number | string, localId: number) {
   const c = lerJson<Record<string, Chegada>>(chaveChegada(usuario));
   delete c[localId];
   gravarJson(chaveChegada(usuario), c);
@@ -118,7 +120,7 @@ export function quandoChegou(ch: Chegada, agora = new Date()): string {
   const dia = ch.data ? diaRelativo(ch.data, agora) : 'hoje';
   return dia && dia !== 'hoje' ? `${dia} às ${ch.hora}` : `às ${ch.hora}`;
 }
-export function exigeChegada(usuario: number, local: LocalDaCarteira | null) {
+export function exigeChegada(usuario: number | string, local: LocalDaCarteira | null) {
   return !!(local && local.entrada && !chegadaDe(usuario, local));
 }
 
@@ -136,6 +138,39 @@ export function situacao(t: Tarefa, situacoes: Record<string, string>, feitas: F
   return { cod: 'atrasada', rotulo: 'Atrasada' };
 }
 
+// ── O celular compartilhado ─────────────────────────────────────────────
+/** A quem pertence a chegada neste aparelho: à pessoa que o assumiu naquela
+ * operação ou, sem ninguém escolhido, à conta. */
+export function donoDaChegada(usuario: number, op: Operador | null, localId: number): number | string {
+  return op && op.local_id === localId ? `${usuario}-${op.chave}` : usuario;
+}
+/** Os dados da tela vistos por quem assumiu o aparelho: "Sua" é a tarefa da
+ * rota assumida, e a chegada é a da pessoa (não a da conta). Os registros já
+ * feitos não mudam. */
+export function comOperador(dados: DadosDoTurno, op: Operador | null): DadosDoTurno {
+  if (!op) return dados;
+  return {
+    ...dados,
+    // Na operação assumida a lista é SÓ a da pessoa: sem tarefa dela, não
+    // aparecem as de outro turno no lugar.
+    operando_local: op.local_id,
+    preventivas: (dados.preventivas || []).map((x) => (dados.pontos[x.ponto]?.local_id !== op.local_id ? x : {
+      ...x, minha: !!op.user_id && x.responsavel_id === op.user_id,
+    })),
+    tarefas: dados.tarefas.map((t) => (t.local_id !== op.local_id ? t : {
+      ...t,
+      minha: op.rota_id ? t.rota_id === op.rota_id
+        : op.user_id ? t.user_id === op.user_id : t.funcionario_id === op.funcionario_id,
+    })),
+    locais: dados.locais.map((l) => (l.id !== op.local_id ? l : {
+      ...l, chegada: l.chegadas_operadores?.[op.chave] ?? null,
+    })),
+    ocorrencias: (dados.ocorrencias || []).map((o) => (dados.pontos[o.ponto]?.local_id !== op.local_id ? o : {
+      ...o, minha: !!op.user_id && o.responsavel_id === op.user_id,
+    })),
+  };
+}
+
 /** As regras que dependem dos dados da tela, do aparelho e da hora. */
 export function regrasDoTurno(dados: DadosDoTurno, agora = () => Date.now()) {
   const feitas = () => feitasNoAparelho(dados.usuario);
@@ -146,6 +181,7 @@ export function regrasDoTurno(dados: DadosDoTurno, agora = () => Date.now()) {
     return s === 'prevista' || s === 'no_horario' || s === 'atrasada';
   };
   const porHora = (a: Tarefa, b: Tarefa) => Date.parse(a.previsto) - Date.parse(b.previsto);
+  const operando = (localId: number | string) => String(dados.operando_local ?? '') === String(localId);
   const tarefasDoLocal = (localId: number | string) =>
     dados.tarefas.filter((t) => String(t.local_id) === String(localId)).sort(porHora);
   return {
@@ -158,20 +194,24 @@ export function regrasDoTurno(dados: DadosDoTurno, agora = () => Date.now()) {
     tarefasVisiveis(localId: number | string, verColegas: boolean) {
       const doLocal = tarefasDoLocal(localId);
       const minhas = doLocal.filter((t) => t.minha);
-      return { lista: minhas.length && !verColegas ? minhas : doLocal, minhas: minhas.length,
+      // No celular compartilhado, quem assumiu não vê o turno dos outros
+      // como se fosse o dele: as dos colegas, só num toque.
+      const soMinhas = operando(localId) || minhas.length > 0;
+      return { lista: soMinhas && !verColegas ? minhas : doLocal, minhas: minhas.length,
                todas: doLocal.length };
     },
     /** A próxima da rota depois de ``feita``: a atrasada ou a da hora
      * primeiro, senão a primeira que ainda vai chegar. */
     proximaTarefa(localId: number | string, feita: Tarefa | null): Tarefa | null {
-      const abertas = tarefasDoLocal(localId).filter((t) => emAberto(t) && (!feita || t.id !== feita.id));
+      const abertas = tarefasDoLocal(localId).filter((t) => emAberto(t) && (!feita || t.id !== feita.id)
+        && (!operando(localId) || t.minha));
       return abertas.filter(podeFazer)[0] || abertas[0] || null;
     },
     /** A tarefa da hora neste ponto, se é desta pessoa (ou sem dono): abre
      * direto no checklist. A de outra pessoa fica na tela do ponto. */
     tarefaDaHora(codigo: string): Tarefa | undefined {
       return dados.tarefas.filter((t) => t.ponto === codigo && podeFazer(t) && (t.minha || !t.escalado))
-        .sort(porHora)[0];
+        .sort((a, b) => Number(b.minha) - Number(a.minha) || porHora(a, b))[0];
     },
     /** A próxima tarefa ainda fora da janela do horário neste ponto (desta
      * pessoa ou sem dono): a que "adiantar" conclui. */

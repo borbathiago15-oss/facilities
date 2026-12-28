@@ -864,7 +864,9 @@ def api_centros_centro(cid):
 
 
 def dados_da_rota(c):
+    from facilities.rotas import roteiros
     loc, r = c['local'], c['rota']
+    irmaos = roteiros.outros_turnos(r)
     return {
         'local': {'id': loc.id, 'nome': loc.name},
         'rota': {'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
@@ -875,16 +877,20 @@ def dados_da_rota(c):
         # da madrugada é do dia seguinte ao começo do turno — a tela diz.
         'linhas': [{'hora': x['hora'], 'item_id': x['item'].id, 'area': x['ponto'].nome,
                     'checklist': x['checklist'].nome if x['checklist'] else '',
-                    'dia_seguinte': bool(x.get('dia_seguinte'))}
+                    'dia_seguinte': bool(x.get('dia_seguinte')),
+                    # Tirar o último horário tira a área da rota: de todos os turnos.
+                    'sai_de_todos': bool(irmaos) and len(
+                        [h for h in (x['item'].horarios or '').split(',') if h.strip()]) < 2}
                    for x in c['linhas']],
         'areas': [{'id': p.id, 'nome': p.nome} for p in c['areas']],
+        'outros_turnos': [t.turno for t in irmaos],
         'pessoas': [{'id': p.id, 'nome': p.name} for p in c['pessoas']],
         # Só quem vale: a escala encerrada e a pessoa desativada ou excluída
         # não aparecem como "quem faz".
-        'escalados': [{'nome': e.pessoa.name, 'desde': e.data_inicio.strftime('%d/%m/%Y')}
+        'escalados': [{'nome': e.nome, 'desde': e.data_inicio.strftime('%d/%m/%Y')}
                       for e in r.escalas
-                      if e.is_active and e.pessoa is not None and e.pessoa.is_active
-                      and not e.pessoa.is_deleted],
+                      if e.is_active and e.quem is not None
+                      and (e.pessoa is None or not e.pessoa.is_deleted)],
         'hoje': c['hoje'],
         'vazias': len(c['vazias']),
         'links': {'avancado': nova(url_for('rotas.rota', rid=r.id))},

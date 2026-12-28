@@ -11,13 +11,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { chamar, ErroDaApi } from '../api';
 import { gpsValido, obterGps, semLocalizacao } from './gps';
+import { envioDoOperador, lerOperador } from './operador';
 
-type Pedido = { id: number; rota: string; ate: string };
+type Pedido = { id: number; rota: string; ate: string; local_id?: number };
 /** Por que a presença NÃO foi confirmada: ``titulo`` e o motivo com o que
  *  fazer. ``marca``: para o teste achar cada caso. */
 type Recusa = { marca: string; titulo: string; texto: string };
 
-export function Presenca() {
+export function Presenca({ conta }: { conta?: number }) {
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [recado, setRecado] = useState('');
   const [recusa, setRecusa] = useState<Recusa | null>(null);
@@ -60,7 +61,8 @@ export function Presenca() {
       }
       setRecusa(null);
       const x = await chamar<{ mensagem: string }>(`/app/api/presenca/${p.id}`, {
-        method: 'POST', body: JSON.stringify({ gps }),
+        method: 'POST',
+        body: JSON.stringify({ gps, ...envioDoOperador(conta ? lerOperador(conta) : null, p.local_id) }),
       });
       // Só a resposta positiva do servidor vira "Presença confirmada".
       setPedido(null);

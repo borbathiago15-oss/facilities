@@ -290,6 +290,7 @@ def trocar_checklist(local, ponto, modelo_id, autor=None):
     2: a troca só valia para as linhas incluídas depois, e a rota já montada
     continuava com o checklist errado). O que já foi feito não muda.
     Devolve ``(checklist, quantas linhas de rota mudaram)``."""
+    from facilities.rotas import roteiros
     from facilities.rotas import servico as rotas
     from facilities.rotas.models import ChecklistModelo, RotaItem
     if ponto.client_id != local.id:
@@ -331,6 +332,7 @@ def trocar_checklist(local, ponto, modelo_id, autor=None):
             afetadas[item.rota_id] = item.rota
             mudadas += 1
         db.session.flush()
+        roteiros.acompanhar_checklist(ponto, anterior, m.id)
         for rota in afetadas.values():
             rotas.replanejar(rota)
     return m, mudadas
@@ -500,6 +502,7 @@ def acertar_linha(item, autor):
 
     → ``(checklist novo, quantas linhas de OUTRAS rotas mudaram junto)``. O
     commit e o ``replanejar`` desta rota são de quem chama."""
+    from facilities.rotas import roteiros
     from facilities.rotas.models import RotaItem
     x = incompatibilidade(item.ponto, item.modelo)
     if x is None:
@@ -525,6 +528,9 @@ def acertar_linha(item, autor):
     if item.modelo_id != destino.id:
         item.modelo_id = destino.id
     db.session.flush()
+    item.turnos_mexidos = roteiros.refletir_item(
+        rota, item, {**{c: getattr(item, c) for c in roteiros.CAMPOS_DO_MODELO},
+                     'modelo_id': anterior})
     return destino, max(outras, 0)
 
 
@@ -596,14 +602,16 @@ def adicionar_linhas(rota, linhas, autor):
     # Teste de estresse 3: a contagem do recado é a do que ENTROU. O horário
     # que a área já tinha na rota não é repetido — e não conta como incluído.
     incluidos = repetidos = 0
+    mexidos = {}                        # os outros turnos que ganharam a área
     for h, ponto in validas:
         modelo = checklist_da_area(ponto, autor)
         item = RotaItem.query.filter_by(rota_id=rota.id, ponto_id=ponto.id, modelo_id=modelo.id,
                                         is_active=True, frequencia_min=None,
                                         horarios_por_dia=None).first()
         if item is None:
-            rotas.salvar_item(rota, None, {'ponto_id': ponto.id, 'modelo_id': modelo.id,
-                                           'horarios': h.strftime('%H:%M')})
+            novo = rotas.salvar_item(rota, None, {'ponto_id': ponto.id, 'modelo_id': modelo.id,
+                                                  'horarios': h.strftime('%H:%M')})
+            mexidos.update((t.id, t) for t in novo.turnos_mexidos)
             incluidos += 1
             continue
         atuais = [x.strip() for x in (item.horarios or '').split(',') if x.strip()]
@@ -618,7 +626,10 @@ def adicionar_linhas(rota, linhas, autor):
             'dias_semana': item.dias_semana or ''})
         incluidos += 1
     db.session.flush()
-    return {'incluidos': incluidos, 'repetidos': repetidos}
+    conta = {'incluidos': incluidos, 'repetidos': repetidos}
+    if mexidos:
+        conta['turnos'] = list(mexidos.values())
+    return conta
 
 
 def recado_das_linhas(conta):
@@ -668,13 +679,15 @@ def linhas_da_rota(rota):
 
 
 def remover_horario(rota, item, hora):
-    """Tira um horário da área na rota; sem horário nenhum, a área sai da
-    rota (o histórico fica)."""
+    """Tira um horário da área na rota (só deste turno); sem horário nenhum, a
+    área sai da rota — de todos os turnos (o histórico fica). → os outros
+    turnos que mudaram."""
+    from facilities.rotas import roteiros
     if item.rota_id != rota.id:
         raise CadastroInvalido('Esta linha não é desta rota.')
     atuais = [x.strip() for x in (item.horarios or '').split(',') if x.strip()]
     if hora in atuais and len(atuais) > 1:
         item.horarios = ', '.join(x for x in atuais if x != hora)
-    else:
-        item.is_active = False
-    db.session.flush()
+        db.session.flush()
+        return []
+    return roteiros.ativar_area(rota, item, False)

@@ -4,7 +4,8 @@
 // textos, campos e classes).
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
-import { API, CamposRota } from './comum';
+import { API } from './comum';
+import { RotasDaOperacao } from './Turnos';
 import { plural } from '../textos';
 import type { DadosDaBiblioteca, DadosDoInicio, DadosDoLocal } from './tipos';
 
@@ -48,7 +49,6 @@ export function Local({ dados }: { dados: DadosDoLocal }) {
   const { submeter, ocupado, aviso } = useFormulario();
   const loc = dados.local;
   const checklists = useBusca(dados.modelos, (m) => [m.nome]);
-  const rotas = useBusca(dados.rotas, (r) => [r.nome, r.turno]);
   return (
     <div data-tela-pronta="rotas-local">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], [loc.nome, null]]} />
@@ -95,35 +95,7 @@ export function Local({ dados }: { dados: DadosDoLocal }) {
         )}
       </section>
 
-      <section className="fc-cartao" aria-labelledby="tit-rotas">
-        <h2 className="h6 fw-bold" id="tit-rotas"><i className="bi bi-signpost-split"></i> Rotas</h2>
-        <CampoBusca id="busca-rota" rotulo="Buscar rota" dica="Nome ou turno" busca={rotas.busca} aoMudar={rotas.setBusca}
-          achados={rotas.achados.length} total={dados.rotas.length} um="rota" varios="rotas" />
-        {dados.rotas.length > 0 && rotas.achados.length === 0 && <SemResultado busca={rotas.busca} dica="nome ou turno" limpar={() => rotas.setBusca('')} />}
-        {dados.rotas.length ? rotas.achados.map((r) => (
-          <Ir className="d-flex flex-wrap gap-2 align-items-center border-top py-2 text-reset text-decoration-none" href={`/novo/rotas/${r.id}`} key={r.id}>
-            <span className="fw-semibold">{r.nome}</span>
-            <span className="small text-muted">{r.turno} · {r.inicio} às {r.fim} · {plural(r.atividades, 'atividade', 'atividades')}</span>
-            {!r.ativa && <span className="badge text-bg-secondary">desativada</span>}
-            {/* Teste de estresse 4: a rota com linha de checklist antigo, diferente do que o ambiente pede. */}
-            {(r.divergentes ?? 0) > 0 && <span className="badge text-bg-warning" data-testid={`rota-divergente-${r.id}`}>{r.divergentes === 1 ? '1 checklist antigo, divergente' : `${r.divergentes} checklists antigos, divergentes`}</span>}
-            <i className="bi bi-chevron-right ms-auto"></i>
-          </Ir>
-        )) : <p className="small text-muted">Nenhuma rota ainda.</p>}
-        {dados.pode_montar && (
-          <>
-            <Ir className="btn btn-outline-primary fw-bold mt-2" href={`/novo/rotas/locais/${loc.id}/rota-pronta`}><i className="bi bi-magic" aria-hidden="true"></i> Usar uma rota pronta</Ir>{' '}
-            <Ir className="btn btn-outline-primary fw-bold mt-2" href={`/novo/rotas/locais/${loc.id}/importar-plano`}><i className="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Importar plano (planilha)</Ir>
-            <details className="mt-2">
-              <summary className="fw-semibold">Criar rota do zero</summary>
-              <form method="post" className="mt-2" onSubmit={submeter(`${API}/locais/${loc.id}/rotas`)}>
-                <CamposRota dias={dados.dias} />
-                <button className="btn btn-primary fw-bold mt-2" type="submit" disabled={ocupado}>Criar rota</button>
-              </form>
-            </details>
-          </>
-        )}
-      </section>
+      <RotasDaOperacao dados={dados} />
     </div>
   );
 }

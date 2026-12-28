@@ -654,6 +654,7 @@ def aplicar(previa, local, autor, substituir=False, pular_existentes=False):
     (a rota do plano é deixada de lado; o resto entra). O commit é de quem
     chama."""
     from facilities.cadastros.servico import CadastroInvalido, registrar
+    from facilities.rotas import roteiros
     from facilities.rotas.rotas_prontas import _ambiente, _ponto, _setor
     resumo = {'setores': 0, 'ambientes': 0, 'pontos': 0, 'checklists': 0,
               'checklists_atualizados': 0, 'rotas': 0, 'itens': 0, 'substituidas': 0,
@@ -688,6 +689,7 @@ def aplicar(previa, local, autor, substituir=False, pular_existentes=False):
                 antiga.is_active = False
                 antiga.nome = f'{r.nome[:110]} (substituída em {hoje})'[:150]
                 db.session.flush()
+                roteiros.aposentar(antiga, f'substituída em {hoje}')
                 resumo['substituidas'] += 1
             rota = servico.salvar_rota(local, None, {
                 'nome': r.nome, 'turno': r.turno, 'hora_inicio': r.hora_inicio,

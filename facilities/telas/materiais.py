@@ -98,7 +98,7 @@ def api_materiais_local(cid):
                 'minimo': fmt_qtd(nivel['minimo']) if nivel.get('minimo') is not None else None,
                 'alerta': nivel.get('alerta'),
                 'sugerida': fmt_qtd(nivel.get('sugerida')),
-                'pedido_aberto': ({'pessoa': aberto.pessoa.name, 'quando': _hora(aberto.criado_em)}
+                'pedido_aberto': ({'pessoa': aberto.pessoa_nome, 'quando': _hora(aberto.criado_em)}
                                   if aberto else None)}
 
     def movimento(mv):
@@ -106,7 +106,7 @@ def api_materiais_local(cid):
                 'material': mv.material.nome,
                 'quantidade': f'{fmt_qtd(mv.quantidade)} {mv.material.unidade}',
                 'valor': _reais(mv.valor) if mv.valor is not None else '—',
-                'pessoa': mv.pessoa.name, 'motivo': mv.motivo or '',
+                'pessoa': mv.pessoa_nome, 'motivo': mv.motivo or '',
                 'autorizou': mv.autorizou.name if mv.autorizou else None}
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
@@ -190,7 +190,7 @@ def api_materiais_pedidos():
             # cor segue só o prazo; o "· atrasado" do texto, também o status.
             'selo': 'visto' if p.status == 'visto' else ('atrasada' if atrasado else 'no_prazo'),
             'atrasado': aberto and atrasado,
-            'local': p.local.name, 'pessoa': p.pessoa.name, 'criado_em': _hora(p.criado_em),
+            'local': p.local.name, 'pessoa': p.pessoa_nome, 'criado_em': _hora(p.criado_em),
             'prazo': _hora(p.prazo, '%d/%m %H:%M') if aberto and p.prazo else None,
             'quem_viu': p.quem_viu.name if p.quem_viu else None,
             'visto_em': _hora(p.visto_em) if p.quem_viu else None,

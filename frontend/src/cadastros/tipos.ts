@@ -135,9 +135,14 @@ export type DadosDaRota = {
   local: Id;
   rota: { id: number; nome: string; turno: string; inicio: string; fim: string; dias: string[]; tolerancia_min?: number };
   /** ``dia_seguinte``: no turno noturno, o horário depois da meia-noite. */
-  linhas: { hora: string; item_id: number; area: string; checklist: string; dia_seguinte?: boolean }[];
+  linhas: { hora: string; item_id: number; area: string; checklist: string; dia_seguinte?: boolean;
+    /** Tirar este horário tira a área da rota, de todos os turnos. */
+    sai_de_todos?: boolean }[];
   areas: Id[];
-  pessoas: Id[];
+  /** Os outros turnos da mesma rota modelo (nomes). */
+  outros_turnos?: string[];
+  /** O ``id`` é o do login, ou ``'f<id>'`` para o ASG sem login. */
+  pessoas: { id: number | string; nome: string }[];
   escalados: { nome: string; desde: string }[];
   hoje: string;
   vazias: number;
@@ -153,6 +158,8 @@ export type Passos = { atual: number; local: Id | null; cliente: Id | null };
  *  local — quem trabalha nele E os ``contatos`` do cliente (o gestor do
  *  portal ligado ao local). */
 export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number; contatos?: number; pessoas?: number;
+  /** A equipe da operação, com e sem login (a conta da tela "Equipe"). */
+  pessoas_na_equipe?: number;
   pendencias?: Pendencia[]; implantacao?: { completa: boolean; concluida_em: string | null } };
 
 /** Um item que falta para concluir a implantação, com a ação e o caminho. */

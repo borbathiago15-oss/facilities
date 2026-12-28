@@ -16,6 +16,11 @@ export type Tarefa = {
   versao: number;
   minha: boolean;
   escalado: string;
+  /** De que rota e de quem é: o celular compartilhado mostra como "Sua" a da
+   *  rota que a pessoa assumiu (``funcionario_id``: quem não tem login). */
+  rota_id?: number;
+  user_id?: number | null;
+  funcionario_id?: number | null;
   status: string;                // a situação no servidor ("prevista" = em aberto)
   situacao: string;
   tempo_previsto_min: number | null;
@@ -64,12 +69,12 @@ export type Ponto = {
 
 export type Preventiva = {
   id: number; numero: string; titulo: string; ponto: string; ponto_nome: string;
-  ambiente: string; versao: number; vence: string; atrasada: boolean; minha: boolean;
+  ambiente: string; versao: number; vence: string; atrasada: boolean; minha: boolean; responsavel_id?: number | null;
 };
 
 export type OcorrenciaDoPonto = {
   id: number; ponto: string; ponto_nome: string; ambiente: string; tipo: string;
-  minha: boolean; responsavel: string; texto: string; hora: string; status: string;
+  minha: boolean; responsavel: string; responsavel_id?: number | null; texto: string; hora: string; status: string;
   prazo: string; atrasada: boolean;
   /** Onde é, numa linha sem repetir nome — quando o servidor já manda. */
   onde?: string | null;
@@ -93,6 +98,8 @@ export type LocalDaCarteira = {
   entrada: string | null;
   entrada_nome: string | null;
   chegada: Chegada | null;
+  /** A chegada de quem assumiu este aparelho, pela chave da pessoa. */
+  chegadas_operadores?: Record<string, Chegada>;
 };
 
 export type Vocabulario = Record<string, string>;
@@ -115,6 +122,9 @@ export type DadosDoTurno = {
   locais: LocalDaCarteira[];
   situacoes: Vocabulario;
   ocorrencias: OcorrenciaDoPonto[];
+  /** A operação em que alguém assumiu o celular compartilhado (preenchido no
+   *  aparelho, ``comOperador``). */
+  operando_local?: number;
 };
 
 export type LinksDoCampo = {

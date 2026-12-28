@@ -320,10 +320,19 @@ def test_inicio_local_e_biblioteca_trazem_os_dados_da_tela(app_module, cena, aut
     assert d['modelos'] == [{'id': cena['modelo'], 'nome': f'Checklist {SEGREDO}', 'versao': 1,
                              'copia': False}]
     assert d['biblioteca'] == [{'id': cena['biblioteca'], 'nome': 'Checklist da biblioteca'}]
+    [modelo] = d['roteiros']
     assert d['rotas'] == [{'id': cena['rota'], 'nome': f'Rota {SEGREDO}', 'turno': 'T1',
                            'inicio': '00:00', 'fim': '23:59', 'atividades': 1, 'ativa': True,
                            # Teste de estresse 4: linhas com checklist divergente.
-                           'divergentes': 0}]
+                           'divergentes': 0,
+                           # Rota modelo: este turno, os dias e quem responde por ele.
+                           'roteiro_id': modelo['id'], 'dias_semana': '1234567',
+                           'responsaveis': [{'nome': 'Encarregada Rotina',
+                                             'dias_semana': '12345', 'desde': None}]}]
+    assert modelo == {'id': modelo['id'], 'nome': f'Rota {SEGREDO}', 'areas': 1,
+                      'copiada_de': None}
+    # Para onde copiar: as outras operações da carteira.
+    assert a not in [x['id'] for x in d['destinos']] and d['destinos']
     assert d['pode_montar'] and d['ve_estrutura'] and d['links']['estrutura'] == f'/novo/cadastros/locais/{a}'
     assert d['dias'][0] == ['1', 'seg'] and len(d['dias']) == 7
 

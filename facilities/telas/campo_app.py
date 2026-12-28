@@ -149,7 +149,12 @@ def _linha_da_equipe(linha):
     if e is None:
         # A linha que saiu da rota (teste de estresse): a presença vai pela
         # rota e pelo login de quem está escalado nela.
-        saida['da_rota'] = {'rota_id': linha['rota'].id, 'user_id': linha['pessoa'].id}
+        pessoa = linha['pessoa']
+        saida['da_rota'] = {'rota_id': linha['rota'].id,
+                            'user_id': pessoa.id if pessoa is not None else None}
+        if pessoa is None:
+            # ASG sem acesso próprio: a presença vai pelo cadastro da equipe.
+            saida['da_rota']['funcionario_id'] = func.id
     return saida
 
 
@@ -266,9 +271,12 @@ def api_materiais_app():
                      for ch in c['chamados']],
         'rotas': [{'id': r.id, 'rotulo': nomes.juntar(r.local.name, r.nome)}
                   for r in c['rotas']],
+        # No celular compartilhado os pedidos são de várias pessoas: cada um
+        # diz de quem é.
         'meus': [{'id': p.id, 'resumo': p.resumo,
-                  'detalhe': nomes.SEPARADOR.join((
-                      p.local.name, _hora(p.criado_em, '%d/%m %H:%M'), p.situacao_rotulo))}
+                  'detalhe': nomes.SEPARADOR.join(x for x in (
+                      p.local.name, _hora(p.criado_em, '%d/%m %H:%M'), p.situacao_rotulo,
+                      f'pedido por {p.assumido.nome}' if p.assumido else None) if x)}
                  for p in c['meus']],
         'links': _links(),
     })

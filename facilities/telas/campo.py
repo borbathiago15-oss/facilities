@@ -16,7 +16,7 @@ aplicativo que já existem (``/app/api/...``).
 """
 from datetime import datetime
 
-from flask import jsonify, url_for
+from flask import jsonify, request, url_for
 from flask_login import current_user, login_required
 
 from facilities import nomes, tempo
@@ -92,7 +92,14 @@ def _turno(itens):
             # corre: com elas, a tela não escreve "hoje".
             'de_ontem': n.get('de_ontem', 0),
             'url': url,
+            # O endereço do turno, para o cartão de quem assumiu o aparelho e
+            # já chegou (o da conta pode não ter chegado).
+            'url_turno': _nova('app/turno', local=local.id),
         })
+        # Celular compartilhado: o turno de cada rota e de cada operador.
+        for chave in ('por_rota', 'chegadas_operadores', 'posto'):
+            if chave in item:
+                saida[-1][chave] = item[chave]
     return saida
 
 
@@ -164,6 +171,7 @@ def campo_inicio():
             'aberto': _aberto_as(o.criada_em),
             'texto': o.texto or '',
             'sua': o.responsavel_id == u.id,
+            'responsavel_id': o.responsavel_id,
             'url': _nova('app/turno', ponto=o.ponto.codigo_qr),
         } for o in c['ocorrencias']],
         'tarefas': [{
@@ -206,6 +214,41 @@ def campo_turno():
     resp = jsonify({'dados': _dados_do_turno(clientes_visiveis()), 'links': _links()})
     resp.headers['Cache-Control'] = 'no-store'
     return resp
+
+
+@api.get('/campo/operadores')
+@login_required
+def campo_operadores():
+    """Celular compartilhado: quem pode assumir o aparelho e em qual rota, nas
+    operações da conta aberta nele (a tela "Quem está operando")."""
+    from facilities.core.acesso import clientes_visiveis
+    from facilities.rotas import celular
+    resp = jsonify(celular.opcoes(current_user, clientes_visiveis()))
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@api.post('/campo/operador')
+@login_required
+def campo_assumir():
+    """Alguém assumiu o aparelho (troca de operador, sem sair do aplicativo).
+    Só diz a QUEM os próximos registros são atribuídos: quem autoriza continua
+    sendo a conta aberta."""
+    from facilities.extensions import db
+    from facilities.rotas import celular
+    from facilities.rotas.servico import RegraDaRota
+    dados = request.get_json(silent=True)
+    try:
+        if isinstance(dados, dict) and dados.get('encerrar') not in (None, ''):
+            celular.encerrar(current_user, dados.get('encerrar'))
+            db.session.commit()
+            return jsonify({'operador': None})
+        linha = celular.assumir(current_user, dados)
+        db.session.commit()
+    except RegraDaRota as erro:
+        db.session.rollback()
+        return jsonify(erro.como_json()), erro.codigo
+    return jsonify({'operador': celular.como_json(linha)}), 201
 
 
 @api.get('/campo/links')

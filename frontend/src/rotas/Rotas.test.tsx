@@ -5,13 +5,13 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Dia } from './Acompanhamento';
-import { Inicio } from './Inicio';
+import { Inicio, Local } from './Inicio';
 import { nomesDosDias } from './comum';
 import { Modelo } from './Modelo';
 import { ImportarPlano } from './Plano';
 import { Aplicar, RotaPronta } from './Prontas';
 import { Rota } from './Rota';
-import type { DadosDaRota, DadosDoDia, DadosDoModelo } from './tipos';
+import type { DadosDaRota, DadosDoDia, DadosDoLocal, DadosDoModelo } from './tipos';
 
 const DIAS: [string, string][] = [['1', 'seg'], ['2', 'ter'], ['3', 'qua'], ['4', 'qui'], ['5', 'sex'], ['6', 'sáb'], ['7', 'dom']];
 
@@ -417,5 +417,78 @@ describe('a tela abre pelo seu pedaço do build', () => {
     // Fase 4b: a equipe e as visitas do local também ficam nas telas novas.
     expect(screen.getByRole('link', { name: 'Equipe' })).toHaveAttribute('href', '/equipes/locais/3');
     expect(screen.getByRole('link', { name: 'Visitas' })).toHaveAttribute('href', '/visitas/locais/3');
+  });
+});
+
+// Pedido do dono (28/12/2026): a rota é MODELO; cada turno tem o seu
+// responsável, horário e registros.
+describe('rota modelo e turnos', () => {
+  const links = { preventiva: '/p', equipe: '/e', visitas: '/v', estrutura: '/s' };
+  const turno = (id: number, nome: string, inicio: string, fim: string, quem: string[] = []) => ({
+    id, nome: `Limpeza - ${nome}`, turno: nome, inicio, fim, atividades: 3, ativa: true, roteiro_id: 1, dias_semana: '12345',
+    responsaveis: quem.map((n) => ({ nome: n, dias_semana: '', desde: null })) });
+  const operacao = (extra: Partial<DadosDoLocal> = {}): DadosDoLocal => ({
+    local: { id: 3, nome: 'CD 1' }, modelos: [], biblioteca: [], pode_montar: true, ve_estrutura: true, dias: DIAS, links,
+    rotas: [turno(7, 'Manhã', '06:00', '14:00', ['Ana']), turno(8, 'Tarde', '14:00', '22:00', ['Bia']), turno(9, 'Noite', '22:00', '06:00')],
+    roteiros: [{ id: 1, nome: 'Limpeza', areas: 4, copiada_de: null }],
+    destinos: [{ id: 5, nome: 'CD 2', cliente: 'GL' }], ...extra });
+  const corpo = (n: number) => Object.fromEntries((chamadas[n].init!.body as FormData).entries());
+
+  it('a lista agrupa os turnos na rota, cada um com horário e responsável', () => {
+    abrir(<Local dados={operacao()} />);
+    const grupo = screen.getByRole('article', { name: 'Rota Limpeza' });
+    expect(grupo).toHaveTextContent('3 turnos');
+    expect(grupo).toHaveTextContent('Modelo: 4 áreas, para todos os turnos.');
+    expect(screen.getByTestId('responsavel-7')).toHaveTextContent('Responsável: Ana');
+    expect(screen.getByTestId('responsavel-8')).toHaveTextContent('Responsável: Bia');
+    expect(screen.getByTestId('responsavel-9')).toHaveTextContent('Sem responsável');
+    expect(screen.getByTestId('responsavel-9')).toHaveTextContent('Escale alguém em “Quem executa”');
+    expect(within(grupo).getByRole('link', { name: 'Escalar responsável: Noite de Limpeza' })).toHaveAttribute('href', '/rotas/9'); // o basename /novo é do roteador
+  });
+
+  it('"Incluir turno" sugere o horário seguinte e manda o turno novo', async () => {
+    abrir(<Local dados={operacao()} />);
+    const grupo = screen.getByRole('article', { name: 'Rota Limpeza' });
+    await userEvent.click(within(grupo).getByText('Incluir turno', { selector: 'summary' }));
+    await userEvent.type(within(grupo).getByLabelText('Turno'), 'Madrugada');
+    fireEvent.submit(within(grupo).getByRole('button', { name: 'Incluir turno' }).closest('form')!);
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/rotas/7/turnos');
+    expect(corpo(0)).toMatchObject({ turno: 'Madrugada', turno_base_id: '7' });
+  });
+
+  it('copiar para outra operação manda o destino; quem não monta não vê os botões', async () => {
+    const { unmount } = abrir(<Local dados={operacao()} />);
+    await userEvent.selectOptions(screen.getByLabelText('Operação de destino'), '5');
+    fireEvent.submit(screen.getByLabelText('Operação de destino').closest('form')!);
+    await waitFor(() => expect(chamadas).toHaveLength(1));
+    expect(chamadas[0].url).toBe('/api/v1/rotas/7/copiar');
+    expect(corpo(0)).toEqual({ destino_id: '5' });
+    unmount();
+    abrir(<Local dados={operacao({ pode_montar: false, destinos: [] })} />);
+    expect(screen.queryByText('Incluir turno', { selector: 'summary' })).toBeNull();
+    expect(screen.queryByText('Copiar para outra operação')).toBeNull();
+  });
+
+  it('a lista longa busca por rota, turno ou responsável', async () => {
+    const nove = Array.from({ length: 9 }, (_, i) => i + 1);
+    abrir(<Local dados={operacao({
+      rotas: nove.map((n) => ({ ...turno(n, 'Manhã', '06:00', '14:00', n === 4 ? ['Zuleica'] : []), roteiro_id: n })),
+      roteiros: nove.map((n) => ({ id: n, nome: `Rota ${n}`, areas: 1, copiada_de: null })) })} />);
+    await userEvent.type(screen.getByLabelText('Buscar rota'), 'zuleica');
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByRole('article', { name: 'Rota Rota 4' })).toBeInTheDocument();
+  });
+
+  it('na rota, os turnos aparecem e o que é de todos fica dito', () => {
+    abrir(<Rota dados={rota({ roteiro: { id: 1, nome: 'Limpeza', turnos: [
+      { id: 7, turno: '1º Turno', nome: 'Limpeza T1', inicio: '06:00', fim: '14:00', ativa: true, responsaveis: [{ nome: 'Ana', dias_semana: '', desde: null }] },
+      { id: 8, turno: 'Tarde', nome: 'Limpeza - Tarde', inicio: '14:00', fim: '22:00', ativa: true, responsaveis: [] }] } })} />);
+    expect(screen.getByTestId('turno-da-rota-7')).toHaveTextContent('você está neste');
+    expect(screen.getByTestId('turno-da-rota-8')).toHaveTextContent('Sem responsável');
+    expect(screen.getByRole('button', { name: 'Tirar de todos os turnos' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Desativar só este turno' })).toBeInTheDocument();
+    expect(screen.getByTestId('como-entra-nos-turnos')).toHaveTextContent('A área entra nos 2 turnos desta rota.');
+    expect(screen.getByText(/Os outros turnos não mudam\./)).toBeInTheDocument();
   });
 });

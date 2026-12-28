@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { API, CamposRota, nomesDosDias } from './comum';
+import { quemFaz } from './Turnos';
 import type { DadosDaRota, ItemDaRota } from './tipos';
 
 type PontoDaRota = DadosDaRota['pontos'][number];
@@ -110,6 +111,32 @@ function CamposItem({ item, dados }: { item: ItemDaRota | null; dados: DadosDaRo
   );
 }
 
+/** A rota modelo e os turnos dela: o que vale para todos e o que é só deste. */
+function TurnosDaRota({ dados }: { dados: DadosDaRota }) {
+  const m = dados.roteiro;
+  if (!m) return null;
+  const lista = `/novo/rotas/locais/${dados.rota.local.id}`;
+  if (m.turnos.length < 2) {
+    return <p className="small text-muted">Para fazer esta mesma rota em outro turno (sem cadastrar área nem QR de novo) ou copiar para outra operação, use a <Ir href={lista}>lista de rotas da operação</Ir>.</p>;
+  }
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby="tit-turnos">
+      <h2 className="h6 fw-bold" id="tit-turnos"><i className="bi bi-clock-history"></i> Turnos da rota “{m.nome}”</h2>
+      <p className="small text-muted mb-2">Áreas, ordem e checklists valem para todos os turnos. Horários, responsável e registros são de cada um.</p>
+      <ul className="list-unstyled small mb-1">
+        {m.turnos.map((t) => (
+          <li className="border-top py-1" key={t.id} data-testid={`turno-da-rota-${t.id}`}>
+            {t.id === dados.rota.id
+              ? <b>{t.turno} · {t.inicio} às {t.fim} (você está neste)</b>
+              : <Ir href={`/novo/rotas/${t.id}`}>{t.turno} · {t.inicio} às {t.fim}</Ir>}
+            {!t.ativa && ' · desativado'} · {t.responsaveis.length ? `Responsável: ${quemFaz(t.responsaveis, dados.dias)}` : 'Sem responsável'}
+          </li>))}
+      </ul>
+      <Ir className="small" href={lista}>Incluir outro turno ou copiar para outra operação</Ir>
+    </section>
+  );
+}
+
 /** O que a linha diz sobre HOJE. A frase vem pronta do servidor (a régua do
  * agendador): "hoje: 07:00, 09:00" só quando a agenda gera tarefa hoje; fora
  * do dia da rota, no feriado, com a rota desativada ou a área excluída, "não
@@ -140,6 +167,9 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
   const r = dados.rota;
   const base = `${API}/${r.id}`;
   const pode = dados.pode_montar;
+  // Quantos turnos a rota modelo tem (a área é de todos; o horário, de cada um).
+  const nTurnos = dados.roteiro?.turnos.length ?? 1;
+  const varios = nTurnos > 1;
   // Teste de estresse 4: as linhas com checklist LEGADO, diferente do que o
   // ponto pede. A conta vem do servidor; sem ela (resposta antiga), das linhas.
   const divergentes = dados.divergentes ?? dados.itens.filter((it) => it.ativo && it.divergencia).length;
@@ -156,6 +186,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
           <i className="bi bi-calendar-check"></i> {dados.agenda.texto}
         </p>
       )}
+      <TurnosDaRota dados={dados} />
       {r.observacoes && (
         <section className="fc-cartao mb-3" aria-labelledby="tit-obs">
           <h2 className="h6 fw-bold" id="tit-obs"><i className="bi bi-info-circle"></i> Observações do plano</h2>
@@ -207,7 +238,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
                 </form>
                 <form method="post" className="mt-2" onSubmit={submeter(`${base}/itens/${it.id}`)}>
                   <input type="hidden" name="ativo" value={it.ativo ? '0' : '1'} />
-                  <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{it.ativo ? 'Tirar da rota' : 'Voltar para a rota'}</button>
+                  <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{it.ativo ? (varios ? 'Tirar de todos os turnos' : 'Tirar da rota') : (varios ? 'Voltar em todos os turnos' : 'Voltar para a rota')}</button>
                 </form>
               </details>
             )}
@@ -218,6 +249,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
         ) : (
           <details className="mt-2" open={!dados.itens.length}><summary className="fw-semibold">+ Incluir pontos na rota</summary>
             {/* (A chave: depois de incluir, os pontos marcados voltam a zero.) */}
+            {varios && <p className="small alert alert-info py-2 mt-2 mb-0" data-testid="como-entra-nos-turnos">A área entra nos {nTurnos} turnos desta rota. Neste, com os horários que você escrever; nos outros, com os mesmos horários contados a partir do início de cada turno (1 hora depois do começo aqui é 1 hora depois do começo lá). Ajuste em cada um.</p>}
             <form method="post" className="mt-2" onSubmit={submeter(`${base}/itens`)} key={`novo-${dados.itens.length}`}>
               <CamposItem item={null} dados={dados} />
               <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={ocupado}>Incluir</button>
@@ -228,6 +260,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-esc">
         <h2 className="h6 fw-bold" id="tit-esc"><i className="bi bi-person-badge"></i> Quem executa (escala)</h2>
+        {pode && dados.escalas.length > 0 && <p className="small text-muted mb-1">Para trocar o responsável, encerre a escala atual e escale a outra pessoa.{varios && ' Os outros turnos não mudam.'}</p>}
         {dados.escalas.length ? dados.escalas.map((e) => (
           <div className="d-flex flex-wrap gap-2 align-items-center border-top py-2" key={e.id}>
             <span className="fw-semibold">{e.nome}</span>
@@ -262,14 +295,14 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
       </section>
 
       {pode && (
-        <details className="fc-cartao mb-3"><summary className="fw-bold">Alterar a rota (turno, horário, tolerância, dias)</summary>
+        <details className="fc-cartao mb-3"><summary className="fw-bold">{varios ? 'Alterar este turno (nome, horário, tolerância, dias)' : 'Alterar a rota (turno, horário, tolerância, dias)'}</summary>
           <form method="post" className="mt-3" onSubmit={submeter(base)}>
             <CamposRota r={r} dias={dados.dias} />
             <button className="btn btn-primary fw-bold mt-2" type="submit" disabled={ocupado}>Salvar</button>
           </form>
           <form method="post" className="mt-3" onSubmit={submeter(`${base}/ativo`)}>
             <input type="hidden" name="ativo" value={r.ativa ? '0' : '1'} />
-            <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{r.ativa ? 'Desativar a rota' : 'Reativar a rota'}</button>
+            <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{r.ativa ? (varios ? 'Desativar só este turno' : 'Desativar a rota') : (varios ? 'Reativar este turno' : 'Reativar a rota')}</button>
           </form>
         </details>
       )}

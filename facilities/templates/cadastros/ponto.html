@@ -29,13 +29,13 @@
   {% set t = l.tarefa %}
   <div class="d-flex flex-wrap gap-2 border-top py-1 small" data-tarefa-do-ponto>
     <span class="fw-bold">{{ t.previsto_para|hora_local('%H:%M') }}{% if l.dia %} <span class="fw-normal text-muted">({{ l.dia }})</span>{% endif %}</span><span>{{ t.versao.modelo.nome }}</span>
-    <span class="ms-auto">{% if t.execucoes %}<a href="{{ url_nova('rotas.execucao', eid=t.execucoes[0].id) }}">{{ t.execucoes[0].pessoa.name }} · {{ t.execucoes[0].concluida_em|hora_local('%H:%M') }}</a>{% else %}{{ l.situacao }}{% endif %}</span>
+    <span class="ms-auto">{% if t.execucoes %}<a href="{{ url_nova('rotas.execucao', eid=t.execucoes[0].id) }}">{{ t.execucoes[0].autor_nome }} · {{ t.execucoes[0].concluida_em|hora_local('%H:%M') }}</a>{% else %}{{ l.situacao }}{% endif %}</span>
   </div>
   {% else %}
   <p class="small text-muted mb-0">Nenhuma tarefa de rota neste ponto hoje. As tarefas saem das rotas da operação (Rotina das operações).</p>
   {% endfor %}
   {% for e in feitas or [] if e.extra %}
-  <div class="d-flex flex-wrap gap-2 border-top py-1 small"><span class="fw-bold">{{ e.concluida_em|hora_local('%H:%M') }}</span><span>{{ e.versao.modelo.nome }} (extra)</span><span class="ms-auto">{{ e.pessoa.name }}</span></div>
+  <div class="d-flex flex-wrap gap-2 border-top py-1 small"><span class="fw-bold">{{ e.concluida_em|hora_local('%H:%M') }}</span><span>{{ e.versao.modelo.nome }} (extra)</span><span class="ms-auto">{{ e.autor_nome }}</span></div>
   {% endfor %}
 </div>
 {% endblock %}

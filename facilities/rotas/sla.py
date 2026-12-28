@@ -199,6 +199,7 @@ def avisar_estouros(agora_utc=None):
     responsável) e de quem acompanha o local (supervisor e coordenador; sem
     nenhum deles, a gestão do local). Uma vez por aviso. Devolve quantos
     avisos estouraram nesta rodada."""
+    from facilities import responsavel
     from facilities.core import push
     from facilities.core.models import Notification, User
     from facilities.core.rotas import avisar as avisar_no_sino
@@ -233,7 +234,15 @@ def avisar_estouros(agora_utc=None):
         mensagem = (f'{onde} — o aviso pelo QR venceu às '
                     f'{tempo.fmt(oc.prazo, "%d/%m %H:%M")} e continua em aberto.')
         if not dono:
-            mensagem += ' Está sem responsável: atribua a alguém da operação.'
+            quem = responsavel.quem_resolve(oc.client_id, agora_utc, ponto=ponto)
+            if quem.sem_acesso is not None:
+                # ASG na rota: resolve, mas não recebe aviso no celular.
+                acompanham |= {u.id for u in
+                               responsavel.encarregados_da_operacao(oc.client_id)}
+                mensagem += (f' Está com {quem.nome}, que não recebe aviso no celular: '
+                             'avise na operação.')
+            else:
+                mensagem += ' Está sem responsável: atribua a alguém da operação.'
         # Quem está no campo abre o aviso pelo turno; a gestão, pela tela do dia.
         no_campo = set()
         if dono:

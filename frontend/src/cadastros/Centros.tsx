@@ -327,7 +327,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
             <span className="small text-muted">{l.checklist}</span>
             <form method="post" className="ms-auto m-0" onSubmit={submeter(`${base}/linhas/${l.item_id}/remover`)}>
               <input type="hidden" name="hora" value={l.hora} />
-              <button className="btn btn-sm btn-outline-danger" type="submit" aria-label={`Tirar ${l.hora} ${l.area} da rota`} disabled={ocupado}>Tirar</button>
+              <button className="btn btn-sm btn-outline-danger" type="submit" aria-label={`Tirar ${l.hora} ${l.area} da rota`} disabled={ocupado}>{l.sai_de_todos ? 'Tirar (sai de todos os turnos)' : 'Tirar'}</button>
             </form>
           </div>
         )) : <div className="fc-vazio">Nenhum horário ainda. Digite abaixo: horário e área.</div>}
@@ -336,6 +336,8 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
       <section className="fc-cartao mb-3" aria-labelledby="tit-incluir">
         <h2 className="h6 fw-bold" id="tit-incluir">Incluir horários</h2>
         <p className="small text-muted">Uma linha por passada: o horário e a área. O checklist vem da área. A mesma área pode aparecer em vários horários.</p>
+        {!!dados.outros_turnos?.length && (
+          <p className="small alert alert-info py-2" data-testid="rota-com-turnos">Esta rota também tem os turnos {dados.outros_turnos.join(', ')}. Área nova entra em todos, com o horário contado a partir do início de cada turno (1 hora depois do começo aqui é 1 hora depois do começo lá). Horário a mais numa área que já está na rota vale só para este turno.</p>)}
         <form method="post" onSubmit={submeter(`${base}/linhas`)}>
           {Array.from({ length: dados.vazias }, (_, i) => (
             <div className="row g-2 mb-2" key={i}>

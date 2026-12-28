@@ -342,6 +342,15 @@ SEMENTES = [
     "created_at) SELECT p.id,t.id,'recebida',t.created_by,now() "
     "FROM diario_operacional_pendencias p, diario_operacional_turnos t "
     "WHERE p.titulo='Pendência de ensaio-C-unico' AND t.observacao='ensaio-A-segunda'",
+    # Antes do desenho de rota modelo: a mesma limpeza cadastrada de novo para
+    # o 2º turno (mesmas áreas e checklists), com escala e horários próprios.
+    "INSERT INTO rotas (client_id,nome,turno,hora_inicio,hora_fim,tolerancia_min,dias_semana,"
+    "is_active,presencas_por_turno,presenca_prazo_min,funciona_em_feriado) SELECT client_id,"
+    "'Limpeza T2','2º Turno','14:00','22:00',15,'12345',true,0,10,true FROM rotas "
+    "WHERE nome='Limpeza T1'",
+    "INSERT INTO rota_itens (rota_id,ponto_id,modelo_id,ordem,horarios,is_active) "
+    "SELECT r2.id,i.ponto_id,i.modelo_id,i.ordem,'16:00',true FROM rota_itens i "
+    "JOIN rotas r1 ON r1.id=i.rota_id AND r1.nome='Limpeza T1', rotas r2 WHERE r2.nome='Limpeza T2'",
 ]
 
 # Fases depois da cifra: o e-mail já não serve de filtro (está cifrado);
@@ -396,6 +405,28 @@ SEMENTES_DEPOIS_DA_CIFRA = [
     "SELECT c.id,m.id,5,u.id,now() FROM clients c, materiais m, users u "
     "WHERE c.name='GL Armazém 1' AND u.name='Gerente' "
     "AND m.id=(SELECT MIN(id) FROM materiais)",
+    # Rota modelo e celular compartilhado (28/12/2026): a pessoa sem acesso
+    # próprio escalada, assumindo o aparelho (com a chegada dela no mesmo dia
+    # da chegada da conta) e marcada na execução, no chamado e na presença.
+    "INSERT INTO turnos_assumidos (user_id,client_id,funcionario_id,rota_id,assumido_em) "
+    "SELECT u.id,f.client_id,f.id,r.id,'2026-10-17 14:00' FROM users u, funcionarios f, rotas r "
+    "WHERE u.name='Gerente' AND f.nome='Mariana Lima' AND r.nome='Limpeza T2'",
+    "INSERT INTO rota_escalas (rota_id,funcionario_id,dias_semana,data_inicio,is_active) "
+    "SELECT r.id,f.id,'12345','2026-10-01',true FROM rotas r, funcionarios f "
+    "WHERE r.nome='Limpeza T2' AND f.nome='Mariana Lima'",
+    "UPDATE tarefas_dia SET funcionario_id=(SELECT id FROM funcionarios "
+    "WHERE nome='Mariana Lima')",
+    "UPDATE execucoes SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "UPDATE chamados SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "UPDATE confirmacoes_presenca SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "INSERT INTO chegadas (user_id,client_id,ponto_id,data,chegou_em,com_camera,created_at,"
+    "assumido_id) SELECT user_id,client_id,ponto_id,data,'2026-10-17 14:05',true,now(),"
+    "(SELECT id FROM turnos_assumidos) FROM chegadas WHERE data='2026-10-17'",
+    "UPDATE movimentos_estoque SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "UPDATE pedidos_insumo SET assumido_id=(SELECT id FROM turnos_assumidos)",
+    "UPDATE ocorrencias_publicas SET atendida_assumido_id=(SELECT id FROM turnos_assumidos), "
+    "decisao_assumido_id=(SELECT id FROM turnos_assumidos), "
+    "resolvida_assumido_id=(SELECT id FROM turnos_assumidos)",
 ]
 
 
@@ -471,6 +502,27 @@ def _conferir_contratos(engine):
           'e nenhum chamado em aberto sem responsável e sem fila')
 
 
+def _conferir_roteiros(engine):
+    """O que ``d4a8b2c6e9f1`` preenche: toda rota com um modelo, toda atividade
+    em uso ligada a uma área dele, e as duas rotas duplicadas por turno num
+    modelo só — cada uma com o seu número, horários e histórico."""
+    with engine.connect() as c:
+        sem = c.execute(sa.text('SELECT count(*) FROM rotas WHERE roteiro_id IS NULL')).scalar()
+        soltos = c.execute(sa.text(
+            'SELECT count(*) FROM rota_itens WHERE is_active AND roteiro_item_id IS NULL')).scalar()
+        dos_turnos = c.execute(sa.text(
+            "SELECT count(DISTINCT roteiro_id), min(m.nome), count(*) FROM rotas r "
+            "JOIN roteiros m ON m.id = r.roteiro_id "
+            "WHERE r.nome IN ('Limpeza T1','Limpeza T2')")).fetchone()
+        areas = c.execute(sa.text(
+            'SELECT count(*) FROM roteiro_itens WHERE roteiro_id = '
+            "(SELECT roteiro_id FROM rotas WHERE nome='Limpeza T1')")).scalar()
+    if sem or soltos or tuple(dos_turnos) != (1, 'Limpeza T1', 2) or areas != 1:
+        raise SystemExit(f'Rota modelo: {sem} rota(s) sem modelo, {soltos} atividade(s) sem área '
+                         f'do modelo; os dois turnos: {tuple(dos_turnos)}; áreas: {areas}.')
+    print('ok: as rotas duplicadas por turno dividem um modelo só, sem perder nenhuma')
+
+
 def ensaiar(url, sementes=SEMENTES, sementes_depois=SEMENTES_DEPOIS_DA_CIFRA):
     nome = sa.engine.make_url(url).database or ''
     if 'test' not in nome.lower():
@@ -487,6 +539,7 @@ def ensaiar(url, sementes=SEMENTES, sementes_depois=SEMENTES_DEPOIS_DA_CIFRA):
     _flask('upgrade', url=url)
     _sem_campo_aberto(engine)
     _conferir_contratos(engine)
+    _conferir_roteiros(engine)
     with engine.begin() as c:
         for sql in sementes_depois:
             c.execute(sa.text(sql))

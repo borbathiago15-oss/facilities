@@ -355,13 +355,20 @@ def visitas_do_local(client_id, agora=None):
 def quem_fez(registro, local):
     """R5: a função; o nome só com o interruptor do cliente ligado. Serve à
     execução do checklist (``pessoa``) e à visita (``quem_fez``)."""
+    c = local.contratante
+    mostrar_nome = c is not None and c.mostrar_nome_executor
+    # Celular compartilhado: fez quem estava operando, não a conta do aparelho.
+    assumido = getattr(registro, 'assumido', None)
+    if assumido is not None:
+        if mostrar_nome:
+            return assumido.nome
+        if assumido.funcionario is not None:
+            return assumido.funcionario.funcao or 'Equipe da operação'
+        return assumido.pessoa.perfil_rotulo
     pessoa = getattr(registro, 'pessoa', None) or getattr(registro, 'quem_fez', None)
     if pessoa is None:
         return 'Equipe da operação'
-    c = local.contratante
-    if c is not None and c.mostrar_nome_executor:
-        return pessoa.name
-    return pessoa.perfil_rotulo
+    return pessoa.name if mostrar_nome else pessoa.perfil_rotulo
 
 
 def local_do_cliente(user, cid):

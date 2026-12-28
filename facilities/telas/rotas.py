@@ -27,8 +27,10 @@ from flask import request, url_for
 from flask_login import login_required
 
 from facilities import nomes
+from facilities.extensions import db
 from facilities.rotas import ocorrencias as ocorrencias_do_publico
-from facilities.rotas import publico
+from facilities.rotas import publico, roteiros
+from facilities.rotas.models import Roteiro
 from facilities.rotas import telas as rt
 from facilities.rotas.gps import texto as texto_gps
 from facilities.telas import _casca, api, bp
@@ -202,6 +204,24 @@ def api_rotas_ao_vivo():
     })
 
 
+def _modelos_da_lista(c):
+    """O que a lista diz de cada rota MODELO: quantas áreas e de onde foi
+    copiada (o nome da operação de origem só para quem a tem na carteira)."""
+    saida = {}
+    for r in c['rotas']:
+        m = r.roteiro
+        if m is None or m.id in saida:
+            continue
+        origem = db.session.get(Roteiro, m.origem_id) if m.origem_id else None
+        copiada = None
+        if origem is not None:
+            ve = c['permitidos'] is None or origem.client_id in c['permitidos']
+            copiada = origem.local.name if ve else 'outra operação'
+        saida[m.id] = {'id': m.id, 'nome': m.nome, 'copiada_de': copiada,
+                       'areas': sum(1 for i in m.itens if i.is_active and i.ponto.is_active)}
+    return list(saida.values())
+
+
 def _versao(m):
     return m.versao_atual.numero if m.versao_atual else None
 
@@ -224,7 +244,14 @@ def api_rotas_local(cid):
                    'atividades': len(rt.servico.itens_ativos(r)),
                    'ativa': bool(r.is_active),
                    # Linhas com checklist divergente do ponto (estresse 4).
-                   'divergentes': c['divergentes'].get(r.id, 0)} for r in c['rotas']],
+                   'divergentes': c['divergentes'].get(r.id, 0),
+                   # Cada rota é um TURNO do modelo, com o responsável dele.
+                   'roteiro_id': r.roteiro_id, 'dias_semana': r.dias_semana or '',
+                   'responsaveis': roteiros.responsaveis(r)} for r in c['rotas']],
+        'roteiros': _modelos_da_lista(c),
+        'destinos': [{'id': d.id, 'nome': d.name,
+                      'cliente': d.contratante.nome if d.contratante else None}
+                     for d in c['destinos']],
         'pode_montar': c['pode_montar'],
         've_estrutura': c['ve_estrutura'],
         'dias': _dias(c['dias']),
@@ -469,13 +496,21 @@ def api_rotas_rota(rid):
         # do seletor vazio (a mesma frase da recusa do servidor); com gente,
         # ``None``.
         'sem_quem_escalar': None if c['pessoas'] else c['sem_quem_escalar'],
-        'escalas': [{'id': e.id, 'nome': e.pessoa.name, 'dias_semana': e.dias_semana or '',
+        'escalas': [{'id': e.id, 'nome': e.nome, 'dias_semana': e.dias_semana or '',
                      'desde': e.data_inicio.strftime('%d/%m/%Y'),
                      'ate': e.data_fim.strftime('%d/%m/%Y') if e.data_fim else None}
                     for e in r.escalas if e.is_active],
         'pode_montar': c['pode_montar'],
         'dias': _dias(dias),
         'hoje': c['hoje'],
+        # A rota modelo deste turno e os turnos dela.
+        'roteiro': ({'id': r.roteiro.id, 'nome': r.roteiro.nome,
+                     'turnos': [{'id': t.id, 'turno': t.turno, 'nome': t.nome,
+                                 'inicio': _hm(t.hora_inicio), 'fim': _hm(t.hora_fim),
+                                 'ativa': bool(t.is_active),
+                                 'responsaveis': roteiros.responsaveis(t)}
+                                for t in roteiros.turnos(r.roteiro)]}
+                    if r.roteiro is not None else None),
         # Teste 360-3: as tarefas de hoje que já estão na agenda ou, sem
         # nenhuma, por quê e quando é a primeira. ``tem_hoje`` é da regra
         # (``servico.agenda_de_hoje``): a rota desativada não tem "tarefas de
@@ -499,7 +534,7 @@ def api_rotas_dia(cid):
     agora, troca = c['agora'], c['motivos_troca']
 
     def execucao(ex):
-        return {'id': ex.id, 'pessoa': ex.pessoa.name, 'inicio': _hora(ex.iniciada_em, '%H:%M'),
+        return {'id': ex.id, 'pessoa': ex.autor_nome, 'inicio': _hora(ex.iniciada_em, '%H:%M'),
                 'fim': _hora(ex.concluida_em, '%H:%M'), 'sem_sinal': bool(ex.sem_sinal),
                 'nao_conformes': ex.n_nao_conformes, 'gps': _gps(ex),
                 'adiantada': bool(ex.adiantada),
@@ -518,7 +553,7 @@ def api_rotas_dia(cid):
                                'chamado': (nova(url_for('chamados.ver', chamado_id=t.chamado_id))
                                            if t.chamado_id else None)}
                               if t.status == 'nao_realizada' else None),
-            'pessoa': t.pessoa.name if t.pessoa else None,
+            'pessoa': t.escalado_nome or None,
         }
 
     def ocorrencia(o):
@@ -530,7 +565,7 @@ def api_rotas_dia(cid):
             'status': o.status, 'situacao': c['situacoes_ocorrencia'][o.status],
             'atrasada': bool(c['atrasada'](o, agora)),
             'prazo': _hora(o.prazo, '%H:%M') if o.prazo else None,
-            'resolvida': ({'quem': o.quem_resolveu.name, 'hora': _hora(o.resolvida_em, '%H:%M'),
+            'resolvida': ({'quem': o.resolveu_nome, 'hora': _hora(o.resolvida_em, '%H:%M'),
                            'resolucao': o.resolucao or ''} if o.status == 'resolvida' else None),
             # O aviso antigo tirado da fila no saneamento (teste de estresse
             # 2): não se atende por aqui — reabre-se nas Demandas.
@@ -551,14 +586,14 @@ def api_rotas_dia(cid):
                      'texto': e.texto or '',
                      'responsavel': e.responsavel.name if e.responsavel else None}
                     for e in c['elogios']],
-        'chegadas': [{'id': x.id, 'hora': _hora(x.chegou_em, '%H:%M'), 'pessoa': x.pessoa.name,
+        'chegadas': [{'id': x.id, 'hora': _hora(x.chegou_em, '%H:%M'), 'pessoa': x.autor_nome,
                       'com_camera': bool(x.com_camera), 'gps': _gps(x)} for x in c['chegadas']],
-        'presencas': [{'id': x.id, 'hora': _hora(x.pedido_em, '%H:%M'), 'pessoa': x.pessoa.name,
+        'presencas': [{'id': x.id, 'hora': _hora(x.pedido_em, '%H:%M'), 'pessoa': x.autor_nome,
                        'rota': x.rota.nome, 'status': x.status,
                        'respondida': _hora(x.respondida_em, '%H:%M') if x.respondida_em else None}
                       for x in c['presencas']],
         'extras': [{'id': ex.id, 'hora': _hora(ex.concluida_em, '%H:%M'), 'ponto': ex.ponto.nome,
-                    'modelo': ex.versao.modelo.nome, 'pessoa': ex.pessoa.name, 'gps': _gps(ex),
+                    'modelo': ex.versao.modelo.nome, 'pessoa': ex.autor_nome, 'gps': _gps(ex),
                     'motivo_troca': troca.get(ex.motivo_troca, ex.motivo_troca) if ex.motivo_troca else '',
                     'motivo_troca_texto': ex.motivo_troca_texto or ''} for ex in c['extras']],
         'pode_atender': c['pode_atender'],
@@ -575,7 +610,7 @@ def api_rotas_execucao(eid):
         'execucao': {
             'id': ex.id, 'client_id': ex.client_id, 'ambiente': ex.ponto.ambiente.nome,
             'ponto': ex.ponto.nome, 'modelo': ex.versao.modelo.nome, 'versao': ex.versao.numero,
-            'extra': bool(ex.extra), 'pessoa': ex.pessoa.name, 'lido_em': _hora(ex.lido_em),
+            'extra': bool(ex.extra), 'pessoa': ex.autor_nome, 'lido_em': _hora(ex.lido_em),
             'concluida_em': _hora(ex.concluida_em), 'sem_sinal': bool(ex.sem_sinal),
             'recebida_em': _hora(ex.recebida_em), 'gps': _gps(ex) if ex.gps_situacao else None,
             'tarefa': {'hora': _hora(t.previsto_para, '%H:%M'), 'rota': t.rota.nome} if t else None,
@@ -708,6 +743,20 @@ def api_rotas_remover_feriado(cid, fid):
 @login_required
 def api_rotas_criar_rota(cid):
     return _feito(rt.acao_criar_rota(cid, _dados()))
+
+
+@api.post('/rotas/<int:rid>/turnos')
+@login_required
+def api_rotas_criar_turno(rid):
+    """Mais um turno da rota modelo (as mesmas áreas, QR e checklists)."""
+    return _feito(rt.acao_criar_turno(rid, _dados()))
+
+
+@api.post('/rotas/<int:rid>/copiar')
+@login_required
+def api_rotas_copiar_rota(rid):
+    """A rota modelo e os turnos, copiados para outra operação."""
+    return _feito(rt.acao_copiar_rota(rid, _dados()))
 
 
 @api.post('/rotas/<int:rid>')

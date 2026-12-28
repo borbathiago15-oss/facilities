@@ -225,8 +225,8 @@ def _rotas_do_dia_por_local(client_ids, dia, agora=None):
             # O turno que começou na véspera do dia olhado (o noturno).
             de_ontem=t.data < dia))
         dia_operacional.somar(r, t, agora)
-        if t.pessoa is not None and t.pessoa.name not in r['pessoas']:
-            r['pessoas'].append(t.pessoa.name)
+        if t.escalado_nome and t.escalado_nome not in r['pessoas']:
+            r['pessoas'].append(t.escalado_nome)
     return {cid: sorted(rs.values(), key=lambda x: (not x['de_ontem'], x['rota'].hora_inicio,
                                                     x['rota'].nome))
             for cid, rs in por_local.items()}
@@ -363,7 +363,11 @@ def _presenca_da_rota(dados, dia):
     from facilities.core.models import User
     from facilities.rotas.models import Rota
     rota = db.session.get(Rota, servico._id(dados, 'rota_id'))
-    pessoa = db.session.get(User, servico._id(dados, 'user_id'))
+    uid = servico._id(dados, 'user_id')
+    # O ASG sem acesso próprio vai pelo cadastro da equipe.
+    fid = servico._id(dados, 'funcionario_id')
+    pessoa = (db.session.get(User, uid) if uid
+              else db.session.get(Funcionario, fid) if 0 < fid < 2 ** 31 else None)
     if rota is None or pessoa is None:
         abort(404)
     require_client(rota.client_id)
@@ -375,8 +379,8 @@ def _presenca_da_rota(dados, dia):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
     else:
-        flash(*_recado_da_presenca(pessoa.name, p))
-    return _volta_da_equipe(dia, dados, f'#rota-{rota.id}-{pessoa.id}')
+        flash(*_recado_da_presenca(pessoa.name if uid else pessoa.nome, p))
+    return _volta_da_equipe(dia, dados, f'#rota-{rota.id}-{uid or f"f{pessoa.id}"}')
 
 
 def acao_app_cobertura(prid, dados):
@@ -401,9 +405,10 @@ def acao_app_cobertura(prid, dados):
                 extra = (f' {tarefas} {textos.palavra(passadas, "passou", "passaram")} para '
                          f'{c.funcionario.nome}.')
             else:
-                # Ninguém recebe o aviso no celular: é aviso, não sucesso mudo.
-                extra, tom = (f' {tarefas} {textos.palavra(passadas, "ficou", "ficaram")} sem '
-                              f'escalado: {c.funcionario.nome} não usa o aplicativo. Qualquer '
-                              'pessoa da operação pode fazer; avise a equipe.'), 'warning'
+                # Sem acesso próprio, não há aviso no celular: é aviso, não
+                # sucesso mudo.
+                extra, tom = (f' {tarefas} {textos.palavra(passadas, "passou", "passaram")} '
+                              f'para {c.funcionario.nome}, que não usa o aplicativo: não recebe '
+                              'aviso no celular. Avise a equipe.'), 'warning'
         flash(f'Cobertura registrada: {c.funcionario.nome}.{extra}', tom)
     return _volta_da_equipe(p.data, dados)

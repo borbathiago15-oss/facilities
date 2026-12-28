@@ -655,6 +655,6 @@ def test_recado_da_cobertura_concorda_com_o_numero(app_module, cena):
     [recado] = corpo['recados']
     assert recado['tipo'] == 'warning'
     assert recado['texto'] == (
-        'Cobertura registrada: Mariana. 3 tarefas da rota ficaram sem escalado: Mariana não '
-        'usa o aplicativo. Qualquer pessoa da operação pode fazer; avise a equipe.')
+        'Cobertura registrada: Mariana. 3 tarefas da rota passaram para Mariana, que não usa '
+        'o aplicativo: não recebe aviso no celular. Avise a equipe.')
     assert '(s)' not in recado['texto']

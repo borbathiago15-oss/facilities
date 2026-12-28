@@ -356,3 +356,21 @@ describe('a chegada pelo QR da entrada', () => {
     expect(screen.queryByText('Avisos do público aqui')).toBeNull();
   });
 });
+
+describe('celular compartilhado', () => {
+  it('a chegada guardada sem sinal leva quem estava operando naquele momento', async () => {
+    localStorage.setItem('trino-operador-7', JSON.stringify({ id: null, local_id: 9, local: 'GL 9', chave: 'f4',
+      nome: 'Joana Prado', user_id: null, funcionario_id: 4, rota_id: 11, rota: 'Limpeza', turno: '', em: AGORA.toISOString() }));
+    const guardar = vi.fn(async () => {});
+    window.TrinoFila = { guardar, ehFalhaDeConexao: () => true, novoId: () => 'fila-1' } as unknown as Window['TrinoFila'];
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+      getCurrentPosition: (ok: PositionCallback) => ok({ coords: { latitude: -12.9, longitude: -38.5, accuracy: 10 } } as GeolocationPosition),
+    } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 503 }));
+    abrir('?ponto=QR9');
+    await userEvent.setup().click(await screen.findByRole('button', { name: /Confirmar chegada/ }));
+    await waitFor(() => expect(guardar).toHaveBeenCalled());
+    const [item] = guardar.mock.calls[0] as unknown as [{ corpo: Record<string, unknown> }];
+    expect(item.corpo.operador).toEqual({ local: 9, chave: 'f4', rota_id: 11, anterior: null, em: AGORA.toISOString() });
+  });
+});

@@ -22,6 +22,7 @@ import re
 import unicodedata
 import uuid
 from datetime import datetime, time, timedelta, timezone
+from typing import NamedTuple
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from flask import current_app
@@ -32,6 +33,7 @@ from facilities.extensions import db
 from facilities.textos import palavra, plural
 from facilities.core.models import User
 from facilities.cadastros.models import PontoInspecao
+from facilities.rotas import celular
 from facilities.rotas.models import (
     CONCLUIDA_COM_ATRASO, CONCLUIDA_NO_PRAZO, ENCERRADAS, MOTIVOS_ATRASO, MOTIVOS_NAO_FEITO,
     MOTIVOS_NAO_REALIZADA, MOTIVOS_TROCA, NAO_REALIZADA, PERDIDA, PREVISTA, RESPOSTA_NAO_FEITO, TIPOS_DE_ITEM,
@@ -328,7 +330,10 @@ def _dias(bruto):
     return dias
 
 
-def salvar_rota(local, rota, dados):
+def salvar_rota(local, rota, dados, roteiro=None):
+    """Cria ou muda um TURNO. A rota nova nasce com o modelo dela
+    (``rotas/roteiros.py``); com ``roteiro``, entra como mais um turno dele."""
+    from facilities.rotas import roteiros
     nome = (dados.get('nome') or '').strip()[:150]
     turno = (dados.get('turno') or '').strip()[:50]
     if not nome or not turno:
@@ -364,6 +369,7 @@ def salvar_rota(local, rota, dados):
         raise RegraDaRota('Confirmação de presença: de 0 a 6 por turno, com 5 a 60 minutos '
                           'para responder.')
     intervalo = _intervalo(dados, inicio, fim, rota)
+    antes = (rota.nome, rota.turno) if rota is not None else None
     rota = rota or Rota(client_id=local.id)
     # Feriado: só mexe quando o formulário trouxe a opção (a marca escondida
     # ``feriado_no_form``): rota pronta e planilha não desligam sem querer.
@@ -378,8 +384,13 @@ def salvar_rota(local, rota, dados):
     if 'observacoes' in dados:
         rota.observacoes = (dados.get('observacoes') or '').strip()[:OBSERVACOES_MAX] or None
     if rota.id is None:
+        if roteiro is not None:
+            rota.roteiro = roteiro
         db.session.add(rota)
     db.session.flush()
+    roteiros.garantir_roteiro(rota)
+    if antes is not None and antes != (rota.nome, rota.turno):
+        roteiros.acompanhar_nome(rota)
     return rota
 
 
@@ -586,6 +597,9 @@ def salvar_item(rota, item, dados, autor=None):
         if d not in (dias or rota.dias_semana):
             raise RegraDaRota(f'Horários de {DIAS_DA_SEMANA[d]}: a atividade não acontece '
                               'nesse dia.')
+    from facilities.rotas import roteiros
+    antes = ({c: getattr(item, c) for c in roteiros.CAMPOS_DO_MODELO}
+             if item is not None else None)
     item = item or RotaItem(rota_id=rota.id)
     item.ponto_id, item.modelo_id = ponto.id, modelo.id
     # Na ordem do turno, não a do relógio: no noturno, 23:00 antes de 01:00.
@@ -604,6 +618,9 @@ def salvar_item(rota, item, dados, autor=None):
         # a ter o item (o agendador rodando na mesma operação o enxerga).
         rota.itens.append(item)
     db.session.flush()
+    # A área, o checklist, a ordem e o tempo previsto são do modelo: os outros
+    # turnos acompanham. Quem chama refaz a agenda de ``turnos_mexidos``.
+    item.turnos_mexidos = roteiros.refletir_item(rota, item, antes)
     return item
 
 
@@ -663,24 +680,63 @@ def pessoas_escalaveis(local_id):
             .order_by(User.name).all())
 
 
+class Pessoa(NamedTuple):
+    """Quem pode ser escalado numa rota (e assumir o celular do armazém).
+    ``id``: o valor do seletor — o login ou, para quem não tem acesso próprio
+    (ASG), ``"f<funcionário>"``. ``chave``: a mesma pessoa, de um jeito só."""
+    id: object
+    name: str
+    perfil_rotulo: str
+    user_id: object
+    funcionario_id: object
+    chave: str
+
+
+def pessoas_do_local(local_id):
+    """As pessoas da operação, com ou sem acesso próprio (regra do dono,
+    28/12/2026: ASG não precisa de login): o cadastro de equipe ativo dela
+    mais quem tem login e pode ser escalado nela (``pessoas_escalaveis``).
+    Uma pessoa aparece uma vez; o cadastro ligado à gestão não entra."""
+    from facilities.equipes.models import Funcionario
+    from facilities.equipes.servico import mesmo_nome
+    logins = {u.id: u for u in pessoas_escalaveis(local_id)}
+    nomes_dos_logins = {mesmo_nome(u.name) for u in logins.values()}
+    saida, com_cadastro = [], set()
+    for f in (Funcionario.query.filter_by(client_id=local_id, is_active=True)
+              .order_by(Funcionario.id)):
+        u = f.usuario
+        if u is not None and (not u.is_active or u.is_deleted):
+            u = None
+        if u is not None and u._effective_role() not in PERFIS_ESCALAVEIS:
+            continue
+        if u is None and mesmo_nome(f.nome) in nomes_dos_logins:
+            continue                    # é a pessoa do login, ainda sem ligar
+        if u is not None:
+            com_cadastro.add(u.id)
+        saida.append(Pessoa(u.id if u else f'f{f.id}', u.name if u else f.nome,
+                            u.perfil_rotulo if u else (f.funcao or 'Sem função informada'),
+                            u.id if u else None, f.id, f'f{f.id}'))
+    saida += [Pessoa(u.id, u.name, u.perfil_rotulo, u.id, None, f'u{u.id}')
+              for u in logins.values() if u.id not in com_cadastro]
+    return sorted(saida, key=lambda p: ((p.name or '').lower(), p.chave))
+
+
 # N9 (27/12/2026): escalar (ou trocar o escalado) sem ninguém disponível não
 # vira seletor vazio nem troca calada — a tela e o servidor dizem o motivo e
 # o que fazer, com a mesma frase.
-SEM_QUEM_ESCALAR = ('Não há ninguém disponível para escalar nesta operação: nenhum '
-                    'encarregado, ASG, técnico ou supervisor ativo está ligado a ela. '
-                    'Ligue a pessoa à operação em Pessoas e acessos e volte para escalar.')
+SEM_QUEM_ESCALAR = ('Não há ninguém disponível para escalar nesta operação. Cadastre o '
+                    'nome em Equipe (ASG não precisa de login) ou, para quem usa o '
+                    'aplicativo, ligue a pessoa à operação em Pessoas e acessos, e volte '
+                    'para escalar.')
 
 
 def salvar_escala(rota, dados):
-    disponiveis = pessoas_escalaveis(rota.client_id)
+    disponiveis = pessoas_do_local(rota.client_id)
     if not disponiveis:
         raise RegraDaRota(SEM_QUEM_ESCALAR, 409)
-    try:
-        uid = int(dados.get('user_id') or 0)
-    except (TypeError, ValueError):
-        uid = 0
-    pessoa = db.session.get(User, uid)
-    if pessoa is None or pessoa not in disponiveis:
+    escolhida = str(dados.get('user_id') or '').strip()
+    pessoa = next((p for p in disponiveis if escolhida in (str(p.id), p.chave)), None)
+    if pessoa is None:
         raise RegraDaRota('Escolha uma pessoa ativa desta operação (encarregado, ASG, técnico '
                           'ou supervisor).')
     try:
@@ -692,21 +748,32 @@ def salvar_escala(rota, dados):
     if fim is not None and fim < inicio:
         raise RegraDaRota(f'O fim da escala ({fim.strftime("%d/%m/%Y")}) é antes do começo '
                           f'({inicio.strftime("%d/%m/%Y")}). Acerte as datas e salve de novo.')
-    e = RotaEscala(user_id=pessoa.id, dias_semana=_dias(dados.get('dias_semana')),
+    e = RotaEscala(user_id=pessoa.user_id, funcionario_id=pessoa.funcionario_id,
+                   dias_semana=_dias(dados.get('dias_semana')),
                    data_inicio=inicio, data_fim=fim)
     rota.escalas.append(e)
     db.session.flush()
     return e
 
 
-def escalado(rota, dia):
+def escalado_quem(rota, dia):
+    """``(user_id, funcionario_id)`` de quem está escalado na rota em ``dia``,
+    ou None. Sem acesso próprio (ASG), ``user_id`` é None."""
     dia_semana = str(dia.isoweekday())
     for e in rota.escalas:
         if (e.is_active and dia_semana in e.dias_semana and e.data_inicio <= dia
-                and (e.data_fim is None or dia <= e.data_fim)
-                and e.pessoa is not None and e.pessoa.is_active):
-            return e.user_id
+                and (e.data_fim is None or dia <= e.data_fim)):
+            quem = e.quem
+            if quem is not None:
+                return quem
     return None
+
+
+def escalado(rota, dia):
+    """O login de quem está escalado (None se ninguém, ou se é ASG sem
+    acesso próprio — ``escalado_quem``)."""
+    quem = escalado_quem(rota, dia)
+    return quem[0] if quem else None
 
 
 # ── A área excluída não conta (N1, 27/12/2026) ────────────────────────────
@@ -925,7 +992,8 @@ def _rotas_ativas(client_ids=None, rota_ids=None):
          .options(selectinload(Rota.itens).selectinload(RotaItem.modelo)
                   .selectinload(ChecklistModelo.versoes),
                   selectinload(Rota.itens).selectinload(RotaItem.ponto),
-                  selectinload(Rota.escalas).selectinload(RotaEscala.pessoa)))
+                  selectinload(Rota.escalas).selectinload(RotaEscala.pessoa),
+                  selectinload(Rota.escalas).selectinload(RotaEscala.funcionario)))
     if client_ids is not None:
         q = q.filter(Rota.client_id.in_(list(client_ids) or [-1]))
     if rota_ids is not None:
@@ -1069,16 +1137,20 @@ def gerar(dia, client_ids=None, agora_utc=None, erros=None, rota_ids=None):
 
 
 def _pessoa_do_dia(rota, dia, cobertos):
-    pessoa = escalado(rota, dia)
+    """``(user_id, funcionario_id)`` das tarefas do dia."""
+    from facilities.equipes.servico import chave_do_escalado
+    quem = escalado_quem(rota, dia)
+    if quem is None:
+        return None, None
     # Fase 6: faltou e alguém cobriu? A tarefa nasce com quem cobriu.
-    return cobertos.get((rota.id, pessoa), pessoa) if pessoa else pessoa
+    return cobertos.get((rota.id, chave_do_escalado(*quem)), quem)
 
 
 def _gerar_rota(rota, dia, agora_utc, existentes, pedidos, cobertos):
     from facilities.rotas import presenca
     _ini, fim = _janela(rota, dia)
     fim_utc = tempo.para_utc(fim.date(), fim.time())
-    pessoa = _pessoa_do_dia(rota, dia, cobertos)
+    pessoa, funcionario = _pessoa_do_dia(rota, dia, cobertos)
     presenca.gerar(rota, dia, pessoa, agora_utc,
                    existentes=pedidos.get((rota.id, pessoa), set()))
     criadas = 0
@@ -1094,7 +1166,7 @@ def _gerar_rota(rota, dia, agora_utc, existentes, pedidos, cobertos):
             continue
         t = TarefaDia(rota_id=rota.id, rota_item_id=item.id, client_id=rota.client_id,
                       ponto_id=item.ponto_id, versao_id=versao.id, user_id=pessoa,
-                      data=dia, previsto_para=previsto, fim_do_turno=fim_utc,
+                      funcionario_id=funcionario, data=dia, previsto_para=previsto, fim_do_turno=fim_utc,
                       tolerancia_min=tolerancia, status=PREVISTA)
         try:
             with db.session.begin_nested():
@@ -1130,9 +1202,9 @@ def replanejar(rota, agora_utc=None):
     for dia in (hoje - timedelta(days=1), hoje, hoje + timedelta(days=1)):
         ativas = {r.id: r for r in _rotas_do_dia(dia, rota_ids=[rota.id])}
         r = ativas.get(rota.id)
-        pedidas, pessoa, fim_utc = {}, None, None
+        pedidas, pessoa, funcionario, fim_utc = {}, None, None, None
         if r is not None:
-            pessoa = _pessoa_do_dia(r, dia, substitutos_do_dia([r.id], dia))
+            pessoa, funcionario = _pessoa_do_dia(r, dia, substitutos_do_dia([r.id], dia))
             _ini, fim = _janela(r, dia)
             fim_utc = tempo.para_utc(fim.date(), fim.time())
             pedidas = {(it.id, prev): (it, v, tol) for it, v, prev, tol in _previstas(r, dia)}
@@ -1148,10 +1220,11 @@ def replanejar(rota, agora_utc=None):
                 removidas += 1
                 continue
             item, versao, tolerancia = alvo
-            novo = {'user_id': pessoa, 'versao_id': versao.id, 'ponto_id': item.ponto_id,
+            novo = {'user_id': pessoa, 'funcionario_id': funcionario,
+                    'versao_id': versao.id, 'ponto_id': item.ponto_id,
                     'tolerancia_min': tolerancia, 'fim_do_turno': fim_utc}
             if any(getattr(t, k) != v for k, v in novo.items()):
-                if t.user_id != pessoa:
+                if (t.user_id, t.funcionario_id) != (pessoa, funcionario):
                     t.avisada_em = None
                 for k, v in novo.items():
                     setattr(t, k, v)
@@ -1211,7 +1284,7 @@ def agenda_de_hoje(rota, agora_utc=None):
                  for t in tarefas[:12]]
         return ', '.join(lista) + ('…' if len(tarefas) > 12 else '')
 
-    pessoas = sorted({t.pessoa.name for t in de_hoje if t.pessoa is not None})
+    pessoas = sorted({t.escalado_nome for t in de_hoje} - {''})
     saida = {'horas': horas, 'pessoa': ', '.join(pessoas) or None, 'motivo': None,
              'primeira': None, 'em_curso': em_curso,
              'tem_hoje': bool(horas) and bool(rota.is_active)}
@@ -1291,13 +1364,14 @@ def fechar_perdidas(agora_utc):
     for t in q.all():
         t.status = PERDIDA
         t.encerrada_em = agora_utc
-        grupos.setdefault((t.user_id, t.rota_id, t.data), []).append(t)
-    for (user_id, _rota_id, dia), tarefas in grupos.items():
-        _avisar_perdidas(user_id, tarefas[0].rota, dia, len(tarefas))
+        grupos.setdefault((t.user_id, t.rota_id, t.data, t.funcionario_id), []).append(t)
+    for (user_id, _rota_id, dia, _func), tarefas in grupos.items():
+        _avisar_perdidas(user_id, tarefas[0].rota, dia, len(tarefas),
+                         tarefas[0].escalado_nome)
     return sum(len(v) for v in grupos.values())
 
 
-def _avisar_perdidas(user_id, rota, dia, n):
+def _avisar_perdidas(user_id, rota, dia, n, escalado_sem_login=''):
     from facilities.core.models import Notification
     titulo = (f'{n} tarefas não feitas — {rota.nome}' if n > 1
               else f'Tarefa não feita — {rota.nome}')[:150]
@@ -1312,7 +1386,8 @@ def _avisar_perdidas(user_id, rota, dia, n):
         chefe = rota.local.responsavel
     if chefe is not None and chefe.is_active and not chefe.is_deleted and \
             (pessoa is None or chefe.id != pessoa.id):
-        quem = pessoa.name if pessoa is not None else 'sem ninguém escalado'
+        quem = pessoa.name if pessoa is not None else (
+            escalado_sem_login or 'sem ninguém escalado')
         db.session.add(Notification(
             user_id=chefe.id, notification_type='tarefa_perdida', title=titulo,
             message=f'{texto} Escala: {quem}.',
@@ -1599,6 +1674,7 @@ def _tarefas_das_telas(client_ids, condicao, user=None):
         .selectinload(Ambiente.setor),
         selectinload(TarefaDia.rota).selectinload(Rota.local),
         selectinload(TarefaDia.item), selectinload(TarefaDia.pessoa),
+        selectinload(TarefaDia.funcionario),
         selectinload(TarefaDia.versao).selectinload(ChecklistVersao.modelo))
     if user is not None:
         q = q.filter(db.or_(TarefaDia.user_id == user.id, TarefaDia.user_id.is_(None)))
@@ -1619,7 +1695,7 @@ def tarefas_do_dia_operacional(client_ids, agora_utc=None, user=None):
     return _tarefas_das_telas(client_ids, dia_operacional.filtro(agora_utc), user)
 
 
-def turno_de_hoje(user, client_id, agora_utc=None):
+def turno_de_hoje(user, client_id, agora_utc=None, operando=False):
     """O turno de hoje da pessoa NUM local (o do QR lido): as tarefas de hoje
     dela (e as sem dono) com o tempo previsto e as fotos exigidas, o QR da
     entrada do local (se houver) e se a chegada de hoje já foi registrada.
@@ -1640,7 +1716,7 @@ def turno_de_hoje(user, client_id, agora_utc=None):
     garantir_hoje([client_id])
     hoje = tempo.local(agora_utc).date()
     tarefas = [t for d in (hoje - timedelta(days=1), hoje)
-               for t in tarefas_do_dia([client_id], d, user=user)
+               for t in tarefas_do_dia([client_id], d, user=None if operando else user)
                if t.data == hoje or t.fim_do_turno >= agora_utc]
     entrada = chegadas.ponto_de_entrada(client_id)
     chegada = chegadas.de_hoje(user, client_id, agora_utc)
@@ -1654,7 +1730,7 @@ def turno_de_hoje(user, client_id, agora_utc=None):
             'previsto': t.previsto_para.isoformat() + 'Z', 'tolerancia': t.tolerancia_min,
             'fim_turno': t.fim_do_turno.isoformat() + 'Z', 'versao': t.versao_id,
             'checklist': t.versao.modelo.nome,
-            'minha': t.user_id == user.id, 'escalado': t.pessoa.name if t.pessoa else '',
+            'minha': t.user_id == user.id, 'escalado': t.escalado_nome,
             'status': t.status, 'situacao': situacao(t, agora_utc),
             'tempo_previsto_min': t.item.tempo_previsto_min if t.item else None,
             'materiais': t.versao.materiais or '', 'epi': t.versao.epi or '',
@@ -1671,6 +1747,8 @@ def turno_de_hoje(user, client_id, agora_utc=None):
         'entrada_nome': entrada.nome if entrada else None,
         'chegada': ({'id': chegada.id, 'hora': tempo.fmt(chegada.chegou_em, '%H:%M'),
                      'com_camera': chegada.com_camera} if chegada else None),
+        'chegadas_operadores': chegadas.dos_operadores(user, [client_id], agora_utc)
+        .get(client_id, {}),
         'exige_chegada': entrada is not None,
         'tarefas': [tarefa_json(t) for t in tarefas],
         'motivos_atraso': MOTIVOS_ATRASO,
@@ -1935,6 +2013,8 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
         raise RegraDaRota('Esta operação não está entre as suas.', 403)
     if not ponto.is_active:
         raise RegraDaRota('Este ponto foi desativado. Avise a gestão.', 409)
+    # Celular compartilhado: a quem este registro é atribuído.
+    assumido = celular.resolver(user, ponto.client_id, dados)
     fotos_lidas, recusa_da_foto = _ler_fotos_da_execucao(fotos)
     fotos_subidas = [] if recusa_da_foto else _subir_fotos_da_execucao(fotos_lidas)
 
@@ -2011,7 +2091,7 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
     # Chegada no local: com QR de entrada cadastrado, o checklist do dia só
     # entra depois de a pessoa ter lido a entrada (no dia local da leitura).
     if chegadas.exige_chegada(ponto.client_id) and not ponto.entrada_do_local \
-            and chegadas.de_hoje(user, ponto.client_id, lido) is None:
+            and chegadas.de_hoje(user, ponto.client_id, lido, assumido) is None:
         raise RegraDaRota('Confirme a chegada no local: leia o QR da entrada.', 409,
                           codigo_app='sem_chegada')
     # Tempo: do QR lido à conclusão, contra o previsto do item da rota.
@@ -2033,7 +2113,7 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
         # (comum quando o envio ficou guardado sem sinal), vira atividade extra
         # em vez de ser recusado — antes a fila só oferecia "descartar".
         if tarefa.status in (CONCLUIDA_NO_PRAZO, CONCLUIDA_COM_ATRASO, NAO_REALIZADA):
-            quem = tarefa.execucoes[0].pessoa.name if tarefa.execucoes else 'outra pessoa'
+            quem = tarefa.execucoes[0].autor_nome if tarefa.execucoes else 'outra pessoa'
             virou_extra = f'a tarefa já tinha sido registrada por {quem}'
         elif lido > tarefa.fim_do_turno:
             virou_extra = 'o turno da tarefa já tinha terminado'
@@ -2056,6 +2136,7 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
     ex = Execucao(tarefa_id=tarefa.id if tarefa else None, client_id=ponto.client_id,
                   chamado_id=chamado.id if chamado else None,
                   ponto_id=ponto.id, versao_id=versao.id, user_id=user.id,
+                  assumido=assumido,
                   extra=tarefa is None and chamado is None,
                   lido_em=lido, iniciada_em=lido, concluida_em=concluida,
                   sem_sinal=sem_sinal, recebida_em=agora_utc,
@@ -2112,7 +2193,8 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
     return ex, True
 
 
-def marcar_nao_realizada(tarefa, user, motivo, texto='', abrir_chamado=False):
+def marcar_nao_realizada(tarefa, user, motivo, texto='', abrir_chamado=False,
+                         operando=None):
     from facilities.chamados import servico as chamados
     from facilities.chamados.models import ORIGEM_TAREFA_ROTA
     from facilities.core.acesso import allowed_client_ids_or_none
@@ -2128,8 +2210,15 @@ def marcar_nao_realizada(tarefa, user, motivo, texto='', abrir_chamado=False):
     texto = (texto or '').strip()[:300]
     if motivo == 'outro' and not texto:
         raise RegraDaRota('Diga em poucas palavras o que aconteceu.')
+    # Celular compartilhado: a tarefa não tem coluna própria para o operador;
+    # o nome vai escrito junto do motivo.
+    assumido = celular.resolver(user, tarefa.client_id, operando)
     tarefa.status = NAO_REALIZADA
-    tarefa.motivo, tarefa.motivo_texto = motivo, texto or None
+    nota = texto
+    if assumido is not None:
+        marca = f'(registrado por {assumido.nome})'
+        nota = f'{texto[:299 - len(marca)]} {marca}'.strip()
+    tarefa.motivo, tarefa.motivo_texto = motivo, nota or None
     tarefa.encerrada_em = datetime.utcnow()
     tarefa.encerrada_por = user.id
     if abrir_chamado:
@@ -2141,6 +2230,8 @@ def marcar_nao_realizada(tarefa, user, motivo, texto='', abrir_chamado=False):
             local=nomes.onde(tarefa.ponto)[:200],
             categoria='limpeza' if motivo != 'equipamento' else 'equipamento',
             origem=ORIGEM_TAREFA_ROTA, origem_id=tarefa.id)
+        if assumido is not None:
+            ch.assumido = assumido
         tarefa.chamado_id = ch.id
     return tarefa
 
@@ -2180,7 +2271,8 @@ def _pedidos_dos_nao_feitos(user, ex, ncs):
         try:
             pedidos.append(materiais.pedir(
                 user, ex.ponto.ambiente.setor.local,
-                {'material_id': nf['material_id'], 'texto': texto[:300]}, agora_utc=ex.recebida_em))
+                {'material_id': nf['material_id'], 'texto': texto[:300]}, agora_utc=ex.recebida_em,
+                assumido=ex.assumido))
         except materiais.RegraDoMaterial as erro:
             raise RegraDaRota(f'"{it["texto"]}": {erro.mensagem}', erro.codigo)
     return pedidos
@@ -2199,7 +2291,7 @@ def _chamado_das_ncs(ex, ncs, user, categoria='outro', pedidos=()):
     from facilities.chamados.models import ORIGEM_EXECUCAO, Chamado, ChamadoAnexo
     db.session.flush()
     lista = '\n'.join(f'- {nc.item_texto}: {nc.resposta or "—"}' for nc in ncs)
-    descricao = (f'Checklist "{ex.versao.modelo.nome}" feito por {user.name} em '
+    descricao = (f'Checklist "{ex.versao.modelo.nome}" feito por {ex.autor_nome} em '
                  f'{tempo.fmt(ex.concluida_em)}.\n'
                  f'{plural(len(ncs), "item com problema", "itens com problema")}:\n{lista}')
     if ex.observacao:
@@ -2219,6 +2311,8 @@ def _chamado_das_ncs(ex, ncs, user, categoria='outro', pedidos=()):
                 descricao=descricao,
                 local=nomes.onde(ex.ponto)[:200],
                 categoria=categoria, origem=ORIGEM_EXECUCAO, origem_id=ex.id)
+            if ex.assumido is not None:
+                ch.assumido = ex.assumido
     except chamados.RecusaChamado:
         # Perfil sem chamados (não deveria acontecer no campo): as não
         # conformidades ficam registradas e a gestão abre pela execução.

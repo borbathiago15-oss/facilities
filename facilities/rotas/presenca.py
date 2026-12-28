@@ -162,7 +162,7 @@ def pendente_de(user, agora_utc=None):
             .order_by(ConfirmacaoPresenca.pedido_em).first())
 
 
-def confirmar(c, user, agora_utc=None, gps_bruto=None):
+def confirmar(c, user, agora_utc=None, gps_bruto=None, assumido=None):
     """Confirma com a hora do SERVIDOR. Fora do prazo, fica registrado que
     respondeu tarde, mas continua "sem resposta".
 
@@ -190,6 +190,7 @@ def confirmar(c, user, agora_utc=None, gps_bruto=None):
                           extra={'gps': recusa['gps']})
     c.localizacao = situacao
     c.respondida_em = agora_utc
+    c.assumido = assumido          # celular compartilhado: quem estava com ele
     if agora_utc <= c.prazo_ate and c.status == PRESENCA_PENDENTE:
         c.status = PRESENCA_CONFIRMADA
     return c

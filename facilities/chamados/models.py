@@ -141,6 +141,10 @@ class Chamado(db.Model):
     # enquanto ele não tem responsável. Todo chamado sem responsável tem
     # fila — é a regra que acaba com o chamado "de ninguém". Ver ``FILAS``.
     fila = db.Column(db.String(20), nullable=True)
+    # Aberto no celular compartilhado: quem estava operando.
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
     prazo = db.Column(db.DateTime, nullable=True)          # UTC
     solucao = db.Column(db.Text)
     motivo_espera = db.Column(db.String(300))
@@ -178,6 +182,16 @@ class Chamado(db.Model):
     area = db.relationship('DiarioArea')
     solicitante = db.relationship('User', foreign_keys=[solicitante_id])
     responsavel = db.relationship('User', foreign_keys=[responsavel_id])
+    assumido = db.relationship('TurnoAssumido')
+
+    @property
+    def solicitante_nome(self):
+        """Quem abriu: quem estava operando o celular compartilhado ou a
+        conta que enviou."""
+        if self.assumido is not None:
+            return self.assumido.nome
+        return self.solicitante.name if self.solicitante is not None else ''
+
     eventos = db.relationship('ChamadoEvento', backref='chamado', lazy='select',
                               order_by='ChamadoEvento.id', cascade='all, delete-orphan')
     anexos = db.relationship('ChamadoAnexo', backref='chamado', lazy='select',

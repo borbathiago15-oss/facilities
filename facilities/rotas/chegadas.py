@@ -10,6 +10,10 @@
 * O QR da entrada não pôde ser lido (etiqueta rasgada, celular sem câmera)?
   A gestão LIBERA a chegada da pessoa no dia (``liberar``), marcada
   ``com_camera=False`` e com quem liberou.
+* Celular compartilhado: a chegada é de QUEM está operando o aparelho
+  (``assumido``), não da conta aberta nele — uma por pessoa, local e dia. A
+  liberação da gestão para a conta do aparelho vale para quem o opera (o ASG
+  não tem acesso próprio para ser liberado).
 * Presença só com localização (decisão do dono, 27/12/2026): abrir o link do
   QR não registra nada — só o envio explícito (``registrar``), e só com a
   posição do celular válida (``gps.para_confirmar``: latitude e longitude
@@ -27,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from facilities import tempo
 from facilities.extensions import db
 from facilities.cadastros.servico import ponto_de_entrada
-from facilities.rotas.models import Chegada
+from facilities.rotas.models import Chegada, TurnoAssumido
 
 
 def _regra(mensagem, codigo=400, **extra):
@@ -62,15 +66,76 @@ def _do_turno_de_ontem(uid, client_ids, agora_utc):
         return {}
     ontem = tempo.local(agora_utc).date() - timedelta(days=1)
     return {ch.client_id: ch for ch in Chegada.query.filter(
-        Chegada.user_id == uid, Chegada.client_id.in_(list(inicios)), Chegada.data == ontem)
+        Chegada.user_id == uid, Chegada.assumido_id.is_(None),
+        Chegada.client_id.in_(list(inicios)), Chegada.data == ontem)
         if ch.chegou_em >= inicios[ch.client_id] - ANTECEDENCIA_DA_CHEGADA}
 
 
-def de_hoje(user, client_id, agora_utc=None):
+def _do_operador(assumido, client_id, dia):
+    """As chegadas que valem para quem está operando o aparelho, no ``dia``:
+    as dela (em qualquer aparelho), a feita no acesso próprio dela, se houver,
+    e a liberada pela gestão para a conta do aparelho."""
+    mesma = (TurnoAssumido.funcionario_id == assumido.funcionario_id
+             if assumido.funcionario_id else TurnoAssumido.pessoa_id == assumido.pessoa_id)
+    condicoes = [Chegada.assumido_id.in_(db.select(TurnoAssumido.id).where(mesma)),
+                 db.and_(Chegada.assumido_id.is_(None), Chegada.user_id == assumido.user_id,
+                         Chegada.liberada_por.isnot(None))]
+    pessoa = (assumido.funcionario.usuario if assumido.funcionario is not None
+              else assumido.pessoa)
+    if pessoa is not None:
+        condicoes.append(db.and_(Chegada.assumido_id.is_(None), Chegada.user_id == pessoa.id))
+    return (Chegada.query.filter(Chegada.client_id == client_id, Chegada.data == dia,
+                                 db.or_(*condicoes))
+            .order_by(Chegada.chegou_em, Chegada.id).first())
+
+
+def _do_operador_agora(assumido, client_id, agora_utc):
+    """``de_hoje`` de quem opera o aparelho, com a mesma régua do turno que
+    virou a noite."""
+    dia = tempo.local(agora_utc).date()
+    chegada = _do_operador(assumido, client_id, dia)
+    if chegada is not None:
+        return chegada
+    from facilities.rotas import dia_operacional
+    inicio = dia_operacional.turno_de_ontem_em_curso([client_id], agora_utc).get(client_id)
+    if inicio is None:
+        return None
+    chegada = _do_operador(assumido, client_id, dia - timedelta(days=1))
+    if chegada is not None and chegada.chegou_em >= inicio - ANTECEDENCIA_DA_CHEGADA:
+        return chegada
+    return None
+
+
+def dos_operadores(conta, client_ids, agora_utc=None):
+    """``{local: {chave da pessoa: {'id', 'hora', 'dia', 'com_camera'}}}`` para quem
+    assumiu este aparelho de ontem para cá — o aplicativo mostra a chegada de
+    quem está operando, não a da conta."""
+    agora_utc = agora_utc or datetime.utcnow()
+    saida, vistos = {}, set()
+    for a in (TurnoAssumido.query.filter(
+            TurnoAssumido.user_id == conta.id,
+            TurnoAssumido.client_id.in_(list(client_ids) or [-1]),
+            TurnoAssumido.assumido_em >= agora_utc - timedelta(days=3))
+            .order_by(TurnoAssumido.id.desc())):
+        chave = f'f{a.funcionario_id}' if a.funcionario_id else f'u{a.pessoa_id}'
+        if (a.client_id, chave) in vistos:
+            continue
+        vistos.add((a.client_id, chave))
+        c = _do_operador_agora(a, a.client_id, agora_utc)
+        if c is not None:
+            saida.setdefault(a.client_id, {})[chave] = {
+                'id': c.id, 'hora': tempo.fmt(c.chegou_em, '%H:%M'), 'com_camera': c.com_camera,
+                'dia': tempo.local(c.chegou_em).date().isoformat()}
+    return saida
+
+
+def de_hoje(user, client_id, agora_utc=None, assumido=None):
     """A chegada da pessoa neste local que vale AGORA (ou None): a do dia
     LOCAL de ``agora_utc`` ou, no turno que virou a noite, a de ontem
-    (``_do_turno_de_ontem``)."""
+    (``_do_turno_de_ontem``). ``assumido``: quem está operando o aparelho."""
     agora_utc = agora_utc or datetime.utcnow()
+    if assumido is not None:
+        return _do_operador_agora(assumido, client_id, agora_utc)
     dia = tempo.local(agora_utc).date()
     chegada = no_dia(user, client_id, dia)
     if chegada is None:
@@ -95,7 +160,8 @@ def dos_locais(user, client_ids, agora_utc=None):
     dia = tempo.local(agora_utc).date()
     uid = user if isinstance(user, int) else user.id
     hoje = {ch.client_id: ch for ch in Chegada.query.filter(
-        Chegada.user_id == uid, Chegada.client_id.in_(ids), Chegada.data == dia)}
+        Chegada.user_id == uid, Chegada.assumido_id.is_(None),
+        Chegada.client_id.in_(ids), Chegada.data == dia)}
     faltam = [cid for cid in ids if cid not in hoje]     # a mesma régua de ``de_hoje``
     if faltam:
         hoje.update(_do_turno_de_ontem(uid, faltam, agora_utc))
@@ -104,7 +170,8 @@ def dos_locais(user, client_ids, agora_utc=None):
 
 def no_dia(user, client_id, dia):
     uid = user if isinstance(user, int) else user.id
-    return Chegada.query.filter_by(user_id=uid, client_id=client_id, data=dia).first()
+    return Chegada.query.filter_by(user_id=uid, client_id=client_id, data=dia,
+                                   assumido_id=None).first()
 
 
 def exige_chegada(client_id):
@@ -112,19 +179,25 @@ def exige_chegada(client_id):
     return ponto_de_entrada(client_id) is not None
 
 
-def _gravar(user_id, ponto, dia, chegou_em, com_camera, liberada_por=None):
+def _gravar(user_id, ponto, dia, chegou_em, com_camera, liberada_por=None, assumido=None):
     """Insere a chegada do dia; se já existe (ou outra leitura entrou ao
     mesmo tempo), devolve a existente. → (chegada, nova)"""
-    ja = no_dia(user_id, ponto.client_id, dia)
+    def existente():
+        if assumido is not None:
+            return _do_operador(assumido, ponto.client_id, dia)
+        return no_dia(user_id, ponto.client_id, dia)
+
+    ja = existente()
     if ja is not None:
         return ja, False
     c = Chegada(user_id=user_id, client_id=ponto.client_id, ponto_id=ponto.id, data=dia,
-                chegou_em=chegou_em, com_camera=com_camera, liberada_por=liberada_por)
+                chegou_em=chegou_em, com_camera=com_camera, liberada_por=liberada_por,
+                assumido=assumido)
     try:
         with db.session.begin_nested():
             db.session.add(c)
     except IntegrityError:
-        ja = no_dia(user_id, ponto.client_id, dia)
+        ja = existente()
         if ja is None:
             raise
         return ja, False
@@ -138,7 +211,8 @@ SE_NAO_DER = (' Se não der, peça ao seu supervisor para liberar a sua chegada:
 SEM_LOCALIZACAO = 'sem_localizacao'       # a marca que o aplicativo lê na recusa
 
 
-def registrar(user, ponto, agora_utc=None, com_camera=True, gps_bruto=None):
+def registrar(user, ponto, agora_utc=None, com_camera=True, gps_bruto=None,
+              assumido=None):
     """A pessoa confirmou a chegada pelo QR da entrada. → (chegada, nova)
 
     ``agora_utc`` é a hora da leitura (o selo do servidor, quando houver);
@@ -161,7 +235,8 @@ def registrar(user, ponto, agora_utc=None, com_camera=True, gps_bruto=None):
     if user._effective_role() not in PERFIS_QUE_EXECUTAM:
         raise _regra('Seu perfil não registra chegada.', 403)
     dia = tempo.local(agora_utc).date()
-    ja = no_dia(user.id, ponto.client_id, dia)
+    ja = (_do_operador(assumido, ponto.client_id, dia) if assumido is not None
+          else no_dia(user.id, ponto.client_id, dia))
     if ja is not None:
         return ja, False
     from facilities.core.models import Client
@@ -171,7 +246,7 @@ def registrar(user, ponto, agora_utc=None, com_camera=True, gps_bruto=None):
     if recusa:
         raise _regra(recusa['texto'] + SE_NAO_DER, 409, codigo_app=SEM_LOCALIZACAO,
                      extra={'gps': recusa['gps']})
-    c, nova = _gravar(user.id, ponto, dia, agora_utc, bool(com_camera))
+    c, nova = _gravar(user.id, ponto, dia, agora_utc, bool(com_camera), assumido=assumido)
     if nova:
         c.gps_situacao, c.gps_distancia_m, c.gps_precisao_m = situacao, dist, prec
     return c, nova

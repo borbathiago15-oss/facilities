@@ -60,11 +60,22 @@ class MovimentoEstoque(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                         nullable=False)
     criado_em = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    # Lançado no celular compartilhado: quem estava operando.
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
 
     material = db.relationship('Material')
     local = db.relationship('Client')
     pessoa = db.relationship('User', foreign_keys=[user_id])
     autorizou = db.relationship('User', foreign_keys=[autorizado_por])
+    assumido = db.relationship('TurnoAssumido')
+
+    @property
+    def pessoa_nome(self):
+        """Quem lançou: quem estava operando o celular compartilhado ou a
+        conta que enviou."""
+        return self.assumido.nome if self.assumido is not None else self.pessoa.name
 
     @property
     def tipo_rotulo(self):
@@ -111,11 +122,22 @@ class PedidoInsumo(db.Model):
     visto_por = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                           nullable=True)
     visto_em = db.Column(db.DateTime)
+    # Pedido no celular compartilhado: quem estava operando.
+    assumido_id = db.Column(db.Integer, db.ForeignKey('turnos_assumidos.id',
+                                                      ondelete='RESTRICT'),
+                            nullable=True, index=True)
 
     local = db.relationship('Client')
     material = db.relationship('Material')
     pessoa = db.relationship('User', foreign_keys=[user_id])
     quem_viu = db.relationship('User', foreign_keys=[visto_por])
+    assumido = db.relationship('TurnoAssumido')
+
+    @property
+    def pessoa_nome(self):
+        """Quem pediu: quem estava operando o celular compartilhado ou a
+        conta que enviou."""
+        return self.assumido.nome if self.assumido is not None else self.pessoa.name
 
     @property
     def situacao_rotulo(self):

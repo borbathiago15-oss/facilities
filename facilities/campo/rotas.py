@@ -103,7 +103,35 @@ def _turno_por_local(locais):
         chegada = de_hoje.get(c.id)
         saida.append({'local': c, 'entrada': entrada, 'chegada': chegada,
                       'tarefas': por_local.get(c.id, {'total': 0, 'abertas': 0, 'de_ontem': 0})})
+    if current_user._effective_role() in servico.PERFIS_QUE_EXECUTAM:
+        _do_celular_compartilhado(saida, ids, hoje)
     return saida, tarefas
+
+
+def _do_celular_compartilhado(cartoes, ids, hoje):
+    """O que cada cartão precisa para mostrar o turno de QUEM assumiu o
+    aparelho, também sem sinal: as contagens de cada rota/turno (todas as
+    tarefas, não as da conta), a chegada de cada operador e, para as contas do
+    aplicativo, o endereço e o supervisor da operação."""
+    from facilities import nomes
+    from facilities.campo import meu_dia
+    from facilities.rotas import chegadas
+    por_rota = {}
+    for t in tarefas_do_turno_de_agora(ids, None):
+        n = por_rota.setdefault(t.client_id, {}).setdefault(
+            t.rota_id, {'total': 0, 'abertas': 0, 'de_ontem': 0})
+        n['total'] += 1
+        n['abertas'] += t.status == 'prevista'
+        n['de_ontem'] += t.data < hoje
+    operadores = chegadas.dos_operadores(current_user, ids)
+    for item in cartoes:
+        local = item['local']
+        item['por_rota'] = por_rota.get(local.id, {})
+        item['chegadas_operadores'] = operadores.get(local.id, {})
+        if current_user._effective_role() in PERFIS_DO_CAMPO:
+            supervisor = meu_dia._supervisor(local, current_user)
+            item['posto'] = {'onde': nomes.hierarquia(local), 'supervisor': supervisor,
+                             'endereco': meu_dia._endereco(local, supervisor['tem'])}
 
 
 def contexto_inicio():
