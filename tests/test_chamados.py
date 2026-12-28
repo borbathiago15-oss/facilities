@@ -1252,8 +1252,11 @@ def _sem_gestao(app_module, cena):
 
 
 def _alertas_ao_administrador(ch_id):
-    return Notification.query.filter_by(notification_type=servico.TIPO_SEM_AVISO,
-                                        link=f'/chamados/{ch_id}').all()
+    # Em ordem: os testes fatiam "o que chegou depois", e o Postgres não
+    # garante ordem sem pedir.
+    return (Notification.query.filter_by(notification_type=servico.TIPO_SEM_AVISO,
+                                         link=f'/chamados/{ch_id}')
+            .order_by(Notification.id).all())
 
 
 def test_so_o_responsavel_avisado_e_sem_gestao_o_administrador_e_alertado(app_module, cena):
