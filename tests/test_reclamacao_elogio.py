@@ -8,8 +8,9 @@
   palavras, não "Itens do checklist".
 * A tela de cobranças ganha a aba "Avisos pelo QR" (equipe e cliente; o
   cliente só vê os locais dele).
-* Elogio: 1 a 5 estrelas e comentário opcional; avisa quem cuida do ponto,
-  entra no painel (fora da nota) e no relatório do cliente.
+* Elogio: 1 a 5 estrelas e comentário opcional; avisa quem cuida do ponto e a
+  gestão da operação, entra no painel (fora da nota) e no relatório do
+  cliente.
 """
 import io
 from datetime import datetime, timedelta
@@ -210,7 +211,10 @@ def test_elogio_avisa_quem_cuida_do_ponto(app_module, cena):
         cols = {col.name for col in ElogioPublico.__table__.columns}
         assert not cols & {'nome', 'email', 'telefone', 'contato', 'ip'}
     assert _avisos(app_module, cena['ana']) == ['Elogio: 5 de 5 estrelas']
-    assert _avisos(app_module, cena['sup']) == []      # elogio não é demanda
+    # A gestão da operação também fica sabendo (28/12/2026); elogio continua
+    # não sendo demanda.
+    assert _avisos(app_module, cena['sup']) == ['Elogio: 5 de 5 estrelas']
+    assert _avisos(app_module, cena['coord']) == ['Elogio: 5 de 5 estrelas']
 
 
 @pytest.mark.parametrize('nota', ['0', '6', 'muito', ''])

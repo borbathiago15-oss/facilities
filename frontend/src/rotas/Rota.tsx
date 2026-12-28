@@ -2,6 +2,7 @@
 // turno (Fase 3b; a tela antiga era templates/rotas/rota.html com
 // _campos_item.html e _campos_rota.html).
 import { useState } from 'react';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { API, CamposRota, nomesDosDias } from './comum';
 import type { DadosDaRota, ItemDaRota } from './tipos';
@@ -28,6 +29,8 @@ function PontosEChecklist({ dados }: { dados: DadosDaRota }) {
   const [marcados, setMarcados] = useState<number[]>([]);
   const [escolha, setEscolha] = useState<string>(auto);
   const modelo = escolha === auto ? null : dados.modelos.find((m) => String(m.id) === escolha) ?? null;
+  const pontos = useBusca(dados.pontos, (p) => [p.setor, p.ambiente, p.nome]);
+  const pontosAchados = new Set(pontos.achados.map((p) => p.id));
   const escolhidos = dados.pontos.filter((p) => marcados.includes(p.id));
   const linhas = escolhidos.map((p) => ({ p, ...checklistDoPonto(p, modelo) }));
   const alertas = linhas.filter((x) => x.alerta);
@@ -35,9 +38,16 @@ function PontosEChecklist({ dados }: { dados: DadosDaRota }) {
     <>
       <fieldset className="col-12">
         <legend className="form-label small fw-semibold mb-1">Pontos (com QR) — marque um ou vários: todos recebem os mesmos horários</legend>
+        {/* (Enter na busca não envia o formulário em volta.) */}
+        <div onKeyDown={(ev) => { if (ev.key === 'Enter') ev.preventDefault(); }}>
+          <CampoBusca id="busca-ponto" rotulo="Buscar ponto" dica="Setor, ambiente ou ponto" busca={pontos.busca} aoMudar={pontos.setBusca}
+            achados={pontos.achados.length} total={dados.pontos.length} um="ponto" varios="pontos" />
+        </div>
+        {dados.pontos.length > 0 && pontos.achados.length === 0 && <SemResultado busca={pontos.busca} dica="setor, ambiente ou ponto" />}
         <div className="fc-pontos-lote">
           {dados.pontos.map((p) => (
-            <label className="fc-ponto-opcao" key={p.id}>
+            // O marcado continua à vista (e vai no envio) mesmo fora da busca.
+            <label className="fc-ponto-opcao" key={p.id} hidden={!pontosAchados.has(p.id) && !marcados.includes(p.id)}>
               <input className="form-check-input" type="checkbox" name="ponto_id" value={p.id} checked={marcados.includes(p.id)}
                 onChange={(ev) => setMarcados((atuais) => (ev.target.checked ? [...atuais, p.id] : atuais.filter((x) => x !== p.id)))} />{' '}
               <span>{p.ambiente} · {p.nome}<small>{p.setor}</small></span>
@@ -133,6 +143,8 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
   // Teste de estresse 4: as linhas com checklist LEGADO, diferente do que o
   // ponto pede. A conta vem do servidor; sem ela (resposta antiga), das linhas.
   const divergentes = dados.divergentes ?? dados.itens.filter((it) => it.ativo && it.divergencia).length;
+  const atividades = useBusca(dados.itens, (it) => [it.ponto, it.modelo, it.horarios]);
+  const atividadesAchadas = new Set(atividades.achados.map((it) => it.id));
   return (
     <div data-tela-pronta="rotas-rota">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], [r.local.nome, `/novo/rotas/locais/${r.local.id}`], [r.nome, null]]} />
@@ -163,8 +175,12 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
               </button>)}
           </div>
         )}
+        <CampoBusca id="busca-atividade" rotulo="Buscar atividade" dica="Ponto, checklist ou horário" busca={atividades.busca} aoMudar={atividades.setBusca}
+          achados={atividades.achados.length} total={dados.itens.length} um="atividade" varios="atividades" />
+        {dados.itens.length > 0 && atividades.achados.length === 0 && <SemResultado busca={atividades.busca} dica="ponto, checklist ou horário" limpar={() => atividades.setBusca('')} />}
         {dados.itens.length ? dados.itens.map((it) => (
-          <div className={`border-top py-2${it.ativo ? '' : ' text-muted'}`} key={it.id} data-atividade={it.id}>
+          // Escondida, e não retirada: o que foi mexido em "Alterar" continua lá.
+          <div className={`border-top py-2${it.ativo ? '' : ' text-muted'}`} key={it.id} data-atividade={it.id} hidden={!atividadesAchadas.has(it.id)}>
             <div className="d-flex flex-wrap gap-2 align-items-center">
               <span className="fw-semibold">{it.ponto}</span>
               <span className="small">{it.modelo}</span>

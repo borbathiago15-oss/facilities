@@ -24,8 +24,12 @@
 * Reclamação e elogio (27/10/2026): o aviso vai como tarefa "Checar aviso"
   para quem está ESCALADO no ponto no dia (mesmo que a passada dele já
   tenha sido feita); sem ninguém escalado, para o supervisor do local. O
-  elogio (1 a 5 estrelas) avisa quem cuida do ponto e entra no painel e no
-  relatório do cliente; não é demanda.
+  elogio (1 a 5 estrelas) avisa quem cuida do ponto e a gestão da operação, e
+  entra no painel e no relatório do cliente; não é demanda.
+* Ciclo do cliente (28/12/2026): quem resolve DECIDE o pedido (``decidir``:
+  voltar para limpar, ou não será realizado neste momento), e a página de
+  acompanhamento mostra a decisão, a hora e o recado; ao concluir, o recado
+  de fechamento também aparece (``para_o_cliente``).
 """
 import json
 import secrets
@@ -34,8 +38,10 @@ from datetime import datetime, timedelta
 
 from facilities import nomes, tempo
 from facilities.extensions import db
-from facilities.rotas.models import (OCORRENCIA_ABERTA, OCORRENCIA_EM_ATENDIMENTO,
-                                     OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
+from facilities.rotas.models import (DECISAO_NAO_AGORA, DECISAO_VOLTAR, DECISOES_OCORRENCIA,
+                                     MENSAGEM_DA_DECISAO, OCORRENCIA_ABERTA,
+                                     OCORRENCIA_EM_ATENDIMENTO, OCORRENCIA_LEGADO,
+                                     OCORRENCIA_NAO_REALIZADA, OCORRENCIA_RESOLVIDA,
                                      OCORRENCIAS_EM_ABERTO, PREVISTA, TIPOS_OCORRENCIA_PUBLICA,
                                      TIPO_ITENS_DO_CHECKLIST, TIPO_PEDIDO_DE_LIMPEZA,
                                      ElogioPublico, OcorrenciaPublica, Rota, RotaItem, TarefaDia)
@@ -49,6 +55,23 @@ TIPOS_REPORTAVEIS = ('sim_nao', 'conforme')
 # servidor cobre o navegador que não reduziu — uma foto de câmera inteira (até
 # 15 MB). O que fica guardado é sempre a versão reduzida (1600 px).
 FOTO_MAX = 15 * 1024 * 1024
+# O que quem está no local lê quando a foto é recusada: o motivo e o que fazer.
+# Nada é gravado; o que já foi marcado e escrito volta na página.
+FOTO_VAZIA = ('A foto chegou vazia (0 KB) e o aviso ainda não foi enviado. Tire a foto de novo, '
+              'ou toque em Enviar sem escolher foto.')
+FOTO_GRANDE = (f'A foto é grande demais (passou de {FOTO_MAX // (1024 * 1024)} MB) e o aviso '
+               'ainda não foi enviado. Tire outra foto, ou toque em Enviar sem escolher foto.')
+FOTO_ILEGIVEL = ('Não deu para ler a foto (precisa ser uma imagem JPG, PNG ou WEBP, sem defeito) '
+                 'e o aviso ainda não foi enviado. Tire outra foto, ou toque em Enviar sem '
+                 'escolher foto.')
+
+
+def _texto(valor):
+    """O texto de quem preenche: aparado, no tamanho da coluna e sem o byte
+    nulo (o Postgres recusa e sairia erro 500). O que não é texto não vale."""
+    if not isinstance(valor, str):
+        return None
+    return valor.replace('\x00', '').strip()[:TEXTO_MAX] or None
 
 
 def prazo_minutos(ponto, tipo):
@@ -139,7 +162,7 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
     agora_utc = agora_utc or datetime.utcnow()
     if not ponto.is_active:
         raise RegraDaRota('Este ponto não recebe mais ocorrências.', 409)
-    texto = (texto or '').strip()[:TEXTO_MAX] or None
+    texto = _texto(texto)
     marcados = _itens_marcados(ponto, itens)
     # Sem tipo escolhido (a página do QR com checklist não pergunta): os itens
     # marcados dão o tipo; só texto é "outro"; nada marcado nem escrito, erro.
@@ -210,28 +233,44 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
     return oc
 
 
-def _guardar_foto(oc, foto):
-    from facilities.core.anexos import (ANEXO_ASSINATURA, ANEXO_TIPOS, imagem_aceitavel,
-                                        reduzir_imagem)
+def _foto_conferida(foto):
+    """``(dados, extensão)`` da foto pronta para guardar (conferida e
+    reduzida), ou a recusa com o motivo (``FOTO_*``). Arquivo estragado que
+    passa pelo cabeçalho também é recusado aqui, e não vira erro 500."""
+    from flask import current_app
+    from facilities.core.anexos import (ANEXO_ASSINATURA, ArquivoVazio, exigir_conteudo,
+                                        imagem_aceitavel, reduzir_imagem)
     from facilities.rotas.servico import RegraDaRota
     nome = (foto.filename or '').lower()
     ext = nome.rsplit('.', 1)[-1] if '.' in nome else 'jpg'
     ext = 'jpg' if ext == 'jpeg' else ext
     dados = foto.read(FOTO_MAX + 1)
-    if not dados:
-        return
-    if ext not in ('jpg', 'png', 'webp') or len(dados) > FOTO_MAX or \
+    try:
+        exigir_conteudo(dados)
+    except ArquivoVazio:
+        raise RegraDaRota(FOTO_VAZIA)
+    if len(dados) > FOTO_MAX:
+        raise RegraDaRota(FOTO_GRANDE)
+    if ext not in ('jpg', 'png', 'webp') or \
             not any(dados.startswith(a) for a in ANEXO_ASSINATURA[ext]) or \
             not imagem_aceitavel(dados, ext):
-        raise RegraDaRota('A foto não foi aceita (formato ou tamanho). Envie sem foto ou '
-                          'tire outra.')
-    dados, ext = reduzir_imagem(dados, ext)
+        raise RegraDaRota(FOTO_ILEGIVEL)
+    try:
+        return reduzir_imagem(dados, ext)
+    except Exception as erro:            # noqa: BLE001 — foto cortada ou estragada
+        current_app.logger.warning('foto do QR público não abriu: %s: %s',
+                                   type(erro).__name__, erro)
+        raise RegraDaRota(FOTO_ILEGIVEL)
+
+
+def _guardar_foto(oc, foto):
+    from facilities.core import pos_commit
+    from facilities.core.anexos import ANEXO_TIPOS, FalhaNoArmazenamento, subir
+    dados, ext = _foto_conferida(foto)
     # A foto sobe antes da linha, com a conexão devolvida ao pool; se a
     # gravação for desfeita, ela é apagada. Armazenamento fora do ar: o aviso
     # entra SEM a foto (o recado de quem passou não se perde) — auditoria,
     # Fase 4.
-    from facilities.core import pos_commit
-    from facilities.core.anexos import FalhaNoArmazenamento, subir
     chave = f'ocorrencias/{uuid.uuid4().hex}.{ext}'
     pos_commit.soltar_conexao()
     try:
@@ -266,11 +305,45 @@ def _recusar_legado(oc):
                           'reabra os legados na tela de Demandas.', 409)
 
 
-def atender(oc, user, agora_utc=None):
+def _recusar_encerrado(oc):
+    """O aviso que já teve desfecho (concluído, respondido como "não será
+    realizado" ou legado) não é atendido, decidido nem concluído de novo."""
     from facilities.rotas.servico import RegraDaRota
     if oc.status == OCORRENCIA_RESOLVIDA:
         raise RegraDaRota('Esta ocorrência já foi resolvida.', 409)
+    if oc.status == OCORRENCIA_NAO_REALIZADA:
+        raise RegraDaRota('Este aviso já foi respondido como "não será realizado neste momento". '
+                          'Se for preciso fazer, registre um novo aviso pelo QR do local.', 409)
     _recusar_legado(oc)
+
+
+def decidir(oc, user, decisao, recado=None, agora_utc=None):
+    """A decisão de quem resolve sobre o pedido (28/12/2026): voltar para
+    limpar (segue em atendimento) ou não será realizado neste momento (pede o
+    motivo e encerra, sem dizer que foi limpo). Quem pediu lê a decisão, a
+    hora e o recado na página de acompanhamento."""
+    from facilities.rotas.servico import RegraDaRota
+    decisao = decisao if isinstance(decisao, str) else ''
+    if decisao not in DECISOES_OCORRENCIA:
+        raise RegraDaRota('Escolha "Voltar para limpar" ou "Não será realizado neste momento".')
+    _recusar_encerrado(oc)
+    recado = _texto(recado)
+    if decisao == DECISAO_NAO_AGORA and not recado:
+        raise RegraDaRota('Escreva em poucas palavras o motivo: quem fez o pedido vai ler.')
+    agora_utc = agora_utc or datetime.utcnow()
+    if decisao == DECISAO_VOLTAR:
+        if oc.status == OCORRENCIA_ABERTA:
+            oc.atendida_por, oc.atendida_em = user.id, agora_utc
+        oc.status = OCORRENCIA_EM_ATENDIMENTO
+    else:
+        oc.status = OCORRENCIA_NAO_REALIZADA
+    oc.decisao, oc.decisao_em, oc.decisao_por = decisao, agora_utc, user.id
+    oc.mensagem_cliente = recado or MENSAGEM_DA_DECISAO[decisao]
+    return oc
+
+
+def atender(oc, user, agora_utc=None):
+    _recusar_encerrado(oc)
     if oc.status == OCORRENCIA_ABERTA:
         oc.status = OCORRENCIA_EM_ATENDIMENTO
         oc.atendida_por = user.id
@@ -279,16 +352,19 @@ def atender(oc, user, agora_utc=None):
 
 
 def resolver(oc, user, resolucao='', agora_utc=None):
-    from facilities.rotas.servico import RegraDaRota
-    if oc.status == OCORRENCIA_RESOLVIDA:
-        raise RegraDaRota('Esta ocorrência já foi resolvida.', 409)
-    _recusar_legado(oc)
+    """Conclui o aviso. O que for escrito em ``resolucao`` é o recado de
+    fechamento: fica no histórico e quem fez o pedido lê no acompanhamento."""
+    _recusar_encerrado(oc)
     agora_utc = agora_utc or datetime.utcnow()
     if oc.status == OCORRENCIA_ABERTA:
         oc.atendida_por, oc.atendida_em = user.id, agora_utc
     oc.status = OCORRENCIA_RESOLVIDA
     oc.resolvida_por, oc.resolvida_em = user.id, agora_utc
-    oc.resolucao = (resolucao or '').strip()[:300] or None
+    oc.resolucao = _texto(resolucao)
+    # Sem decisão, o campo do recado marca que este fechamento é para quem pediu
+    # (``para_o_cliente``). Com decisão, o recado dela fica guardado como está.
+    if oc.resolucao and not oc.decisao:
+        oc.mensagem_cliente = oc.resolucao
     return oc
 
 
@@ -310,23 +386,49 @@ def abertas(client_ids):
             .order_by(OcorrenciaPublica.criada_em).all())
 
 
+def para_o_cliente(oc):
+    """O que quem fez o pedido lê sobre ele: a decisão (qual, quando e o
+    recado) e, concluído, o recado de fechamento.
+
+    A anotação dos avisos concluídos antes desta regra (``resolucao`` sem
+    decisão nem ``mensagem_cliente``) era interna e não aparece."""
+    concluido = oc.status == OCORRENCIA_RESOLVIDA and oc.resolvida_em is not None
+    fechamento = (oc.resolucao if concluido and oc.resolucao
+                  and (oc.decisao or oc.mensagem_cliente == oc.resolucao) else None)
+    decisao = None
+    if oc.decisao and oc.decisao_em:
+        decisao = {'rotulo': DECISOES_OCORRENCIA.get(oc.decisao, oc.decisao),
+                   'quando': oc.decisao_em,
+                   'recado': oc.mensagem_cliente or MENSAGEM_DA_DECISAO.get(oc.decisao)}
+    return {'decisao': decisao, 'recado_fechamento': fechamento,
+            'concluido_em': oc.resolvida_em if concluido else None}
+
+
 def historico(oc, com_nomes=True):
     """O que aconteceu com o aviso, em ordem (teste 360-2): recebido, em
-    atendimento, concluído — com a hora de cada passo. O pedido fica ABERTO
-    até a equipe concluir; é isto que a página de acompanhamento, as Demandas
-    e a tela do dia mostram.
+    atendimento, a decisão de quem resolve e o desfecho — com a hora de cada
+    passo. O pedido fica ABERTO até a equipe concluir ou responder que não
+    será realizado; é isto que a página de acompanhamento, as Demandas e a
+    tela do dia mostram.
 
     ``com_nomes=False`` é a página pública: quem pediu vê os passos e as
-    horas, sem o nome de ninguém da equipe e sem a anotação interna de quem
-    concluiu (a página de antes também não a mostrava)."""
+    horas, sem o nome de ninguém da equipe (o recado para ele aparece à
+    parte, por ``para_o_cliente``)."""
     def por(pessoa):
         return f'por {pessoa.name}' if (com_nomes and pessoa) else 'pela equipe'
 
     passos = [{'quando': oc.criada_em, 'passo': 'recebido',
                'texto': 'Recebido pelo QR'}]
-    if oc.atendida_em:
+    # "Voltar para limpar" num aviso ainda não pego já é o começo do
+    # atendimento: um passo só, o da decisão.
+    if oc.atendida_em and oc.atendida_em != oc.decisao_em:
         passos.append({'quando': oc.atendida_em, 'passo': 'em_atendimento',
                        'texto': f'Em atendimento {por(oc.quem_atendeu)}'})
+    if oc.decisao and oc.decisao_em:
+        recado = para_o_cliente(oc)['decisao']['recado']
+        passos.append({'quando': oc.decisao_em, 'passo': 'decisao',
+                       'texto': f'{DECISOES_OCORRENCIA.get(oc.decisao, oc.decisao)} — decidido '
+                                f'{por(oc.quem_decidiu)}' + (f': {recado}' if com_nomes else '')})
     if oc.status == OCORRENCIA_RESOLVIDA and oc.resolvida_em:
         anotacao = f': {oc.resolucao}' if (com_nomes and oc.resolucao) else ''
         passos.append({'quando': oc.resolvida_em, 'passo': 'resolvida',
@@ -349,8 +451,10 @@ def atrasada(oc, agora_utc=None):
 
 def elogiar(ponto, nota, texto, agora_utc=None, autor=None):
     """Registra o elogio (1 a 5 estrelas) e avisa quem cuida do ponto no dia
-    — reconhecimento direto para a equipe. Sem escalado, ninguém é avisado
-    na hora: o elogio aparece no painel e no relatório do mês."""
+    — reconhecimento direto para a equipe — e a gestão da operação
+    (28/12/2026: ela também precisa saber). O elogio aparece ainda no painel
+    e no relatório do mês."""
+    from facilities.chamados.servico import avisados_de_chamado_novo
     from facilities.core import push
     from facilities.core.rotas import avisar as avisar_no_sino
     from facilities.rotas.servico import RegraDaRota
@@ -365,18 +469,23 @@ def elogiar(ponto, nota, texto, agora_utc=None, autor=None):
         raise RegraDaRota('Toque em uma estrela para dar a nota, de 1 a 5 estrelas, e envie de novo.')
     autor_id = getattr(autor, 'id', None) if getattr(autor, 'is_authenticated', False) else None
     el = ElogioPublico(ponto_id=ponto.id, client_id=ponto.client_id, nota=nota,
-                       texto=(texto or '').strip()[:TEXTO_MAX] or None, criado_em=agora_utc,
+                       texto=_texto(texto), criado_em=agora_utc,
                        responsavel_id=escalado_no_ponto(ponto, agora_utc), autor_id=autor_id)
     db.session.add(el)
     db.session.flush()
-    if el.responsavel_id:
-        titulo = f'Elogio: {nota} de 5 estrelas'
-        onde = nomes.onde(ponto, com_operacao=True)
-        if el.texto:
-            onde = f'{onde} — "{el.texto}"'[:300]
-        quem = avisar_no_sino({el.responsavel_id}, titulo, onde, '/app/', tipo='elogio',
+    titulo = f'Elogio: {nota} de 5 estrelas'
+    onde = nomes.onde(ponto, com_operacao=True)
+    if el.texto:
+        onde = f'{onde} — "{el.texto}"'[:300]
+    da_rota = {el.responsavel_id} if el.responsavel_id else set()
+    # A gestão da operação é a mesma lista do "Novo chamado": quem cuida dela
+    # pela hierarquia (nunca quem só tem "todos os contratos").
+    gestao = set(avisados_de_chamado_novo(ponto.client_id)) - da_rota
+    for quem_avisar, link in ((da_rota, '/app/'),
+                              (gestao, f'/rotas/locais/{ponto.client_id}/dia')):
+        quem = avisar_no_sino(quem_avisar, titulo, onde, link, tipo='elogio',
                               client_id=ponto.client_id)
-        push.avisar_ao_gravar(quem, titulo, onde, '/app/', marca=f'elogio-{el.id}')
+        push.avisar_ao_gravar(quem, titulo, onde, link, marca=f'elogio-{el.id}')
     return el
 
 

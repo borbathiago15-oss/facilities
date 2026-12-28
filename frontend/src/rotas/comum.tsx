@@ -1,4 +1,4 @@
-// O que as telas da rotina dos locais têm em comum (Fase 3b): os campos do
+// O que as telas da rotina das operações têm em comum (Fase 3b): os campos do
 // turno de uma rota (templates/rotas/_campos_rota.html) e de uma rota pronta
 // (_campos_rota_pronta.html), os dias da semana e o selo do GPS. Os nomes
 // dos campos são os das telas antigas: o envio é o mesmo formulário.
@@ -54,7 +54,7 @@ export function CamposRota({ r, dias }: { r?: Rota; dias: Dias }) {
           <input type="hidden" name="feriado_no_form" value="1" />
           <div className="form-check">
             <input className="form-check-input" type="checkbox" id="rferiado" name="funciona_em_feriado" value="1" defaultChecked={!r || r.funciona_em_feriado} />
-            <label className="form-check-label" htmlFor="rferiado">Funciona em feriado <span className="text-muted small">(desmarque para escritório e loja que fecham: nos feriados nacionais e nos do local, a rota não gera tarefa)</span></label>
+            <label className="form-check-label" htmlFor="rferiado">Funciona em feriado <span className="text-muted small">(desmarque para escritório e loja que fecham: nos feriados nacionais e nos da operação, a rota não gera tarefa)</span></label>
           </div></div>
         <div className="col-12"><label className="form-label small fw-semibold" htmlFor="robs">Observações do plano (opcional)</label>
           <textarea className="form-control" id="robs" name="observacoes" rows={2} maxLength={4000} defaultValue={r ? r.observacoes : ''} placeholder="Ex.: manter as gaiolas de recicláveis conforme a identificação da câmara."></textarea></div>

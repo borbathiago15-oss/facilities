@@ -1,5 +1,5 @@
 // As rotas prontas da biblioteca: a edição (só o administrador) e o
-// "Aplicar rota pronta" num local (Fase 3b; as telas antigas eram
+// "Aplicar rota pronta" numa operação (Fase 3b; as telas antigas eram
 // templates/rotas/rota_pronta.html e aplicar_rota_pronta.html).
 import { useNavigate } from 'react-router';
 import { Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
@@ -17,7 +17,7 @@ export function RotaPronta({ dados }: { dados: DadosDaRotaPronta }) {
       <Migalhas itens={[['Biblioteca', '/novo/rotas/biblioteca'], [titulo, null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">{titulo}</h1>
-      <p className="fc-sub">Uma rota pronta é um pacote para um tipo de local: os ambientes, o checklist de cada um e os horários. A gestão aplica num local e ajusta antes de gravar. Mudar aqui não muda os locais que já aplicaram.</p>
+      <p className="fc-sub">Uma rota pronta é um pacote para um tipo de local: os ambientes, o checklist de cada um e os horários. A gestão aplica numa operação e ajusta antes de gravar. Mudar aqui não muda as operações que já aplicaram.</p>
       <form method="post" onSubmit={submeter(`${API}/biblioteca/rotas/${m ? m.id : 'nova'}`)}>
         <section className="fc-cartao mb-3" aria-labelledby="tit-turno">
           <h2 className="h6 fw-bold" id="tit-turno">Turno</h2>
@@ -87,7 +87,7 @@ export function Aplicar({ dados }: { dados: DadosDeAplicar }) {
       <Migalhas itens={[['Rotas', '/novo/rotas/'], [loc.nome, `/novo/rotas/locais/${loc.id}`], ['Aplicar rota pronta', null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">Aplicar rota pronta</h1>
-      <p className="fc-sub">{loc.nome} · escolha o modelo, confira a lista e tire o que este local não tem. O sistema cria o que faltar: setores, ambientes, pontos com QR, os checklists e a rota com os horários.</p>
+      <p className="fc-sub">{loc.nome} · escolha o modelo, confira a lista e tire o que esta operação não tem. O sistema cria o que faltar: setores, ambientes, pontos com QR, os checklists e a rota com os horários.</p>
 
       <form method="get" className="fc-cartao mb-3 d-flex flex-wrap gap-2 align-items-end" onSubmit={verPrevia}>
         <div className="flex-grow-1"><label className="form-label small fw-semibold" htmlFor="escolha">Rota pronta</label>
@@ -109,7 +109,7 @@ export function Aplicar({ dados }: { dados: DadosDeAplicar }) {
           </section>
           <section className="fc-cartao mb-3" aria-labelledby="tit-amb">
             <h2 className="h6 fw-bold" id="tit-amb">Ambientes ({dados.linhas.length})</h2>
-            <p className="small text-muted">Desmarque o que este local não tem. Pode mudar o nome do ambiente (ex.: "Banheiro masculino 2º andar") e os horários. Ambiente com o mesmo nome no mesmo setor é reaproveitado, sem duplicar.</p>
+            <p className="small text-muted">Desmarque o que esta operação não tem. Pode mudar o nome do ambiente (ex.: "Banheiro masculino 2º andar") e os horários. Ambiente com o mesmo nome no mesmo setor é reaproveitado, sem duplicar.</p>
             <div className="table-responsive">
               <table className="table table-sm align-middle mb-0">
                 <thead><tr><th scope="col">Incluir</th><th scope="col">Setor</th><th scope="col">Ambiente</th><th scope="col">Checklist</th><th scope="col">Horários</th></tr></thead>
@@ -128,7 +128,7 @@ export function Aplicar({ dados }: { dados: DadosDeAplicar }) {
               </table>
             </div>
           </section>
-          <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-magic" aria-hidden="true"></i> Criar a rota neste local</button>
+          <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-magic" aria-hidden="true"></i> Criar a rota nesta operação</button>
         </form>
       )}
     </div>

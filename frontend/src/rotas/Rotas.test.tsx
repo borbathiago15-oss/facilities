@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Dia } from './Acompanhamento';
+import { Inicio } from './Inicio';
 import { nomesDosDias } from './comum';
 import { Modelo } from './Modelo';
 import { ImportarPlano } from './Plano';
@@ -215,7 +216,7 @@ describe('o dia', () => {
 
   it('mostra a tarefa feita, o GPS e a presença como a tela antiga', () => {
     abrir(<Dia dados={dia} />);
-    expect(screen.getByRole('link', { name: 'Ana · 07:02–07:10 · hora do celular · 1 não conforme(s)' })).toHaveAttribute('href', '/rotas/execucoes/8');
+    expect(screen.getByRole('link', { name: 'Ana · 07:02–07:10 · hora do celular · 1 não conforme' })).toHaveAttribute('href', '/rotas/execucoes/8');
     expect(screen.getByText('Fora do local (1,1 km)')).toHaveAttribute('title', 'Precisão do celular: 25 m');
     expect(screen.getByText('Sem resposta (respondeu às 09:20)')).toHaveClass('text-bg-danger');
     // Com vírgula, como a tela antiga, o portal e o PDF ('%.1f' + vírgula).
@@ -234,7 +235,7 @@ describe('o dia', () => {
   it('resolve a ocorrência do público pelo mesmo caminho', async () => {
     respostas['/api/v1/rotas/ocorrencias/4/resolver'] = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Ocorrência resolvida.' }], destino: '/novo/rotas/locais/3/dia' } };
     abrir(<Dia dados={dia} />, '/rotas/locais/3/dia?data=2026-10-30');
-    await userEvent.type(screen.getByLabelText('O que foi feito'), 'Limpei');
+    await userEvent.type(screen.getByLabelText('O que foi feito (quem pediu lê)'), 'Limpei');
     await userEvent.click(screen.getByRole('button', { name: 'Resolvida' }));
     await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/locais/3/dia'));
     const corpo = chamadas[0].init!.body as FormData;
@@ -244,10 +245,82 @@ describe('o dia', () => {
     expect(corpo.get('data')).toBe('2026-11-01');
   });
 
+  it('não realizar pede o motivo antes de mandar; com ele, vai a decisão com o recado e o dia', async () => {
+    respostas['/api/v1/rotas/ocorrencias/4/decidir'] = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Registrado.' }], destino: '/novo/rotas/locais/3/dia?data=2026-11-01' } };
+    abrir(<Dia dados={dia} />, '/rotas/locais/3/dia');
+    const decisao = within(screen.getByTestId('decisao-4'));
+    await userEvent.click(decisao.getByRole('button', { name: 'Não será realizado neste momento' }));
+    expect(decisao.getByRole('alert')).toHaveTextContent('Escreva em poucas palavras o motivo');
+    expect(chamadas).toHaveLength(0);
+    await userEvent.type(decisao.getByLabelText('Recado para quem pediu'), 'Área em obra até sexta.');
+    await userEvent.click(decisao.getByRole('button', { name: 'Não será realizado neste momento' }));
+    await waitFor(() => expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/locais/3/dia?data=2026-11-01'));
+    expect(chamadas).toHaveLength(1);
+    expect(JSON.parse(String(chamadas[0].init!.body))).toEqual(
+      { decisao: 'nao_agora', recado: 'Área em obra até sexta.', data: '2026-11-01' });
+  });
+
+  it('voltar para limpar vai sem recado; a recusa do servidor aparece na tela', async () => {
+    respostas['/api/v1/rotas/ocorrencias/4/decidir'] = { status: 409, corpo: { error: 'Esta ocorrência já foi resolvida.' } };
+    abrir(<Dia dados={dia} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar para limpar' }));
+    expect(await screen.findByText('Esta ocorrência já foi resolvida.')).toBeInTheDocument();
+    expect(JSON.parse(String(chamadas[0].init!.body))).toEqual({ decisao: 'voltar', recado: '', data: '2026-11-01' });
+    expect(screen.getByRole('button', { name: 'Voltar para limpar' })).toBeEnabled();
+  });
+
+  it('o aviso que não será realizado sai do prazo e não tem mais botão; quem só lê não decide', () => {
+    const [aviso] = dia.ocorrencias;
+    const { unmount } = abrir(<Dia dados={{ ...dia, ocorrencias: [{ ...aviso, status: 'nao_realizada', situacao: 'Não será realizado neste momento', prazo: '02/11 às 08:00' }] }} />);
+    expect(screen.getByText('respondido: não será realizado')).toBeInTheDocument();
+    expect(screen.queryByText(/prazo até/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Resolvida' })).toBeNull();
+    expect(screen.queryByTestId('decisao-4')).toBeNull();
+    unmount();
+    abrir(<Dia dados={{ ...dia, pode_atender: false }} />);
+    expect(screen.queryByTestId('decisao-4')).toBeNull();
+  });
+
   it('"Ver o dia" muda o endereço, como o formulário GET da antiga', async () => {
     abrir(<Dia dados={dia} />, '/rotas/locais/3/dia');
     await userEvent.click(screen.getByRole('button', { name: 'Ver o dia' }));
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/locais/3/dia?data=2026-11-01');
+  });
+});
+
+describe('as listas longas têm busca', () => {
+  const nove = Array.from({ length: 9 }, (_, i) => i + 1);
+  const links = { preventiva: '/p', equipe: '/e', visitas: '/v', estrutura: '/s' };
+
+  it('as operações: acha sem acento; sem resultado, a tela diz e deixa limpar', async () => {
+    abrir(<Inicio dados={{ locais: nove.map((n) => ({ id: n, nome: n === 7 ? 'Armazém Sete' : `Loja ${n}`, cliente: 'GL', links })), pode_montar: false }} />);
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(9);
+    await userEvent.type(screen.getByLabelText('Buscar operação'), 'armazem');
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
+    expect(screen.getByTestId('busca-operacao-achados')).toHaveTextContent('1 de 9 operações');
+    await userEvent.type(screen.getByLabelText('Buscar operação'), ' zzz');
+    expect(screen.getByTestId('busca-sem-resultado')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Limpar a busca' }));
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(9);
+  });
+
+  it('os pontos da rota: o marcado continua à vista fora da busca, e Enter não envia', async () => {
+    const pontos = nove.map((n) => ({ id: n, setor: 'Geral', ambiente: `Sala ${n}`, nome: 'Porta' }));
+    abrir(<Rota dados={rota({ pontos })} />);
+    const caixa = (n: number) => screen.getByText(`Sala ${n} · Porta`, { selector: 'span' }).closest('label')!;
+    await userEvent.click(within(caixa(2)).getByRole('checkbox'));
+    await userEvent.type(screen.getByLabelText('Buscar ponto'), 'sala 5{Enter}');
+    // (O bloco "+ Incluir" está fechado: a conferência é pelo atributo.)
+    expect(caixa(5)).not.toHaveAttribute('hidden');
+    expect(caixa(2)).not.toHaveAttribute('hidden');
+    expect(caixa(3)).toHaveAttribute('hidden');
+    expect(chamadas).toHaveLength(0);
+  });
+
+  it('a lista curta não ganha campo de busca', () => {
+    abrir(<Rota dados={rota()} />);
+    expect(screen.queryByLabelText('Buscar ponto')).toBeNull();
+    expect(screen.queryByLabelText('Buscar atividade')).toBeNull();
   });
 });
 
@@ -270,7 +343,7 @@ describe('aplicar rota pronta e a planilha', () => {
         { setor: 'Geral', ambiente: 'Hall', checklist_id: 6, checklist: 'Piso', horarios: '08:00', tempo_previsto_min: 20 }],
       dias: DIAS,
     }} />, '/rotas/locais/3/rota-pronta?modelo=2');
-    await userEvent.click(screen.getByRole('button', { name: /Criar a rota neste local/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Criar a rota nesta operação/ }));
     await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/rotas/locais/3/rota-pronta/2'));
     const corpo = chamadas[0].init!.body as FormData;
     expect(corpo.getAll('tempo_previsto_min')).toEqual(['45', '20']);
@@ -336,7 +409,7 @@ describe('a tela abre pelo seu pedaço do build', () => {
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter initialEntries={['/rotas/']}><App /></MemoryRouter>
       </QueryClientProvider>);
-    expect(await screen.findByRole('heading', { name: 'Rotina dos locais' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Rotina das operações' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Hoje' })).toHaveAttribute('href', '/rotas/locais/3/dia');
     // O atalho do painel das rotas de hoje, de todos os locais.
     expect(screen.getByRole('link', { name: /Rotas ao vivo/ })).toHaveAttribute('href', '/rotas/ao-vivo');

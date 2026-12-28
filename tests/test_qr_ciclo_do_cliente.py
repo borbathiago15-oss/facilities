@@ -294,12 +294,19 @@ def test_o_recado_de_fechamento_aparece_no_acompanhamento(app_module, cena):
     fabrica.enviar(ana, f'/api/v1/rotas/ocorrencias/{oid}/resolver',
                    {'resolucao': 'Piso limpo e seco.'})
     oc = _oc(app_module, oid)
-    assert oc.status == 'resolvida' and oc.mensagem_cliente == 'Piso limpo e seco.'
+    # O fechamento não apaga o recado da decisão: cada um no seu campo.
+    assert (oc.status, oc.mensagem_cliente, oc.resolucao) == (
+        'resolvida', 'Passo aí às 15h.', 'Piso limpo e seco.')
     html = visitante.get(url).get_data(as_text=True)
     assert 'Ao concluir' in html and 'Piso limpo e seco.' in html and 'Concluído' in html
-    # A decisão continua lá, com o texto dela (não o do fechamento).
-    assert 'Voltar para limpar' in html and 'A equipe vai voltar para limpar.' in html
+    assert 'Voltar para limpar' in html and 'Passo aí às 15h.' in html
     assert html.count('Piso limpo e seco.') == 1
+    # Sem decisão antes, o fechamento é o recado para quem pediu.
+    outro, url2, oid2 = _pedir(app_module, cena, tipo='lixo')
+    fabrica.enviar(ana, f'/api/v1/rotas/ocorrencias/{oid2}/resolver',
+                   {'resolucao': 'Lixeira esvaziada.'})
+    assert _oc(app_module, oid2).mensagem_cliente == 'Lixeira esvaziada.'
+    assert 'Lixeira esvaziada.' in outro.get(url2).get_data(as_text=True)
 
 
 def test_anotacao_de_antes_da_regra_continua_interna(app_module, cena):

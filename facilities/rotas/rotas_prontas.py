@@ -132,7 +132,7 @@ def _setor(local, nome, autor):
                                db.func.lower(Setor.nome) == nome.lower()).first())
     if s is not None:
         if not s.is_active:
-            raise RegraDaRota(f'O setor "{nome}" está desativado neste local. Reative-o ou '
+            raise RegraDaRota(f'O setor "{nome}" está desativado nesta operação. Reative-o ou '
                               'use outro nome.')
         return s, False
     s = cad.salvar_setor(local, None, {'nome': nome}, autor)
@@ -148,7 +148,7 @@ def _ambiente(local, setor, nome, autor):
                                   db.func.lower(Ambiente.nome) == nome.lower()).first())
     if a is not None:
         if not a.is_active:
-            raise RegraDaRota(f'O ambiente "{nome}" está desativado neste local. Reative-o ou '
+            raise RegraDaRota(f'O ambiente "{nome}" está desativado nesta operação. Reative-o ou '
                               'use outro nome.')
         return a, False
     a = cad.salvar_ambiente(local, None, {'nome': nome, 'setor_id': setor.id}, autor)
@@ -174,7 +174,7 @@ def _checklist_do_local(local, origem, autor):
     if m is not None and m.is_active and m.versao_atual is not None:
         return m, False
     if m is not None:
-        raise RegraDaRota(f'A cópia de "{origem.nome}" neste local está desativada ou sem '
+        raise RegraDaRota(f'A cópia de "{origem.nome}" nesta operação está desativada ou sem '
                           'versão publicada. Ajuste em Rotas antes de aplicar.')
     return servico.copiar_da_biblioteca(origem, local.id, autor), True
 

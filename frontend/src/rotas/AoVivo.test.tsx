@@ -98,7 +98,7 @@ describe('Rotas ao vivo: o que a tela responde', () => {
     expect(within(cliente).getByRole('heading', { level: 2 })).toHaveTextContent('Cliente Grupo GL');
     const loc = within(cliente).getByTestId('local-3');
     expect(within(loc).getByRole('heading', { level: 3, name: 'GL Armazém 1' })).toBeInTheDocument();
-    expect(within(loc).getByRole('link', { name: /Ver o dia deste local, parada por parada/ })).toHaveAttribute('href', '/rotas/locais/3/dia');
+    expect(within(loc).getByRole('link', { name: /Ver o dia desta operação, parada por parada/ })).toHaveAttribute('href', '/rotas/locais/3/dia');
     const t = within(loc).getByTestId('turno-3-1º Turno');
     expect(within(t).getByRole('heading', { level: 4 })).toHaveTextContent('1º Turno das 06:00 às 14:00 Em andamento');
     expect(screen.getByTestId('pct-3-1º Turno')).toHaveTextContent(
@@ -239,12 +239,12 @@ describe('Rotas ao vivo: o que a tela responde', () => {
     const vazio = { resumo: { ...ZERO, em_rota: 0, rotas: 0, rotas_concluidas: 0 },
       grupos: [{ cliente: { id: 1, nome: 'Grupo GL' }, locais: [], sem_rota: [{ id: 3, nome: 'GL Armazém 1' }] }] };
     const { unmount } = abrir(<AoVivo dados={dados(vazio)} />);
-    expect(screen.getByTestId('sem-rota-hoje')).toHaveTextContent('Nenhuma rota com parada hoje nestes locais.');
+    expect(screen.getByTestId('sem-rota-hoje')).toHaveTextContent('Nenhuma rota com parada hoje nestas operações.');
     expect(screen.getByTestId('n-feitas')).toHaveTextContent('0 de 0 paradas feitas (—)');
     expect(screen.getByTestId('sem-rota-1')).toHaveTextContent('Sem rota hoje: GL Armazém 1.');
     unmount();
     abrir(<AoVivo dados={dados({ ...vazio, turno: '2º Turno' })} />);
-    expect(screen.getByTestId('sem-rota-hoje')).toHaveTextContent('Nenhuma rota do turno "2º Turno" hoje nestes locais.');
+    expect(screen.getByTestId('sem-rota-hoje')).toHaveTextContent('Nenhuma rota do turno "2º Turno" hoje nestas operações.');
     expect(screen.getByTestId('sem-rota-1')).toHaveTextContent('Sem rota do turno "2º Turno" hoje: GL Armazém 1.');
   });
 
@@ -290,14 +290,14 @@ describe('Rotas ao vivo: os filtros', () => {
   it('escolher o local e o turno mantém o resto; trocar o cliente tira o local', async () => {
     abrir(<AoVivo dados={dados({ cliente: 1, local: 3, turno: '1º Turno' })} />, '/rotas/ao-vivo?cliente=1&local=3');
     expect(screen.getByLabelText('Cliente')).toHaveValue('1');
-    expect(screen.getByLabelText('Local')).toHaveValue('3');
+    expect(screen.getByLabelText('Operação')).toHaveValue('3');
     expect(screen.getByLabelText('Turno')).toHaveValue('1º Turno');
-    expect(within(screen.getByLabelText('Local')).getByRole('option', { name: 'Todos os locais deste cliente' })).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Operação')).getByRole('option', { name: 'Todas as operações deste cliente' })).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText('Turno'), '2º Turno');
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/ao-vivo?cliente=1&local=3&turno=2%C2%BA+Turno');
-    await userEvent.selectOptions(screen.getByLabelText('Local'), '4');
+    await userEvent.selectOptions(screen.getByLabelText('Operação'), '4');
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/ao-vivo?cliente=1&local=4&turno=1%C2%BA+Turno');
-    await userEvent.selectOptions(screen.getByLabelText('Local'), '');
+    await userEvent.selectOptions(screen.getByLabelText('Operação'), '');
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/ao-vivo?cliente=1&turno=1%C2%BA+Turno');
     // O local é de um cliente só: trocar o cliente não leva o local do outro.
     await userEvent.selectOptions(screen.getByLabelText('Cliente'), '2');
@@ -306,10 +306,10 @@ describe('Rotas ao vivo: os filtros', () => {
     expect(screen.getByTestId('onde')).toHaveTextContent('/rotas/ao-vivo?turno=1%C2%BA+Turno');
   });
 
-  it('sem cliente escolhido, o local diz "Todos os locais"', () => {
+  it('sem cliente escolhido, o filtro diz "Todas as operações"', () => {
     abrir(<AoVivo dados={dados()} />);
     expect(screen.getByLabelText('Cliente')).toHaveValue('');
-    expect(within(screen.getByLabelText('Local')).getByRole('option', { name: 'Todos os locais' })).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Operação')).getByRole('option', { name: 'Todas as operações' })).toBeInTheDocument();
     expect(within(screen.getByLabelText('Turno')).getByRole('option', { name: 'Todos os turnos de hoje' })).toBeInTheDocument();
   });
 });

@@ -1,11 +1,14 @@
-// O acompanhamento: os feriados do local, o dia (tarefas, ocorrências e
+// O acompanhamento: os feriados da operação, o dia (tarefas, ocorrências e
 // elogios do público, chegadas, presenças, atividades fora da rota) e a
 // execução de um checklist, com a correção e o chamado da não conformidade
 // (Fase 3b; as telas antigas eram templates/rotas/feriados.html, dia.html e
 // execucao.html).
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { pct } from '../passagem/gestao';
+import { plural } from '../textos';
 import { API, SeloGps } from './comum';
 import type { DadosDaExecucao, DadosDoDia, DadosDosFeriados } from './tipos';
 
@@ -14,6 +17,7 @@ export function Feriados({ dados }: { dados: DadosDosFeriados }) {
   const loc = dados.local;
   const ano = dados.ano;
   const base = `/novo/rotas/locais/${loc.id}/feriados`;
+  const feriados = useBusca(dados.lista, (f) => [f.data, f.nome, f.id ? 'desta operação' : 'nacional']);
   return (
     <div data-tela-pronta="rotas-feriados">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], [loc.nome, `/novo/rotas/locais/${loc.id}`], ['Feriados', null]]} />
@@ -28,11 +32,11 @@ export function Feriados({ dados }: { dados: DadosDosFeriados }) {
         <h2 className="h6 fw-bold">Rotas que param nos feriados</h2>
         {dados.rotas_param.length
           ? <p className="small mb-0">{dados.rotas_param.join(', ')}.</p>
-          : <p className="small text-muted mb-0">Todas as rotas deste local funcionam em feriado. Para uma rota parar, desmarque "Funciona em feriado" na tela da rota.</p>}
+          : <p className="small text-muted mb-0">Todas as rotas desta operação funcionam em feriado. Para uma rota parar, desmarque "Funciona em feriado" na tela da rota.</p>}
       </div>
       {dados.pode_montar && (
         <div className="fc-cartao mb-3">
-          <h2 className="h6 fw-bold">Cadastrar feriado do local</h2>
+          <h2 className="h6 fw-bold">Cadastrar feriado da operação</h2>
           <form method="post" className="row g-2 align-items-end" onSubmit={submeter(`${API}/locais/${loc.id}/feriados`)}>
             <div className="col-sm-4"><label className="form-label small fw-semibold" htmlFor="fdata">Data</label>
               <input className="form-control" id="fdata" name="data" type="date" required /></div>
@@ -42,12 +46,15 @@ export function Feriados({ dados }: { dados: DadosDosFeriados }) {
           </form>
         </div>
       )}
+      <CampoBusca id="busca-feriado" rotulo="Buscar feriado" dica="Nome ou data" busca={feriados.busca} aoMudar={feriados.setBusca}
+        achados={feriados.achados.length} total={dados.lista.length} um="feriado" varios="feriados" />
       <div className="fc-cartao p-0">
-        {dados.lista.map((f, n) => (
+        {dados.lista.length > 0 && feriados.achados.length === 0 && <SemResultado busca={feriados.busca} dica="nome ou data" limpar={() => feriados.setBusca('')} />}
+        {feriados.achados.map((f, n) => (
           <div className={`border-top px-3 py-2 d-flex flex-wrap gap-2 align-items-center${f.passou ? ' text-muted' : ''}`} key={n}>
             <strong className="nx-num">{f.data}</strong>
             <span>{f.nome}</span>
-            <span className={`badge ${f.id ? 'text-bg-light' : 'text-bg-secondary'}`}>{f.id ? 'deste local' : 'nacional'}</span>
+            <span className={`badge ${f.id ? 'text-bg-light' : 'text-bg-secondary'}`}>{f.id ? 'desta operação' : 'nacional'}</span>
             {f.id && dados.pode_montar && (
               <form method="post" className="ms-auto m-0" onSubmit={submeter(`${API}/locais/${loc.id}/feriados/${f.id}/remover`)}>
                 <button className="btn btn-outline-danger btn-sm" type="submit" disabled={ocupado}>Remover</button>
@@ -59,6 +66,9 @@ export function Feriados({ dados }: { dados: DadosDosFeriados }) {
     </div>
   );
 }
+
+/** O aviso que ainda espera a equipe (os demais já tiveram desfecho). */
+const emAberto = (status: string) => status === 'aberta' || status === 'em_atendimento';
 
 function textoDaPresenca(p: DadosDoDia['presencas'][number]): string {
   if (p.status === 'confirmada') return `Confirmada às ${p.respondida}`;
@@ -74,11 +84,40 @@ function classeDaPresenca(status: string): string {
   return 'text-bg-light';
 }
 
+/** A decisão de quem resolve sobre um pedido em aberto: voltar para limpar ou
+ * não realizar agora. O recado vai para quem pediu, no acompanhamento. */
+function DecisaoDoPedido({ id, data, mandar, ocupado }: {
+  id: number; data: string; ocupado: boolean;
+  mandar: (url: string, corpo: Record<string, unknown>) => void;
+}) {
+  const [recado, setRecado] = useState('');
+  const [semMotivo, setSemMotivo] = useState(false);
+  const decidir = (decisao: 'voltar' | 'nao_agora') => {
+    if (decisao === 'nao_agora' && !recado.trim()) { setSemMotivo(true); return; }
+    setSemMotivo(false);
+    mandar(`${API}/ocorrencias/${id}/decidir`, { decisao, recado: recado.trim(), data });
+  };
+  return (
+    <div className="d-flex flex-wrap gap-1 align-items-center w-100 order-last" data-testid={`decisao-${id}`}>
+      <label className="visually-hidden" htmlFor={`rec${id}`}>Recado para quem pediu</label>
+      <input className="form-control form-control-sm w-auto flex-grow-1" id={`rec${id}`} maxLength={300} value={recado}
+        aria-invalid={semMotivo} placeholder="Recado para quem pediu (obrigatório se não for realizado)"
+        onChange={(ev) => setRecado(ev.target.value)} />
+      <button className="btn btn-sm btn-outline-primary" type="button" disabled={ocupado} onClick={() => decidir('voltar')}>Voltar para limpar</button>
+      <button className="btn btn-sm btn-outline-danger" type="button" disabled={ocupado} onClick={() => decidir('nao_agora')}>Não será realizado neste momento</button>
+      {semMotivo && <span className="small text-danger w-100" role="alert">Escreva em poucas palavras o motivo: quem fez o pedido vai ler.</span>}
+    </div>
+  );
+}
+
 export function Dia({ dados }: { dados: DadosDoDia }) {
-  const { submeter, ocupado, aviso } = useFormulario();
+  const { submeter, mandar, ocupado, aviso } = useFormulario();
   const navegar = useNavigate();
   const loc = dados.local;
   const a = dados.aderencia;
+  const tarefas = useBusca(dados.tarefas, (t) => [t.hora, t.ambiente, t.ponto, t.modelo, t.rota, t.situacao_rotulo, t.execucao ? t.execucao.pessoa : t.pessoa]);
+  const avisos = useBusca(dados.ocorrencias, (o) => [o.hora, o.ambiente, o.ponto, o.titulo, o.texto, o.situacao, o.responsavel]);
+  const avisosAchados = new Set(avisos.achados.map((o) => o.id));
   const verDia = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     const d = new FormData(ev.currentTarget).get('data') || '';
@@ -93,15 +132,18 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
         <label className="visually-hidden" htmlFor="fdata">Dia</label>
         <input className="form-control w-auto" id="fdata" type="date" name="data" defaultValue={dados.data} />
         <button className="btn btn-outline-primary" type="submit">Ver o dia</button>
-        <Ir className="btn btn-outline-secondary ms-auto" href={`/novo/rotas/ao-vivo?local=${loc.id}`}><i className="bi bi-broadcast" aria-hidden="true"></i> Rotas ao vivo deste local</Ir>
+        <Ir className="btn btn-outline-secondary ms-auto" href={`/novo/rotas/ao-vivo?local=${loc.id}`}><i className="bi bi-broadcast" aria-hidden="true"></i> Rotas ao vivo desta operação</Ir>
       </form>
       <div className="fc-cartao mb-3 d-flex flex-wrap gap-4">
         <div><div className="small text-muted">Aderência à rota</div><div className="fs-3 fw-bold">{pct(a.pct)}</div></div>
         <div><div className="small text-muted">No prazo / já venceram</div><div className="fs-3 fw-bold">{a.no_prazo} / {a.base}</div></div>
         <div><div className="small text-muted">Previstas no dia</div><div className="fs-3 fw-bold">{dados.tarefas.length}</div></div>
       </div>
+      <CampoBusca id="busca-tarefa" rotulo="Buscar tarefa" dica="Hora, ambiente, rota, pessoa ou situação" busca={tarefas.busca} aoMudar={tarefas.setBusca}
+        achados={tarefas.achados.length} total={dados.tarefas.length} um="tarefa" varios="tarefas" />
       <div className="fc-cartao p-0">
-        {dados.tarefas.length ? dados.tarefas.map((t) => {
+        {dados.tarefas.length > 0 && tarefas.achados.length === 0 && <SemResultado busca={tarefas.busca} dica="hora, ambiente, rota, pessoa ou situação" limpar={() => tarefas.setBusca('')} />}
+        {dados.tarefas.length ? tarefas.achados.map((t) => {
           const ex = t.execucao;
           return (
             <div className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2" key={t.id}>
@@ -112,7 +154,7 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
               <span className="small ms-auto">
                 {ex ? (
                   <>
-                    <Ir href={`/novo/rotas/execucoes/${ex.id}`}>{ex.pessoa} · {ex.inicio}–{ex.fim}{ex.sem_sinal && ' · hora do celular'}{ex.nao_conformes > 0 && ` · ${ex.nao_conformes} não conforme(s)`}</Ir> <SeloGps gps={ex.gps} />
+                    <Ir href={`/novo/rotas/execucoes/${ex.id}`}>{ex.pessoa} · {ex.inicio}–{ex.fim}{ex.sem_sinal && ' · hora do celular'}{ex.nao_conformes > 0 && ` · ${plural(ex.nao_conformes, 'não conforme', 'não conformes')}`}</Ir> <SeloGps gps={ex.gps} />
                     {ex.adiantada && <> <span className="badge text-bg-info">Adiantada</span> <span className="text-muted">{ex.motivo_troca}{ex.motivo_troca_texto && `: ${ex.motivo_troca_texto}`}</span></>}
                   </>
                 ) : t.nao_realizada ? (
@@ -124,9 +166,14 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
         }) : <div className="fc-vazio">Nenhuma tarefa prevista neste dia.</div>}
       </div>
       <h2 className="h6 fw-bold mt-3">Ocorrências do QR público</h2>
+      <CampoBusca id="busca-aviso" rotulo="Buscar ocorrência" dica="Hora, ambiente, problema ou situação" busca={avisos.busca} aoMudar={avisos.setBusca}
+        achados={avisos.achados.length} total={dados.ocorrencias.length} um="ocorrência" varios="ocorrências" />
       <div className="fc-cartao p-0 mb-3">
+        {dados.ocorrencias.length > 0 && avisos.achados.length === 0 && <SemResultado busca={avisos.busca} dica="hora, ambiente, problema ou situação" limpar={() => avisos.setBusca('')} />}
         {dados.ocorrencias.length ? dados.ocorrencias.map((o) => (
-          <div className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2" key={o.id}>
+          // Escondida, e não retirada: o recado já digitado continua lá.
+          <div className={avisosAchados.has(o.id) ? 'd-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2' : ''}
+            hidden={!avisosAchados.has(o.id)} data-ocorrencia={o.id} key={o.id}>
             <span className="fw-bold">{o.hora}</span>
             <span>{o.ambiente} · {o.ponto}</span>
             <span className="fw-semibold">{o.titulo}</span>
@@ -140,19 +187,23 @@ export function Dia({ dados }: { dados: DadosDoDia }) {
               </span>
             )}
             {o.atrasada ? <span className="badge text-bg-danger">fora do prazo ({o.prazo})</span>
-              : (o.prazo && o.status !== 'resolvida' && o.status !== 'legado' && <span className="small text-muted">prazo até {o.prazo}</span>)}
+              : (o.prazo && emAberto(o.status) && <span className="small text-muted">prazo até {o.prazo}</span>)}
             <span className="ms-auto small">
               {o.resolvida ? <>{o.resolvida.quem} · {o.resolvida.hora}{o.resolvida.resolucao && `: ${o.resolvida.resolucao}`}</>
                 : o.legado ? <span className="text-muted">encerrado como legado (reabre nas Demandas)</span>
+                : o.status === 'nao_realizada' ? <span className="text-muted">respondido: não será realizado</span>
                 : dados.pode_atender && (
                   <form method="post" className="d-inline-flex gap-1 m-0" onSubmit={submeter(`${API}/ocorrencias/${o.id}/resolver`)}>
                     <input type="hidden" name="data" value={dados.data} />
-                    <label className="visually-hidden" htmlFor={`res${o.id}`}>O que foi feito</label>
-                    <input className="form-control form-control-sm" id={`res${o.id}`} name="resolucao" placeholder="O que foi feito" maxLength={300} />
+                    <label className="visually-hidden" htmlFor={`res${o.id}`}>O que foi feito (quem pediu lê)</label>
+                    <input className="form-control form-control-sm" id={`res${o.id}`} name="resolucao" placeholder="O que foi feito (quem pediu lê)" maxLength={300} />
                     <button className="btn btn-sm btn-outline-success" type="submit" disabled={ocupado}>Resolvida</button>
                   </form>
                 )}
             </span>
+            {dados.pode_atender && emAberto(o.status) && (
+              <DecisaoDoPedido id={o.id} data={dados.data} mandar={mandar} ocupado={ocupado} />
+            )}
           </div>
         )) : <div className="fc-vazio">Nenhuma ocorrência do público neste dia.</div>}
       </div>

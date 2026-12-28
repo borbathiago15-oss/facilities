@@ -61,6 +61,7 @@ from facilities.extensions import db
 from facilities.rotas import servico
 from facilities.rotas.models import ChecklistModelo, Rota
 from facilities.rotas.servico import DIAS_DA_SEMANA, RegraDaRota
+from facilities.textos import plural
 
 PLANILHA_MAX = 5 * 1024 * 1024
 TOLERANCIA_DO_PLANO = 15
@@ -589,7 +590,8 @@ def descrever(previa):
     """A prévia em texto corrido (o ``--dry-run`` e o log)."""
     linhas = [f'BLOCOS ({len(previa.blocos)}) — um ponto com QR por bloco:']
     for b in previa.blocos:
-        linhas.append(f'  - {b.rotulo} [{b.setor}] · {b.atividades} atividade(s)'
+        linhas.append(f'  - {b.rotulo} [{b.setor}] · '
+                      + plural(b.atividades, 'atividade', 'atividades')
                       + (' · já existe' if b.existe else ''))
     linhas.append(f'CHECKLISTS ({len(previa.checklists)}):')
     for c in previa.checklists:
@@ -658,7 +660,7 @@ def aplicar(previa, local, autor, substituir=False, pular_existentes=False):
               'puladas': 0}
     existentes = rotas_que_ja_existem(previa, local)
     if existentes and not substituir and not pular_existentes:
-        raise RegraDaRota('Já existe neste local: ' + ', '.join(f'"{n}"' for n in existentes)
+        raise RegraDaRota('Já existe nesta operação: ' + ', '.join(f'"{n}"' for n in existentes)
                           + '. Para trocar pelo plano novo, marque "Substituir as rotas que já '
                           'existem" (a antiga é desativada; o histórico fica).')
     try:

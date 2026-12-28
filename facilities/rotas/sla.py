@@ -38,7 +38,8 @@ from datetime import datetime, timedelta
 from facilities import nomes, tempo
 from facilities.extensions import db
 from facilities.textos import palavra
-from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
+from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_NAO_REALIZADA,
+                                     OCORRENCIA_RESOLVIDA,
                                      OCORRENCIAS_EM_ABERTO, TIPOS_OCORRENCIA_PUBLICA,
                                      OcorrenciaPublica)
 
@@ -252,13 +253,15 @@ def avisar_estouros(agora_utc=None):
 
 # ── O relatório de cumprimento ────────────────────────────────────────────
 
-# As seis parcelas dos avisos recebidos (teste de estresse 3): cada aviso cai
-# em UMA só, então a soma delas é sempre o que chegou. As três primeiras são o
-# que o cumprimento mede; as outras ficam fora dele.
+# As parcelas dos avisos recebidos (teste de estresse 3): cada aviso cai em UMA
+# só, então a soma delas é sempre o que chegou. As três primeiras são o que o
+# cumprimento mede; as outras ficam fora dele — menos o "não será realizado"
+# com o prazo já vencido, que conta como não cumprido (``_somar``).
 PARCELAS = (('no_prazo', 'resolvidos no prazo'),
             ('fora_do_prazo', 'resolvidos fora do prazo'),
             ('estourados', 'estourados em aberto'),
             ('em_aberto_no_prazo', 'em aberto no prazo'),
+            ('nao_realizados', 'não serão realizados'),
             ('sem_prazo', 'sem prazo'),
             ('legado', 'legados'))
 # Como cada parcela se escreve com o número na frente (um / vários): a conta
@@ -268,6 +271,7 @@ PARCELAS_POR_EXTENSO = {
     'fora_do_prazo': ('resolvido fora do prazo', 'resolvidos fora do prazo'),
     'estourados': ('estourado em aberto', 'estourados em aberto'),
     'em_aberto_no_prazo': ('em aberto no prazo', 'em aberto no prazo'),
+    'nao_realizados': ('não será realizado', 'não serão realizados'),
     'sem_prazo': ('sem prazo', 'sem prazo'),
     'legado': ('legado', 'legados'),
 }
@@ -275,8 +279,9 @@ PARCELAS_POR_EXTENSO = {
 
 def _conta_vazia():
     return {'recebidos': 0, 'no_prazo': 0, 'fora_do_prazo': 0, 'estourados': 0,
-            'em_aberto_no_prazo': 0, 'sem_prazo': 0, 'sem_prazo_em_aberto': 0, 'legado': 0,
-            '_segundos': 0, '_resolvidos': 0}
+            'em_aberto_no_prazo': 0, 'nao_realizados': 0, 'sem_prazo': 0,
+            'sem_prazo_em_aberto': 0, 'legado': 0,
+            '_segundos': 0, '_resolvidos': 0, '_nao_cumpridos': 0}
 
 
 def _somar(conta, status, prazo, criada_em, resolvida_em, agora):
@@ -288,6 +293,15 @@ def _somar(conta, status, prazo, criada_em, resolvida_em, agora):
         # estresse 3: caía em "sem prazo", que a tela nem mostrava, e os
         # recebidos não batiam com a soma das colunas).
         conta['legado'] += 1
+        return
+    if status == OCORRENCIA_NAO_REALIZADA:
+        # Respondido e não feito: não está "em aberto" nem é resolvido. No
+        # cumprimento vale a regra única do aviso (a do painel e do relatório
+        # do cliente): com o prazo já vencido, conta como não cumprido.
+        from facilities.paineis.servico import aviso_na_conta
+        conta['nao_realizados'] += 1
+        if aviso_na_conta(status, prazo, resolvida_em, agora) is False:
+            conta['_nao_cumpridos'] += 1
         return
     resolvido = status == OCORRENCIA_RESOLVIDA and resolvida_em is not None
     if resolvido:
@@ -308,10 +322,12 @@ def _somar(conta, status, prazo, criada_em, resolvida_em, agora):
 
 def _fechar(conta):
     """A conta pronta: o cumprimento é o que foi resolvido no prazo sobre o
-    que já tem resultado (resolvido, ou estourado em aberto) — a mesma régua
-    do indicador "Ocorrências no prazo" da nota. O que ainda está dentro do
-    prazo, o que não tem prazo e o legado ficam fora da conta."""
-    medidos = conta['no_prazo'] + conta['fora_do_prazo'] + conta['estourados']
+    que já tem resultado (resolvido, estourado em aberto, ou respondido como
+    "não será realizado" com o prazo vencido) — a mesma régua do indicador
+    "Ocorrências no prazo" da nota. O que ainda está dentro do prazo, o que
+    não tem prazo e o legado ficam fora da conta."""
+    medidos = (conta['no_prazo'] + conta['fora_do_prazo'] + conta['estourados']
+               + conta.pop('_nao_cumpridos'))
     resolvidos, segundos = conta.pop('_resolvidos'), conta.pop('_segundos')
     conta['medidos'] = medidos
     conta['resolvidos'] = resolvidos

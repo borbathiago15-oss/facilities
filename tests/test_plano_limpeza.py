@@ -334,7 +334,7 @@ def test_aplicar_de_novo_recusa_pula_ou_substitui(app_module, contexto):
                     ChecklistModelo.client_id == loc.id).count())
     antes = contar()
     assert _pl().rotas_que_ja_existem(previa, loc) == [r.nome for r in previa.rotas]
-    with pytest.raises(RegraDaRota, match='Já existe neste local'):
+    with pytest.raises(RegraDaRota, match='Já existe nesta operação'):
         _aplicar(app_module)
     assert Rota.query.filter_by(client_id=loc.id).count() == 8 and contar() == antes
     _p, r = _aplicar(app_module, pular=True)
@@ -420,7 +420,7 @@ def test_tela_envia_mostra_a_previa_e_cria(app_module, pessoas):
     assert len(corpo['ja_existem']) == 8 and all(r['existe'] for r in corpo['previa']['rotas'])
     chave = corpo['chave']
     recusa = enviar(c, f'{url}/criar', {'chave': chave}, status=400)
-    assert 'Já existe neste local' in recusa['error']
+    assert 'Já existe nesta operação' in recusa['error']
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid).count() == 8
     criado = enviar(c, f'{url}/criar', {'chave': chave, 'substituir': '1'})

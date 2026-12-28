@@ -4,8 +4,9 @@
   (``cadastros.rotas.qr`` decide quem vê o quê).
 * ``/q/<código>/ocorrencia`` (POST, sem login): limitado por endereço e por
   QR, com campo-isca contra robô. Só tipo, texto curto e foto opcional.
-* ``/q/<código>/acompanhar/<token>``: a situação, sem dado de ninguém.
-* ``/app/api/ocorrencias/<id>/<atender|resolver>`` e a versão do site.
+* ``/q/<código>/acompanhar/<token>``: a situação, a decisão de quem resolve
+  e o recado para quem pediu, sem nome de ninguém.
+* ``/app/api/ocorrencias/<id>/<atender|decidir|resolver>`` e a versão do site.
 * ``/app/api/push`` (inscrever/sair) e ``/app/api/push/chave``.
 * ``/app/api/presenca`` e ``/app/api/presenca/<id>`` (confirmar).
 * Bloco do técnico (22/10/2026): o POST da ocorrência aceita ``itens`` (os
@@ -17,16 +18,17 @@ from datetime import datetime
 from flask import (Blueprint, abort, flash, jsonify, redirect, render_template, request,
                    send_file, url_for)
 from flask_login import current_user, login_required
-from werkzeug.exceptions import Forbidden
+from werkzeug.exceptions import Forbidden, RequestEntityTooLarge
 
 from facilities import tempo
 from facilities.extensions import db, limiter
 from facilities.core.acesso import allowed_client_ids_or_none, require_client
 from facilities.cadastros.models import PontoInspecao
 from facilities.rotas import ocorrencias, presenca
-from facilities.rotas.models import (SITUACOES_OCORRENCIA, TIPO_ITENS_DO_CHECKLIST,
-                                     TIPO_PEDIDO_DE_LIMPEZA, TIPOS_OCORRENCIA_PUBLICA,
-                                     ConfirmacaoPresenca, OcorrenciaPublica)
+from facilities.rotas.models import (DECISAO_VOLTAR, SITUACOES_OCORRENCIA,
+                                     TIPO_ITENS_DO_CHECKLIST, TIPO_PEDIDO_DE_LIMPEZA,
+                                     TIPOS_OCORRENCIA_PUBLICA, ConfirmacaoPresenca,
+                                     OcorrenciaPublica)
 from facilities.rotas.servico import PERFIS_QUE_EXECUTAM, RegraDaRota
 
 bp = Blueprint('publico', __name__)
@@ -39,18 +41,50 @@ def _ponto_ativo(codigo):
     return p
 
 
-def pagina_publica(ponto, erro=None, status=200, da_equipe=False):
+def pagina_publica(ponto, erro=None, status=200, da_equipe=False, enviado=None):
     """A página do QR (etapa 2): "É aqui?" → os itens do checklist do ponto
     para marcar → foto → enviar. Sem checklist no ponto, a lista de tipos de
     antes continua valendo (o tipo "itens" é só do caminho com checklist).
 
     ``da_equipe``: quem abriu está logado e veio pelo "Abrir link" (teste
-    360-2) — a página é a do visitante, com um recado de que o envio vale."""
+    360-2) — a página é a do visitante, com um recado de que o envio vale.
+
+    ``enviado``: o formulário de um envio recusado — o que a pessoa marcou e
+    escreveu volta, e a página abre no passo onde ela estava."""
     tipos = {k: v for k, v in TIPOS_OCORRENCIA_PUBLICA.items() if k != TIPO_ITENS_DO_CHECKLIST}
+    marcados = enviado.getlist('itens') if enviado is not None else []
+    tipo = enviado.get('tipo', '') if enviado is not None else ''
+    texto = enviado.get('texto', '') if enviado is not None else ''
+    passo = None
+    if enviado is not None:
+        if enviado.get('pedido') == TIPO_PEDIDO_DE_LIMPEZA:
+            passo = 'escolha'            # o botão "Pedir limpeza" está ali
+        elif tipo == 'outro' and not texto.strip():
+            passo = 'problema'           # falta escrever: é ali que se conserta
+        else:
+            passo = 'foto' if (marcados or tipo or texto) else 'problema'
     return render_template('publico/ocorrencia.html', ponto=ponto, tipos=tipos, erro=erro,
-                           da_equipe=da_equipe,
+                           da_equipe=da_equipe, marcados=marcados, tipo_marcado=tipo,
+                           texto=texto, passo=passo,
                            local=ponto.ambiente.setor.local.name if ponto.ambiente else '',
                            itens_reportaveis=ocorrencias.itens_reportaveis(ponto)), status
+
+
+@bp.errorhandler(RequestEntityTooLarge)
+def _envio_grande_demais(erro):
+    """O envio maior que o limite do servidor, nas páginas do QR sem login: a
+    própria página diz o motivo e o que fazer. (O corpo não chegou a ser
+    lido.) Nos outros endereços deste módulo vale a resposta de sempre."""
+    if request.endpoint in ('publico.abrir_ocorrencia', 'publico.elogio'):
+        ponto = _ponto_ativo(request.view_args.get('codigo'))
+        if request.endpoint == 'publico.abrir_ocorrencia':
+            return pagina_publica(ponto, ocorrencias.FOTO_GRANDE, 413)
+        return render_template('publico/elogio.html', ponto=ponto,
+                               local=ponto.ambiente.setor.local.name if ponto.ambiente else '',
+                               erro='O envio ficou grande demais e não foi gravado. Escreva um '
+                                    'comentário mais curto e envie de novo.'), 413
+    from facilities.core import erros
+    return erros._erro_http(erro)
 
 
 def _chave_do_qr():
@@ -77,7 +111,7 @@ def abrir_ocorrencia(codigo):
         db.session.commit()
     except RegraDaRota as erro:
         db.session.rollback()
-        return pagina_publica(ponto, erro.mensagem, erro.codigo)
+        return pagina_publica(ponto, erro.mensagem, erro.codigo, enviado=request.form)
     # Armazenamento fora do ar: o aviso entrou sem a foto, e a página diz.
     extra = {'sem_foto': 1} if getattr(oc, 'foto_nao_guardada', False) else {}
     return redirect(url_for('publico.acompanhar', codigo=ponto.codigo_qr, token=oc.token,
@@ -121,7 +155,9 @@ def acompanhar(codigo, token):
                            situacoes=SITUACOES_OCORRENCIA,
                            atrasada=ocorrencias.atrasada(oc),
                            pedido_de_limpeza=oc.tipo == TIPO_PEDIDO_DE_LIMPEZA,
-                           historico=ocorrencias.historico(oc, com_nomes=False))
+                           historico=ocorrencias.historico(oc, com_nomes=False),
+                           resposta=ocorrencias.para_o_cliente(oc),
+                           decisao_voltar=oc.decisao == DECISAO_VOLTAR)
 
 
 # ── A equipe e a gestão atendem ───────────────────────────────────────────
@@ -136,14 +172,31 @@ def _ocorrencia_da_carteira(oid):
     return oc
 
 
+def _do_envio(nome):
+    """Um campo do envio (formulário ou JSON). Corpo que não é um objeto, ou
+    valor que não é texto, não vale — e não vira erro 500."""
+    valor = request.values.get(nome)
+    if valor is None:
+        corpo = request.get_json(silent=True)
+        valor = corpo.get(nome) if isinstance(corpo, dict) else None
+    return valor if isinstance(valor, str) else None
+
+
 def _agir(oc, acao):
+    """A ação de quem atende; devolve o recado para a tela."""
     if acao == 'atender':
         ocorrencias.atender(oc, current_user)
-    elif acao == 'resolver':
-        ocorrencias.resolver(oc, current_user, request.values.get('resolucao') or
-                             (request.get_json(silent=True) or {}).get('resolucao'))
-    else:
-        abort(404)
+        return 'Ocorrência em atendimento.'
+    if acao == 'decidir':
+        ocorrencias.decidir(oc, current_user, _do_envio('decisao'), _do_envio('recado'))
+        return ('Pedido marcado para voltar para limpar. Quem pediu vê isso no acompanhamento.'
+                if oc.decisao == DECISAO_VOLTAR else
+                'Pedido respondido: não será realizado neste momento. Quem pediu vê o motivo no '
+                'acompanhamento.')
+    if acao == 'resolver':
+        ocorrencias.resolver(oc, current_user, _do_envio('resolucao'))
+        return 'Ocorrência resolvida.'
+    abort(404)
 
 
 @bp.post('/app/api/ocorrencias/<int:oid>/<acao>')
@@ -176,10 +229,9 @@ def acao_ocorrencia_no_site(oid, acao, dia=None):
     # O dia é lido ANTES de gravar: envio com data inválida é recusado inteiro.
     dia = _dia_valido(dia)
     try:
-        _agir(oc, acao)
+        recado = _agir(oc, acao)
         db.session.commit()
-        flash('Ocorrência resolvida.' if acao == 'resolver' else 'Ocorrência em atendimento.',
-              'success')
+        flash(recado, 'success')
     except RegraDaRota as erro:
         db.session.rollback()
         flash(erro.mensagem, 'danger')

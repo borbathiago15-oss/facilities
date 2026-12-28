@@ -26,6 +26,7 @@ from facilities import tempo
 from facilities.extensions import db
 from facilities.rotas.models import (OCORRENCIA_ABERTA, OCORRENCIA_LEGADO,
                                      OCORRENCIAS_EM_ABERTO, OcorrenciaPublica)
+from facilities.textos import plural
 
 # A partir de quantos dias em aberto o aviso pode virar legado: o de hoje
 # ainda é de hoje — precisa de dono, não de arquivo.
@@ -128,7 +129,9 @@ def dar_prazo_e_dono(autor, client_ids, dias=None, agora=None):
     for dono, locais in por_dono.items():
         n = sum(locais.values())
         onde = ', '.join(f'{nome} ({q})' for nome, q in sorted(locais.items()))
-        avisar([dono], f'{n} aviso(s) antigo(s) do público ficaram com você',
+        titulo = plural(n, 'aviso antigo do público ficou com você',
+                        'avisos antigos do público ficaram com você')
+        avisar([dono], titulo,
                f'{autor.name} fez o saneamento dos avisos do QR que estavam sem prazo e sem '
                f'responsável. Prazo para tratar: {ate}. Onde: {onde}.',
                link=LINK_DAS_DEMANDAS, tipo=TIPO_DO_AVISO)

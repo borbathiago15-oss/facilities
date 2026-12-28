@@ -105,12 +105,12 @@ export function ImportarPlano({ dados }: { dados: DadosDoPlano }) {
             <input type="hidden" name="chave" value={resposta.chave} />
             {resposta.ja_existem.length > 0 && (
               <>
-                <div className="alert alert-warning small">Já existe neste local: {resposta.ja_existem.join(', ')}. Marque abaixo para trocar pelo plano novo (a rota antiga é desativada e o histórico fica).</div>
+                <div className="alert alert-warning small">Já existe nesta operação: {resposta.ja_existem.join(', ')}. Marque abaixo para trocar pelo plano novo (a rota antiga é desativada e o histórico fica).</div>
                 <div className="form-check mb-2"><input className="form-check-input" type="checkbox" id="subst" name="substituir" value="1" /><label className="form-check-label" htmlFor="subst">Substituir as rotas que já existem</label></div>
               </>
             )}
             <p className="small text-muted">A escala (quem faz cada rota) não vem da planilha: depois de criar, escale as pessoas em cada rota. A confirmação de presença começa desligada.</p>
-            <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-check2-circle" aria-hidden="true"></i> Criar blocos, checklists e rotas neste local</button>
+            <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-check2-circle" aria-hidden="true"></i> Criar blocos, checklists e rotas nesta operação</button>
           </form>
         </div>
       )}

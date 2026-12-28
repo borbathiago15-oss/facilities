@@ -30,12 +30,13 @@ from datetime import datetime
 
 from sqlalchemy.orm import selectinload
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.cadastros.models import PontoInspecao
 from facilities.rotas import dia_operacional, servico
 from facilities.rotas.models import (
     ENCERRADAS, MOTIVOS_NAO_REALIZADA, NAO_REALIZADA, Execucao, NaoConformidade, TarefaDia,
 )
+from facilities.textos import plural
 
 FEITAS = dia_operacional.FEITAS
 ATRASADAS_NA_LISTA = 5      # as paradas atrasadas que a rota mostra pelo nome
@@ -86,10 +87,6 @@ def _periodo(inicio, fim):
         return None
     return (f'das {_hm(inicio)} de {tempo.fmt(inicio, "%d/%m/%Y")} '
             f'às {_hm(fim)} de {tempo.fmt(fim, "%d/%m/%Y")}')
-
-
-def _onde(ponto):
-    return f'{ponto.ambiente.nome} · {ponto.nome}'
 
 
 def _pct(parte, todo):
@@ -162,7 +159,7 @@ def _desvios_da_parada(t, execucoes, ncs, chamados, agora=None, vira=False):
         if aberto:
             motivo = MOTIVOS_NAO_REALIZADA.get(t.motivo, t.motivo or 'sem motivo informado')
             achados.append({
-                'tipo': 'nao_realizada', 'onde': _onde(t.ponto),
+                'tipo': 'nao_realizada', 'onde': nomes.onde(t.ponto),
                 **_quando(t.encerrada_em or t.previsto_para, agora, vira),
                 'texto': 'Parada não realizada: ' + motivo
                          + (f' — {t.motivo_texto}' if t.motivo_texto else ''),
@@ -181,10 +178,10 @@ def _desvios_da_parada(t, execucoes, ncs, chamados, agora=None, vira=False):
         if len(abertas) > ITENS_DO_DESVIO:
             itens += f' e mais {len(abertas) - ITENS_DO_DESVIO}'
         achados.append({
-            'tipo': 'nao_conforme', 'onde': _onde(t.ponto),
+            'tipo': 'nao_conforme', 'onde': nomes.onde(t.ponto),
             **_quando(ex.concluida_em, agora, vira),
-            'texto': (f'{len(abertas)} item(ns) do checklist com problema: ' if len(abertas) > 1
-                      else 'Item do checklist com problema: ') + itens,
+            'texto': (plural(len(abertas), 'item', 'itens') + ' do checklist com problema: '
+                      if len(abertas) > 1 else 'Item do checklist com problema: ') + itens,
             'chamado': ch_do_desvio})
     return achados
 
@@ -261,16 +258,16 @@ def _rota(rota, dia, tarefas, execucoes, ncs, chamados, agora):
         tambem=[nome for nome in feitas_por if nome not in escalados],
         estado=estado, estado_rotulo=ESTADOS_DA_ROTA[estado],
         pct=_pct(conta['feitas'], conta['total']),
-        ultima=({'onde': _onde(ultima[1].ponto), **_quando(ultima[0], agora, vira)}
+        ultima=({'onde': nomes.onde(ultima[1].ponto), **_quando(ultima[0], agora, vira)}
                 if ultima else None),
-        proxima=({'onde': _onde(proxima.ponto), **_quando(proxima.previsto_para, agora, vira),
+        proxima=({'onde': nomes.onde(proxima.ponto), **_quando(proxima.previsto_para, agora, vira),
                   'atrasada': servico.situacao(proxima, agora) == 'atrasada'}
                  if proxima is not None else None),
         terminou=_hm(terminou) if (not em_aberto and terminou is not None) else None,
         # A data de quando terminou, na madrugada ou na virada (estresse 4).
         terminou_data=(tempo.data_se_ambigua(terminou, agora, vira)
                        if (not em_aberto and terminou is not None) else None),
-        atrasadas_lista=[{'onde': _onde(t.ponto), **_quando(t.previsto_para, agora, vira)}
+        atrasadas_lista=[{'onde': nomes.onde(t.ponto), **_quando(t.previsto_para, agora, vira)}
                          for t in atrasadas[:ATRASADAS_NA_LISTA]],
         atrasadas_mais=max(0, len(atrasadas) - ATRASADAS_NA_LISTA),
         desvios_lista=desvios,
