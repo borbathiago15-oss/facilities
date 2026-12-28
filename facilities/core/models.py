@@ -134,6 +134,10 @@ class Client(db.Model):
     # cliente de ``contratante_id``; vazio só na operação sem cliente.
     contrato_id = db.Column(db.Integer, db.ForeignKey('contratos.id', ondelete='RESTRICT'),
                             nullable=True, index=True)
+    # Quanto custa, em média, cobrir uma falta nesta operação. É o valor
+    # ESTIMADO do painel "Prejuízo e causa" quando o lançamento não informa o
+    # custo. Vazio = sem referência (nunca zero).
+    valor_cobertura = db.Column(db.Numeric(12, 2), nullable=True)
     # Operação de TESTE (teste de persona, 27/12/2026): fica fora de todo
     # indicador, contagem e relatório — como as de um cliente de teste
     # (``facilities/de_teste.py``).

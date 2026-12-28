@@ -20,6 +20,12 @@ VEIO = 'veio'
 FALTOU = 'faltou'
 ATRASOU = 'atrasou'
 SITUACOES_PRESENCA = {VEIO: 'Veio', FALTOU: 'Faltou', ATRASOU: 'Atrasou'}
+# Por que faltou quem precisou ser coberto (painel "Prejuízo e causa"). Lista
+# fechada, para somar por causa. "Atraso" não entra: cobertura só existe para
+# falta, e o atraso já é uma situação da presença.
+CAUSAS_DE_COBERTURA = {'atestado': 'Atestado', 'falta_sem_aviso': 'Falta sem aviso',
+                       'ferias_folga': 'Férias ou folga', 'treinamento': 'Treinamento',
+                       'afastamento': 'Afastamento', 'outro': 'Outro'}
 
 
 class Funcionario(db.Model):
@@ -130,12 +136,21 @@ class Cobertura(db.Model):
                                                          ondelete='RESTRICT'),
                                nullable=False, index=True)
     motivo = db.Column(db.String(300), nullable=False)
+    # Opcionais (para não travar quem está no posto): a causa, pela lista
+    # ``CAUSAS_DE_COBERTURA``, e quanto a cobertura custou. Vazio é "não
+    # informado" — nunca zero.
+    causa = db.Column(db.String(20))
+    custo = db.Column(db.Numeric(12, 2))
     registrada_por = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                                nullable=False)
     registrada_em = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
     presenca = db.relationship('Presenca', back_populates='cobertura')
     funcionario = db.relationship('Funcionario')
+
+    @property
+    def causa_rotulo(self):
+        return CAUSAS_DE_COBERTURA.get(self.causa, self.causa)
 
 
 MODELOS_EM_ORDEM_DE_LIMPEZA = (Cobertura, Presenca, EscalaTrabalho, Posto, Funcionario)

@@ -202,6 +202,7 @@ def test_o_login_leva_ao_portal_e_ignora_destino_de_fora(app_module, cena, liber
 @pytest.mark.parametrize('url, tela, api', [
     ('/chamados/', '/novo/chamados/', '/api/v1/chamados/'),
     ('/painel', '/novo/painel', '/api/v1/painel'),
+    ('/painel/prejuizo', '/novo/painel/prejuizo', '/api/v1/painel/prejuizo'),
     ('/demandas/', '/novo/demandas/', '/api/v1/demandas/'),
     ('/materiais/custo', '/novo/materiais/custo', '/api/v1/materiais/custo'),
     ('/app/', '/novo/app', '/api/v1/campo/inicio'),

@@ -27,7 +27,7 @@ telas; a errada conta no bloqueio da conta dele e, no limite, a sessão cai
 from flask import jsonify, url_for
 from flask_login import current_user, login_required
 
-from facilities import tempo
+from facilities import dinheiro, tempo
 from facilities.core import admin as adm
 from facilities.core import ver_como
 from facilities.core.acesso import ID_MAXIMO, admin_required
@@ -214,6 +214,7 @@ def _local(c, pessoas=None):
     return {
         'id': c.id, 'nome': c.name, 'centro_de_custo': c.cost_center or '',
         'endereco': c.endereco or '', 'responsavel_id': c.responsible_user_id,
+        'valor_cobertura': dinheiro.para_o_campo(c.valor_cobertura),
         'responsavel': r.name if r else None,
         # O gestor responsável que saiu (desativado ou excluído) não responde
         # mais: a lista avisa, em vez de mostrar o nome como se valesse.

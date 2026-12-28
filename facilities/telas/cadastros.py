@@ -29,12 +29,13 @@ público do convite continuam no servidor. Sem cópia no aparelho (gestão).
 """
 import json
 from datetime import datetime
+from decimal import Decimal
 
 from flask import current_app, get_flashed_messages, jsonify, request, url_for
 from flask_login import current_user, login_required
 from werkzeug.datastructures import MultiDict
 
-from facilities import de_teste, nomes, tempo
+from facilities import de_teste, dinheiro, nomes, tempo
 from facilities.cadastros import centros_telas as centros
 from facilities.cadastros import novo_contrato as nc
 from facilities.cadastros import rotas as cad
@@ -43,6 +44,7 @@ from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required, id_do_caminho
 from facilities.core.hierarquia import superiores_por_perfil_para_a_tela
 from facilities.extensions import db, limiter
+from facilities.materiais.servico import reais
 from facilities.rotas.models import TOLERANCIA_PADRAO_MIN
 from facilities.rotas.sla import PRAZO_PADRAO_MIN
 from facilities.telas import _casca, api, bp
@@ -499,6 +501,7 @@ ROTULOS_DA_TRILHA = {
     'empresa_id': 'Empresa do grupo', 'contratante_id': 'Cliente', 'estado_id': 'Estado',
     'gerente_id': 'Gerente responsável', 'responsible_user_id': 'Responsável',
     'client_id': 'Operação', 'contrato_id': 'Contrato', 'de_teste': 'De teste (fora dos indicadores)',
+    'valor_cobertura': 'Valor de referência de uma cobertura',
     'setor_id': 'Setor', 'ambiente_id': 'Ambiente',
     'equipamento_id': 'Equipamento', 'checklist_id': 'Checklist',
     'latitude': 'Latitude', 'longitude': 'Longitude',
@@ -578,6 +581,8 @@ def _valor_da_trilha(campo, valor, nome):
     do_registro = nome(campo, valor)
     if do_registro:
         return do_registro
+    if campo == 'valor_cobertura':
+        return reais(Decimal(str(valor)))
     if campo == 'prazos_ocorrencia_json':
         return _prazos_em_palavras(valor) or '—'
     if campo == 'prazos_chamado_json':
@@ -822,6 +827,8 @@ def dados_do_centro(c):
                   'cliente': ({'id': loc.contratante_id, 'nome': loc.contratante.nome}
                               if loc.contratante else None),
                   **_contrato_de(loc), **_selo_de_teste(loc),
+                  # Como vem preenchido no campo ("189,90"; '' sem referência).
+                  'valor_cobertura': dinheiro.para_o_campo(loc.valor_cobertura),
                   'marcada': loc.latitude is not None,
                   'marcada_em': (_hora(loc.posicao_marcada_em) or '—')
                   if loc.latitude is not None else None},
@@ -927,6 +934,12 @@ def api_centros_trocar_checklist(cid, pid):
 @login_required
 def api_centros_marcar_posicao(cid):
     return _feito(centros.acao_marcar_posicao(cid, _dados()))
+
+
+@api.post('/cadastros/centros/<int:cid>/valor-cobertura')
+@login_required
+def api_centros_valor_cobertura(cid):
+    return _feito(centros.acao_valor_cobertura(id_do_caminho(cid), _dados()))
 
 
 @api.post('/cadastros/centros/<int:cid>/rotas')

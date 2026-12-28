@@ -53,7 +53,7 @@ def grupos(user):
 
     hoje = [('core.inicio', 'Início', 'bi-house-door', ())]
     if ve_painel:
-        hoje += [('paineis.painel', 'Painel', 'bi-speedometer2', ()),
+        hoje += [('paineis.painel', 'Painel', 'bi-speedometer2', ('paineis.',)),
                  ('relatorios.inicio', 'Relatórios', 'bi-file-earmark-bar-graph',
                   ('relatorios.',))]
     if ve_chamados:

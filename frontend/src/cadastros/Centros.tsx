@@ -153,6 +153,25 @@ function Posicao({ dados, enviar }: { dados: DadosDoCentro; enviar: (form: HTMLF
   );
 }
 
+/** O valor de referência de uma cobertura: o que o painel "Prejuízo e causa"
+ *  usa (marcado como estimado) quando o lançamento não informa o custo. */
+function ValorDaCobertura({ dados, enviar, ocupado }: {
+  dados: DadosDoCentro; enviar: (ev: React.FormEvent<HTMLFormElement>) => void; ocupado: boolean;
+}) {
+  const valor = dados.local.valor_cobertura || '';
+  return (
+    <section className="fc-cartao mb-3" aria-labelledby="tit-valor-cobertura">
+      <h2 className="h6 fw-bold" id="tit-valor-cobertura"><i className="bi bi-cash-coin" aria-hidden="true"></i> Custo de uma cobertura</h2>
+      <p className="small mb-2">Quanto custa, em média, cobrir uma falta aqui. O painel "Prejuízo e causa" usa este valor, marcado como <strong>estimado</strong>, quando o lançamento não informa o custo.{!valor && ' Sem ele, essas coberturas aparecem como "sem valor".'}</p>
+      <form method="post" className="d-flex flex-wrap gap-2 align-items-end m-0" onSubmit={enviar}>
+        <div><label className="form-label small fw-semibold mb-1" htmlFor="valor_cobertura">Valor de referência (R$)</label>
+          <input className="form-control" id="valor_cobertura" name="valor_cobertura" inputMode="decimal" maxLength={20} defaultValue={valor} placeholder="Ex.: 180,00" autoComplete="off" /></div>
+        <button className="btn btn-outline-primary" type="submit" disabled={ocupado}>Salvar valor</button>
+      </form>
+    </section>
+  );
+}
+
 export function Centro({ dados }: { dados: DadosDoCentro }) {
   const { submeter, enviarFormulario, mandar, ocupado, aviso } = useFormulario();
   const loc = dados.local;
@@ -177,6 +196,7 @@ export function Centro({ dados }: { dados: DadosDoCentro }) {
       {!naRota ? (
         <>
           <Posicao dados={dados} enviar={enviarPosicao} />
+          <ValorDaCobertura dados={dados} enviar={submeter(`${API}/${loc.id}/valor-cobertura`)} ocupado={ocupado} />
           <div className="fc-cartao p-0 mb-3">
             {dados.areas.length ? dados.areas.map((p) => (
               <div className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2" key={p.id} data-area={p.id}>

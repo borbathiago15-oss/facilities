@@ -202,7 +202,8 @@ def clean_transactional_data(app_module):
         Client.query.update({'contratante_id': None, 'contrato_id': None, 'estado_id': None,
                              'de_teste': False, 'latitude': None,
                              'longitude': None, 'raio_gps_m': None,
-                             'posicao_marcada_em': None, 'posicao_marcada_por': None})
+                             'posicao_marcada_em': None, 'posicao_marcada_por': None,
+                             'valor_cobertura': None})
         # A cadeia e o perfil cliente (Fase 2) também apontam para cadastros.
         app_module.User.query.update({'cliente_id': None, 'superior_id': None})
         for model in cadastros_models.MODELOS_EM_ORDEM_DE_LIMPEZA:

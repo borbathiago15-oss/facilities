@@ -7,7 +7,9 @@ As telas, nos mesmos endereços das antigas, abaixo de ``/novo``:
   ``/novo/relatorios/cliente/<id>/<AAAA-MM>`` (o relatório do mês: os
   números, o recado, a escolha das fotos, liberar e recolher);
 * ``/novo/painel?de=&ate=`` (a nota de cada local da carteira e o que está
-  atrasado agora).
+  atrasado agora);
+* ``/novo/painel/prejuizo`` (quanto custou cobrir as faltas, por causa e por
+  operação; a conta é de ``paineis.prejuizo``).
 
 Cada página tem a mesma porta da antiga (as mesmas checagens, que moram em
 ``relatorios.telas.contexto_*`` e ``paineis.telas.contexto_painel``) e
@@ -25,7 +27,10 @@ from flask import request, url_for
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
-from facilities import de_teste, textos
+from facilities import de_teste, nomes, tempo, textos
+from facilities.cadastros import montagem
+from facilities.materiais.servico import reais
+from facilities.paineis import prejuizo as prj
 from facilities.paineis import servico as pns
 from facilities.paineis import telas as pnt
 from facilities.relatorios import cliente as rel
@@ -98,6 +103,14 @@ def relatorios_sla():
 @bp.get('/novo/painel')
 @login_required
 def painel():
+    if not pnt.ve_painel(current_user):
+        raise Forbidden('O painel é da supervisão, da gestão e da diretoria.')
+    return _casca()
+
+
+@bp.get('/novo/painel/prejuizo')
+@login_required
+def painel_prejuizo():
     if not pnt.ve_painel(current_user):
         raise Forbidden('O painel é da supervisão, da gestão e da diretoria.')
     return _casca()
@@ -564,4 +577,149 @@ def api_painel():
         'grupos': ([{'cliente': g['cliente'], 'media': media(g['resumo']),
                      'linhas': [linha(x) for x in g['linhas']]} for g in c['grupos']]
                    if c['grupos'] else None),
+    })
+
+
+# ── Prejuízo e causa: os dados ────────────────────────────────────────────
+
+# Quantos lançamentos a tela recebe; a planilha leva todos.
+MAXIMO_NA_TELA = 500
+
+
+def _resumo_do_prejuizo(r):
+    return {'total_texto': prj.texto_do_total(r), 'estado': r['estado'],
+            'valor': None if r['total'] is None else float(r['total']),
+            'informado': reais(r['informado']), 'estimado': reais(r['estimado']),
+            'n_informado': r['n_informado'], 'n_estimado': r['n_estimado'],
+            'sem_valor': r['sem_valor'], 'faltas': r['faltas'], 'cobertas': r['cobertas'],
+            'sem_cobertura': r['sem_cobertura'], 'atrasos': r['atrasos'],
+            'presencas': r['presencas'], 'dias_lancados': r['dias_lancados']}
+
+
+def _url_do_mes(local_id, dia):
+    return nova(url_for('equipes.mes', cid=local_id, m=dia.strftime('%Y-%m')))
+
+
+def _registro_do_prejuizo(x):
+    return {'id': x['presenca_id'], 'data': x['data'].strftime('%d/%m/%Y'),
+            'local_id': x['local_id'], 'operacao': x['operacao'], 'posto': x['posto'],
+            'faltou': x['faltou'], 'cobriu': x['cobriu'], 'causa': x['causa'],
+            'causa_rotulo': prj.rotulo_da_causa(x['causa']) if x['causa'] else None,
+            'motivo': x['motivo'], 'observacao': x['observacao'],
+            'valor_texto': None if x['valor'] is None else reais(x['valor']),
+            'origem': x['origem'], 'origem_rotulo': prj.ORIGENS[x['origem']],
+            'registrado_por': x['registrado_por'],
+            'registrado_em': tempo.fmt(x['registrado_em'], '%d/%m/%Y %H:%M'),
+            'url': _url_do_mes(x['local_id'], x['data'])}
+
+
+def _lacunas(c, pode_cadastrar):
+    """Onde falta dado, por que falta e o que fazer."""
+    saida = []
+    d, material = c['destaque'], c['material']
+    sem = c['sem_presenca']
+    if sem:
+        quais = ', '.join(loc.name for loc in sem[:5])
+        if len(sem) > 5:
+            quais += f' e mais {len(sem) - 5}'
+        saida.append({
+            'chave': 'sem_presenca',
+            'texto': f"{textos.plural(len(sem), 'operação', 'operações')} sem nenhuma presença "
+                     f'lançada no período ({quais}). O custo ali é “Sem dados”, não é zero.',
+            'fazer': 'O supervisor lança quem veio, quem faltou e quem cobriu em “Equipe do '
+                     'dia”, no aplicativo.'})
+    if d['sem_valor']:
+        saida.append({
+            'chave': 'sem_valor',
+            'texto': f"{textos.plural(d['sem_valor'], 'cobertura sem valor', 'coberturas sem valor')}: "
+                     'ficaram fora da soma, e o total está incompleto.',
+            'fazer': ('Informe o valor de referência de uma cobertura na operação (na tabela '
+                      '“Por operação”). A estimativa passa a valer na hora, também para este '
+                      'período.' if pode_cadastrar else
+                      'Peça à gestão para informar o valor de referência de uma cobertura na '
+                      'operação.')})
+    if c['sem_causa']:
+        saida.append({
+            'chave': 'sem_causa',
+            'texto': f"{textos.plural(c['sem_causa'], 'cobertura sem causa informada', 'coberturas sem causa informada')} "
+                     '(lançadas antes do campo existir, ou sem escolher).',
+            'fazer': 'Nos próximos lançamentos, o supervisor escolhe a causa. O motivo escrito '
+                     'continua na lista de lançamentos.'})
+    if material['sem_preco']:
+        saida.append({
+            'chave': 'sem_preco',
+            'texto': f"{textos.plural(material['sem_preco'], 'saída de material sem preço', 'saídas de material sem preço')}: "
+                     'o valor delas não entrou no bloco de material.',
+            'fazer': 'Cadastre o preço no catálogo de materiais. Ele vale para os próximos '
+                     'lançamentos.'})
+    return saida
+
+
+@api.get('/painel/prejuizo')
+@login_required
+def api_painel_prejuizo():
+    c = pnt.contexto_prejuizo(request.args)
+    de, ate = c['de'], c['ate']
+    pode_cadastrar = montagem.pode_montar(current_user)
+    busca = {'de': de.isoformat(), 'ate': ate.isoformat()}
+    for campo in ('contrato', 'local'):
+        if c[campo] is not None:
+            busca[campo] = c[campo]
+
+    def operacao(x):
+        loc = x['local']
+        return dict(_resumo_do_prejuizo(x), id=loc.id, operacao=loc.name,
+                    referencia=reais(loc.valor_cobertura) if loc.valor_cobertura else None,
+                    url_referencia=nova(url_for('centros.centro', cid=loc.id))
+                    if pode_cadastrar else None,
+                    url_mes=_url_do_mes(loc.id, min(ate, tempo.hoje())))
+    material = c['material']
+    if not material['saidas']:
+        total_do_material = 'Nenhuma saída registrada'
+    elif material['total'] is None:
+        total_do_material = 'Sem preço cadastrado'
+    else:
+        total_do_material = reais(material['total'])
+    return _sem_cache({
+        'de': busca['de'], 'ate': busca['ate'],
+        'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
+        'contrato': c['contrato'], 'local': c['local'],
+        'opcoes': {
+            'contratos': [{'id': i, 'nome': n}
+                          for i, n in sorted(c['contratos'].items(), key=lambda x: x[1])],
+            'operacoes': sorted(({'id': loc.id, 'nome': nomes.hierarquia(loc),
+                                  'contrato_id': loc.contrato_id} for loc in c['carteira']),
+                                key=lambda x: x['nome'])},
+        'de_teste_fora': c['de_teste_fora'],
+        'operacoes_no_filtro': len(c['locais']),
+        'destaque': _resumo_do_prejuizo(c['destaque']),
+        'incompleto': prj.incompleto(c),
+        'comparacao': dict(c['comparacao'],
+                           periodo=f"{c['ant_de']:%d/%m/%Y} a {c['ant_ate']:%d/%m/%Y}",
+                           anterior=_resumo_do_prejuizo(c['anterior'])),
+        'passo': c['passo'],
+        'serie': [dict(_resumo_do_prejuizo(x), rotulo=x['rotulo']) for x in c['serie']],
+        'causas': [{'codigo': g['codigo'], 'rotulo': g['rotulo'], 'coberturas': g['coberturas'],
+                    'total_texto': reais(g['total']) if g['total'] is not None
+                    else 'Sem valor informado',
+                    'valor': None if g['total'] is None else float(g['total']),
+                    'informado': reais(g['informado']), 'estimado': reais(g['estimado']),
+                    'sem_valor': g['sem_valor'], 'parte': g['parte']} for g in c['causas']],
+        'grupos': [{'grupo': g['grupo'], 'resumo': _resumo_do_prejuizo(g['resumo']),
+                    'linhas': [operacao(x) for x in g['linhas']]} for g in c['operacoes']],
+        'registros': [_registro_do_prejuizo(x) for x in c['registros'][:MAXIMO_NA_TELA]],
+        'total_de_registros': len(c['registros']),
+        'material': {
+            'total_texto': total_do_material, 'saidas': material['saidas'],
+            'sem_preco': material['sem_preco'],
+            'linhas': [{'id': x['id'], 'data': x['data'].strftime('%d/%m/%Y'),
+                        'operacao': x['operacao'], 'material': x['material'],
+                        'quantidade': x['quantidade'],
+                        'valor_texto': None if x['valor'] is None else reais(x['valor']),
+                        'motivo': x['motivo'], 'registrado_por': x['registrado_por'],
+                        'url': nova(url_for('materiais.mes', cid=x['local_id'],
+                                            m=x['data'].strftime('%Y-%m')))}
+                       for x in material['linhas'][:MAXIMO_NA_TELA]]},
+        'lacunas': _lacunas(c, pode_cadastrar),
+        'planilha': url_for('paineis.baixar_prejuizo', **busca),
     })

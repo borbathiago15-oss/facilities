@@ -427,6 +427,10 @@ SEMENTES_DEPOIS_DA_CIFRA = [
     "UPDATE ocorrencias_publicas SET atendida_assumido_id=(SELECT id FROM turnos_assumidos), "
     "decisao_assumido_id=(SELECT id FROM turnos_assumidos), "
     "resolvida_assumido_id=(SELECT id FROM turnos_assumidos)",
+    # Prejuízo e causa (28/12/2026): a causa e o custo da cobertura e o valor
+    # de referência da operação — a volta guarda e a ida devolve os três.
+    "UPDATE coberturas SET causa='atestado', custo=150.50",
+    "UPDATE clients SET valor_cobertura=189.90 WHERE name='GL Armazém 1'",
 ]
 
 

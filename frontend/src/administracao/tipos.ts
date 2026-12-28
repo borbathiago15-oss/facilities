@@ -39,6 +39,8 @@ export type SenhaNova = { texto: string; senha: string };
 
 export type Local = {
   id: number; nome: string; centro_de_custo: string; endereco: string;
+  /** Custo de referência de uma cobertura, como no campo ("189,90" ou ''). */
+  valor_cobertura?: string;
   responsavel_id: number | null; responsavel: string | null;
   cliente_id: number | null; cliente: string | null;
   estado_id: number | null; estado: string | null; ativo: boolean;

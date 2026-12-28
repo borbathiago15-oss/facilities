@@ -10,9 +10,13 @@ A regra da casa para tabela: no celular ela vira cartões (``tab-cartao`` +
 ``data-rot``) ou fica dentro de uma caixa que rola sozinha
 (``table-responsive``, ``fc-mes-rolar``). A PÁGINA nunca rola de lado.
 """
+import sqlite3
+from datetime import timedelta
+
 import pytest
 
 from conftest import entrar
+from facilities import tempo
 
 ESTREITO = {'viewport': {'width': 360, 'height': 740}, 'is_mobile': True,
             'has_touch': True, 'device_scale_factor': 2}
@@ -50,6 +54,7 @@ DA_OPERACAO = [
     '/novo/materiais/locais/{cid}', '/novo/materiais/locais/{cid}/mes', '/novo/materiais/custo',
     '/novo/materiais/pedidos', '/novo/preventiva/locais/{cid}', '/novo/visitas/locais/{cid}',
     '/novo/relatorios/', '/novo/relatorios/sla', '/novo/chamados/novo',
+    '/novo/painel/prejuizo', '/novo/centros/{cid}',
     '/novo/passagem-de-turno/relatorio-mensal', '/novo/passagem-de-turno/configuracao',
     '/novo/admin/usuarios', '/novo/admin/contratos', '/novo/admin/armazenamento',
     '/novo/conta/seguranca', '/novo/avisos',
@@ -77,6 +82,32 @@ def _telas_do_menu(pg):
     return urls
 
 
+def _faltas_para_o_painel(servidor, cid):
+    """Uma falta coberta e uma descoberta, com textos compridos: o "Prejuízo
+    e causa" é medido com as tabelas cheias, não vazias."""
+    con = sqlite3.connect(servidor['banco'])
+    try:
+        (ana,), = con.execute("SELECT id FROM funcionarios WHERE nome='Ana Souza'")
+        (mariana,), = con.execute("SELECT id FROM funcionarios WHERE nome='Mariana Lima'")
+        (posto,), = con.execute('SELECT id FROM postos WHERE client_id=?', (cid,))
+        (quem,), = con.execute("SELECT id FROM users WHERE name='Sueli Supervisora'")
+        for dia, coberta in ((tempo.hoje(), True), (tempo.hoje() - timedelta(days=1), False)):
+            p = con.execute(
+                'INSERT INTO presencas (client_id,funcionario_id,posto_id,data,situacao,'
+                'observacao,registrada_por,registrada_em) VALUES (?,?,?,?,?,?,?,?)',
+                (cid, ana, posto, dia.isoformat(), 'faltou',
+                 'avisoumuitotarde' * 4, quem, f'{dia.isoformat()} 10:00:00.000000')).lastrowid
+            if coberta:
+                con.execute(
+                    'INSERT INTO coberturas (presenca_id,client_id,funcionario_id,motivo,causa,'
+                    'custo,registrada_por,registrada_em) VALUES (?,?,?,?,?,?,?,?)',
+                    (p, cid, mariana, 'Atestado médico entregue ao encarregado', 'atestado',
+                     123456.78, quem, f'{dia.isoformat()} 10:05:00.000000'))
+        con.commit()
+    finally:
+        con.close()
+
+
 @pytest.mark.parametrize('email,com_operacao', PESSOAS)
 def test_nenhuma_tela_estoura_em_360px(servidor, navegador, email, com_operacao):
     p, caminho, _video = navegador
@@ -89,6 +120,7 @@ def test_nenhuma_tela_estoura_em_360px(servidor, navegador, email, com_operacao)
         telas = ['/novo/'] + _telas_do_menu(pg)
         if com_operacao:
             [(cid,)] = servidor['sql']("SELECT id FROM clients WHERE name = 'GL Armazém 1'")
+            _faltas_para_o_painel(servidor, cid)
             telas += [t.format(cid=cid) for t in DA_OPERACAO]
         vistas, estouros = [], []
         for tela in dict.fromkeys(telas):

@@ -37,8 +37,10 @@ function ancora(l: LinhaDaEquipe) {
     : `escala-${l.escala_id}`;
 }
 
-function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca }: {
+function Linha({ l, dia, cliente, situacoes, causas, cobridores, mandar, ocupado, lanca }: {
   l: LinhaDaEquipe; dia: string; cliente: number | null; situacoes: [string, string][];
+  /** A lista das causas da falta (painel "Prejuízo e causa"). */
+  causas: [string, string][];
   cobridores: { id: number | string; nome: string }[];
   mandar: (url: string, corpo: FormData) => void; ocupado: boolean;
   /** Quem só vê a equipe (o encarregado) não tem os botões da presença. */
@@ -100,7 +102,10 @@ function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca 
       )}
       {!lanca && !p && <span className="small text-muted">Presença ainda não lançada.</span>}
       {p && p.situacao === 'faltou' && (p.cobertura ? (
-        <p className="small mt-2 mb-0 text-break"><i className="bi bi-arrow-left-right" aria-hidden="true"></i> Falta coberta por <b>{p.cobertura.funcionario}</b> — {p.cobertura.motivo}</p>
+        <p className="small mt-2 mb-0 text-break"><i className="bi bi-arrow-left-right" aria-hidden="true"></i> Falta coberta por <b>{p.cobertura.funcionario}</b> — {p.cobertura.motivo}
+          {p.cobertura.causa && <span className="d-block text-muted">Causa: {p.cobertura.causa}</span>}
+          {p.cobertura.valor && <span className="d-block text-muted">Valor da cobertura: {p.cobertura.valor}</span>}
+        </p>
       ) : (
         <>
           {/* A falta sem cobertura é dita com todas as letras: o posto está
@@ -126,6 +131,19 @@ function Linha({ l, dia, cliente, situacoes, cobridores, mandar, ocupado, lanca 
                 </select>
                 <label className="form-label small" htmlFor={`cm${p.id}`}>Motivo</label>
                 <input className="form-control mb-2" id={`cm${p.id}`} name="motivo" required minLength={3} maxLength={300} placeholder="Ex.: atestado médico, folga trocada" />
+                {/* Opcionais: quem está no posto não fica travado. */}
+                {causas.length > 0 && (
+                  <>
+                    <label className="form-label small" htmlFor={`cc${p.id}`}>Causa (opcional)</label>
+                    <select className="form-select mb-2" id={`cc${p.id}`} name="causa" defaultValue="">
+                      <option value="">Não sei / não informar</option>
+                      {causas.map(([k, v]) => <option value={k} key={k}>{v}</option>)}
+                    </select>
+                  </>
+                )}
+                <label className="form-label small" htmlFor={`cv${p.id}`}>Valor em R$ (opcional)</label>
+                <input className="form-control" id={`cv${p.id}`} name="custo" inputMode="decimal" maxLength={20} placeholder="Ex.: 150,00" autoComplete="off" aria-describedby={`cvd${p.id}`} />
+                <p className="form-text mt-1" id={`cvd${p.id}`}>Deixe vazio se não souber. Se a cobertura não teve custo extra, digite 0.</p>
                 <button className="btn btn-primary w-100 fc-app-acao" type="submit" disabled={ocupado}>Registrar cobertura</button>
               </form>
             </details>
@@ -202,7 +220,7 @@ function LocalDoDia({ loc, dados, mandar, ocupado, busca }: {
       )}
       {loc.linhas.length > 0 ? linhas.map((l) => (
         <Linha l={l} dia={dados.data} cliente={dados.cliente ?? null} situacoes={dados.situacoes}
-          cobridores={loc.cobridores} mandar={mandar} ocupado={ocupado} lanca={lanca} key={ancora(l)} />
+          causas={dados.causas ?? []} cobridores={loc.cobridores} mandar={mandar} ocupado={ocupado} lanca={lanca} key={ancora(l)} />
       )) : (
         <p className="small text-muted mb-0">Ninguém escalado nesta operação neste dia. Escale alguém na rota ("Quem faz") ou lance a escala de posto, no site.</p>
       )}
