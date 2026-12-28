@@ -1,7 +1,7 @@
 """Fase 4A — a Ana executa a rota no aplicativo, no celular e no PC.
 
 * lê o QR com a câmera → o ponto abre DIRETO no checklist da hora → um check
-  por item, a foto de depois → Pronto → "Pronto. … feito às" (etapa 2 do
+  por item, a foto de depois → Pronto → "Pronto: …. Registro feito às …" (etapa 2 do
   bloco do técnico);
 * sem sinal: confirma, fica guardado no aparelho e sobe UMA vez quando o
   sinal volta, marcado "feito sem sinal".
@@ -48,7 +48,7 @@ def test_ana_le_o_qr_e_faz_o_checklist(servidor, navegador, perfil, campo, tmp_p
         # Lido pela câmera: não aparece o aviso de "aberto sem ler o QR".
         assert pg.locator('text=Aberto sem ler o QR').count() == 0
         _fazer_checklist(pg, _foto(tmp_path))
-        pg.wait_for_selector('text=Pronto. Porta do banheiro feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Porta do banheiro. Registro feito às', timeout=15000)
         assert _execucoes(servidor) == [(0, 'ana@e2e.test', 'concluida_no_prazo')]
         largura = pg.evaluate('document.documentElement.scrollWidth')
         assert largura <= pg.viewport_size['width']

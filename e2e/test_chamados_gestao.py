@@ -106,9 +106,13 @@ def test_o_ciclo_do_chamado(servidor, navegador, perfil, chamados):
         adm = _outra_pessoa(b, perfil)
         entrar(adm, base, 'admin@e2e.test')
         abrir(adm, base + chamados + f'/chamados/{cid}', 'chamado')
-        adm.locator('select[name=responsavel_id]').select_option(label='Caio Técnico — Técnico de manutenção')
+        # O chamado já nasce com responsável: a troca fica recolhida.
+        seletor = adm.locator('select[name=responsavel_id]')
+        if not seletor.is_visible():
+            adm.locator('summary', has_text='Trocar responsável').click()
+        seletor.select_option(label='Caio Técnico — Técnico de manutenção')
         _enviar(adm, 'Atribuir', 'Chamado atribuído a Caio Técnico')
-        assert adm.locator('.ch-dados', has_text='Caio Técnico').count() == 1
+        assert adm.get_by_test_id('acompanhamento').filter(has_text='Caio Técnico').count() == 1
         adm.locator('summary', has_text='Mudar prioridade').click()
         adm.locator('select[name=prioridade]').select_option(label='Urgente')
         _enviar(adm, 'Salvar', 'Prioridade alterada para urgente')

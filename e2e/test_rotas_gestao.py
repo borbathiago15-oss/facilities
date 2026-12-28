@@ -121,7 +121,7 @@ def test_biblioteca_rota_pronta_e_planilha(servidor, navegador, perfil, rotas):
         pg.wait_for_selector('text=Responsável: ROSA')
         _sem_rolagem(pg, 'a prévia da planilha')
         pg.get_by_role('button', name='Criar blocos, checklists e rotas nesta operação').click()
-        pg.wait_for_selector('text=Plano importado: 8 rota(s)')
+        pg.wait_for_selector('text=Plano importado: 8 rotas')
         _pronta(pg, 'rotas-local')
         assert servidor['sql']('SELECT COUNT(*) FROM rotas WHERE client_id = ?', cid)[0][0] >= 8
     finally:

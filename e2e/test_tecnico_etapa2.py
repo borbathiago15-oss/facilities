@@ -5,7 +5,7 @@ dono de 22/10/2026):
   registra, com a localização do celular (27/12/2026) → o turno do local → o
   ponto abre direto no
   checklist (antes → um check por item, foto no item que exige → depois →
-  Pronto) → "Pronto. Copa feito às…" e a PRÓXIMA tarefa com "Ler o QR";
+  Pronto) → "Pronto: Copa. Registro feito às…" e a PRÓXIMA tarefa com "Ler o QR";
 * QR comum antes da chegada: só "Confirme a chegada";
 * "Não deu" com "Faltou material" → não conformidade + pedido de insumo;
 * levou mais que o previsto: a tela do motivo do atraso, e o reenvio;
@@ -126,7 +126,7 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
         pg.set_input_files('[data-foto="depois"]', _foto(tmp_path, 'depois.jpg'))
         assert pronto.is_enabled()
         pronto.click()
-        pg.wait_for_selector('text=Pronto. Copa feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Copa. Registro feito às', timeout=15000)
         # A próxima tarefa da rota, com "Ler o QR" — nunca a tela do mesmo ponto.
         assert pg.locator('.fc-proxima-tarefa', has_text='Refeitório').is_visible()
         assert pg.locator('.fc-proxima-tarefa').get_by_role('link', name='Ler o QR').is_visible()
@@ -171,7 +171,7 @@ def test_nao_deu_com_faltou_material(servidor, navegador, campo, tmp_path):
         pg.set_input_files('[data-foto="item:lixo_retirado"]', _foto(tmp_path, 'lixo.jpg'))
         pg.set_input_files('[data-foto="depois"]', _foto(tmp_path, 'depois.jpg'))
         pg.get_by_role('button', name='Pronto').click()
-        pg.wait_for_selector('text=Pronto. Copa feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Copa. Registro feito às', timeout=15000)
         assert pg.locator('text=1 item com problema: a gestão foi avisada e o material foi pedido').is_visible()
         assert servidor['sql']('SELECT item_codigo, resposta FROM nao_conformidades') == \
             [('pia_limpa', 'Não feito: faltou material')]
@@ -202,8 +202,8 @@ def test_atraso_pede_o_motivo_e_reenvia(servidor, navegador, campo, tmp_path):
         pg.set_input_files('[data-foto="depois"]', _foto(tmp_path, 'depois.jpg'))
         pg.clock.set_system_time(datetime.now())
         pg.get_by_role('button', name='Pronto').click()
-        pg.wait_for_selector('text=o previsto era 1.', timeout=15000)
-        assert pg.get_by_role('heading', name='Esta limpeza levou 2').is_visible()
+        pg.wait_for_selector('text=o previsto era 1 min.', timeout=15000)
+        assert pg.get_by_role('heading', name='Esta tarefa levou 2').is_visible()
         assert pg.locator('text=O que aconteceu?').is_visible()
         assert pg.locator('.fc-motivo').count() == 6
         _capturar(pg, '07-atraso-motivo')
@@ -212,7 +212,7 @@ def test_atraso_pede_o_motivo_e_reenvia(servidor, navegador, campo, tmp_path):
         assert pg.locator('text=Escreva o que aconteceu.').is_visible()
         pg.get_by_label('O que aconteceu').fill('Pia entupida, tive que desentupir')
         pg.get_by_role('button', name='Confirmar').click()
-        pg.wait_for_selector('text=Pronto. Copa feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Copa. Registro feito às', timeout=15000)
         assert pg.locator('text=o motivo ficou registrado').is_visible()
         assert servidor['sql']('SELECT motivo_atraso, motivo_atraso_texto, sem_sinal FROM execucoes') == \
             [('outro', 'Pia entupida, tive que desentupir', 1)]

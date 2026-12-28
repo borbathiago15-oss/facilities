@@ -22,7 +22,7 @@ def test_cliente_centro_areas_e_rota(servidor, navegador, perfil, cadastros):
         pg.wait_for_selector('text=Nenhuma área ainda')
         pg.fill('#areas', 'Banheiro 01\nBanheiro 02\nRecepção')
         pg.get_by_role('button', name='Cadastrar as áreas').click()
-        pg.wait_for_selector('text=3 área(s) cadastrada(s)')
+        pg.wait_for_selector('text=3 áreas cadastradas, cada uma com o seu QR e o seu checklist')
         assert pg.locator('text=QR 003').is_visible()
         assert pg.evaluate('document.documentElement.scrollWidth') <= pg.viewport_size['width']
         pg.get_by_role('link', name='Seguir para as rotas').click()

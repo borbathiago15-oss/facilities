@@ -27,7 +27,8 @@ def _pronta(pg, nome):
 def _enviar(pg, botao, recado, nome):
     # (sem ``exact``: o ícone do Bootstrap entra no nome do botão)
     pg.get_by_role('button', name=botao).click()
-    pg.wait_for_selector(f'.alert:has-text("{recado}")')
+    # (A pergunta "tem certeza?" também é um ``.alert``: o recado é o outro.)
+    pg.wait_for_selector(f'.alert:not([role=alertdialog]):has-text("{recado}")')
     _pronta(pg, nome)
 
 

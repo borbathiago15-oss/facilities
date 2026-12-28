@@ -256,7 +256,7 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
         assert pg.evaluate("fetch('/api/v1/admin/usuarios').then(r => r.status)") == 403
         # "Só ver": o envio volta com o recado e nada é gravado.
         abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')
-        pg.select_option('select[name=client_id]', label='GL Armazém 1')
+        pg.select_option('select[name=client_id]', label='Grupo GL · GL Armazém 1')
         pg.locator('section[aria-labelledby=quem-avisado] li').first.wait_for()
         pg.fill('input[name=titulo]', 'Envio no modo só ver')
         pg.locator('form button[type=submit]', has_text='Abrir chamado').click()
@@ -294,7 +294,7 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
         pg.get_by_test_id('faixa-ver-como').wait_for()
         assert 'Os envios valem' in pg.get_by_test_id('faixa-ver-como').inner_text()
         abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')
-        pg.select_option('select[name=client_id]', label='GL Armazém 1')
+        pg.select_option('select[name=client_id]', label='Grupo GL · GL Armazém 1')
         pg.locator('section[aria-labelledby=quem-avisado] li').first.wait_for()
         pg.fill('input[name=titulo]', 'Envio no modo de teste')
         pg.locator('form button[type=submit]', has_text='Abrir chamado').click()

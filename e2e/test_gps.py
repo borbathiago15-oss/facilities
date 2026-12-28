@@ -36,7 +36,7 @@ def test_marca_a_posicao_e_leitura_longe_fica_fora_do_local(servidor, navegador,
         pg.get_by_role('button', name='Pedido da gestão').click()
         pg.get_by_role('button', name='Feito: Balcão limpo?').click()
         pg.get_by_role('button', name='Pronto').click()
-        pg.wait_for_selector('text=Pronto. Recepção feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Recepção. Registro feito às', timeout=15000)
         assert servidor['sql']('SELECT gps_situacao FROM execucoes') == [('fora',)]
 
         # O dia do local e a execução (Fase 3b: antiga e nova, com o mesmo
