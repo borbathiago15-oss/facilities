@@ -1,11 +1,14 @@
-// As visitas de supervisão do local (Fase 4b; a tela antiga era
-// templates/visitas/local.html, com os mesmos textos, campos e classes). Os
-// envios vão ao mesmo caminho da antiga abaixo de /api/v1 e chamam a mesma
-// ação (visitas.telas.acao_*). A visita em si (o checklist do supervisor)
-// é a do aplicativo de campo novo (/novo/app/visitas/<id>, Fase 1d).
+// As visitas de supervisão da operação (Fase 4b; a tela antiga era
+// templates/visitas/local.html). Os envios vão ao mesmo caminho da antiga
+// abaixo de /api/v1 e chamam a mesma ação (visitas.telas.acao_*). A visita
+// em si (o checklist do supervisor) é a do aplicativo de campo novo
+// (/novo/app/visitas/<id>, Fase 1d).
 import { useState } from 'react';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Confirmacao, Ir, Migalhas, QuandoAbre, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
-import type { DadosDasVisitas, Programada, VisitaRecente } from './tipos';
+import { juntar } from '../nomes';
+import { plural } from '../textos';
+import type { DadosDasVisitas, Programada, QuemFazAVisita, VisitaRecente } from './tipos';
 
 const API = '/api/v1/visitas';
 
@@ -24,9 +27,35 @@ export function CamposDaVisita({ p, sufixo, dados }: { p: Programada | null; suf
         <input className="form-control" id={`vp${sufixo}`} name="proxima_em" type="date" required defaultValue={p ? p.proxima_em_iso : dados.hoje} /></div>
       <div className="col-md-6"><label className="form-label small" htmlFor={`vs${sufixo}`}>Quem faz</label>
         <select className="form-select" id={`vs${sufixo}`} name="supervisor_id" defaultValue={p && p.supervisor_id ? p.supervisor_id : ''}>
-          <option value="">Qualquer supervisor do local</option>
-          {dados.supervisores.map((s) => <option value={s.id} key={s.id}>{s.nome} ({s.perfil})</option>)}</select></div>
+          <option value="">{dados.supervisores.length ? 'Qualquer supervisor da operação' : 'Sem supervisor — ninguém para escolher'}</option>
+          {dados.supervisores.map((s) => <option value={s.id} key={s.id}>{s.nome} ({s.perfil})</option>)}</select>
+        {dados.sem_supervisor && <div className="form-text text-danger" data-testid="campo-sem-supervisor">Sem supervisor: {dados.sem_supervisor.alerta}. {dados.sem_supervisor.acao}</div>}</div>
     </div>
+  );
+}
+
+/** Quem faz a visita, como o servidor diz. A resposta de antes (sem
+ * `quem_faz`) cai na mesma regra: o nome, ou o alerta — nunca em branco. */
+export function quemFaz(p: Programada, dados: DadosDasVisitas): QuemFazAVisita {
+  if (p.quem_faz) return p.quem_faz;
+  if (p.supervisor) return { texto: p.supervisor, sem_supervisor: false, alerta: null, acao: null, nomes: [p.supervisor] };
+  const supervisores = dados.supervisores.filter((s) => s.perfil === 'Supervisor').map((s) => s.nome);
+  if (supervisores.length) {
+    return { texto: supervisores.length > 1 ? `qualquer supervisor da operação (${supervisores.join(', ')})` : supervisores[0],
+      sem_supervisor: false, alerta: null, acao: null, nomes: supervisores };
+  }
+  return { texto: 'Sem supervisor', sem_supervisor: true, nomes: [],
+    alerta: dados.sem_supervisor?.alerta ?? 'esta operação não tem supervisor ativo para fazer a visita',
+    acao: dados.sem_supervisor?.acao ?? 'Ligue um supervisor a esta operação em Pessoas e acessos.' };
+}
+
+/** O selo "Sem supervisor", com o motivo e a ação. */
+export function SemSupervisor({ quem }: { quem: QuemFazAVisita }) {
+  return (
+    <span data-testid="sem-supervisor">
+      <span className="badge text-bg-warning"><i className="bi bi-exclamation-triangle" aria-hidden="true"></i> Sem supervisor</span>
+      <span className="d-block small text-muted">Motivo: {quem.alerta}. {quem.acao}</span>
+    </span>
   );
 }
 
@@ -64,15 +93,23 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
     mandar(`${API}/programadas/${p.id}/abrir-agora`);
   };
   const temModelo = dados.modelos.length > 0;
+  const programadas = useBusca(dados.programadas, (p) => [p.nome, p.modelo, p.supervisor, p.quem_faz?.texto, p.proxima_em]);
+  const recentes = useBusca(dados.recentes, (v) => [v.nome, v.quem_fez, v.situacao_rotulo, v.vencimento]);
   return (
     <div data-tela-pronta="visitas-local">
       <Migalhas itens={[[loc.nome, dados.links.checklists], ['Visitas de supervisão', null]]} />
       <RecadosDoEnvio />{aviso}
-      <h1 className="fc-titulo">Visitas de supervisão · {loc.nome}</h1>
+      <h1 className="fc-titulo">{juntar('Visitas de supervisão', loc.nome)}</h1>
       <p className="fc-sub">Na data, a visita abre sozinha e avisa quem faz. O supervisor faz o checklist no aplicativo; o que estiver não conforme abre um chamado para a gestão.</p>
 
       {dados.pode_montar && !temModelo && (
-        <div className="alert alert-warning">Para programar uma visita, o local precisa de um checklist publicado (sem foto obrigatória). <Ir href={dados.links.checklists}>Checklists do local</Ir></div>
+        <div className="alert alert-warning">Para programar uma visita, a operação precisa de um checklist publicado. <Ir href={dados.links.checklists}>Checklists da operação</Ir></div>
+      )}
+      {/* A operação sem supervisor: o alerta, com o motivo e o que fazer. */}
+      {dados.sem_supervisor && (
+        <div className="alert alert-warning" role="alert" data-testid="operacao-sem-supervisor">
+          <strong><i className="bi bi-exclamation-triangle" aria-hidden="true"></i> Sem supervisor.</strong> Motivo: {dados.sem_supervisor.alerta}. {dados.sem_supervisor.acao}
+        </div>
       )}
 
       <QuandoAbre rotina={dados.rotina} oQue="a visita" podeAbrir={dados.pode_abrir}
@@ -80,14 +117,21 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-prog">
         <h2 className="h6 fw-bold" id="tit-prog"><i className="bi bi-calendar2-week"></i> Programação</h2>
-        {dados.programadas.length ? dados.programadas.map((p) => (
-          <div className="border-top py-2" key={p.id}>
-            <div className="d-flex flex-wrap gap-2 align-items-center">
-              <span className="fw-semibold">{p.nome}</span>
+        <CampoBusca id="busca-programadas" rotulo="Buscar programação" dica="Nome, checklist, quem faz ou data" busca={programadas.busca} aoMudar={programadas.setBusca}
+          achados={programadas.achados.length} total={dados.programadas.length} um="programação" varios="programações" />
+        {dados.programadas.length > 0 && programadas.achados.length === 0 && <SemResultado busca={programadas.busca} dica="nome, checklist, quem faz ou data" limpar={() => programadas.setBusca('')} />}
+        {dados.programadas.length ? programadas.achados.map((p) => {
+          const quem = quemFaz(p, dados);
+          return (
+          <div className="border-top py-2" key={p.id} data-testid={`programada-${p.id}`}>
+            <div className="fc-linha">
+              <span className="fw-semibold fc-quebra">{p.nome}</span>
               {!p.ativo && <span className="badge text-bg-secondary">desativada</span>}
-              <span className="small text-muted">{p.modelo} · a cada {p.intervalo_dias} dia(s) · {p.supervisor || 'qualquer supervisor'}</span>
+              <span className="small text-muted fc-quebra">{juntar(p.modelo, `a cada ${plural(p.intervalo_dias, 'dia', 'dias')}`)}</span>
+              {!quem.sem_supervisor && <span className="small text-muted fc-quebra" data-testid={`quem-faz-${p.id}`}>Quem faz: {quem.texto}</span>}
               {p.ativo && <span className="small ms-auto">próxima <strong>{p.proxima_em}</strong></span>}
             </div>
+            {quem.sem_supervisor && <SemSupervisor quem={quem} />}
             {p.ativo && (
               <div className="d-flex flex-wrap gap-2 align-items-center small mt-1" data-abertura={p.abre}>
                 <i className="bi bi-alarm" aria-hidden="true"></i> <AberturaDaVisita p={p} aCadaMin={dados.rotina.a_cada_min} />
@@ -98,7 +142,9 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
                 )}
                 {p.pode_abrir_agora && perguntando === p.id && (
                   <Confirmacao sim="Sim, abrir a visita agora" ocupado={ocupado}
-                    pergunta={<>Abrir agora a visita <strong>{p.nome}</strong>, para fazer até {p.proxima_em}? O aviso sai na hora para {p.supervisor || 'os supervisores do local'}.</>}
+                    pergunta={<>Abrir agora a visita <strong>{p.nome}</strong>, para fazer até {p.proxima_em}? {quem.nomes.length
+                      ? <>O aviso sai na hora para {quem.nomes.join(', ')}.</>
+                      : <><strong>Ninguém será avisado</strong>: {quem.alerta}.</>}</>}
                     aoConfirmar={() => abrirAgora(p)} aoCancelar={() => setPerguntando(null)} />
                 )}
               </div>
@@ -117,7 +163,8 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
               </details>
             )}
           </div>
-        )) : <p className="small text-muted">Nenhuma visita programada ainda.</p>}
+          );
+        }) : <p className="small text-muted">Nenhuma visita programada ainda.{dados.pode_montar ? (temModelo ? ' Programe a primeira logo abaixo.' : ' Publique um checklist para poder programar.') : ' Quem programa as visitas é a gestão da operação.'}</p>}
         {dados.pode_montar && temModelo && (
           <details className="mt-2" open={!dados.programadas.length}>
             <summary className="fw-semibold">Programar visita</summary>
@@ -131,13 +178,16 @@ export function Visitas({ dados }: { dados: DadosDasVisitas }) {
 
       <section className="fc-cartao" aria-labelledby="tit-rec">
         <h2 className="h6 fw-bold" id="tit-rec"><i className="bi bi-clock-history"></i> Visitas recentes</h2>
-        {dados.recentes.length ? dados.recentes.map((v) => (
-          <a className="d-flex flex-wrap gap-2 align-items-center border-top py-2 text-reset text-decoration-none" href={v.url} key={v.id}>
-            <span className="fw-semibold">{v.nome}</span>
-            <span className="small text-muted">até {v.vencimento}{v.quem_fez && ` · ${v.quem_fez}`}</span>
-            <span className={`badge ${classeDoSelo(v)} ms-auto`}>{v.situacao_rotulo}{v.n_nao_conformes > 0 && ` · ${v.n_nao_conformes} não conforme(s)`}</span>
+        <CampoBusca id="busca-visitas" rotulo="Buscar visita" dica="Nome, quem fez, situação ou data" busca={recentes.busca} aoMudar={recentes.setBusca}
+          achados={recentes.achados.length} total={dados.recentes.length} um="visita" varios="visitas" />
+        {dados.recentes.length > 0 && recentes.achados.length === 0 && <SemResultado busca={recentes.busca} dica="nome, quem fez, situação ou data" limpar={() => recentes.setBusca('')} />}
+        {dados.recentes.length ? recentes.achados.map((v) => (
+          <a className="fc-linha border-top py-2 text-reset text-decoration-none" href={v.url} key={v.id}>
+            <span className="fw-semibold fc-quebra">{v.nome}</span>
+            <span className="small text-muted fc-quebra">{juntar(`até ${v.vencimento}`, v.quem_fez)}</span>
+            <span className={`badge ${classeDoSelo(v)} ms-auto`}>{juntar(v.situacao_rotulo, v.n_nao_conformes > 0 ? plural(v.n_nao_conformes, 'item não conforme', 'itens não conformes') : null)}</span>
           </a>
-        )) : <p className="small text-muted">Nenhuma visita ainda.</p>}
+        )) : <p className="small text-muted">Nenhuma visita ainda. As visitas aparecem aqui depois que a primeira programação abrir.</p>}
       </section>
     </div>
   );

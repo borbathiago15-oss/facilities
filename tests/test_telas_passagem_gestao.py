@@ -96,7 +96,12 @@ def test_painel_traz_os_dados_do_local(app_module, gestor):
     assert o['descricao'] == f'Pallet {SEGREDO}' and o['gravidade'] == 'critica'
     assert o['quando'] == {'dia': hoje.strftime('%d/%m'), 'turno': '1º Turno'}
     # O chamado abre na tela dele (Fase 4a), abaixo de /novo.
+    acomp = o['chamado'].pop('acompanhamento')
     assert o['chamado'] == {**chamado, 'url': f"/novo/chamados/{chamado['id']}"}
+    # Com quem está, para quando e o próximo passo — nunca em branco.
+    assert set(acomp) == {'responsavel', 'previsao', 'proximo_passo'}
+    assert acomp['responsavel']['rotulo'] and acomp['proximo_passo']
+    assert acomp['previsao']['tem'] is True and acomp['previsao']['texto']
     assert chamado['numero'].startswith('OS-') and chamado['status_rotulo'] == 'Aberto'
     # As críticas: as pendências em aberto, a mais velha primeiro.
     assert [x['id'] for x in d['dados']['criticas']] == pendencias
@@ -178,7 +183,7 @@ def test_relatorio_recusa_sem_contrato_ou_fora_da_regua(app_module, gestor):
     ``contexto_relatorio_mensal``."""
     c = gestor['gestor']
     local = f"?client_id={gestor['local']}"
-    for q, frase in (('', 'Escolha o local.'), (local + '&mes=0', 'Competência inválida.'),
+    for q, frase in (('', 'Escolha a operação.'), (local + '&mes=0', 'Competência inválida.'),
                      (local + '&ano=1999', 'Competência inválida.'),
                      (local + '&mes=abc', 'Competência inválida.')):
         r = c.get('/api/v1/passagem/relatorio-mensal' + q)
@@ -196,7 +201,8 @@ def test_configuracao_traz_os_dados_do_local(app_module, gestor):
     assert r.status_code == 200 and r.headers['Cache-Control'] == 'no-store'
     d = r.get_json()
     assert d['configs'] == [_modelo_da_cena(gestor)]
-    assert d['areas'] == [{'id': gestor['area'], 'nome': 'Expedição', 'ativo': True, 'modelos': 1}]
+    assert d['areas'] == [{'id': gestor['area'], 'nome': 'Expedição', 'ativo': True,
+                           'modelos': 1, 'modelos_ativos': 1}]
     # O modelo já foi usado numa passagem (o aviso de "já foi usado em 1 turno").
     assert d['usos'] == {str(gestor['cfg']): 1}
     assert d['editar'] == gestor['cfg'] and d['client_id'] == gestor['local']
@@ -217,7 +223,10 @@ def test_configuracao_mostra_o_recado_dos_modelos_prontos(app_module, gestor):
                data={'client_id': gestor['local'], 'servico': 'limpeza'})
     assert r.status_code == 302
     d = c.get(f"/api/v1/passagem/configuracao?client_id={gestor['local']}").get_json()
-    assert d['recados'][0]['tipo'] == 'success' and 'Modelo(s) criado(s)' in d['recados'][0]['texto']
+    # Um modelo só: no singular, sem "(s)".
+    assert d['recados'][0]['tipo'] == 'success'
+    assert d['recados'][0]['texto'].startswith('Modelo criado: Limpeza')
+    assert '(s)' not in d['recados'][0]['texto']
     assert any(m['nome'].startswith('Limpeza') for m in d['configs'])
     # De uma vez só: o recado não volta.
     assert c.get(f"/api/v1/passagem/configuracao?client_id={gestor['local']}").get_json()['recados'] == []

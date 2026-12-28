@@ -44,6 +44,113 @@ def hoje():
     return agora().date()
 
 
+def dia_relativo(dia, hoje_=None, formato='%d/%m/%Y'):
+    """O dia como a tela escreve: ``"hoje"``, ``"ontem"``, ``"amanhã"`` — ou a
+    data (dd/mm/aaaa) quando não é nenhum dos três (teste 360, 27/12/2026: a
+    rota de outro dia aparecia como "hoje").
+
+    ``dia``: um ``date``, ou um ``datetime`` gravado em UTC (convertido para o
+    fuso da operação antes de comparar — 22h de Brasília já é "amanhã" em
+    UTC). ``hoje_``: o "hoje" de quem chama (o dia operacional, num teste);
+    sem ele, o de Brasília. Nunca devolve "hoje" para um dia que não é hoje.
+    """
+    if dia is None:
+        return ''
+    if isinstance(dia, datetime):
+        dia = local(dia).date()
+    base = hoje_ or hoje()
+    diferenca = (dia - base).days
+    if diferenca == 0:
+        return 'hoje'
+    if diferenca == -1:
+        return 'ontem'
+    if diferenca == 1:
+        return 'amanhã'
+    return dia.strftime(formato)
+
+
+def e_hoje(dia, hoje_=None):
+    """``dia`` (``date`` ou ``datetime`` UTC) é o dia de hoje em Brasília?"""
+    if dia is None:
+        return False
+    if isinstance(dia, datetime):
+        dia = local(dia).date()
+    return dia == (hoje_ or hoje())
+
+
+class DataInvalida(ValueError):
+    """A data que chegou da tela não é uma data (ou está fora do que a tela
+    aceita). A mensagem já vem pronta para quem está no posto: o motivo e o
+    que fazer. O sistema responde 400 com ela (``facilities/__init__.py``) —
+    NUNCA troca em silêncio a data errada por "hoje" (testes novos,
+    27/12/2026): quem pediu o dia 31/02 e recebe a tela de hoje sem aviso
+    toma decisão em cima do dia errado."""
+    codigo = 400
+
+
+def _so_texto(bruto):
+    return str(bruto).strip() if bruto is not None else ''
+
+
+def ler_dia(bruto, rotulo='A data', vazio=None, formato='%Y-%m-%d'):
+    """Lê um dia que veio da tela (``AAAA-MM-DD``) → ``date``.
+
+    Sem nada (campo vazio, endereço sem o parâmetro) devolve ``vazio`` — o
+    padrão da tela (hoje, o começo do mês…): ausência não é erro. Preenchido
+    e inválido levanta ``DataInvalida`` com o motivo e o que fazer.
+    """
+    texto = _so_texto(bruto)
+    if not texto:
+        return vazio
+    try:
+        return datetime.strptime(texto, formato).date()
+    except ValueError:
+        raise DataInvalida(
+            f'{rotulo} “{texto[:30]}” não é uma data válida. Escolha a data no calendário '
+            '(dia, mês e ano) e tente de novo.') from None
+
+
+def ler_mes(bruto, rotulo='O mês', vazio=None):
+    """Lê um mês que veio da tela (``AAAA-MM``) → o dia 1º dele (``date``).
+    Vazio → ``vazio``; inválido → ``DataInvalida``."""
+    texto = _so_texto(bruto)
+    if not texto:
+        return vazio
+    try:
+        return datetime.strptime(texto[:7] if len(texto) == 7 else texto, '%Y-%m').date()
+    except ValueError:
+        raise DataInvalida(
+            f'{rotulo} “{texto[:30]}” não é um mês válido. Escolha o mês e o ano na lista '
+            'e tente de novo.') from None
+
+
+def ler_ano(bruto, rotulo='O ano', vazio=None, minimo=2000, maximo=2100):
+    """Lê um ano que veio da tela → ``int``. Vazio → ``vazio``; texto que não
+    é número, ou ano fora de ``minimo``–``maximo`` → ``DataInvalida``."""
+    texto = _so_texto(bruto)
+    if not texto:
+        return vazio
+    try:
+        ano = int(texto)
+    except ValueError:
+        ano = None
+    if ano is None or not minimo <= ano <= maximo:
+        raise DataInvalida(
+            f'{rotulo} “{texto[:30]}” não é válido. Escolha um ano entre {minimo} e '
+            f'{maximo} e tente de novo.')
+    return ano
+
+
+def exigir_periodo(de, ate, rotulo_de='A data inicial', rotulo_ate='a data final'):
+    """O período tem de ir do começo para o fim: ``de`` depois de ``ate`` é
+    recusado com o motivo (não é invertido em silêncio)."""
+    if de is not None and ate is not None and de > ate:
+        raise DataInvalida(
+            f'{rotulo_de} ({de.strftime("%d/%m/%Y")}) é depois d{rotulo_ate} '
+            f'({ate.strftime("%d/%m/%Y")}). Acerte o período e tente de novo.')
+    return de, ate
+
+
 def saudacao(quando=None):
     """A saudação da hora, no fuso da operação: "Bom dia" (das 5h ao
     meio-dia), "Boa tarde" (até as 18h), "Boa noite" (teste de estresse 2:

@@ -13,7 +13,7 @@
 import json
 from datetime import datetime, time, timedelta
 
-from facilities import tempo
+from facilities import tempo, textos
 from facilities.extensions import db
 from facilities.core.models import PERFIS_DE_GESTAO, User
 from facilities.visitas.models import (FEITA, PERDIDA, PREVISTA, Visita, VisitaFoto,
@@ -39,7 +39,7 @@ FOTOS_POR_CAMPO = 5
 
 
 def supervisores_do_local(local_id):
-    """Quem pode fazer a visita: supervisores e gestores que atendem o local."""
+    """Quem pode fazer a visita: supervisores e gestores que atendem a operação."""
     from facilities.core.hierarquia import carteira
     pessoas = (User.query.filter(User.is_active.is_(True), User.is_deleted.is_(False),
                                  User.role.in_(PERFIS_QUE_VISITAM))
@@ -60,17 +60,18 @@ def salvar_programada(local, prog, dados, autor):
     modelo = db.session.get(ChecklistModelo, _id(dados, 'modelo_id'))
     if modelo is None or modelo.client_id != local.id or not modelo.is_active \
             or modelo.versao_atual is None:
-        raise RegraDaVisita('Escolha um checklist publicado deste local.')
+        raise RegraDaVisita('Escolha um checklist publicado desta operação.')
     bruto = str(dados.get('intervalo_dias') or '').strip()
     if not bruto.isdigit() or not 1 <= int(bruto) <= 365:
         raise RegraDaVisita('A cada quantos dias: de 1 a 365.')
     try:
-        proxima = datetime.strptime(dados.get('proxima_em') or '', '%Y-%m-%d').date()
+        proxima = datetime.strptime(str(dados.get('proxima_em') or '').strip(), '%Y-%m-%d').date()
     except ValueError:
-        raise RegraDaVisita('Informe a data da próxima visita.')
+        # Data vazia ou que não é data: recusada com o motivo (não vira hoje).
+        raise RegraDaVisita('Informe a data da próxima visita: escolha o dia no calendário.')
     sup = _id(dados, 'supervisor_id') or None
     if sup and sup not in {u.id for u in supervisores_do_local(local.id)}:
-        raise RegraDaVisita('O supervisor escolhido não atende este local.')
+        raise RegraDaVisita('O supervisor escolhido não atende esta operação.')
     prog = prog or VisitaProgramada(client_id=local.id, criado_por=autor.id)
     prog.nome, prog.modelo_id, prog.intervalo_dias = nome, modelo.id, int(bruto)
     prog.proxima_em, prog.supervisor_id = proxima, sup
@@ -80,15 +81,75 @@ def salvar_programada(local, prog, dados, autor):
     return prog
 
 
+# ── Quem faz a visita (e recebe o aviso dela) ─────────────────────────────
+
+SEM_SUPERVISOR = 'Sem supervisor'
+
+
+def quem_faz(client_id, supervisor_id=None):
+    """Quem faz a visita e recebe o aviso dela → ``(ids, papel)``. A regra,
+    num lugar só (o aviso e a tela leem daqui):
+
+    * ``'escolhido'`` — o supervisor escolhido na programação;
+    * ``'supervisores'`` — ninguém escolhido: todos os supervisores que
+      atendem a operação;
+    * ``'gestao'`` — a operação não tem supervisor: a gestão dela;
+    * ``None`` — nem supervisor nem gestão: ninguém (``ids`` vazio)."""
+    if supervisor_id:
+        return {supervisor_id}, 'escolhido'
+    sups = {u.id for u in supervisores_do_local(client_id)
+            if u._effective_role() == 'supervisor'}
+    if sups:
+        return sups, 'supervisores'
+    from facilities.chamados.servico import gestores_do_contrato
+    gestao = set(gestores_do_contrato(client_id))
+    return gestao, ('gestao' if gestao else None)
+
+
+def situacao_de_quem_faz(client_id, supervisor_id=None):
+    """Quem faz a visita, COMO A TELA DIZ (teste 360, 27/12/2026: a
+    programação sem supervisor aparecia em branco, ou como "qualquer
+    supervisor" numa operação que não tem nenhum).
+
+    → ``{'papel', 'nomes', 'texto', 'sem_supervisor', 'alerta', 'acao'}``.
+    ``sem_supervisor``: não há supervisor para fazer esta visita — a tela
+    mostra o alerta "Sem supervisor" com o motivo (``alerta``) e o que fazer
+    (``acao``), nunca um campo vazio."""
+    ids, papel = quem_faz(client_id, supervisor_id)
+    aptos = {u.id: u for u in supervisores_do_local(client_id)}
+    if papel == 'escolhido':
+        pessoa = aptos.get(supervisor_id)
+        if pessoa is not None:
+            return {'papel': papel, 'nomes': [pessoa.name], 'texto': pessoa.name,
+                    'sem_supervisor': False, 'alerta': None, 'acao': None}
+        saiu = db.session.get(User, supervisor_id)
+        nome = saiu.name if saiu is not None else 'A pessoa escolhida'
+        return {'papel': None, 'nomes': [], 'texto': SEM_SUPERVISOR, 'sem_supervisor': True,
+                'alerta': (f'{nome} foi desligado(a) ou não atende mais esta operação: a visita '
+                           'abre na data, mas ninguém recebe o aviso'),
+                'acao': 'Edite a programação e escolha quem faz a visita.'}
+    nomes_ = sorted(u.name for u in User.query.filter(User.id.in_(list(ids) or [-1])))
+    if papel == 'supervisores':
+        return {'papel': papel, 'nomes': nomes_, 'sem_supervisor': False, 'alerta': None,
+                'acao': None,
+                'texto': (f'qualquer supervisor da operação ({", ".join(nomes_)})'
+                          if len(nomes_) > 1 else nomes_[0])}
+    if papel == 'gestao':
+        return {'papel': papel, 'nomes': nomes_, 'texto': SEM_SUPERVISOR, 'sem_supervisor': True,
+                'alerta': ('esta operação não tem supervisor ativo: o aviso da visita vai para '
+                           f'a gestão da operação ({", ".join(nomes_)})'),
+                'acao': ('Ligue um supervisor a esta operação em Pessoas e acessos, ou escolha '
+                         'na programação quem da gestão faz a visita.')}
+    return {'papel': None, 'nomes': [], 'texto': SEM_SUPERVISOR, 'sem_supervisor': True,
+            'alerta': ('esta operação não tem supervisor nem gestão ativa: a visita abre na '
+                       'data, mas ninguém recebe o aviso'),
+            'acao': 'Ligue um supervisor ou um gestor a esta operação em Pessoas e acessos.'}
+
+
 def _avisar_quem_faz(visita):
     from facilities.core import push
     from facilities.core.rotas import avisar
-    quem = {visita.supervisor_id} if visita.supervisor_id else \
-        {u.id for u in supervisores_do_local(visita.client_id)
-         if u._effective_role() == 'supervisor'}
-    if not quem:
-        from facilities.chamados.servico import gestores_do_contrato
-        quem = gestores_do_contrato(visita.client_id)
+    quem, _papel = quem_faz(visita.client_id, visita.supervisor_id)
     titulo = f'Visita de supervisão: {visita.programada.nome}'
     texto = f'{visita.local.name} · até {visita.vencimento.strftime("%d/%m")}.'
     link = f'/app/visitas/{visita.id}'
@@ -126,7 +187,7 @@ def abrir_agora(prog, agora_utc=None):
     if not prog.is_active:
         raise RegraDaVisita('Esta programação está desativada: reative para abrir a visita.')
     if prog.local is None or not prog.local.is_active or prog.local.is_deleted:
-        raise RegraDaVisita('O local desta programação está desativado.')
+        raise RegraDaVisita('A operação desta programação está desativada.')
     v = visita_da_proxima_data(prog)
     if v is not None:
         return v, False
@@ -271,7 +332,7 @@ def registrar(user, visita, respostas, observacao='', agora_utc=None, fotos=None
     from facilities.rotas.servico import RegraDaRota, conferir_respostas, itens_da_versao
     agora_utc = agora_utc or datetime.utcnow()
     if not pode_fazer(user, visita):
-        raise RegraDaVisita('Esta visita é de outro supervisor ou de outro local.', 403)
+        raise RegraDaVisita('Esta visita é de outro supervisor ou de outra operação.', 403)
     if visita.status != PREVISTA:
         quem = visita.quem_fez.name if visita.quem_fez else 'outra pessoa'
         raise RegraDaVisita(f'Esta visita já foi registrada por {quem}.', 409)
@@ -301,13 +362,18 @@ def registrar(user, visita, respostas, observacao='', agora_utc=None, fotos=None
         lista = '; '.join(f'"{i["texto"]}": {limpas.get(i["codigo"], "—")}' for i in ncs)
         ch = chamados.abrir(
             user, visita.client_id,
-            f'Visita de supervisão: {len(ncs)} não conformidade(s) — '
+            f'Visita de supervisão: '
+            f'{textos.plural(len(ncs), "não conformidade", "não conformidades")} — '
             f'{visita.programada.nome}'[:200],
             descricao=(f'Visita de {user.name} em {tempo.fmt(agora_utc)}. '
                        f'Não conforme: {lista}.'
                        + (f' Observação: {visita.observacao}' if visita.observacao else '')),
             origem=ORIGEM_VISITA, origem_id=visita.id)
         visita.chamado_id = ch.id
+        # Para a tela dizer a verdade: quem foi avisado do chamado (ou que
+        # ninguém foi, e o alerta subiu para os administradores).
+        visita.chamado_avisou = bool(getattr(ch, 'avisados_na_abertura', None))
+        visita.chamado_com_quem_abriu = bool(getattr(ch, 'autor_cuida_do_local', False))
         db.session.flush()
         _fotos_no_chamado(ch, gravadas, user)
     db.session.flush()

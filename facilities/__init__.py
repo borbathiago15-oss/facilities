@@ -321,6 +321,7 @@ def create_app(config=None):
     _comandos(app)
     from facilities.core.erros import registrar as registrar_erros
     registrar_erros(app)
+    _data_invalida(app)
     return app
 
 
@@ -584,11 +585,55 @@ def _hora_local(dt, fmt='%d/%m/%Y %H:%M'):
             return str(dt)
 
 
+def _data_invalida(app):
+    """Data inválida vinda da tela → 400 com o motivo e o que fazer (JSON para
+    a tela nova, página de erro para a navegação). Nenhuma tela troca a data
+    errada por "hoje" em silêncio: quem lê datas usa ``tempo.ler_dia`` /
+    ``ler_mes`` / ``ler_ano``, e a recusa cai aqui."""
+    from facilities.core.erros import _responder
+    from facilities.tempo import DataInvalida
+
+    @app.errorhandler(DataInvalida)
+    def _recusar(erro):
+        return _responder(DataInvalida.codigo, str(erro))
+
+
+def _ver_como_modo():
+    """O modo "Ver como" para as páginas de Jinja → ``{pessoa, perfil, admin,
+    agir, desde, sair}`` ou None (fora do modo, sem login, sem pedido)."""
+    from flask import has_request_context, url_for
+    if not has_request_context():
+        return None
+    from facilities.core import ver_como
+    modo = ver_como.para_a_casca()
+    if not modo:
+        return None
+    return {'pessoa': modo['pessoa'], 'perfil': modo['perfil'], 'admin': modo['admin'],
+            'agir': modo['agir'], 'desde': tempo.fmt(modo['desde'], '%d/%m/%Y às %H:%M'),
+            'sair': url_for('api_v1.api_ver_como_sair')}
+
+
 def _jinja(app):
     # O que as páginas que ficaram no servidor usam (o login, o convite, o
     # erro, o QR público, instalar o aplicativo) — e a casca das telas novas.
     app.jinja_env.filters['hora_local'] = _hora_local
     app.jinja_env.globals['NOME_DO_SISTEMA'] = 'Trino Facilities'
+    # Os nomes, as contagens e o "Sem dados" escritos de um jeito só (teste
+    # 360, 27/12/2026): o mesmo formatador das telas de React, dos PDFs e
+    # dos avisos — ``facilities/nomes.py`` e ``facilities/textos.py``.
+    from facilities import nomes as _nomes, textos as _textos
+    app.jinja_env.globals.update(juntar_nomes=_nomes.juntar, onde_do_ponto=_nomes.onde,
+                                 hierarquia=_nomes.hierarquia,
+                                 linhas_da_hierarquia=_nomes.linhas_da_hierarquia,
+                                 plural=_textos.plural, palavra=_textos.palavra,
+                                 SEM_DADOS=_textos.SEM_DADOS)
+    app.jinja_env.filters['sem_repetir'] = _nomes.sem_repetir
+    app.jinja_env.filters['ou_sem_dados'] = _textos.ou_sem_dados
+    app.jinja_env.filters['dia_relativo'] = tempo.dia_relativo
+    # A faixa do "Ver como" nas páginas que ficaram no servidor (a de erro,
+    # sobretudo): na tela sem acesso a faixa não pode sumir (testes novos,
+    # 27/12/2026). Só leitura — o mesmo dado que a casca recebe em /api/v1/eu.
+    app.jinja_env.globals['ver_como_modo'] = _ver_como_modo
     # O nome e o ícone do aplicativo instalado: uma fonte só
     # (``core/app_instalavel.py``), para o manifesto, o iPhone e a página de
     # instalação dizerem a mesma coisa.

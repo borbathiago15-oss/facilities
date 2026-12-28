@@ -1,19 +1,25 @@
 """As regras da preventiva (Fase 5). O commit é de quem chama.
 
-* Plano: ponto, checklist e equipamento do MESMO local; intervalo de 1 a 730
-  dias; antecedência de 0 a 60 dias; responsável que atende o local.
+* Plano: ponto, checklist e equipamento da MESMA operação; intervalo de 1 a
+  730 dias; antecedência de 0 a 60 dias; responsável que atende a operação.
 * Agendador: chegou a data (vencimento − antecedência), abre a ordem do
   ciclo e empurra o próximo vencimento. Ficou parado e perdeu ciclos? Abre
   UMA ordem (a do ciclo mais antigo em aberto) e pula para o próximo futuro —
   não despeja uma pilha de ordens velhas de uma vez.
 * O prazo da ordem é o fim do dia do vencimento (horário de Brasília).
+* A ordem nunca nasce "de ninguém" em silêncio (teste 360, 27/12/2026): vale
+  o responsável do plano; sem ele (ou se ele não pode mais atender), a regra
+  única do chamado — a pessoa da rota, depois o encarregado; sem ninguém, a
+  ordem fica na fila da categoria, marcada como não atribuída, e quem
+  distribui é avisado.
 * Fazer o checklist da preventiva no aplicativo resolve a ordem; a gestão
   confere e fecha, como em qualquer chamado.
 """
 from datetime import datetime, time, timedelta
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
+from facilities.textos import plural
 from facilities.preventiva.models import PlanoPreventivo, PreventivaOrdem
 
 
@@ -50,23 +56,27 @@ def salvar_plano(local, plano, dados, autor):
     ponto = db.session.get(PontoInspecao, _id(dados, 'ponto_id'))
     if ponto is None or ponto.client_id != local.id or not (
             ponto.is_active or (plano is not None and plano.ponto_id == ponto.id)):
-        raise RegraDaPreventiva('Escolha um ponto ativo deste local (onde o técnico lê o QR).')
+        raise RegraDaPreventiva('Escolha um ponto ativo desta operação (onde o técnico lê o QR).')
     eq = None
     if str(dados.get('equipamento_id') or '').isdigit():
         eq = db.session.get(Equipamento, int(dados['equipamento_id']))
         if eq is None or eq.client_id != local.id:
-            raise RegraDaPreventiva('Escolha um equipamento deste local.')
+            raise RegraDaPreventiva('Escolha um equipamento desta operação.')
     modelo = db.session.get(ChecklistModelo, _id(dados, 'modelo_id'))
     if modelo is None or modelo.client_id != local.id or modelo.versao_atual is None or not (
             modelo.is_active or (plano is not None and plano.modelo_id == modelo.id)):
-        raise RegraDaPreventiva('Escolha um checklist publicado deste local.')
+        raise RegraDaPreventiva('Escolha um checklist publicado desta operação.')
     intervalo = _int(dados, 'intervalo_dias', 1, 730, 'Intervalo em dias')
     antecedencia = _int(dados, 'antecedencia_dias', 0, 60, 'Antecedência em dias', 0)
     if antecedencia >= intervalo:
         raise RegraDaPreventiva('A antecedência precisa ser menor que o intervalo.')
+    # N4: a data inválida é recusada com o motivo (``tempo.ler_dia``) — nunca
+    # trocada por outra em silêncio. Em branco, pede a data.
     try:
-        proxima = datetime.strptime(dados.get('proxima_em') or '', '%Y-%m-%d').date()
-    except ValueError:
+        proxima = tempo.ler_dia(dados.get('proxima_em'), 'A data do próximo vencimento')
+    except tempo.DataInvalida as erro:
+        raise RegraDaPreventiva(str(erro))
+    if proxima is None:
         raise RegraDaPreventiva('Informe a data do próximo vencimento.')
     prioridade = dados.get('prioridade') or 'media'
     if prioridade not in PRIORIDADES:
@@ -74,8 +84,16 @@ def salvar_plano(local, plano, dados, autor):
     resp = None
     if str(dados.get('responsavel_id') or '').isdigit():
         resp = int(dados['responsavel_id'])
-        if resp not in {u.id for u in tecnicos_do_contrato(local.id)}:
-            raise RegraDaPreventiva('O responsável precisa atender este local.')
+        candidatos = {u.id for u in tecnicos_do_contrato(local.id)}
+        # O responsável que o plano JÁ tem e que não atende mais (desativado,
+        # perdeu a operação) não trava o "Salvar" de outro campo: a tela o
+        # mostra como inativo e a ordem segue a regra de quem resolve.
+        ja_era = plano is not None and plano.responsavel_id == resp
+        # N9: sem ninguém disponível, a recusa diz o motivo e o que fazer.
+        if not candidatos and not ja_era:
+            raise RegraDaPreventiva(MSG_SEM_QUEM_ATENDA)
+        if resp not in candidatos and not ja_era:
+            raise RegraDaPreventiva('O responsável precisa atender esta operação.')
     plano = plano or PlanoPreventivo(client_id=local.id, criado_por=autor.id)
     plano.nome, plano.ponto_id, plano.modelo_id = nome, ponto.id, modelo.id
     plano.equipamento_id = eq.id if eq else None
@@ -91,6 +109,24 @@ def _prazo_do_vencimento(dia):
     return tempo.para_utc(dia, time(23, 59))
 
 
+# N9: escolher o responsável do plano sem ninguém disponível.
+MSG_SEM_QUEM_ATENDA = (
+    'Não há ninguém disponível para ser o responsável do plano: nenhuma pessoa ativa está '
+    'ligada a esta operação. Ligue alguém à operação em Pessoas e acessos — ou salve o plano '
+    'sem responsável: a ordem vai para quem estiver na rota no dia, ou para o encarregado.')
+
+
+def quando_vence(vencimento, hoje=None):
+    """"vence hoje", "vence amanhã", "vence em 21/10/2026" — e, para a data
+    que já passou, "venceu ontem" / "venceu em 15/07/2026" (a rotina que ficou
+    parada abre a ordem de um ciclo já vencido: dizer "vence em" de uma data
+    passada era mentira)."""
+    hoje = hoje or tempo.hoje()
+    dia = tempo.dia_relativo(vencimento, hoje)
+    verbo = 'venceu' if vencimento < hoje else 'vence'
+    return f'{verbo} {dia}' if dia in ('hoje', 'ontem', 'amanhã') else f'{verbo} em {dia}'
+
+
 def _abrir_ordem(plano, vencimento, agora_utc, por=None):
     """``por``: quem pediu o "Abrir agora" (fica na trilha do chamado);
     ``None`` = a rotina automática."""
@@ -99,19 +135,28 @@ def _abrir_ordem(plano, vencimento, agora_utc, por=None):
     ciclo = PreventivaOrdem(plano_id=plano.id, vencimento=vencimento, criada_em=agora_utc)
     db.session.add(ciclo)
     db.session.flush()
-    onde = f'{plano.ponto.ambiente.nome} · {plano.ponto.nome}'
-    # D7: o responsável do plano foi desativado (ou saiu do local)? A ordem
-    # nasce SEM responsável e o aviso vai à gestão do local, que escolhe
-    # quem atende. O plano fica como está: a gestão troca o responsável
-    # nele quando puder (a tela do plano mostra quem está lá).
-    resp = plano.responsavel_id if chamados.responsavel_ativo(
-        plano.responsavel_id, plano.client_id) else None
+    # Onde é, sem repetir nome (o ambiente com o mesmo nome do ponto saía
+    # "Banheiro 01 · Banheiro 01").
+    onde = nomes.onde(plano.ponto)
+    # O responsável do plano prevalece. Foi desativado (ou saiu da operação),
+    # ou o plano não tem responsável? Vale a regra única do chamado: a pessoa
+    # da rota, depois o encarregado; sem ninguém, a ordem nasce NÃO
+    # ATRIBUÍDA, na fila da categoria, e quem distribui é avisado. O plano
+    # fica como está (D7): a gestão troca o responsável nele quando puder.
+    do_plano = chamados.responsavel_ativo(plano.responsavel_id, plano.client_id)
+    quem = None if do_plano else chamados.responsavel_automatico(
+        plano.client_id, ponto=plano.ponto, agora=agora_utc)
+    resp = plano.responsavel_id if do_plano else quem.user_id
+    categoria = 'equipamento' if plano.equipamento_id else 'outro'
+    hoje = tempo.local(agora_utc).date()
     ch = Chamado(client_id=plano.client_id,
                  titulo=f'Preventiva: {plano.nome}'[:200],
-                 descricao=(f'Plano preventivo "{plano.nome}", a cada {plano.intervalo_dias} '
-                            f'dia(s). Vencimento {vencimento.strftime("%d/%m/%Y")}. Faça o '
+                 descricao=(f'Plano preventivo "{plano.nome}", a cada '
+                            f'{plural(plano.intervalo_dias, "dia", "dias")}. Vencimento '
+                            f'{vencimento.strftime("%d/%m/%Y")}. Faça o '
                             f'checklist "{plano.modelo.nome}" lendo o QR do ponto.'),
-                 local=onde[:200], categoria='equipamento' if plano.equipamento_id else 'outro',
+                 local=onde[:200], categoria=categoria,
+                 fila=chamados.fila_do_chamado(None, categoria),
                  prioridade=plano.prioridade, status=ABERTO, solicitante_id=plano.criado_por,
                  responsavel_id=resp, prazo=_prazo_do_vencimento(vencimento),
                  origem=ORIGEM_PREVENTIVA, origem_id=ciclo.id, aberto_em=agora_utc)
@@ -121,19 +166,27 @@ def _abrir_ordem(plano, vencimento, agora_utc, por=None):
     chamados._evento(ch, 'aberto', por, 'Aberto pelo plano preventivo.' if por is None else
                      'Aberto pelo plano preventivo com o "Abrir agora", sem esperar a rotina '
                      'automática.')
-    quem = {resp} if resp else chamados.gestores_do_contrato(plano.client_id)
-    sem_dono = (' O responsável do plano não está mais ativo: escolha quem vai atender.'
-                if plano.responsavel_id and not resp else '')
-    avisados = chamados._avisar(quem, ch, f'Preventiva: {plano.nome}',
-                                f'{onde} · vence em {vencimento.strftime("%d/%m")}.{sem_dono}')
-    # A ordem nasceu e ninguém ficou sabendo (sem responsável ativo e sem
-    # gestor ligado ao local): o administrador recebe o alerta (teste 360,
-    # 26/12/2026) — como no chamado aberto à mão.
+    resumo = nomes.juntar(nomes.hierarquia(plano.local), onde, quando_vence(vencimento, hoje))
+    if do_plano:
+        chamados._evento(ch, 'atribuido_auto', None,
+                         f'Atribuído a {plano.responsavel.name}, responsável do plano preventivo.')
+        avisados = chamados._avisar({resp}, ch, f'Preventiva: {plano.nome}',
+                                    f'{resumo}. A ordem está com você, pelo plano preventivo.')
+    else:
+        if plano.responsavel_id:
+            resumo += ('. O responsável do plano não pode mais atender esta operação: troque o '
+                       'responsável no plano')
+        avisados, _cuidam = chamados._trilha_e_avisos_da_abertura(
+            ch, plano.local, quem, resumo=resumo)
+    # A ordem nasceu e ninguém ficou sabendo (sem responsável e sem gestor nem
+    # supervisor ligado à operação): o administrador recebe o alerta (teste
+    # 360, 26/12/2026) — como no chamado aberto à mão.
+    ch.atribuicao = quem
     ch.avisados_na_abertura = avisados
     if not avisados:
         chamados.alertar_administradores(
-            ch, plano.local, porque='o plano não tem responsável ativo e não há gestor ativo '
-                                    'ligado a este local')
+            ch, plano.local, porque='a ordem ficou sem responsável e não há gestor nem '
+                                    'supervisor ativo ligado a esta operação')
     return ch
 
 
@@ -163,7 +216,7 @@ def abrir_agora(plano, autor, agora_utc=None):
     if not plano.is_active:
         raise RegraDaPreventiva('Este plano está desativado: reative o plano para abrir a ordem.')
     if plano.local is None or not plano.local.is_active or plano.local.is_deleted:
-        raise RegraDaPreventiva('O local deste plano está desativado.')
+        raise RegraDaPreventiva('A operação deste plano está desativada.')
     ciclo = ciclo_do_proximo_vencimento(plano)
     if ciclo is not None:
         return ciclo.chamado, False
@@ -217,7 +270,8 @@ def resolver_pela_execucao(ch, user, execucao, agora_utc):
         ch.responsavel_id = user.id
     ch.solucao = (f'Checklist da preventiva feito por {user.name} '
                   f'({tempo.fmt(execucao.concluida_em)}).'
-                  + (f' {execucao.n_nao_conformes} item(ns) não conforme(s).'
+                  + (' ' + plural(execucao.n_nao_conformes, 'item não conforme',
+                                  'itens não conformes') + '.'
                      if execucao.n_nao_conformes else ''))
     chamados._evento(ch, 'resolvido', user, ch.solucao)
     chamados._avisar([ch.solicitante_id], ch, f'Preventiva feita: {ch.titulo}',

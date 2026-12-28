@@ -23,7 +23,7 @@ from flask import request, url_for
 from flask_login import login_required
 
 from facilities.equipes import telas as eqt
-from facilities.telas import _casca, api, bp
+from facilities.telas import _casca, api, bp, estado_do_mes
 from facilities.telas.cadastros import _dados, _feito, _sem_cache, nova
 from facilities.visitas import telas as vst
 
@@ -56,9 +56,9 @@ def visitas_local(cid):
 # ── Equipe: os dados ──────────────────────────────────────────────────────
 
 def dias_da_escala(e, dias):
-    """Os dias da escala como a antiga escreve: "Seg Ter Qua " (com o espaço
-    depois de cada dia, antes do "· desde")."""
-    return ''.join(f'{v} ' for k, v in dias if k in e.dias_semana)
+    """Os dias da escala, separados por espaço e sem sobra no fim: "Seg Ter
+    Qua" (o separador de depois é da tela, não um espaço que sobrava aqui)."""
+    return ' '.join(v for k, v in dias if k in e.dias_semana)
 
 
 def _funcionario(f):
@@ -76,7 +76,8 @@ def _pessoa_da_equipe(r):
             # O cadastro só é editável aqui quando é deste local.
             'funcionario': _funcionario(f) if f is not None and r['origem'] == 'cadastro' else None,
             'matricula': (f.matricula or '') if f is not None else '',
-            'ativo': bool(f.is_active) if f is not None else True,
+            # A mesma regra da contagem de pessoas (``conta_como_pessoa``).
+            'ativo': eqt.servico.conta_como_pessoa(r),
             'login': ({'id': login.id, 'nome': login.name, 'email': login.email}
                       if login is not None else None),
             'ligar': ({'id': ligar.id, 'nome': ligar.name, 'email': ligar.email}
@@ -96,13 +97,19 @@ def api_equipes_local(cid):
         # Teste de estresse 4: a equipe do local, uma pessoa = um registro —
         # o cadastro mais quem está nas rotas, sem repetir pessoa nem login.
         'equipe': [_pessoa_da_equipe(r) for r in c['equipe']],
+        # Quantas pessoas ATIVAS há na equipe — a fonte única da contagem
+        # (``equipes.servico.contar_pessoas``), a mesma de Cadastros.
+        'total_de_pessoas': c['total_de_pessoas'],
         'postos': [{'id': p.id, 'nome': p.nome, 'hora_inicio': _hm(p.hora_inicio),
                     'hora_fim': _hm(p.hora_fim), 'rota_id': p.rota_id,
                     'rota': p.rota.nome if p.rota else None, 'ativo': bool(p.is_active)}
                    for p in c['postos']],
         'escalas': [{'id': e.id, 'funcionario': e.funcionario.nome, 'posto': e.posto.nome,
                      'dias': dias_da_escala(e, c['dias']),
-                     'data_inicio': _data(e.data_inicio), 'data_fim': _data(e.data_fim)}
+                     'data_inicio': _data(e.data_inicio), 'data_fim': _data(e.data_fim),
+                     # A escala lançada para começar depois: ainda não está
+                     # "em vigor" (a tela escreve "a partir de").
+                     'futura': e.data_inicio > c['hoje_dia']}
                     for e in c['escalas']],
         'rotas': [{'id': r.id, 'nome': r.nome} for r in c['rotas']],
         'logins': [{'id': u.id, 'nome': u.name, 'email': u.email} for u in c['logins']],
@@ -142,6 +149,8 @@ def api_equipes_mes(cid):
         'local': {'id': loc.id, 'nome': loc.name},
         'mes': c['primeiro'].strftime('%m/%Y'), 'm': c['primeiro'].strftime('%Y-%m'),
         'anterior': c['anterior'], 'seguinte': c['seguinte'],
+        # O estado real do mês: encerrado, em aberto (parcial) ou futuro.
+        'estado': estado_do_mes(c['primeiro'], c['hoje']),
         'totais': grade['totais'],
         'dias': [d.day for d in grade['dias']],
         'linhas': [{'funcionario': x['nome'], 'posto': x['posto_nome'],
@@ -210,6 +219,16 @@ def api_visitas_local(cid):
                               if v is not None else None),
             'pode_abrir_agora': bool(c['pode_abrir'] and p.is_active and v is None),
         }
+
+    def quem(p):
+        """Quem faz a visita, como a tela diz: o nome, "qualquer supervisor
+        da operação (…)" ou o alerta "Sem supervisor" com o motivo e a ação
+        (``visitas.servico.situacao_de_quem_faz``) — nunca em branco."""
+        q = vst.servico.situacao_de_quem_faz(loc.id, p.supervisor_id)
+        return {'texto': q['texto'], 'sem_supervisor': q['sem_supervisor'],
+                'alerta': q['alerta'], 'acao': q['acao'], 'nomes': q['nomes']}
+    # Sem ninguém escolhido: quem a operação tem para fazer a visita.
+    padrao = vst.servico.situacao_de_quem_faz(loc.id, None)
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
         'modelos': [{'id': m.id, 'nome': m.nome} for m in c['modelos']],
@@ -220,6 +239,7 @@ def api_visitas_local(cid):
                          'proxima_em_iso': p.proxima_em.isoformat(),
                          'supervisor_id': p.supervisor_id,
                          'supervisor': p.supervisor.name if p.supervisor else None,
+                         'quem_faz': quem(p),
                          **abertura(p)}
                         for p in c['programadas']],
         'recentes': [{'id': v.id, 'nome': v.programada.nome, 'vencimento': _data(v.vencimento),
@@ -230,6 +250,9 @@ def api_visitas_local(cid):
                       'url': nova(url_for('visitas.ver', vid=v.id))} for v in c['recentes']],
         'supervisores': [{'id': s.id, 'nome': s.name, 'perfil': s.perfil_rotulo}
                          for s in c['supervisores']],
+        # A operação sem supervisor ativo: a tela avisa, com o motivo e a ação.
+        'sem_supervisor': ({'alerta': padrao['alerta'], 'acao': padrao['acao']}
+                           if padrao['sem_supervisor'] else None),
         'hoje': c['hoje'], 'pode_montar': c['pode_montar'], 'pode_abrir': c['pode_abrir'],
         'rotina': rotina_para_a_tela(c['rotina']),
         'links': {'checklists': nova(url_for('rotas.local', cid=loc.id))},

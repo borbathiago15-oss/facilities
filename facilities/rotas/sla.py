@@ -11,9 +11,12 @@ O que há agora, por cliente e por categoria (o tipo do aviso):
   categoria (``PRAZO_PADRAO_MIN``); ``0`` no cadastro = o cliente decidiu que
   aquela categoria não tem prazo. O prazo é gravado no aviso quando ele
   abre: mudar o SLA depois não mexe no que já está aberto.
-* **Responsável automático.** Quem está escalado no ponto (a régua de
-  sempre); sem ninguém escalado, quem cuida do local: o supervisor, depois o
-  coordenador, depois o gerente do cliente. O aviso não fica sem dono.
+* **Responsável automático.** A regra única do sistema (regra do dono do
+  produto, 27/12/2026 — ``facilities.responsavel``): quem está na rota (no
+  ponto do aviso; depois na operação) ou o encarregado da operação. Sem
+  nenhum dos dois o aviso fica SEM responsável e a tela diz "Não atribuído",
+  com o motivo e o que fazer. O supervisor, o coordenador e o gerente
+  (``quem_assume``) são AVISADOS para atribuir — não viram donos do aviso.
 * **Alerta de estouro.** Passou do prazo e continua em aberto: o sino e o
   celular de quem responde por ele e de quem acompanha o local — uma vez por
   aviso (a rotina de 15 em 15 minutos).
@@ -32,8 +35,9 @@ sino (``Notification`` do tipo ``sla_qr`` com o endereço do aviso).
 import json
 from datetime import datetime, timedelta
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
+from facilities.textos import palavra
 from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
                                      OCORRENCIAS_EM_ABERTO, TIPOS_OCORRENCIA_PUBLICA,
                                      OcorrenciaPublica)
@@ -48,11 +52,17 @@ PRAZO_PADRAO_MIN = {
 SEM_PRAZO = 0          # no cadastro do cliente: esta categoria não tem prazo
 
 ORIGEM_CLIENTE, ORIGEM_PADRAO, ORIGEM_SEM_PRAZO = 'cliente', 'padrao', 'sem_prazo'
+# De onde vem o prazo, para escrever ao lado dele: "30 min (padrão do
+# sistema)", "sem prazo (decisão do cliente)". O rótulo não repete o "sem
+# prazo" que ``em_palavras`` já escreve — a tela dizia "sem prazo (sem prazo
+# (decisão do cliente))".
 ROTULO_DA_ORIGEM = {ORIGEM_CLIENTE: 'definido para este cliente',
                     ORIGEM_PADRAO: 'padrão do sistema',
-                    ORIGEM_SEM_PRAZO: 'sem prazo (decisão do cliente)'}
+                    ORIGEM_SEM_PRAZO: 'decisão do cliente'}
 
-# Quem assume o aviso quando ninguém está escalado no ponto, nesta ordem.
+# Quem é AVISADO para atribuir quando ninguém resolve (``quem_assume``),
+# nesta ordem. Não é o responsável do aviso: esse sai de
+# ``facilities.responsavel.quem_resolve``.
 PERFIS_QUE_ASSUMEM = ('supervisor', 'pleno', 'gerente')
 # Quem atende pelo celular, no turno (o alerta leva ao ponto, não à tela da gestão).
 PERFIS_DE_CAMPO = ('encarregado', 'asg', 'tecnico')
@@ -120,9 +130,10 @@ def em_palavras(minutos):
 # ── O responsável ─────────────────────────────────────────────────────────
 
 def quem_assume(client_id):
-    """Quem responde pelo aviso de um local quando ninguém está escalado no
-    ponto: o supervisor do local; sem supervisor, o coordenador; sem
-    coordenador, o gerente (o do cliente primeiro). Só gente ativa e com o
+    """Quem é AVISADO para atribuir o aviso de uma operação que não tem quem
+    resolva: o supervisor; sem supervisor, o coordenador; sem coordenador, o
+    gerente (o do cliente primeiro). NÃO é o responsável do aviso (regra do
+    dono, 27/12/2026): serve só para avisar. Só gente ativa e com o
     local na carteira (``quem_ve_o_local``, a régua dos avisos). Mais de um no
     mesmo perfil: o mais antigo no cadastro — sempre o mesmo, para o aviso não
     trocar de mão a cada vez. None se o local não tem ninguém."""
@@ -144,12 +155,32 @@ def quem_assume(client_id):
 
 
 def responsavel_automatico(ponto, agora_utc):
-    """``(quem está escalado no ponto ou None, quem responde pelo aviso)``.
-    O primeiro decide para onde vai o aviso da hora (a régua de sempre); o
-    segundo é o dono do aviso: o escalado, ou quem assume o local."""
+    """``(quem está escalado no ponto ou None, quem responde pelo aviso ou
+    None)``. O primeiro decide para onde vai o aviso da hora (a régua de
+    sempre, só para avisar). O segundo é o DONO do aviso, pela regra única do
+    sistema (``facilities.responsavel.quem_resolve``): quem está na rota — no
+    ponto, depois na operação — ou o encarregado da operação. Sem nenhum dos
+    dois, None: o aviso nasce sem responsável, a tela diz "Não atribuído" com
+    o motivo e o que fazer, e a gestão é avisada para atribuir."""
+    from facilities import responsavel
     from facilities.rotas.ocorrencias import escalado_no_ponto
     escalado = escalado_no_ponto(ponto, agora_utc)
-    return escalado, escalado or quem_assume(ponto.client_id)
+    return escalado, responsavel.quem_resolve(ponto.client_id, agora_utc, ponto=ponto).user_id
+
+
+def sem_prazo_por_que(oc):
+    """Por que o aviso está sem prazo e o que fazer → ``(motivo, ação)``,
+    para a tela não mostrar um aviso mudo. Dois casos: o cliente decidiu que
+    a categoria não tem prazo, ou o aviso é de antes de os avisos terem prazo
+    (ou voltou do legado)."""
+    ponto = oc.ponto
+    cliente = ponto.ambiente.setor.local.contratante if ponto is not None and ponto.ambiente \
+        else None
+    if sla_da_categoria(cliente, oc.tipo)[1] == ORIGEM_SEM_PRAZO:
+        return ('o cliente definiu que esta categoria de aviso não tem prazo',
+                'Para dar prazo, mude o prazo da categoria em Cadastros › Clientes › Prazos.')
+    return ('o aviso é de antes de os avisos terem prazo, ou voltou do legado',
+            'Dê prazo e responsável em Demandas › Avisos do público.')
 
 
 # ── O alerta de estouro ───────────────────────────────────────────────────
@@ -191,14 +222,17 @@ def avisar_estouros(agora_utc=None):
             continue
         ponto = oc.ponto
         dono = oc.atendida_por or oc.responsavel_id
+        com_dono = {dono} if dono else set()
         acompanham = _destinatarios(ponto, None)
         if not acompanham:
             from facilities.chamados.servico import avisados_de_chamado_novo
             acompanham = set(avisados_de_chamado_novo(oc.client_id))
         titulo = f'Prazo estourado: {oc.titulo}'[:150]
-        onde = f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}'
+        onde = nomes.onde(ponto, com_operacao=True)
         mensagem = (f'{onde} — o aviso pelo QR venceu às '
                     f'{tempo.fmt(oc.prazo, "%d/%m %H:%M")} e continua em aberto.')
+        if not dono:
+            mensagem += ' Está sem responsável: atribua a alguém da operação.'
         # Quem está no campo abre o aviso pelo turno; a gestão, pela tela do dia.
         no_campo = set()
         if dono:
@@ -206,7 +240,8 @@ def avisar_estouros(agora_utc=None):
             if pessoa is not None and pessoa.role in PERFIS_DE_CAMPO:
                 no_campo = {dono}
         avisados = set()
-        for quem, link in ((no_campo, link_campo), (({dono} | acompanham) - no_campo, link_gestao)):
+        for quem, link in ((no_campo, link_campo),
+                           ((com_dono | acompanham) - no_campo, link_gestao)):
             recebeu = avisar_no_sino(quem, titulo, mensagem, link, tipo=TIPO_DO_ALERTA,
                                      client_id=oc.client_id)
             push.avisar_ao_gravar(recebeu, titulo, mensagem, link, marca=f'sla-qr-{oc.id}')
@@ -220,12 +255,22 @@ def avisar_estouros(agora_utc=None):
 # As seis parcelas dos avisos recebidos (teste de estresse 3): cada aviso cai
 # em UMA só, então a soma delas é sempre o que chegou. As três primeiras são o
 # que o cumprimento mede; as outras ficam fora dele.
-PARCELAS = (('no_prazo', 'resolvido(s) no prazo'),
-            ('fora_do_prazo', 'resolvido(s) fora do prazo'),
-            ('estourados', 'estourado(s) em aberto'),
+PARCELAS = (('no_prazo', 'resolvidos no prazo'),
+            ('fora_do_prazo', 'resolvidos fora do prazo'),
+            ('estourados', 'estourados em aberto'),
             ('em_aberto_no_prazo', 'em aberto no prazo'),
             ('sem_prazo', 'sem prazo'),
-            ('legado', 'legado(s)'))
+            ('legado', 'legados'))
+# Como cada parcela se escreve com o número na frente (um / vários): a conta
+# por extenso de ``fechamento`` não usa "(s)".
+PARCELAS_POR_EXTENSO = {
+    'no_prazo': ('resolvido no prazo', 'resolvidos no prazo'),
+    'fora_do_prazo': ('resolvido fora do prazo', 'resolvidos fora do prazo'),
+    'estourados': ('estourado em aberto', 'estourados em aberto'),
+    'em_aberto_no_prazo': ('em aberto no prazo', 'em aberto no prazo'),
+    'sem_prazo': ('sem prazo', 'sem prazo'),
+    'legado': ('legado', 'legados'),
+}
 
 
 def _conta_vazia():
@@ -277,11 +322,12 @@ def _fechar(conta):
 
 
 def fechamento(conta):
-    """A conta dos recebidos por extenso — "10 recebidos = 2 resolvido(s) no
-    prazo + 1 … + 2 legado(s)" —, para a tela mostrar de onde sai cada número.
+    """A conta dos recebidos por extenso — "10 recebidos = 2 resolvidos no
+    prazo + 1 … + 2 legados" —, para a tela mostrar de onde sai cada número.
     As parcelas somam sempre os recebidos (cada aviso cai em uma só)."""
-    return (f"{conta['recebidos']} recebido(s) = "
-            + ' + '.join(f'{conta[chave]} {rotulo}' for chave, rotulo in PARCELAS))
+    return (f"{conta['recebidos']} {palavra(conta['recebidos'], 'recebido', 'recebidos')} = "
+            + ' + '.join(f'{conta[chave]} {palavra(conta[chave], *PARCELAS_POR_EXTENSO[chave])}'
+                         for chave, _rotulo in PARCELAS))
 
 
 def cumprimento(locais, de, ate, agora=None):

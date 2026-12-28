@@ -1,8 +1,9 @@
-"""Telas do assistente "Novo contrato" e dos convites.
+"""Telas do assistente "Nova operação" e dos convites.
 
-Passos: 1. Cliente → 2. Local → 3. Estrutura e QR → 4. Equipe. Cada passo
-grava na hora: dá para parar e voltar depois pelo mesmo endereço (a lista
-de locais leva de volta ao passo que falta).
+Passos: 1. Cliente → 2. Operação (com o contrato dela) → 3. Estrutura e QR →
+4. Equipe. Cada passo grava na hora: dá para parar e voltar depois pelo mesmo
+endereço (a lista de operações leva de volta ao passo que falta). Concluir a
+implantação só com ela completa (``montagem.pendencias_da_implantacao``).
 
 Quem usa: administrador, gerente e coordenador (``montagem.pode_montar``),
 sempre dentro da carteira. As regras ficam em ``cadastros/montagem.py``.
@@ -25,6 +26,7 @@ from facilities.core.models import PERFIS, Client
 from facilities.cadastros import montagem, servico
 from facilities.cadastros.models import Contratante, Convite, Empresa
 from facilities.cadastros.servico import CadastroInvalido
+from facilities.textos import plural
 
 bp = Blueprint('montagem', __name__)
 
@@ -37,7 +39,7 @@ ESCOPO_DO_LIMITE_DE_CONVITES = 'montagem-convidar'
 
 def _exigir_montagem():
     if not current_user.is_authenticated or not montagem.pode_montar(current_user):
-        raise Forbidden('O assistente de novo contrato é da gestão (administrador, gerente '
+        raise Forbidden('O assistente "Nova operação" é da gestão (administrador, gerente '
                         'e coordenador).')
 
 
@@ -99,7 +101,7 @@ def acao_criar_cliente(dados, arquivos):
         db.session.commit()
     except CadastroInvalido as erro:
         return _erro(erro, url_for('montagem.inicio'))
-    flash(f'Cliente {cli.nome} cadastrado. Agora o primeiro local dele.', 'success')
+    flash(f'Cliente {cli.nome} cadastrado. Agora a primeira operação dele.', 'success')
     return url_for('montagem.novo_local', ctid=cli.id)
 
 
@@ -154,7 +156,7 @@ def acao_criar_local(ctid, dados):
         db.session.commit()
     except CadastroInvalido as erro:
         return _erro(erro, url_for('montagem.novo_local', ctid=cli.id))
-    flash(f'Local {loc.name} cadastrado. Agora a estrutura: onde ficam os QR.', 'success')
+    flash(f'Operação {loc.name} cadastrada. Agora a estrutura: onde ficam os QR.', 'success')
     return url_for('montagem.estrutura', cid=loc.id)
 
 
@@ -198,7 +200,8 @@ def acao_criar_estrutura(cid, f):
         db.session.commit()
     except CadastroInvalido as erro:
         return _erro(erro, url_for('montagem.estrutura', cid=loc.id))
-    flash(f'{ambiente.nome}: {len(nomes)} ponto(s) com QR cadastrado(s).', 'success')
+    quantos = plural(len(nomes), 'ponto com QR cadastrado', 'pontos com QR cadastrados')
+    flash(f'{ambiente.nome}: {quantos}.', 'success')
     return url_for('montagem.estrutura', cid=loc.id)
 
 
@@ -224,6 +227,45 @@ def contexto_equipe(loc, erro_dados=None):
                 do_portal=montagem.contas_do_portal(loc),
                 andamento=montagem.andamento(loc), perfis_nome=PERFIS,
                 dados=erro_dados or {}, passos=_passos(4, local=loc))
+
+
+# ── Concluir a implantação: só completa ───────────────────────────────────
+
+def pendencias_para_a_tela(loc):
+    """O que falta para concluir a implantação (``montagem.pendencias_da_
+    implantacao`` — a mesma lista da recusa), com o caminho de cada item: o
+    endereço e o nome do botão. Sem endereço quando quem está logado não é
+    quem resolve (o gerente do cliente é escolhido pelo administrador)."""
+    from facilities.telas.estreia import url_nova
+    e_admin = current_user._effective_role() == 'master'
+    caminhos = {
+        'gerente': ((url_nova('cadastros.clientes') if loc.contratante is not None
+                     else url_nova('admin.contratos')) if e_admin else None,
+                    'Abrir o cadastro do cliente' if loc.contratante is not None
+                    else 'Abrir Operações'),
+        'gestor': (url_nova('montagem.equipe', cid=loc.id), 'Abrir a equipe desta operação'),
+        'escala': (url_nova('centros.centro', cid=loc.id) + '?aba=rotas',
+                   'Abrir as rotas desta operação'),
+    }
+    saida = []
+    for f in montagem.pendencias_da_implantacao(loc):
+        url, rotulo = caminhos[f['chave']]
+        saida.append({**f, 'link': url, 'rotulo_do_link': rotulo if url else None})
+    return saida
+
+
+def acao_concluir(cid):
+    """Conclui a implantação da operação. Com pendência, a recusa é a lista
+    do que falta (a mesma da tela) e a pessoa volta ao passo "Equipe"."""
+    loc = _local(id_do_caminho(cid))
+    try:
+        montagem.concluir_implantacao(loc, current_user)
+        db.session.commit()
+    except CadastroInvalido as erro:
+        return _erro(erro, url_for('montagem.equipe', cid=loc.id))
+    flash(f'Implantação de {loc.name} concluída: a operação tem gerente, gestor e escala.',
+          'success')
+    return url_for('rotas.local', cid=loc.id)
 
 
 def _pessoa_da_equipe(uid):

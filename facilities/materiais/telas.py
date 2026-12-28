@@ -46,16 +46,15 @@ def _recusa(erro, destino):
 
 
 def _periodo(args):
+    """O período do custo. Sem nada, o mês corrente até hoje. Data que não é
+    data, ou começo depois do fim, é RECUSADA com o motivo
+    (``tempo.DataInvalida`` → 400) — não vira "hoje" nem é invertida em
+    silêncio (testes novos, 27/12/2026: quem pedia 31/02 recebia o mês de
+    hoje sem aviso)."""
     hoje = tempo.hoje()
-    try:
-        de = datetime.strptime(args.get('de') or '', '%Y-%m-%d').date()
-    except ValueError:
-        de = hoje.replace(day=1)
-    try:
-        ate = datetime.strptime(args.get('ate') or '', '%Y-%m-%d').date()
-    except ValueError:
-        ate = hoje
-    return (de, ate) if de <= ate else (ate, de)
+    de = tempo.ler_dia(args.get('de'), 'A data inicial do custo', vazio=hoje.replace(day=1))
+    ate = tempo.ler_dia(args.get('ate'), 'A data final do custo', vazio=hoje)
+    return tempo.exigir_periodo(de, ate, 'A data inicial do custo', 'a data final')
 
 
 # As telas (React, Fase 4b: ``/novo/materiais/...`` e
@@ -135,7 +134,8 @@ def acao_movimento(cid, dados):
         return _recusa(erro, destino)
     flash(f'{mov.tipo_rotulo}: {fmt_qtd(abs(mov.quantidade))} {mov.material.unidade} de '
           f'{mov.material.nome}. Saldo agora: '
-          f'{fmt_qtd(servico.saldo(loc.id, mov.material_id))}.', 'success')
+          f'{fmt_qtd(servico.saldo(loc.id, mov.material_id))} {mov.material.unidade}.',
+          'success')
     return destino
 
 
@@ -162,17 +162,17 @@ def contexto_mes(cid, args):
     _so_quem_ve_custo()
     loc = _local(cid)
     hoje = tempo.hoje()
-    try:
-        ano, m = (int(x) for x in (args.get('m') or hoje.strftime('%Y-%m')).split('-'))
-        primeiro = date(ano, m, 1)
-    except ValueError:
-        primeiro = hoje.replace(day=1)
+    # Mês que não é mês é recusado com o motivo (não vira o mês de hoje).
+    primeiro = tempo.ler_mes(args.get('m'), 'O mês do consumo', vazio=hoje.replace(day=1))
     ultimo = (primeiro + timedelta(days=32)).replace(day=1) - timedelta(days=1)
     linhas = servico.consumo_do_mes(loc.id, primeiro, ultimo)
-    return dict(local=loc, primeiro=primeiro, linhas=linhas,
+    return dict(local=loc, primeiro=primeiro, hoje=hoje, linhas=linhas,
                 total=sum((x['valor'] for x in linhas if x['valor'] is not None),
                           servico.Decimal('0.00')),
-                sem_preco=[x for x in linhas if x['valor'] is None],
+                # Os materiais com lançamento sem valor (nenhum, ou parte).
+                sem_preco=[x for x in linhas if x['valor'] is None or x.get('sem_preco')],
+                lancamentos=sum(x['vezes'] for x in linhas),
+                lancamentos_sem_preco=sum(x.get('sem_preco') or 0 for x in linhas),
                 anterior=(primeiro - timedelta(days=1)).strftime('%Y-%m'),
                 seguinte=(ultimo + timedelta(days=1)).strftime('%Y-%m'))
 
@@ -195,7 +195,10 @@ def contexto_pedidos():
     lista = q.order_by(PedidoInsumo.status, PedidoInsumo.criado_em.desc()).limit(200).all()
     return dict(pedidos=lista, agora=datetime.utcnow(),
                 gestor_de={p.client_id: servico.e_gestor_do_contrato(current_user, p.client_id)
-                           for p in lista})
+                           for p in lista},
+                # Quem responde o pedido de cada operação (os nomes da gestão).
+                gestao_de={cid: servico.gestao_da_operacao(cid)
+                           for cid in {p.client_id for p in lista}})
 
 
 def acao_visto(pid):
@@ -278,9 +281,12 @@ def acao_app_pedido(dados, arquivos):
         db.session.commit()
     except RegraDoMaterial as erro:
         return _recusa(erro, url_for('materiais.app'))
+    # O recado diz a verdade sobre quem recebeu: "enviado à gestão" só quando
+    # alguém foi avisado; sem gestão ativa, diz isso e o que fazer.
+    texto, categoria = servico.recado_do_pedido(p)
     if getattr(p, 'foto_nao_guardada', False):
-        flash('Pedido enviado ao gestor do contrato, mas a foto não foi guardada (o '
-              'armazenamento de arquivos não respondeu).', 'warning')
-    else:
-        flash('Pedido enviado ao gestor do contrato.', 'success')
+        texto += (' A foto não foi guardada (o armazenamento de arquivos não respondeu): '
+                  'se ela for importante, peça de novo com a foto.')
+        categoria = 'warning'
+    flash(texto, categoria)
     return url_for('materiais.app')

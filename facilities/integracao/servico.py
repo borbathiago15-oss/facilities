@@ -43,7 +43,9 @@ def criar_chave(nome, client_ids, todos, autor):
         locais = Client.query.filter(Client.id.in_(ids or [-1]),
                                      Client.is_deleted.is_(False)).all()
         if not locais:
-            raise RegraDaIntegracao('Escolha os locais que a chave pode ler (ou "todos").')
+            # (Texto da TELA de gestão das chaves — não é resposta da API.)
+            raise RegraDaIntegracao(
+                'Escolha as operações que a chave pode ler (ou marque "Todas as operações").')
     prefixo = secrets.token_hex(4)
     texto = f'fac_{prefixo}_{secrets.token_urlsafe(32)}'
     ch = IntegracaoChave(nome=nome, prefixo=prefixo, hash_chave=_hash(texto),

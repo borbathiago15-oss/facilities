@@ -6,7 +6,7 @@ from flask import Blueprint, abort, flash, url_for
 from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
-from facilities import tempo
+from facilities import tempo, textos
 from facilities.extensions import db
 from facilities.core.acesso import clientes_visiveis, require_client
 from facilities.core.models import Client
@@ -68,10 +68,14 @@ def contexto_local(cid):
         .order_by(Funcionario.is_active.desc(), Funcionario.nome).all(),
         # Teste de estresse 4: a equipe é o cadastro MAIS quem está nas rotas
         # do local, uma pessoa por registro e um login por registro.
-        equipe=servico.equipe_do_local(loc, hoje),
+        equipe=(equipe := servico.equipe_do_local(loc, hoje)),
+        # A contagem de pessoas, pela fonte única (``servico.contar_pessoas``
+        # usa a mesma conta): o número desta tela é o de Cadastros.
+        total_de_pessoas=servico.pessoas_na_equipe(equipe),
         postos=Posto.query.filter_by(client_id=loc.id)
         .order_by(Posto.is_active.desc(), Posto.hora_inicio, Posto.nome).all(),
         escalas=[e for e in escalas if e.data_fim is None or e.data_fim >= hoje],
+        hoje_dia=hoje,
         rotas=Rota.query.filter_by(client_id=loc.id, is_active=True).order_by(Rota.nome).all(),
         logins=servico.logins_possiveis(loc.id), pode_montar=current_user.e_gestao())
 
@@ -140,14 +144,12 @@ def acao_encerrar_escala(eid, dados):
 def contexto_mes(cid, args):
     loc = _local(cid)
     hoje = tempo.hoje()
-    try:
-        ano, m = (int(x) for x in (args.get('m') or hoje.strftime('%Y-%m')).split('-'))
-        primeiro = date(ano, m, 1)
-    except ValueError:
-        primeiro = hoje.replace(day=1)
+    # Mês inválido no endereço é recusado com o motivo (``tempo.DataInvalida``
+    # → 400): não vira o mês de hoje em silêncio.
+    primeiro = tempo.ler_mes(args.get('m'), 'O mês da conferência', vazio=hoje.replace(day=1))
     anterior = (primeiro - timedelta(days=1)).replace(day=1)
     seguinte = (primeiro + timedelta(days=32)).replace(day=1)
-    return dict(local=loc, primeiro=primeiro, anterior=anterior.strftime('%Y-%m'),
+    return dict(local=loc, primeiro=primeiro, hoje=hoje, anterior=anterior.strftime('%Y-%m'),
                 seguinte=seguinte.strftime('%Y-%m'),
                 grade=servico.mes(loc.id, primeiro.year, primeiro.month))
 
@@ -171,12 +173,20 @@ def _pode_ver_a_equipe():
 
 
 def _dia_pedido(bruto):
+    """O dia pedido na "Equipe do dia" (``?data=AAAA-MM-DD``). Sem data, hoje.
+    Data que não é data, ou fora do que a tela mostra (de 7 dias atrás até
+    hoje), é RECUSADA com o motivo e o que fazer (``tempo.DataInvalida`` →
+    400): antes virava "hoje" em silêncio, e quem pedia o dia 20 lançava a
+    presença no dia de hoje sem saber."""
     hoje = tempo.hoje()
-    try:
-        dia = datetime.strptime(bruto or '', '%Y-%m-%d').date()
-    except (TypeError, ValueError):
-        return hoje
-    return dia if hoje - timedelta(days=servico.DIAS_PARA_TRAS) <= dia <= hoje else hoje
+    dia = tempo.ler_dia(bruto, 'O dia da equipe', vazio=hoje)
+    primeiro = hoje - timedelta(days=servico.DIAS_PARA_TRAS)
+    if not primeiro <= dia <= hoje:
+        raise tempo.DataInvalida(
+            f'O dia {dia.strftime("%d/%m/%Y")} está fora do que esta tela mostra: de '
+            f'{primeiro.strftime("%d/%m/%Y")} até hoje ({hoje.strftime("%d/%m/%Y")}). '
+            'Escolha um dia dentro desse intervalo e tente de novo.')
+    return dia
 
 
 def _clientes_dos_locais(locais):
@@ -267,6 +277,12 @@ def contexto_app_equipe(data, cliente=None):
         from facilities import atrasos
         atraso = atrasos.para(current_user, ids, agora)
     cobridores = {c.id: servico.cobridores(c.id) for c in locais if c.id in por_local}
+    # N9: a falta sem ninguém disponível para cobrir (``quem_pode_cobrir``) —
+    # {id da presença: True}; a tela bloqueia a cobertura com o motivo.
+    sem_quem_cubra = {linha['presenca'].id: True for linha in linhas
+                      if linha['presenca'] is not None and linha['presenca'].situacao == 'faltou'
+                      and linha['presenca'].cobertura is None
+                      and not servico.quem_pode_cobrir(linha['presenca'])}
     # Quem é do local e não está na escala do dia: o encarregado sem rota e
     # o contato do cliente (teste de estresse 2).
     tambem = servico.tambem_do_local(locais, linhas)
@@ -284,7 +300,9 @@ def contexto_app_equipe(data, cliente=None):
                 tambem=tambem,
                 pode_lancar=current_user._effective_role() in servico.PERFIS_QUE_LANCAM,
                 acompanha_rotas=_acompanha_rotas(),
-                cobridores=cobridores, situacoes=SITUACOES_PRESENCA)
+                cobridores=cobridores, sem_quem_cubra=sem_quem_cubra,
+                aviso_sem_quem_cubra=servico.MSG_SEM_QUEM_CUBRA,
+                situacoes=SITUACOES_PRESENCA)
 
 
 def _acompanha_rotas():
@@ -318,10 +336,25 @@ def acao_app_presenca(dados, data):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
     else:
-        flash(f'{e.funcionario.nome}: {p.situacao_rotulo.lower()}.'
-              + (' Registre quem cobriu, se alguém cobriu.' if p.situacao == 'faltou' else ''),
-              'success')
+        flash(*_recado_da_presenca(e.funcionario.nome, p))
     return _volta_da_equipe(dia, dados, f'#escala-{e.id}')
+
+
+def _recado_da_presenca(nome, presenca):
+    """O recado do lançamento → ``(texto, categoria)``. A falta SEM cobertura
+    não sai como sucesso mudo (teste 360): as tarefas da rota do posto
+    continuam no nome de quem faltou até alguém registrar a cobertura, e o
+    recado diz isso, em tom de aviso."""
+    texto = f'{nome}: {presenca.situacao_rotulo.lower()}.'
+    if presenca.situacao != 'faltou' or presenca.cobertura is not None:
+        return texto, 'success'
+    if not servico.quem_pode_cobrir(presenca):
+        return f'{texto} {servico.MSG_SEM_QUEM_CUBRA}', 'warning'
+    if presenca.posto is not None and presenca.posto.rota_id:
+        return (f'{texto} Falta sem cobertura: as tarefas da rota de '
+                f'{tempo.dia_relativo(presenca.data)} continuam no nome de {nome} até alguém '
+                'cobrir. Registre quem cobriu.', 'warning')
+    return f'{texto} Falta sem cobertura: registre quem cobriu, se alguém cobriu.', 'warning'
 
 
 def _presenca_da_rota(dados, dia):
@@ -342,9 +375,7 @@ def _presenca_da_rota(dados, dia):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
     else:
-        flash(f'{pessoa.name}: {p.situacao_rotulo.lower()}.'
-              + (' Registre quem cobriu, se alguém cobriu.' if p.situacao == 'faltou' else ''),
-              'success')
+        flash(*_recado_da_presenca(pessoa.name, p))
     return _volta_da_equipe(dia, dados, f'#rota-{rota.id}-{pessoa.id}')
 
 
@@ -363,11 +394,16 @@ def acao_app_cobertura(prid, dados):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
     else:
-        extra = ''
+        extra, tom = '', 'success'
         if passadas:
-            extra = (f' {passadas} tarefa(s) da rota passaram para {c.funcionario.nome}.'
-                     if c.funcionario.user_id else
-                     f' {passadas} tarefa(s) da rota ficaram sem escalado: '
-                     f'{c.funcionario.nome} não usa o aplicativo.')
-        flash(f'Cobertura registrada: {c.funcionario.nome}.{extra}', 'success')
+            tarefas = textos.plural(passadas, 'tarefa da rota', 'tarefas da rota')
+            if c.funcionario.user_id:
+                extra = (f' {tarefas} {textos.palavra(passadas, "passou", "passaram")} para '
+                         f'{c.funcionario.nome}.')
+            else:
+                # Ninguém recebe o aviso no celular: é aviso, não sucesso mudo.
+                extra, tom = (f' {tarefas} {textos.palavra(passadas, "ficou", "ficaram")} sem '
+                              f'escalado: {c.funcionario.nome} não usa o aplicativo. Qualquer '
+                              'pessoa da operação pode fazer; avise a equipe.'), 'warning'
+        flash(f'Cobertura registrada: {c.funcionario.nome}.{extra}', tom)
     return _volta_da_equipe(p.data, dados)

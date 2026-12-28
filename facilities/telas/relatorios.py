@@ -25,6 +25,7 @@ from flask import request, url_for
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
+from facilities import de_teste, textos
 from facilities.paineis import servico as pns
 from facilities.paineis import telas as pnt
 from facilities.relatorios import cliente as rel
@@ -34,22 +35,32 @@ from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
 
 
 def numero(v, casas=1, sufixo=''):
-    """A macro ``numero`` de ``relatorios/_relatorio.html``: vírgula decimal
-    e "—" quando não há valor."""
+    """O número como a tela escreve: vírgula decimal e "Sem dados" quando não
+    há valor (ausência não é zero — nem traço, que não diz nada a quem lê).
+    Zero de verdade aparece: "0,0"."""
     if v is None:
-        return '—'
+        return textos.SEM_DADOS
     return (f'%.{casas}f' % v).replace('.', ',') + sufixo
 
 
 def _um(v):
-    """O ``'%.1f'|format(v)|replace('.', ',')`` do painel."""
-    return ('%.1f' % v).replace('.', ',')
+    """Uma casa, com vírgula ("85,3"); sem valor, "Sem dados"."""
+    return numero(v, 1)
 
 
-def _como_o_jinja(v):
-    """``{{ v if v is not none else '—' }}``: o valor como o Jinja escreve
-    (o ``str`` do Python, com ponto decimal)."""
-    return '—' if v is None else str(v)
+def _valor_que_mudou(v):
+    """O valor na lista "o que mudou desde a liberação": o número como o
+    resto da tela escreve (vírgula decimal — antes saía "85.3", com ponto) e
+    "Sem dados" quando não havia."""
+    if v is None:
+        return textos.SEM_DADOS
+    if isinstance(v, float):
+        return numero(v, 1)
+    return str(v)
+
+
+# (O nome antigo, usado por quem importa daqui.)
+_como_o_jinja = _valor_que_mudou
 
 
 # ── As páginas (a casca), com a porta das antigas ─────────────────────────
@@ -105,25 +116,32 @@ def api_relatorios_inicio():
         r = registros.get(loc.id)
         liberado = bool(r and r.liberado_em)
         return {'id': loc.id, 'nome': loc.name,
-                'cliente': loc.contratante.nome if loc.contratante else 'Sem cliente',
+                'cliente': loc.contratante.nome if loc.contratante else pns.SEM_CLIENTE,
+                # O contrato (Cliente › Contrato › Operação), quando há.
+                'contrato': (loc.contrato.nome if getattr(loc, 'contrato', None) is not None
+                             else None),
+                # A operação de teste tem o relatório dela, com o selo.
+                'de_teste': de_teste.ROTULO if loc.id in c['de_teste'] else None,
                 'liberado': liberado,
                 'liberado_em': _hora(r.liberado_em, '%d/%m %H:%M') if liberado else None,
                 'url': nova(url_for('relatorios.cliente', cid=loc.id, mes=mes))}
     return _sem_cache({
         'mes': mes, 'nome_do_mes': c['nome_do_mes'].capitalize(),
         'em_andamento': c['em_andamento'], 'nome_do_anterior': c['nome_do_anterior'],
+        # O mês fechou, está em aberto ("parcial até hoje (27/12)") ou ainda
+        # não começou — a tela só diz "fechado" quando fechou.
+        'periodo': c['periodo'],
         'locais': [local(loc) for loc in c['locais']],
         'links': {'anterior': nova(url_for('relatorios.inicio', mes=c['anterior'])),
-                  'seguinte': nova(url_for('relatorios.inicio', mes=c['seguinte']))},
+                  # Não há mês seguinte depois do mês de hoje.
+                  'seguinte': (nova(url_for('relatorios.inicio', mes=c['seguinte']))
+                               if c['seguinte'] else None)},
     })
 
 
 def _variacao(v):
-    if v is None:
-        return 'sem comparação com o mês anterior'
-    if v == 0:
-        return 'igual ao mês anterior'
-    return f"{'+' if v > 0 else ''}{numero(v)} ponto(s) sobre o mês anterior"
+    """A frase da variação — a mesma do PDF (``rel.frase_da_variacao``)."""
+    return rel.frase_da_variacao(v)
 
 
 def _situacao_do_chamado(x):
@@ -167,7 +185,8 @@ def corpo_do_relatorio(d, fotos, url_da_foto, portal):
     notas = pns
     nota = d['nota']
     c, oc = d['chamados'], d['ocorrencias']
-    el = d['elogios']
+    # Relatório liberado antes dos elogios existirem não tem a chave.
+    el = d.get('elogios')
     mov = nota.get('movimento')
     andamento = d.get('andamento')
     return {
@@ -177,7 +196,16 @@ def corpo_do_relatorio(d, fotos, url_da_foto, portal):
         # vencer, chamado em aberto ou aviso em atendimento, a tela diz isso.
         'sem_nota': notas.sem_nota(nota, 'no mês'),
         'variacao': _variacao(d['variacao']),
-        'indicadores': [{'chave': k, 'rotulo': rot,
+        # A seta da variação: só quando os dois meses têm nota.
+        'variacao_sentido': rel.sentido_da_variacao(d['variacao']),
+        # O topo: Cliente › Contrato › Operação, cada nível com o nome dele,
+        # e a situação do mês ("Mês fechado" só quando fechou).
+        'cabecalho': [[rotulo, nome] for rotulo, nome in rel.cabecalho(d)],
+        'periodo': rel.periodo(d),
+        'de_teste': de_teste.ROTULO if d.get('de_teste') else None,
+        # O nome do indicador é o de hoje (um só em todo o sistema), também
+        # no relatório liberado antes da troca do nome.
+        'indicadores': [{'chave': k, 'rotulo': pns.INDICADORES.get(k, rot),
                          'pct': numero(nota['indicadores'][k]['pct'], 1, '%'),
                          'base': notas.base_do_indicador(k, nota['indicadores'][k], mov)}
                         for k, rot in d['indicadores'].items()],
@@ -205,24 +233,38 @@ def corpo_do_relatorio(d, fotos, url_da_foto, portal):
             'pct_no_prazo': numero(c['pct_no_prazo'], 1, '%'),
             'tempo_medio': numero(c['tempo_medio_h'], 1, ' h'),
             'pendentes_no_fim': c['pendentes_no_fim'],
+            # A frase do resumo e o que os números medem — as mesmas do PDF e
+            # do Excel (``rel.frase_dos_chamados``, ``rel.notas_dos_chamados``).
+            'resumo': rel.frase_dos_chamados(d),
+            'notas': rel.notas_dos_chamados(d),
             'lista': [{'numero': x['numero'], 'titulo': x['titulo'], 'categoria': x['categoria'],
                        'aberto_em': _hora(x['aberto_em'], '%d/%m %H:%M'),
+                       # Resolvido no mês, aberto antes dele (a lista traz a
+                       # mesma base dos números).
+                       'de_antes': bool(x.get('de_antes')),
                        'resolvido_em': (_hora(x['resolvido_em'], '%d/%m %H:%M')
-                                        if x['resolvido_em'] else '—'),
+                                        if x['resolvido_em'] else 'Em aberto'),
                        'situacao': _situacao_do_chamado(x)} for x in c['lista']],
             'lista_cortada': bool(c['lista_cortada'])},
         'ncs': {'total': d['ncs']['total'], 'corrigidas': d['ncs']['corrigidas'],
+                'resumo': rel.frase_das_ncs(d['ncs']),
                 'itens': [[item, vezes] for item, vezes in d['ncs']['itens']]},
         'ocorrencias': {'total': oc['total'], 'resolvidas': oc['resolvidas'],
                         'pct_no_prazo': numero(oc['pct_no_prazo'], 1, '%'),
                         'tempo_medio': numero(oc['tempo_medio_min'], 0, ' min')},
         'visitas': dict(d['visitas']),
         'cobrancas': dict(d['cobrancas']),
+        # A tabela "Avisos pelo QR, visitas e cobranças", já em frases (as
+        # mesmas do PDF): sem "0 de 0", sem "(s)".
+        'linhas_do_mes': [[o_que, frase] for o_que, frase in rel.linhas_do_mes(d)],
         # ``{% if d.elogios %}``: a seção só some quando não há o bloco.
         'elogios': ({'total': el['total'], 'media': numero(el['media'], 1, ''),
+                     'resumo': rel.frase_dos_elogios(el),
+                     'pedidos_limpeza_resumo': rel.frase_dos_pedidos_de_limpeza(el),
                      'comentarios': [{'texto': x['texto'], 'nota': x['nota'],
                                       'estrelas': 'estrelas' if x['nota'] > 1 else 'estrela',
-                                      'onde': x['onde'], 'quando': _hora(x['quando'], '%d/%m')}
+                                      'onde': rel.onde_do_elogio(x['onde']),
+                                      'quando': _hora(x['quando'], '%d/%m')}
                                      for x in el['comentarios']],
                      # Teste 360-2: os pedidos de limpeza pelo QR (relatório
                      # liberado antes disto não tem a chave: fica ``None``).
@@ -230,6 +272,8 @@ def corpo_do_relatorio(d, fotos, url_da_foto, portal):
                     if el else None),
         'fotos': [{'ref': f['ref'], 'legenda': f['legenda'], 'url': url_da_foto(f, portal)}
                   for f in fotos],
+        # Quantas fotos o relatório TEM (as linhas acima — não uma conta à parte).
+        'fotos_total': len(fotos),
     }
 
 
@@ -247,7 +291,7 @@ def api_relatorios_cliente(cid, mes):
         'liberado_em': _hora(registro.liberado_em) if liberado else None,
         'recado': registro.recado if registro and registro.recado else '',
         'pode_gerir': pode_gerir, 'mes_fechado': c['mes_fechado'],
-        'mudou': [[o_que, _como_o_jinja(antes), _como_o_jinja(agora)]
+        'mudou': [[o_que, _valor_que_mudou(antes), _valor_que_mudou(agora)]
                   for o_que, antes, agora in c['mudou']],
         'corpo': corpo_do_relatorio(d, c['fotos'], c['url_da_foto'], c['portal']),
         # A escolha das fotos é da gestão: quem só lê não recebe a lista.
@@ -305,7 +349,6 @@ def _pode_sanear():
 
 
 def _conta_do_sla(x):
-    from facilities.rotas import sla
     return {'recebidos': x['recebidos'], 'resolvidos': x['resolvidos'],
             'no_prazo': x['no_prazo'], 'fora_do_prazo': x['fora_do_prazo'],
             'estourados': x['estourados'], 'em_aberto_no_prazo': x['em_aberto_no_prazo'],
@@ -315,7 +358,10 @@ def _conta_do_sla(x):
             # alguém — e a conta por extenso.
             'sem_prazo_em_aberto': x['sem_prazo_em_aberto'], 'legado': x['legado'],
             'fora_do_cumprimento': x['fora_do_cumprimento'],
-            'fechamento': sla.fechamento(x),
+            # A conta por extenso, com plural de verdade (sem "(s)").
+            'fechamento': rel.fechamento_do_sla(x),
+            # "3 de 4 no prazo" — ou a frase de que não há o que medir (não "0 de 0").
+            'medidos_texto': rel.medidos_do_sla(x),
             'pct': numero(x['pct'], 1, '%'),
             'faixa': pns.faixa(x['pct']),
             'tempo_medio': numero(x['tempo_medio_min'], 0, ' min')}
@@ -324,25 +370,33 @@ def _conta_do_sla(x):
 @api.get('/relatorios/sla')
 @login_required
 def api_relatorios_sla():
-    from facilities.rotas import sla
     c = rlt.contexto_sla(request.args)
+
+    def prazo(minutos, origem):
+        # "Sem prazo" UMA vez, com o motivo e o que fazer; com prazo, o prazo
+        # e de onde ele vem (``rel.sla_em_palavras``).
+        return rel.sla_em_palavras(minutos, origem)
     de, ate = c['de'], c['ate']
     busca = {'de': de.isoformat(), 'ate': ate.isoformat()}
     return _sem_cache({
         'de': busca['de'], 'ate': busca['ate'],
         'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
+        # Operações de teste que ficaram fora da conta (a tela avisa).
+        'de_teste_fora': c.get('de_teste_fora', 0),
         'total': _conta_do_sla(c['total']),
         'clientes': [{
             'cliente_id': cli['cliente_id'], 'cliente': cli['cliente'],
             'total': _conta_do_sla(cli['total']),
             'categorias': [dict(_conta_do_sla(cat), tipo=cat['tipo'], rotulo=cat['rotulo'],
-                                sla=sla.em_palavras(cat['sla_min']),
-                                origem=sla.ROTULO_DA_ORIGEM[cat['origem']])
+                                sla=prazo(cat['sla_min'], cat['origem'])['prazo'],
+                                origem=prazo(cat['sla_min'], cat['origem'])['origem'],
+                                sem_prazo=prazo(cat['sla_min'], cat['origem'])['sem_prazo'])
                            for cat in cli['categorias']],
             # O SLA de cada categoria para o cliente (todas, com ou sem aviso).
-            'sla': [{'tipo': x['tipo'], 'rotulo': x['rotulo'],
-                     'prazo': sla.em_palavras(x['minutos']),
-                     'origem': sla.ROTULO_DA_ORIGEM[x['origem']]} for x in cli['sla']],
+            'sla': [dict(tipo=x['tipo'], rotulo=x['rotulo'],
+                         **{k: v for k, v in prazo(x['minutos'], x['origem']).items()
+                            if k in ('prazo', 'origem', 'sem_prazo', 'motivo', 'acao')})
+                    for x in cli['sla']],
         } for cli in c['clientes']],
         'links': {'xlsx': url_for('relatorios.baixar_sla', **busca),
                   'relatorios': nova(url_for('relatorios.inicio')),
@@ -381,6 +435,64 @@ def _atraso_do_local(conta, lid):
                              if conta['paradas'] and _pode_acompanhar() else None))
 
 
+def _ponto_da_tendencia(v):
+    return {'valor': v, 'texto': numero(v, 1)}
+
+
+def _tendencia(t, indicadores):
+    """A tendência do painel como a tela desenha: para a nota e cada
+    indicador, o valor do período, o do período anterior, a variação (com o
+    sentido da seta) e a série. Sem dado é ``valor`` None e ``texto`` "Sem
+    dados" — a tela não desenha barra no zero; a variação só vem quando os
+    dois períodos têm valor."""
+    if not t:
+        return None
+    rotulos = dict({'nota': 'Nota média'}, **indicadores)
+    curto = '%d/%m'
+
+    def balde(x):
+        rotulo = (x['de'].strftime(curto) if x['de'] == x['ate']
+                  else f"{x['de'].strftime(curto)} a {x['ate'].strftime(curto)}")
+        return dict(_ponto_da_tendencia(x['valor']), rotulo=rotulo)
+
+    def item(chave, i):
+        sufixo = '' if chave == 'nota' else '%'
+        unidade = ('ponto', 'pontos') if chave == 'nota' else ('ponto percentual',
+                                                               'pontos percentuais')
+        v = i['variacao']
+        if v is None:
+            falta = ('os dois períodos' if i['atual'] is None and i['anterior'] is None
+                     else 'este período' if i['atual'] is None else 'o período anterior')
+            variacao = f'{textos.SEM_DADOS} para comparar: {falta} não tem número.'
+        elif v == 0:
+            variacao = 'Igual ao período anterior.'
+        else:
+            variacao = (f"{'+' if v > 0 else ''}{numero(v, 1)} "
+                        f"{textos.palavra(abs(v), *unidade)} sobre o período anterior")
+        return {'chave': chave, 'rotulo': rotulos[chave],
+                'atual': numero(i['atual'], 1, sufixo if i['atual'] is not None else ''),
+                'anterior': numero(i['anterior'], 1, sufixo if i['anterior'] is not None else ''),
+                'tem_atual': i['atual'] is not None, 'tem_anterior': i['anterior'] is not None,
+                'variacao': variacao, 'sentido': i['sentido'],
+                'serie': [balde(x) for x in i['serie']]}
+    ant = t['anterior']
+    return {'passo': pns.PASSOS[t['passo']],
+            'anterior': f"{ant['de'].strftime('%d/%m/%Y')} a {ant['ate'].strftime('%d/%m/%Y')}",
+            'itens': [item(chave, i) for chave, i in t['itens'].items()]}
+
+
+def _acompanhamento_do_atraso(lid):
+    """Quem resolve o que está atrasado na operação, a previsão e o próximo
+    passo (``facilities.responsavel``: quem está na rota ou o encarregado).
+    A linha do painel soma vários itens — a previsão de cada um está na
+    lista; aqui vai o motivo e onde ver."""
+    from facilities import responsavel
+    return responsavel.acompanhamento(
+        None, lid, None, 'Abrir os itens atrasados e cobrar o andamento de cada um.',
+        motivo_sem_prazo='estes itens já passaram do prazo de cada um',
+        acao_sem_prazo='Abra a lista para ver o prazo e o responsável de cada item.')
+
+
 @api.get('/painel')
 @login_required
 def api_painel():
@@ -390,29 +502,34 @@ def api_painel():
     def linha(x):
         lid = x['local'].id
         e = elogios.get(lid)
+        atraso = _atraso_do_local(c.get('atraso', {}).get(lid), lid)
+        if atraso:
+            atraso['acompanhamento'] = _acompanhamento_do_atraso(lid)
         return {
             'local_id': lid, 'local': x['local'].name,
             'nota': (f"{_um(x['nota'])} · {faixas[x['faixa']]}" if x['nota'] is not None
                      else None),
             'faixa': x['faixa'],
             # Sem nota: em andamento (há movimento, nada venceu ainda) ou sem
-            # movimento — não o mesmo "sem dado" para os dois.
+            # movimento ("Sem dados") — não o mesmo texto para os dois.
             'sem_nota': pns.sem_nota(x, 'no período'),
             'indicadores': [({'pct': f"{_um(i['pct'])}%", 'base': f"{i['bom']} de {i['base']}"}
                              if i['pct'] is not None else None)
                             for i in (x['indicadores'][k] for k in c['indicadores'])],
-            'elogios': {'media': _um(e[0]), 'total': e[1]} if e else None,
+            # A média de estrelas só de quem TEM avaliação no período: sem
+            # nenhuma, ``None`` (a tela escreve "Sem dados", não zero).
+            'elogios': {'media': _um(e[0]), 'total': e[1]} if e and e[1] else None,
             # O total atrasado agora (demandas e paradas da rota) e as partes
             # dele, pela conta única (``facilities.atrasos``, teste de
             # estresse 3): o número leva às demandas atrasadas; as paradas,
             # ao "Rotas ao vivo" do local.
             'atrasadas': atrasadas.get(lid) or 0,
             'atrasadas_url': nova(url_for('demandas.painel', local=lid, situacao='atrasada')),
-            'atraso': _atraso_do_local(c.get('atraso', {}).get(lid), lid),
+            'atraso': atraso,
         }
 
     def media(resumo):
-        return _um(resumo['media']) if resumo['media'] is not None else '—'
+        return _um(resumo['media'])
     resumo = c['resumo']
     return _sem_cache({
         'de': c['de'].isoformat(), 'ate': c['ate'].isoformat(),
@@ -425,6 +542,10 @@ def api_painel():
                    'em_andamento': resumo.get('em_andamento', 0),
                    'base_insuficiente': resumo.get('base_insuficiente', 0)},
         'base_minima': pns.BASE_MINIMA,
+        # A evolução no período e contra o período anterior (visão executiva).
+        'tendencia': _tendencia(c.get('tendencia'), c['indicadores']),
+        # Operações de teste ou de estresse que ficaram fora do painel.
+        'de_teste_fora': c.get('de_teste_fora', 0),
         'linhas': [linha(x) for x in c['linhas']],
         'grupos': ([{'cliente': g['cliente'], 'media': media(g['resumo']),
                      'linhas': [linha(x) for x in g['linhas']]} for g in c['grupos']]

@@ -162,9 +162,19 @@ def pendente_de(user, agora_utc=None):
             .order_by(ConfirmacaoPresenca.pedido_em).first())
 
 
-def confirmar(c, user, agora_utc=None):
+def confirmar(c, user, agora_utc=None, gps_bruto=None):
     """Confirma com a hora do SERVIDOR. Fora do prazo, fica registrado que
-    respondeu tarde, mas continua "sem resposta"."""
+    respondeu tarde, mas continua "sem resposta".
+
+    Presença só com localização (decisão do dono, 27/12/2026): a resposta só
+    é registrada com a posição válida do celular (``gps.para_confirmar``:
+    latitude e longitude reais, dentro do raio da operação). Sem posição,
+    imprecisa ou de fora do raio, nada é gravado e a recusa (409,
+    ``motivo='sem_localizacao'``) diz o motivo e o que fazer. A situação da
+    posição aceita fica em ``c.localizacao`` (só nesta resposta: a tabela
+    não tem coluna para ela)."""
+    from facilities.core.models import Client
+    from facilities.rotas import gps
     from facilities.rotas.servico import RegraDaRota
     agora_utc = agora_utc or datetime.utcnow()
     if c.user_id != user.id:
@@ -173,6 +183,12 @@ def confirmar(c, user, agora_utc=None):
         return c
     if agora_utc < c.pedido_em:
         raise RegraDaRota('Ainda não há pedido de presença agora.', 409)
+    situacao, _dist, _prec, recusa = gps.para_confirmar(
+        db.session.get(Client, c.client_id), gps_bruto, 'A presença')
+    if recusa:
+        raise RegraDaRota(recusa['texto'], 409, codigo_app='sem_localizacao',
+                          extra={'gps': recusa['gps']})
+    c.localizacao = situacao
     c.respondida_em = agora_utc
     if agora_utc <= c.prazo_ate and c.status == PRESENCA_PENDENTE:
         c.status = PRESENCA_CONFIRMADA

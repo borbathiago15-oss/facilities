@@ -34,10 +34,11 @@ from flask import current_app, get_flashed_messages, jsonify, request, url_for
 from flask_login import current_user, login_required
 from werkzeug.datastructures import MultiDict
 
-from facilities import tempo
+from facilities import de_teste, nomes, tempo
 from facilities.cadastros import centros_telas as centros
 from facilities.cadastros import novo_contrato as nc
 from facilities.cadastros import rotas as cad
+from facilities.cadastros import servico as cad_servico
 from facilities.cadastros.servico import CadastroInvalido
 from facilities.core.acesso import admin_required, id_do_caminho
 from facilities.core.hierarquia import superiores_por_perfil_para_a_tela
@@ -231,17 +232,46 @@ def montagem_local(cid):
 
 # ── Cadastros: os dados ───────────────────────────────────────────────────
 
+def _contrato_de(operacao):
+    """``contrato`` (o nome, ou ``None``) e ``contrato_id`` de uma operação:
+    as duas chaves que todo payload de operação leva (Cliente › Contrato ›
+    Operação). Operação sem cliente não tem contrato."""
+    k = operacao.contrato
+    return {'contrato': k.nome if k is not None else None,
+            'contrato_id': operacao.contrato_id}
+
+
+def _selo_de_teste(operacao):
+    """``de_teste`` (a operação, o cliente dela ou o nome marcam) e o selo
+    que a lista escreve (``facilities/de_teste.py``)."""
+    marcada = de_teste.e_de_teste(operacao)
+    return {'de_teste': marcada, 'de_teste_marcada': bool(operacao.de_teste),
+            'selo_de_teste': de_teste.ROTULO if marcada else None}
+
+
+def _pessoas_das_operacoes(ids):
+    """``{operação: pessoas na equipe}`` pela FONTE ÚNICA da contagem
+    (``equipes.servico.contar_pessoas``): o número que Cadastros escreve é o
+    mesmo da tela de Equipes — ninguém conta por fora."""
+    from facilities.equipes.servico import contar_pessoas
+    return contar_pessoas(list(ids))
+
+
 def dados_do_inicio(c):
     papel = current_user._effective_role()
     return {
         'locais': [{'id': x.id, 'nome': x.name,
                     'cliente': x.contratante.nome if x.contratante else None,
-                    'estado': x.estado.sigla if x.estado else None} for x in c['locais']],
+                    'estado': x.estado.sigla if x.estado else None,
+                    **_contrato_de(x), **_selo_de_teste(x)} for x in c['locais']],
         'e_admin': c['e_admin'],
         # A pergunta que a tela antiga faz ao ``current_user``.
         'pode_novo_contrato': papel in ('master', 'gerente', 'pleno'),
         'n_empresas': c['n_empresas'], 'n_clientes': c['n_clientes'],
         'n_estados': c['n_estados'],
+        # O que a tela escreve: só os ATIVOS (e, nos clientes, sem os de teste).
+        'n_empresas_ativas': c['n_empresas_ativas'],
+        'n_clientes_ativos': c['n_clientes_ativos'],
         'links': {'locais_admin': url_nova('admin.contratos')},
     }
 
@@ -261,23 +291,68 @@ def api_cadastros_empresas():
                                      'ativo': bool(e.is_active)} for e in c['empresas']]})
 
 
-def dados_dos_clientes(c):
+def _operacoes_do_cliente(x):
+    """As operações do cliente que EXISTEM (a excluída não entra em lista
+    nem em contagem), em ordem de nome."""
+    return sorted((o for o in x.locais if not o.is_deleted), key=lambda o: (o.name or '').lower())
+
+
+def _operacao_do_cliente(o, pessoas):
+    return {'id': o.id, 'nome': o.name, 'estado': o.estado.sigla if o.estado else None,
+            'ativo': bool(o.is_active), **_contrato_de(o), **_selo_de_teste(o),
+            # Pela fonte única da contagem (a mesma da tela de Equipes).
+            'pessoas': pessoas.get(o.id, 0),
+            'links': {'equipe': url_nova('equipes.local', cid=o.id),
+                      'estrutura': nova(url_for('cadastros.local', cid=o.id))}}
+
+
+def _contratos_do_cliente(x, operacoes, pessoas):
+    """Os contratos do cliente e, em cada um, as operações dele (Cliente ›
+    Contrato › Operação). ``unico``: é o contrato único (o de mesmo nome do
+    cliente) — a tela não escreve o nome duas vezes."""
+    todos = cad_servico.contratos_do_cliente(x)
+    return [{'id': k.id, 'nome': k.nome, 'ativo': bool(k.is_active),
+             'unico': nomes.mesmo_nome(k.nome, x.nome),
+             'operacoes': [_operacao_do_cliente(o, pessoas)
+                           for o in operacoes if o.contrato_id == k.id]}
+            for k in todos]
+
+
+def _cliente(x, c, pessoas):
+    operacoes = _operacoes_do_cliente(x)
     return {
-        'clientes': [{
-            'id': x.id, 'nome': x.nome, 'centro_custo': x.centro_custo or '',
-            'empresa_id': x.empresa_id, 'gerente_id': x.gerente_id,
-            'gerente': x.gerente.name if x.gerente else None, 'ativo': bool(x.is_active),
-            'prazo_pedido_insumo_horas': x.prazo_pedido_insumo_horas,
-            'mostrar_nome_executor': bool(x.mostrar_nome_executor),
-            'regua': c['regua_de'](x), 'prazos': c['prazos_de'](x),
-            # Teste 360-2: onde a foto de conclusão do chamado é obrigatória
-            # (por tipo e por área) e as áreas dos locais deste cliente.
-            'foto_conclusao': c['foto_de'](x),
-            'areas': [{'id': a.id, 'nome': f'{loc.name} · {a.nome}'}
-                      for a, loc in c['areas_de'](x)],
-            'locais': [{'id': loc.id, 'nome': loc.name,
-                        'estado': loc.estado.sigla if loc.estado else None} for loc in x.locais],
-        } for x in c['clientes']],
+        'id': x.id, 'nome': x.nome, 'centro_custo': x.centro_custo or '',
+        'empresa_id': x.empresa_id, 'gerente_id': x.gerente_id,
+        'gerente': x.gerente.name if x.gerente else None, 'ativo': bool(x.is_active),
+        'prazo_pedido_insumo_horas': x.prazo_pedido_insumo_horas,
+        'mostrar_nome_executor': bool(x.mostrar_nome_executor),
+        'regua': c['regua_de'](x), 'prazos': c['prazos_de'](x),
+        # O prazo que VALE em cada campo (o gravado, o efetivo e de onde vem):
+        # o campo vazio mostra o herdado em vez de ficar mudo.
+        'sla': cad_servico.sla_do_cliente(x),
+        # Cliente de teste: fora dos indicadores (``facilities/de_teste.py``).
+        # ``de_teste_marcada`` é a caixa do cadastro; ``de_teste`` e o selo
+        # valem também pelo nome ("[TESTE] …").
+        'de_teste_marcada': bool(x.de_teste),
+        'de_teste': de_teste.e_cliente_de_teste(x),
+        'selo_de_teste': de_teste.ROTULO if de_teste.e_cliente_de_teste(x) else None,
+        # Teste 360-2: onde a foto de conclusão do chamado é obrigatória
+        # (por tipo e por área) e as áreas das operações deste cliente.
+        'foto_conclusao': c['foto_de'](x),
+        'areas': [{'id': a.id, 'nome': nomes.juntar(loc.name, a.nome)}
+                  for a, loc in c['areas_de'](x)],
+        'locais': [_operacao_do_cliente(o, pessoas) for o in operacoes],
+        'contratos': _contratos_do_cliente(x, operacoes, pessoas),
+    }
+
+
+def dados_dos_clientes(c):
+    pessoas = _pessoas_das_operacoes(
+        o.id for x in c['clientes'] for o in x.locais if not o.is_deleted)
+    return {
+        'clientes': [_cliente(x, c, pessoas) for x in c['clientes']],
+        # O formulário de cliente NOVO: o que vale enquanto nada é definido.
+        'sla_padrao': cad_servico.sla_do_cliente(None),
         'empresas': [{'id': e.id, 'nome': e.nome, 'ativo': bool(e.is_active)}
                      for e in c['empresas']],
         'gerentes': [{'id': g.id, 'nome': g.name} for g in c['gerentes']],
@@ -351,7 +426,8 @@ def dados_do_local(c):
         'local': {'id': loc.id, 'nome': loc.name,
                   'cliente': loc.contratante.nome if loc.contratante else None,
                   'estado': loc.estado.nome if loc.estado else None,
-                  'subcentro': loc.cost_center or ''},
+                  'subcentro': loc.cost_center or '',
+                  **_contrato_de(loc), **_selo_de_teste(loc)},
         'setores': [_setor(s) for s in c['setores']],
         # Os destinos de "mudar de setor/ambiente": só os ativos.
         'todos_setores': [{'id': s.id, 'nome': s.nome,
@@ -372,19 +448,25 @@ def api_cadastros_etiquetas(cid):
     etiqueta e as casas do QR (as mesmas do PDF), mais os dois endereços do
     arquivo — o que ABRE numa aba e o que BAIXA (anexo). A porta é a do PDF
     (quem lê a estrutura do local)."""
-    from facilities.cadastros.etiquetas import matriz_do_qr
+    from facilities.cadastros.etiquetas import matriz_do_qr, textos_da_previa
     loc = cad._local_para_ler(id_do_caminho(cid))
     ids = sorted(cad.pontos_pedidos(request.args))
     itens = cad.itens_das_etiquetas(loc, ids)
     cliente = loc.contratante
+    contrato = loc.contrato.nome if loc.contrato is not None else None
     pdf = url_for('cadastros.etiquetas', cid=loc.id, ponto=ids or None)
     baixar = url_for('cadastros.etiquetas', cid=loc.id, ponto=ids or None, baixar=1)
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
         'cliente': cliente.nome if cliente else None,
+        'contrato': contrato,
         'so_alguns': bool(ids),
+        # As linhas "Cliente:/Contrato:/Operação:" e os textos fixos, os MESMOS
+        # do PDF (``cadastros/etiquetas.py``): a prévia só desenha.
+        'textos': textos_da_previa(loc.name, cliente.nome if cliente else None, contrato),
         'etiquetas': [{'id': i['id'], 'nome': i['nome'], 'ambiente': i['ambiente'],
-                       'setor': i['setor'], 'codigo': i['codigo'], 'numero': i['numero'],
+                       'setor': i['setor'], 'onde': i['onde'],
+                       'codigo': i['codigo'], 'numero': i['numero'],
                        'entrada': i['entrada'], 'link_publico': i['url'],
                        'qr': matriz_do_qr(i['url'])} for i in itens],
         'links': {'abrir': pdf, 'baixar': baixar,
@@ -416,7 +498,8 @@ ROTULOS_DA_TRILHA = {
     'endereco': 'Endereço', 'descricao': 'Descrição',
     'empresa_id': 'Empresa do grupo', 'contratante_id': 'Cliente', 'estado_id': 'Estado',
     'gerente_id': 'Gerente responsável', 'responsible_user_id': 'Responsável',
-    'client_id': 'Local', 'setor_id': 'Setor', 'ambiente_id': 'Ambiente',
+    'client_id': 'Operação', 'contrato_id': 'Contrato', 'de_teste': 'De teste (fora dos indicadores)',
+    'setor_id': 'Setor', 'ambiente_id': 'Ambiente',
     'equipamento_id': 'Equipamento', 'checklist_id': 'Checklist',
     'latitude': 'Latitude', 'longitude': 'Longitude',
     'raio_gps_m': 'Raio da posição (metros)',
@@ -425,7 +508,7 @@ ROTULOS_DA_TRILHA = {
     'codigo_qr': 'Código do QR', 'entrada_do_local': 'É a entrada do local',
     'prazos_ocorrencia_json': 'Prazo dos avisos do QR (SLA)',
     'prazos_chamado_json': 'Regras dos chamados',
-    'prazo_pedido_insumo_horas': 'Prazo do pedido de material (horas)',
+    'prazo_pedido_insumo_horas': 'Prazo do pedido de insumo (horas)',
     'mostrar_nome_executor': 'Cliente vê o nome de quem executou', 'logo_key': 'Logo',
 }
 
@@ -443,12 +526,14 @@ def _campo_da_trilha(campo):
 def _nomeador_da_trilha():
     """→ ``nome(campo, id)``: o nome do registro que o campo aponta (o estado,
     o cliente, a pessoa…), com memória para não repetir a consulta."""
-    from facilities.cadastros.models import (Ambiente, Contratante, Empresa, Equipamento,
-                                             Estado, Setor)
+    from facilities.cadastros.models import (Ambiente, Contratante, Contrato, Empresa,
+                                             Equipamento, Estado, Setor)
     from facilities.core.models import Client, User
     from facilities.rotas.models import ChecklistModelo
     modelos = {
         'estado_id': (Estado, 'nome'), 'contratante_id': (Contratante, 'nome'),
+        # O contrato vai pelo nome, não pelo número (Cliente › Contrato › Operação).
+        'contrato_id': (Contrato, 'nome'),
         'empresa_id': (Empresa, 'nome'), 'client_id': (Client, 'name'),
         'setor_id': (Setor, 'nome'), 'ambiente_id': (Ambiente, 'nome'),
         'equipamento_id': (Equipamento, 'nome'), 'checklist_id': (ChecklistModelo, 'nome'),
@@ -507,6 +592,11 @@ def _valor_da_trilha(campo, valor, nome):
     return str(valor)
 
 
+# As ações da trilha que ainda não estão em ``cadastros.models.ACOES``: a
+# implantação concluída pelo assistente (``montagem.ACAO_IMPLANTADA``).
+ACOES_A_MAIS = {'implantada': 'Implantação concluída'}
+
+
 def dados_da_trilha(c):
     loc = c['local']
     nome = _nomeador_da_trilha()
@@ -517,7 +607,8 @@ def dados_da_trilha(c):
         'eventos': [{
             'id': ev.id,
             'entidade': c['entidades'].get(ev.entidade, ev.entidade),
-            'acao': c['acoes'].get(ev.acao, ev.acao), 'entidade_id': ev.entidade_id,
+            'acao': c['acoes'].get(ev.acao, ACOES_A_MAIS.get(ev.acao, ev.acao)),
+            'entidade_id': ev.entidade_id,
             'quando': _hora(ev.criado_em), 'autor': ev.autor.name if ev.autor else 'sistema',
             'com_antes': bool(ev.antes_json),
             'mudancas': [[_campo_da_trilha(campo), _valor_da_trilha(campo, antes, nome),
@@ -584,6 +675,44 @@ def api_ativo_cliente(cid):
     return _feito(cad.acao_ativo_cliente(cid, _dados()))
 
 
+# ── Contratos do cliente (Cliente › Contrato › Operação) ──────────────────
+# A MESMA porta das rotas do cliente, logo acima (``login_required`` e
+# ``admin_required``): quem cadastra o cliente é quem organiza os contratos
+# dele. A recusa da regra (``CadastroInvalido``) é 400 com a frase.
+
+@api.post('/cadastros/clientes/<int:cid>/contratos')
+@login_required
+@admin_required
+def api_criar_contrato(cid):
+    """Contrato novo no cliente: ``{nome}``."""
+    return _feito(cad.acao_criar_contrato(cid, _dados()))
+
+
+@api.post('/cadastros/contratos/<int:kid>')
+@login_required
+@admin_required
+def api_editar_contrato(kid):
+    """Renomeia o contrato: ``{nome}``."""
+    return _feito(cad.acao_editar_contrato(kid, _dados()))
+
+
+@api.post('/cadastros/contratos/<int:kid>/ativo')
+@login_required
+@admin_required
+def api_ativo_contrato(kid):
+    """Ativa ou desativa o contrato: ``{ativo}`` ("1" ou "0")."""
+    return _feito(cad.acao_ativo_contrato(kid, _dados()))
+
+
+@api.post('/cadastros/operacoes/<int:oid>/contrato')
+@login_required
+@admin_required
+def api_mover_operacao(oid):
+    """Passa a operação para outro contrato do MESMO cliente:
+    ``{contrato_id}``."""
+    return _feito(cad.acao_mover_operacao(oid, _dados()))
+
+
 @api.post('/cadastros/estados/<int:eid>/ativo')
 @login_required
 @admin_required
@@ -621,11 +750,25 @@ def api_centros_clientes():
     c = centros.contexto_clientes()
     return _sem_cache({
         'clientes': [{'id': x.id, 'nome': x.nome,
+                      'selo_de_teste': (de_teste.ROTULO if de_teste.e_cliente_de_teste(x)
+                                        else None),
                       'centros': [{'id': loc.id, 'nome': loc.name,
-                                   'centro_custo': loc.cost_center or ''}
+                                   'centro_custo': loc.cost_center or '',
+                                   **_contrato_de(loc), **_selo_de_teste(loc)}
                                   for loc in c['centros'][x.id]]} for x in c['clientes']],
         'pode_criar': c['pode_criar'],
     })
+
+
+def _contratos_para_escolher(cliente):
+    """Os contratos ATIVOS do cliente, para o campo "Contrato" dos
+    formulários de operação, e qual vem escolhido: o contrato único."""
+    ativos = cad_servico.contratos_do_cliente(cliente, com_inativos=False)
+    unico = next((k for k in ativos if nomes.mesmo_nome(k.nome, cliente.nome)), None)
+    padrao = unico or (ativos[0] if len(ativos) == 1 else None)
+    return {'contratos': [{'id': k.id, 'nome': k.nome,
+                           'unico': nomes.mesmo_nome(k.nome, cliente.nome)} for k in ativos],
+            'contrato_padrao_id': padrao.id if padrao is not None else None}
 
 
 @api.get('/cadastros/centros/clientes/<int:ctid>')
@@ -633,10 +776,15 @@ def api_centros_clientes():
 def api_centros_cliente(ctid):
     c = centros.contexto_cliente(ctid)
     return _sem_cache({
-        'cliente': {'id': c['cliente'].id, 'nome': c['cliente'].nome},
+        'cliente': {'id': c['cliente'].id, 'nome': c['cliente'].nome,
+                    'selo_de_teste': (de_teste.ROTULO
+                                      if de_teste.e_cliente_de_teste(c['cliente']) else None)},
         'centros': [{'id': loc.id, 'nome': loc.name, 'centro_custo': loc.cost_center or '',
+                     **_contrato_de(loc), **_selo_de_teste(loc),
                      **c['resumo'][loc.id]} for loc in c['centros']],
         'estados': [{'id': e.id, 'nome': e.nome} for e in c['estados']],
+        # O campo "Contrato" da operação nova: os contratos ativos do cliente.
+        **_contratos_para_escolher(c['cliente']),
     })
 
 
@@ -673,6 +821,7 @@ def dados_do_centro(c):
         'local': {'id': loc.id, 'nome': loc.name, 'centro_custo': loc.cost_center or '',
                   'cliente': ({'id': loc.contratante_id, 'nome': loc.contratante.nome}
                               if loc.contratante else None),
+                  **_contrato_de(loc), **_selo_de_teste(loc),
                   'marcada': loc.latitude is not None,
                   'marcada_em': (_hora(loc.posicao_marcada_em) or '—')
                   if loc.latitude is not None else None},
@@ -690,7 +839,12 @@ def dados_do_centro(c):
         'rotas': [{'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
                    'fim': _hm(r.hora_fim), 'ativa': bool(r.is_active),
                    'tolerancia_min': r.tolerancia_min,
-                   'areas': len([i for i in r.itens if i.is_active])} for r in c['rotas']],
+                   # ÁREAS da rota, cada uma uma vez (a mesma área com dois
+                   # horários ou dois checklists não vira duas), e só as que
+                   # valem: o item retirado e a área desativada não contam.
+                   'areas': len({i.ponto_id for i in r.itens
+                                 if i.is_active and i.ponto is not None and i.ponto.is_active})}
+                  for r in c['rotas']],
         # A criação simples da rota: a tolerância que vem preenchida e o prazo
         # (SLA) dos avisos do público pelo QR do cliente, por categoria.
         'tolerancia_padrao': TOLERANCIA_PADRAO_MIN,
@@ -725,8 +879,12 @@ def dados_da_rota(c):
                    for x in c['linhas']],
         'areas': [{'id': p.id, 'nome': p.nome} for p in c['areas']],
         'pessoas': [{'id': p.id, 'nome': p.name} for p in c['pessoas']],
+        # Só quem vale: a escala encerrada e a pessoa desativada ou excluída
+        # não aparecem como "quem faz".
         'escalados': [{'nome': e.pessoa.name, 'desde': e.data_inicio.strftime('%d/%m/%Y')}
-                      for e in r.escalas if e.is_active],
+                      for e in r.escalas
+                      if e.is_active and e.pessoa is not None and e.pessoa.is_active
+                      and not e.pessoa.is_deleted],
         'hoje': c['hoje'],
         'vazias': len(c['vazias']),
         'links': {'avancado': nova(url_for('rotas.rota', rid=r.id))},
@@ -809,7 +967,9 @@ def api_montagem_inicio():
     return _sem_cache({
         'clientes': [{
             'id': x.id, 'nome': x.nome, 'centro_custo': x.centro_custo or '', 'logo': _logo(x),
-            'locais': [{'id': loc.id, 'nome': loc.name, 'andamento': c['andamento'](loc)}
+            'selo_de_teste': de_teste.ROTULO if de_teste.e_cliente_de_teste(x) else None,
+            'locais': [{'id': loc.id, 'nome': loc.name, **_contrato_de(loc),
+                        **_selo_de_teste(loc), 'andamento': c['andamento'](loc)}
                        for loc in c['por_cliente'].get(x.id, [])],
         } for x in c['clientes']],
         'pode_criar': c['pode_criar'],
@@ -827,6 +987,8 @@ def api_montagem_novo_local(ctid):
         'cliente': {'id': cli.id, 'nome': cli.nome, 'logo': _logo(cli)},
         'estados': [{'id': e.id, 'nome': e.nome} for e in c['estados']],
         'pode_logo': c['pode_logo'],
+        # O campo "Contrato" da operação nova: os contratos ativos do cliente.
+        **_contratos_para_escolher(cli),
         'passos': _passos(c['passos']),
     })
 
@@ -837,7 +999,7 @@ def api_montagem_estrutura(cid):
     c = nc.contexto_estrutura(cid)
     loc = c['local']
     return _sem_cache({
-        'local': {'id': loc.id, 'nome': loc.name},
+        'local': {'id': loc.id, 'nome': loc.name, **_contrato_de(loc), **_selo_de_teste(loc)},
         'setores': [{'id': s.id, 'nome': s.nome, 'ambientes': [{
             'nome': a.nome,
             'pontos': [{'numero': c['numeros'].get(p.id, 0), 'nome': p.nome,
@@ -867,7 +1029,8 @@ def dados_da_equipe(c):
     eu = current_user
     return {
         'local': {'id': loc.id, 'nome': loc.name, 'cliente_id': loc.contratante_id,
-                  'cliente': loc.contratante.nome if loc.contratante else None},
+                  'cliente': loc.contratante.nome if loc.contratante else None,
+                  **_contrato_de(loc), **_selo_de_teste(loc)},
         'perfis': [[v, r] for v, r in c['perfis']],
         # A primeira opção de "Responde a" e a lista sem a própria pessoa,
         # como a tela antiga escreve.
@@ -918,6 +1081,9 @@ def dados_da_equipe(c):
            for u in c.get('do_portal', ()) if u.id not in {x.id for x in c['equipe']}],
         # A conta de pessoas do local: a equipe e os contatos do cliente.
         'andamento': c['andamento'],
+        # O que falta para concluir a implantação, com o caminho de cada item
+        # (a mesma lista com que o servidor recusa concluir).
+        'pendencias': nc.pendencias_para_a_tela(loc),
         'passos': _passos(c['passos']),
         'links': {'concluir': nova(url_for('rotas.local', cid=loc.id))},
     }
@@ -932,10 +1098,20 @@ def api_montagem_equipe(cid):
 def _onde_do_convite(convite, locais):
     """Onde o convite vale. O do gestor do portal diz o cliente e, se houver,
     os locais de que ele é o contato (teste de estresse 2)."""
-    nomes = ', '.join(loc.name for loc in locais)
+    onde = ', '.join(loc.name for loc in locais)
     if convite.role == 'cliente' and convite.cliente is not None:
-        return f'{convite.cliente.nome} (contato de {nomes})' if nomes else convite.cliente.nome
-    return nomes or (convite.cliente.nome if convite.cliente else '')
+        return f'{convite.cliente.nome} (contato de {onde})' if onde else convite.cliente.nome
+    if onde or convite.cliente is not None:
+        return onde or convite.cliente.nome
+    # Sem operação marcada: diz POR QUÊ, em vez de deixar o lugar em branco (a
+    # tela escrevia " · convidado por…", com o separador solto).
+    return SEM_OPERACAO_NO_CONVITE.get(convite.role, '')
+
+
+# O convite que não leva operação marcada: a diretoria consulta todas; o
+# gerente vê as operações pelos clientes dele.
+SEM_OPERACAO_NO_CONVITE = {'visualizador': 'todas as operações (consulta)',
+                           'gerente': 'as operações dos clientes dele'}
 
 
 @api.get('/cadastros/convites')
@@ -1004,6 +1180,15 @@ def api_montagem_convidar(cid):
         return jsonify({'error': str(erro)}), 400
     return _sem_cache(dados_do_convite_criado(
         nc.contexto_convite_criado(convite, token, local=loc, enviado=enviado)))
+
+
+@api.post('/cadastros/novo-contrato/<int:cid>/concluir')
+@login_required
+def api_montagem_concluir(cid):
+    """Conclui a implantação da operação — só completa. A porta é a dos
+    outros passos do assistente (``nc._local``); com pendência, 400 com a
+    lista do que falta."""
+    return _feito(nc.acao_concluir(cid))
 
 
 @api.post('/cadastros/novo-contrato/<int:cid>/equipe/<int:uid>/locais')

@@ -367,8 +367,10 @@
 
   function descrever(i) {
     var quando = new Date(i.criado_em);
+    // A hora de Brasília, como em toda tela — não a do fuso do aparelho.
     var hora = quando.toLocaleString('pt-BR', {day: '2-digit', month: '2-digit',
-                                                hour: '2-digit', minute: '2-digit'});
+                                                hour: '2-digit', minute: '2-digit',
+                                                timeZone: 'America/Sao_Paulo'});
     var estado = {
       pendente: ultimaSituacao === 'sessao' ? 'Aguardando você entrar no sistema'
                                              : 'Aguardando conexão',

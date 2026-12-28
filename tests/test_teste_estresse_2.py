@@ -344,7 +344,7 @@ def test_tela_de_areas_lista_os_modelos_da_biblioteca_e_deixa_trocar(app_module,
     d = dois_clientes
     c, cid = d['c'], d['a1']
     j = enviar(c, f'{CENTROS}/{cid}/areas', {'areas': 'Ponto 7'})
-    assert frases(j) == ['1 área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.']
+    assert frases(j) == ['1 área cadastrada, com o seu QR e o seu checklist.']
     tela = ler(c, f'{CENTROS}/{cid}')
     area = _area(tela, 'Ponto 7')
     # O centro só tem a cópia de recepção; os outros cinco vêm da biblioteca.
@@ -378,7 +378,7 @@ def test_tela_de_areas_lista_os_modelos_da_biblioteca_e_deixa_trocar(app_module,
     # O que não é checklist do centro nem modelo da biblioteca é recusado.
     j = enviar(c, f"{CENTROS}/{cid}/areas/{area['id']}/checklist", {'checklist_id': '999999'},
                status=400)
-    assert j['error'] == ('Escolha um checklist publicado deste centro de custo ou um modelo '
+    assert j['error'] == ('Escolha um checklist publicado desta operação ou um modelo '
                           'da biblioteca.')
 
 
@@ -839,7 +839,7 @@ def test_saneamento_respeita_a_carteira_o_perfil_e_os_casos_limite(app_module, q
     # O supervisor do Beta não age no local do Alfa.
     cb = fabrica.entrar(app_module, 'sup.beta@trino.com')
     j = enviar(cb, SANEAR, {'acao': 'legado', 'local': str(d['a1'])}, status=400)
-    assert j['error'] == 'Este local não está entre os seus.'
+    assert j['error'] == 'Esta operação não está entre as suas.'
     assert situacao(do_alfa) == ('aberta', None, None)
     # Sem local, age só na carteira dele: o do Alfa continua como estava.
     enviar(cb, SANEAR, {'acao': 'legado'})
@@ -863,7 +863,7 @@ def test_saneamento_respeita_a_carteira_o_perfil_e_os_casos_limite(app_module, q
              'Escolha o que fazer com os avisos: dar prazo e responsável, marcar como legado '
              'ou reabrir os legados.'),
             ({'acao': 'prazo', 'local': '99999999999999999999'},
-             'Este local não está entre os seus.')):
+             'Esta operação não está entre as suas.')):
         assert enviar(c, SANEAR, dados, status=400)['error'] == frase
     assert situacao(do_alfa) == ('aberta', None, None)
     # A categoria que o cliente deixou SEM prazo ganha só o responsável.
@@ -938,7 +938,7 @@ def test_local_repetido_recusa_e_devolve_a_mesma_tela(app_module, dois_clientes)
     d, s = dois_clientes, dois_clientes['sufixo']
     url = f"{CADASTROS}/novo-contrato/cliente/{d['alfa']}/local"
     j = enviar(d['c'], url, {'name': f'Alfa Armazém 1 {s}', 'estado_id': '1'}, status=400)
-    assert j['error'].startswith(f'Já existe um local chamado "Alfa Armazém 1 {s}"')
+    assert j['error'].startswith(f'Já existe uma operação chamada "Alfa Armazém 1 {s}"')
     assert j['destino'] == f"/novo/novo-contrato/cliente/{d['alfa']}/local"
 
 

@@ -4,7 +4,7 @@ Fica fora das rotas de propósito: cada regra se testa sem subir tela, e a
 Passagem de Turno abre chamado (a partir de uma ocorrência) pela MESMA porta
 que a tela de chamados usa.
 
-Quem pode o quê (sempre dentro da carteira de contratos da pessoa):
+Quem pode o quê (sempre dentro da carteira de operações da pessoa):
 
 * abrir, comentar e anexar — quem age no módulo (encarregado, técnico,
   gestor, administrador);
@@ -12,8 +12,9 @@ Quem pode o quê (sempre dentro da carteira de contratos da pessoa):
   administrador (R3, 05/11/2026: o supervisor distribui);
 * iniciar, pôr em espera, retomar e resolver — o responsável, o
   supervisor, o gestor e o administrador;
-* ser o responsável — técnico, supervisor, coordenador e gerente que
-  cuidam do local (``tecnicos_do_contrato``);
+* ser o responsável — quem resolve no posto (a pessoa da rota de hoje e o
+  encarregado da operação) e técnico, supervisor, coordenador e gerente que
+  cuidam dela (``tecnicos_do_contrato``);
 * confirmar ("ficou bom") ou reabrir ("não ficou") — quem pediu, o gestor e
   o administrador;
 * a diretoria lê tudo e não altera nada.
@@ -23,6 +24,14 @@ rede oscila, e o duplo clique é o normal de quem está de luva. Por isso a
 ação trava o chamado antes de conferir o estado (``chamado_para_alterar``),
 o reenvio da mesma ação vira "já feito" (``_reenvio``) e abrir o mesmo
 chamado duas vezes devolve o primeiro (``abrir_sem_duplicar``).
+
+Nenhum chamado nasce "de ninguém" (teste 360, 27/12/2026). Ao abrir, o
+responsável é escolhido pela REGRA DO DONO (``facilities.responsavel``: quem
+resolve para o cliente é quem está na rota ou o encarregado —
+``responsavel_automatico``). Sem nenhum dos dois, o chamado fica numa FILA de
+atendimento (``Chamado.fila``), a tela e o aviso dizem "Chamado não
+atribuído" com o motivo e o que fazer, e quem distribui é avisado para
+atribuir. Quem abre à mão sem responsável automático ESCOLHE a fila.
 """
 from collections import namedtuple
 from datetime import datetime, timedelta
@@ -32,10 +41,12 @@ from sqlalchemy.exc import IntegrityError
 from facilities.extensions import db
 from facilities.core.acesso import allowed_client_ids_or_none
 from facilities.core.models import MODULO_CHAMADOS, Client, Notification, User
+from facilities import nomes
 from facilities.chamados.models import (
-    ABERTO, AGUARDANDO, CANCELADO, CATEGORIAS, EM_ATENDIMENTO, FECHADO,
-    ORIGEM_MANUAL, ORIGEM_OCORRENCIA, PRAZO_POR_PRIORIDADE, PRIORIDADES,
+    ABERTO, AGUARDANDO, CANCELADO, CATEGORIAS, EM_ATENDIMENTO, FECHADO, FILA_DA_CATEGORIA,
+    FILA_PADRAO, FILAS, ORIGEM_MANUAL, ORIGEM_OCORRENCIA, PRAZO_POR_PRIORIDADE, PRIORIDADES,
     RESOLVIDO, STATUS_EM_ABERTO, Chamado, ChamadoEvento)
+from facilities.textos import plural
 
 TIPO_AVISO = 'chamado'
 TITULO_MAX = 200
@@ -147,8 +158,60 @@ def _ativos(q):
 
 # Quem pode ser o responsável por um chamado (R3: o supervisor também).
 PERFIS_QUE_RECEBEM = ('tecnico', 'supervisor', 'pleno', 'gerente')
-# Quem é a gestão do local nos avisos (chamado novo, insumo, cobrança...).
+# Quem é a gestão da operação nos avisos (chamado novo, insumo, cobrança...).
 PERFIS_GESTORES = ('pleno', 'gerente')
+
+
+def _consegue_atender(client_id):
+    """O filtro "esta pessoa consegue atender um chamado desta operação?":
+    age no módulo e tem a operação na carteira — as conferências de acesso de
+    sempre (``can_access`` e ``_na_carteira``), só reunidas."""
+    return lambda u: u.can_access(MODULO_CHAMADOS) and _na_carteira(u, client_id)
+
+
+def responsavel_automatico(client_id, ponto=None, agora=None):
+    """Quem recebe o chamado SOZINHO ao abrir → ``responsavel.QuemResolve``
+    (``.user`` é a pessoa ou None; ``.regra`` diz por que é ela).
+
+    A ordem é a REGRA DO DONO (27/12/2026), que mora em
+    ``facilities.responsavel.quem_resolve`` e não se repete aqui:
+
+    1. a pessoa da ROTA da operação hoje (com ``ponto``, a escalada nele
+       primeiro) — "na rota hoje";
+    2. sem ela, o ENCARREGADO ativo ligado à operação — "encarregado da
+       operação";
+    3. sem nenhum dos dois, ninguém: o chamado fica na fila, "não atribuído".
+
+    Só entra quem consegue atender (``_consegue_atender``). Gerente,
+    coordenador e supervisor não entram por esta regra: eles são avisados
+    para atribuir (``avisados_de_chamado_novo``)."""
+    from facilities import responsavel
+    return responsavel.quem_resolve(client_id, agora_utc=agora, ponto=ponto,
+                                    serve=_consegue_atender(client_id))
+
+
+def fila_do_chamado(fila, categoria):
+    """A fila de atendimento do chamado: a escolhida no formulário, se for
+    uma das ``FILAS``; senão a da categoria (``FILA_DA_CATEGORIA``; a padrão
+    é ``FILA_PADRAO``). Nunca devolve vazio."""
+    if fila in FILAS:
+        return fila
+    return FILA_DA_CATEGORIA.get(categoria, FILA_PADRAO)
+
+
+def _escalados_na_rota(client_id):
+    """Quem está na escala de uma rota ativa da operação, valendo hoje (só
+    leitura de ``rotas.models``) — as pessoas da rota que podem receber um
+    chamado na atribuição à mão."""
+    from facilities import tempo
+    from facilities.rotas.models import Rota, RotaEscala
+    hoje = tempo.hoje()
+    ids = {uid for (uid,) in db.session.query(RotaEscala.user_id)
+           .join(Rota, Rota.id == RotaEscala.rota_id)
+           .filter(Rota.client_id == client_id, Rota.is_active.is_(True),
+                   RotaEscala.is_active.is_(True), RotaEscala.data_inicio <= hoje,
+                   db.or_(RotaEscala.data_fim.is_(None), RotaEscala.data_fim >= hoje))}
+    return _ativos(User.query.filter(User.id.in_(ids))).all() if ids else []
 
 
 def pessoas_do_contrato(client_id, papeis):
@@ -164,15 +227,29 @@ def pessoas_do_contrato(client_id, papeis):
 
 
 def tecnicos_do_contrato(client_id):
-    """Quem pode receber um chamado: técnicos, supervisores e a gestão do
-    local — e o gestor regional com "todos os locais" (vê e recebe chamado
-    de qualquer local, mas não é avisado de todos: ``gestores_do_contrato``)."""
+    """Quem pode receber um chamado: técnicos, supervisores e a gestão da
+    operação — e o gestor regional com "todas as operações" (vê e recebe
+    chamado de qualquer uma, mas não é avisado de todas:
+    ``gestores_do_contrato``).
+
+    Desde 27/12/2026 (regra do dono: quem resolve é quem está na rota ou o
+    encarregado) entram também os ENCARREGADOS ligados à operação e as
+    PESSOAS DA ROTA dela (quem está na escala de uma rota ativa) — só os que
+    conseguem atender (``_consegue_atender``: a regra de acesso é a mesma)."""
+    from facilities import responsavel
     cuidam = pessoas_do_contrato(client_id, PERFIS_QUE_RECEBEM)
     ids = {u.id for u in cuidam}
     regionais = [u for u in _ativos(User.query.filter(
         User.role.in_([p for p in PERFIS_QUE_RECEBEM if p in PERFIS_GESTORES]),
         User.all_clients.is_(True))) if u.id not in ids]
-    return sorted(cuidam + regionais, key=lambda u: u.name.lower())
+    ids |= {u.id for u in regionais}
+    serve = _consegue_atender(client_id)
+    do_posto = []
+    for u in list(responsavel.encarregados_da_operacao(client_id)) + _escalados_na_rota(client_id):
+        if u.id not in ids and serve(u):
+            ids.add(u.id)
+            do_posto.append(u)
+    return sorted(cuidam + regionais + do_posto, key=lambda u: u.name.lower())
 
 
 def gestores_do_contrato(client_id):
@@ -217,14 +294,25 @@ def responsavel_ativo(user_id, client_id):
 
 def quem_atende(ch):
     """A quem vão os avisos de quem atende (prazo, reabertura): o
-    responsável, se ainda pode atender; senão a gestão do local.
+    responsável, se ainda pode atender; senão quem cuida da operação e
+    distribui — a gestão E os supervisores (``avisados_de_chamado_novo``).
 
     Desativar o responsável não transfere o chamado (D7): sem esta volta, o
     "vence em breve" ia só a ele, o ``_avisar`` o filtrava e ninguém sabia.
+    Só a gestão recebia; a operação que só tem supervisor ficava sem aviso
+    de prazo (teste 360, 27/12/2026).
     """
     if responsavel_ativo(ch.responsavel_id, ch.client_id):
         return {ch.responsavel_id}
-    return gestores_do_contrato(ch.client_id)
+    return avisados_de_chamado_novo(ch.client_id)
+
+
+def sem_responsavel(ch):
+    """O chamado está em aberto SEM responsável que possa atender? Vale para
+    o que nunca teve responsável e para o que está no nome de quem foi
+    desativado ou perdeu a operação (D7: desativar não transfere nada) — a
+    tela trata os dois como "não atribuído"."""
+    return ch.em_aberto and not responsavel_ativo(ch.responsavel_id, ch.client_id)
 
 
 def _avisar(user_ids, ch, titulo, mensagem, exceto=None):
@@ -279,23 +367,36 @@ TIPO_SEM_AVISO = 'chamado_sem_aviso'
 
 
 def alertar_administradores(ch, contrato, exceto=None,
-                            porque='não há gestor nem supervisor ativo ligado a este local'):
+                            porque='não há gestor nem supervisor ativo ligado a esta operação',
+                            assunto='Aberto sem ninguém avisado',
+                            o_que='foi aberto e ninguém recebeu o aviso', uma_vez=False):
     """Chamado aberto sem NINGUÉM avisado (teste 360, 26/12/2026): os
     administradores ativos ficam sabendo, no sino — é quem pode ligar um
-    gestor ou um supervisor ao local. ``exceto``: quem abriu (a tela já disse
-    a ele). Devolve os ids avisados."""
+    gestor ou um supervisor à operação. ``exceto``: quem abriu (a tela já
+    disse a ele). Devolve os ids avisados.
+
+    ``assunto`` e ``o_que``: o mesmo alerta serve ao prazo que venceu e ao
+    lembrete de confirmação que não acharam destinatário. ``uma_vez``: não
+    repete o alerta que o administrador já recebeu deste chamado, com este
+    assunto (a rotina passa a cada 15 minutos)."""
+    titulo = f'{ch.numero} · {assunto}'[:150]
+    link = f'/chamados/{ch.id}'
+    ja = set()
+    if uma_vez:
+        ja = {uid for (uid,) in db.session.query(Notification.user_id).filter(
+            Notification.notification_type == TIPO_SEM_AVISO, Notification.link == link,
+            Notification.title == titulo)}
     admins = _ativos(User.query.filter(User.role == 'master')).all()
     avisados = set()
     for a in admins:
-        if a.id == exceto:
+        if a.id == exceto or a.id in ja:
             continue
         db.session.add(Notification(
-            user_id=a.id, notification_type=TIPO_SEM_AVISO,
-            title=f'{ch.numero} · Aberto sem ninguém avisado'[:150],
-            message=(f'{contrato.name}: o chamado "{ch.titulo}" foi aberto e ninguém recebeu '
-                     f'o aviso, porque {porque}. Abra o chamado para dar andamento e ligue '
-                     'um gestor ou um supervisor ao local em Pessoas.'),
-            link=f'/chamados/{ch.id}', status='unread'))
+            user_id=a.id, notification_type=TIPO_SEM_AVISO, title=titulo,
+            message=(f'{nomes.hierarquia(contrato)}: o chamado "{ch.titulo}" {o_que}, porque '
+                     f'{porque}. Abra o chamado para dar andamento e ligue um gestor ou um '
+                     'supervisor à operação em Pessoas e acessos.'),
+            link=link, status='unread'))
         avisados.add(a.id)
     return avisados
 
@@ -323,6 +424,70 @@ def regua_do_contrato(client_id):
         except (ValueError, TypeError, AttributeError):
             pass
     return regua
+
+
+def em_palavras(prazo):
+    """O prazo da régua como a tela escreve: "4 h", "3 dias", "1 dia"."""
+    horas = int(prazo.total_seconds() // 3600)
+    if horas and horas % 24 == 0 and horas >= 48:
+        return plural(horas // 24, 'dia', 'dias')
+    return f'{horas} h'
+
+
+def regua_para_a_tela(client_id):
+    """A régua de prazo EFETIVA da operação, com a origem de cada valor, para
+    o formulário "Abrir chamado" dizer o prazo que vai valer — e de onde ele
+    vem — em vez de uma régua fixa escrita na tela.
+
+    → ``{'cliente': nome ou None, 'do_cliente': bool, 'itens': [{'prioridade',
+    'rotulo', 'prazo', 'origem': 'cliente' | 'padrao', 'origem_rotulo'}],
+    'texto': a linha pronta}``. O valor é o de ``regua_do_contrato`` (a mesma
+    conta que grava o prazo); a origem é "cliente" quando ele difere do padrão
+    do sistema por decisão do cliente."""
+    regua = regua_do_contrato(client_id)
+    c = db.session.get(Client, client_id) if client_id else None
+    contratante = getattr(c, 'contratante', None)
+    nome = contratante.nome if contratante is not None else None
+    proprios = _prazos_do_cliente(contratante)
+    itens = []
+    for prioridade, rotulo in PRIORIDADES.items():
+        do_cliente = prioridade in proprios
+        itens.append({
+            'prioridade': prioridade, 'rotulo': rotulo, 'prazo': em_palavras(regua[prioridade]),
+            'origem': 'cliente' if do_cliente else 'padrao',
+            'origem_rotulo': (f'régua do cliente {nome}' if do_cliente else 'padrão do sistema')})
+    algum = any(i['origem'] == 'cliente' for i in itens)
+    todos = all(i['origem'] == 'cliente' for i in itens)
+    if todos:
+        texto = ' · '.join(f"{i['rotulo'].lower()} {i['prazo']}" for i in itens)
+        origem = f'régua do cliente {nome}'
+    elif algum:
+        texto = ' · '.join(
+            f"{i['rotulo'].lower()} {i['prazo']} ({'cliente' if i['origem'] == 'cliente' else 'padrão'})"
+            for i in itens)
+        origem = f'régua do cliente {nome}; o que ele não definiu segue o padrão do sistema'
+    else:
+        texto = ' · '.join(f"{i['rotulo'].lower()} {i['prazo']}" for i in itens)
+        origem = 'padrão do sistema'
+    return {'cliente': nome, 'do_cliente': algum, 'itens': itens, 'origem': origem,
+            'texto': f'Prazo para resolver: {texto}. Origem: {origem}.'}
+
+
+def _prazos_do_cliente(contratante):
+    """As prioridades que o cliente definiu na régua dele (``{prioridade:
+    horas}``, só os valores válidos — os mesmos que ``regua_do_contrato``
+    aceita)."""
+    import json
+    saida = {}
+    if contratante is None or not contratante.prazos_chamado_json:
+        return saida
+    try:
+        for prioridade, horas in json.loads(contratante.prazos_chamado_json).items():
+            if prioridade in PRAZO_POR_PRIORIDADE and int(horas) > 0:
+                saida[prioridade] = int(horas)
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return saida
 
 
 def foto_de_conclusao_exigida(ch):
@@ -386,8 +551,23 @@ def _travar_contrato(client_id):
 
 
 def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
-          prioridade='media', area_id=None, origem=ORIGEM_MANUAL, origem_id=None):
-    """Abre o chamado, grava o primeiro evento e avisa os gestores do contrato.
+          prioridade='media', area_id=None, origem=ORIGEM_MANUAL, origem_id=None, fila=None):
+    """Abre o chamado, escolhe o responsável, grava a trilha e avisa.
+
+    * **Responsável automático** (toda origem): ``responsavel_automatico`` —
+      a pessoa da rota de hoje ou o encarregado da operação. Achou: o chamado
+      nasce com ``responsavel_id`` e a trilha diz que foi automático e por
+      qual regra.
+    * **Fila**: todo chamado guarda a ``fila`` (``fila_do_chamado``). Sem
+      responsável automático, é nela que o chamado espera — "não atribuído".
+      Quem abre À MÃO (``origem`` manual) sem responsável automático tem de
+      ESCOLHER a fila: sem ``fila`` válida, o pedido é recusado (400). As
+      outras origens (rota, checklist, visita, passagem…) não têm formulário
+      e recebem a fila da categoria.
+    * **Avisos**: o responsável automático recebe "atribuído a você"; os
+      outros que cuidam da operação (``avisados_de_chamado_novo``) recebem
+      "Novo chamado" dizendo quem é o responsável — ou que o chamado NÃO foi
+      atribuído, com a fila, para atribuírem. Ninguém recebe os dois.
 
     O commit é de quem chama.
     """
@@ -395,14 +575,14 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     try:
         client_id = int(client_id)
     except (TypeError, ValueError):
-        raise RecusaChamado('Escolha o contrato.')
+        raise RecusaChamado('Escolha a operação.')
     if not user.can_access(MODULO_CHAMADOS):
         raise RecusaChamado('Seu perfil pode consultar, mas não abrir chamado.', 403)
     if not _na_carteira(user, client_id):
-        raise RecusaChamado('Este contrato não está entre os seus contratos.', 403)
+        raise RecusaChamado('Esta operação não está entre as suas operações.', 403)
     contrato = db.session.get(Client, client_id)
     if contrato is None or not contrato.is_active or contrato.is_deleted:
-        raise RecusaChamado('Contrato inexistente ou inativo.')
+        raise RecusaChamado('Operação inexistente ou inativa.')
     titulo = (titulo or '').strip()
     if not titulo:
         raise RecusaChamado('Diga em uma linha qual é o problema.')
@@ -411,19 +591,22 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     if categoria not in CATEGORIAS:
         categoria = 'outro'
     area = None
+    ponto = None
     local = (local or '').strip()
     if str(area_id or '').startswith('ponto:'):
-        # A área do local que tem QR ("Banheiro 01"): o chamado guarda o nome
-        # dela em "Onde?", na frente do que a pessoa escreveu ali. A coluna
-        # ``area_id`` continua sendo só a área da Passagem (teste 360-3).
+        # A área da operação que tem QR ("Banheiro 01"): o chamado guarda o
+        # nome dela em "Onde?", na frente do que a pessoa escreveu ali. A
+        # coluna ``area_id`` continua sendo só a área da Passagem (teste 360-3).
         from facilities.cadastros.models import PontoInspecao
         try:
             ponto = db.session.get(PontoInspecao, int(str(area_id)[len('ponto:'):]))
         except (TypeError, ValueError):
             ponto = None
         if ponto is None or ponto.client_id != client_id or not ponto.is_active:
-            raise RecusaChamado('A área escolhida não é deste contrato.')
-        if ponto.nome.strip().lower() not in local.lower():
+            raise RecusaChamado('A área escolhida não é desta operação.')
+        # Quem já escreveu o nome da área em "Onde?" não o vê repetido — sem
+        # ligar para maiúscula, acento ou espaço a mais (``nomes.chave``).
+        if nomes.chave(ponto.nome) not in nomes.chave(local):
             local = f'{ponto.nome} — {local}' if local else ponto.nome
     elif area_id not in (None, ''):
         try:
@@ -431,33 +614,38 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
         except (TypeError, ValueError):
             area = None
         if area is None or area.client_id != client_id:
-            raise RecusaChamado('A área escolhida não é deste contrato.')
+            raise RecusaChamado('A área escolhida não é desta operação.')
     agora = datetime.utcnow()
+    quem = responsavel_automatico(client_id, ponto=ponto, agora=agora)
+    if not quem.atribuido and origem == ORIGEM_MANUAL and fila not in FILAS:
+        # Nada nasce "de ninguém" em silêncio: sem responsável automático,
+        # quem abre escolhe a fila em que o chamado espera.
+        raise RecusaChamado(MSG_ESCOLHA_A_FILA)
     ch = Chamado(client_id=client_id, area_id=area.id if area else None,
                  titulo=titulo[:TITULO_MAX], descricao=(descricao or '').strip() or None,
                  local=local[:200] or None, categoria=categoria,
                  prioridade=prioridade, status=ABERTO, solicitante_id=user.id,
+                 responsavel_id=quem.user_id, fila=fila_do_chamado(fila, categoria),
                  prazo=prazo_para(prioridade, agora, client_id), origem=origem,
                  origem_id=origem_id, aberto_em=agora)
     db.session.add(ch)
     db.session.flush()
     _evento(ch, 'aberto', user, f'Prioridade {PRIORIDADES[prioridade].lower()}.')
-    cuidam = avisados_de_chamado_novo(client_id)
-    avisados = _avisar(cuidam, ch, f'Novo chamado: {ch.titulo}',
-                       f'{contrato.name} · prioridade {PRIORIDADES[prioridade].lower()}'
-                       f'{" · " + ch.local if ch.local else ""}. Atribua a um técnico.',
-                       exceto=user.id)
+    avisados, cuidam = _trilha_e_avisos_da_abertura(ch, contrato, quem, autor=user)
     if prioridade == 'urgente':
         # Urgente não espera alguém abrir o sino: vai também para o celular.
         from facilities.core import push
-        push.avisar_ao_gravar(avisados, f'Urgente: {ch.numero}', f'{contrato.name} · {ch.titulo}',
+        push.avisar_ao_gravar(avisados, f'Urgente: {ch.numero}',
+                              nomes.juntar(nomes.hierarquia(contrato), ch.titulo),
                               f'/chamados/{ch.id}', marca=f'novo-{ch.id}')
-    # Para a tela dizer a verdade (D3): sem ninguém avisado, ela não promete.
+    # Para a tela dizer a verdade (D3): sem ninguém avisado, ela não promete —
+    # e diz com quem o chamado ficou (ou que não foi atribuído).
+    ch.atribuicao = quem
     ch.avisados_na_abertura = avisados
-    # Quem abriu é da gestão ou da supervisão do local? Então "ninguém mais
-    # foi avisado" não é chamado perdido: quem cuida do local é quem abriu.
+    # Quem abriu é da gestão ou da supervisão da operação? Então "ninguém mais
+    # foi avisado" não é chamado perdido: quem cuida dela é quem abriu.
     ch.autor_cuida_do_local = user.id in cuidam
-    # Ninguém avisado e quem abriu não cuida do local: o chamado ficaria sem
+    # Ninguém avisado e quem abriu não cuida da operação: o chamado ficaria sem
     # ninguém saber. O administrador recebe o alerta (teste 360, 26/12/2026).
     ch.administradores_alertados = set()
     if not avisados and not ch.autor_cuida_do_local:
@@ -465,12 +653,68 @@ def abrir(user, client_id, titulo, descricao='', local='', categoria='outro',
     return ch
 
 
+MSG_ESCOLHA_A_FILA = (
+    'Esta operação não tem ninguém escalado na rota hoje nem encarregado ativo para receber '
+    'o chamado. Escolha a fila de atendimento (Manutenção, Limpeza, Segurança ou Gestão) e '
+    'salve de novo: o chamado fica nela, marcado como não atribuído, até alguém da gestão '
+    'ou da supervisão atribuir. Nada foi gravado.')
+
+
+def onde_do_chamado(ch):
+    """O "onde" do chamado numa linha, sem repetir nome: o que foi gravado em
+    ``chamados.local`` passa pela regra única na SAÍDA (o registro antigo
+    guardava "Banheiro 01 · Banheiro 01")."""
+    return nomes.juntar(ch.local) if ch.local else ''
+
+
+def _texto_do_responsavel(quem):
+    """ "Ana Souza (encarregado da operação)" — o nome e a regra que escolheu. """
+    return f'{quem.nome} ({quem.regra})' if quem.regra else quem.nome
+
+
+def _trilha_e_avisos_da_abertura(ch, contrato, quem, autor=None, resumo=None):
+    """A trilha e os avisos de um chamado que acabou de nascer, iguais para
+    toda origem (a tela "Abrir chamado", a rota, o checklist, a preventiva).
+
+    ``quem``: o resultado de ``responsavel_automatico`` (com ``.user`` None,
+    o chamado nasce não atribuído, na fila). ``autor``: quem abriu (não
+    recebe aviso do que ele mesmo fez). ``resumo``: o começo da mensagem do
+    aviso (a preventiva diz o vencimento); sem ele, operação, prioridade e
+    onde. → ``(ids avisados, ids de quem cuida da operação)``."""
+    exceto = autor.id if autor is not None else None
+    cuidam = avisados_de_chamado_novo(ch.client_id)
+    resumo = resumo or nomes.juntar(
+        nomes.hierarquia(contrato), f'prioridade {ch.prioridade_rotulo.lower()}',
+        onde_do_chamado(ch))
+    avisados = set()
+    if quem.atribuido:
+        _evento(ch, 'atribuido_auto', None,
+                f'Atribuído automaticamente a {_texto_do_responsavel(quem)}.')
+        # O responsável automático recebe "atribuído a você" — e só esse.
+        avisados |= _avisar([quem.user_id], ch, f'Chamado atribuído a você: {ch.titulo}',
+                            f'{resumo}. Atribuição automática ({quem.regra}). '
+                            f'Prazo: {_prazo_txt(ch)}.', exceto=exceto)
+        avisados |= _avisar(cuidam - {quem.user_id}, ch, f'Novo chamado: {ch.titulo}',
+                            f'{resumo}. Responsável: {_texto_do_responsavel(quem)}, por '
+                            'atribuição automática. Troque o responsável se outra pessoa '
+                            'for atender.', exceto=exceto)
+    else:
+        _evento(ch, 'sem_responsavel', None,
+                f'Chamado não atribuído: ficou na fila {ch.fila_rotulo}. Motivo: '
+                f'{quem.motivo}.')
+        avisados |= _avisar(cuidam, ch, f'Novo chamado: {ch.titulo}',
+                            f'{resumo}. Chamado não atribuído — fila {ch.fila_rotulo}. '
+                            f'Motivo: {quem.motivo}. Atribua a alguém da equipe.',
+                            exceto=exceto)
+    return avisados, cuidam
+
+
 def abrir_sem_duplicar(user, client_id, titulo, **campos):
     """A porta da tela "Abrir chamado": ``abrir`` à prova de duplo envio.
 
-    O mesmo chamado (mesma pessoa, mesmo contrato, mesmo título) aberto de
+    O mesmo chamado (mesma pessoa, mesma operação, mesmo título) aberto de
     novo dentro de ``JANELA_REENVIO`` é o formulário enviado duas vezes —
-    devolve o primeiro, sem segunda OS e sem segundo aviso aos gestores.
+    devolve o primeiro, sem segunda OS e sem segundo aviso a ninguém.
     → ``(chamado, criado)``. O commit é de quem chama.
     """
     try:
@@ -635,12 +879,15 @@ def executar(user, ch, acao, form):
         _avisar(interessados, ch, 'Novo comentário', texto[:300], exceto=user.id)
 
     elif acao == 'atribuir':
+        candidatos = {u.id: u for u in tecnicos_do_contrato(ch.client_id)}
+        # Sem ninguém para receber, a troca não acontece em silêncio: a
+        # recusa diz o motivo e o que fazer (a tela bloqueia com a mesma frase).
+        _exigir(candidatos, MSG_NINGUEM_PARA_ATRIBUIR, 400)
         try:
             rid = int(form.get('responsavel_id'))
         except (TypeError, ValueError):
             raise RecusaChamado('Escolha quem vai atender.', 400)
-        candidatos = {u.id: u for u in tecnicos_do_contrato(ch.client_id)}
-        _exigir(rid in candidatos, 'Essa pessoa não atende este contrato.', 400)
+        _exigir(rid in candidatos, 'Essa pessoa não atende esta operação.', 400)
         nome = candidatos[rid].name
         if rid == ch.responsavel_id:
             # A lista "Trocar responsável" já abre com o atual escolhido:
@@ -763,42 +1010,188 @@ def executar(user, ch, acao, form):
     return Feito(mensagem, True, 'success')
 
 
+# N9: trocar ou atribuir responsável sem ninguém disponível. A mesma frase
+# na tela (que bloqueia a ação) e na recusa do servidor.
+MSG_NINGUEM_PARA_ATRIBUIR = (
+    'Não há ninguém disponível para receber este chamado: nenhuma pessoa ativa (encarregado, '
+    'técnico, supervisor, coordenador ou gerente) está ligada a esta operação. Ligue alguém '
+    'à operação em Pessoas e acessos e atribua de novo. O responsável não foi trocado.')
+
+# O chamado sem prazo: o motivo e o que fazer (a tela nunca mostra "—" mudo).
+MOTIVO_SEM_PRAZO = ('este chamado não tem prazo gravado (ordem antiga, ou aberta por uma '
+                    'rotina que não definiu prazo)')
+ACAO_SEM_PRAZO = ('Mude a prioridade do chamado (em "Mudar prioridade"): o prazo é calculado '
+                  'pela régua da operação a partir da abertura.')
+
+
 def _prazo_txt(ch):
     from facilities import tempo
-    return tempo.fmt(ch.prazo) if ch.prazo else '—'
+    return tempo.fmt(ch.prazo) if ch.prazo else 'sem prazo definido'
+
+
+def fila_de(ch):
+    """A fila do chamado → ``(chave, rótulo)``. O chamado antigo, de antes
+    de a fila existir, mostra a da categoria dele (nada é regravado)."""
+    chave = ch.fila if ch.fila in FILAS else fila_do_chamado(None, ch.categoria)
+    return chave, FILAS[chave]
+
+
+def _proximo_passo(ch):
+    """O que acontece agora com o chamado, em uma frase (N6)."""
+    resp = ch.responsavel.name if ch.responsavel else 'o responsável'
+    if ch.status == ABERTO:
+        return f'Aguardando {resp} iniciar o atendimento.'
+    if ch.status == EM_ATENDIMENTO:
+        return f'Em atendimento: {resp} resolve e registra o que foi feito.'
+    if ch.status == AGUARDANDO:
+        return ('Em espera' + (f' ({ch.motivo_espera})' if ch.motivo_espera else '')
+                + ': o prazo está parado. Retomar o atendimento quando o que falta chegar.')
+    if ch.status == RESOLVIDO:
+        quem = ch.solicitante.name if ch.solicitante else 'quem pediu'
+        return f'{quem} confere no local e confirma — ou reabre, se não ficou bom.'
+    if ch.status == FECHADO:
+        return 'Nenhum: o chamado está fechado.'
+    return 'Nenhum: o chamado foi cancelado.'
+
+
+def acompanhamento_do_chamado(ch, agora=None, memo=None):
+    """Responsável + previsão + próximo passo do chamado, no formato único
+    de ``facilities.responsavel.acompanhamento`` (N6) — nenhum dos três fica
+    em branco.
+
+    O responsável que a tela mostra:
+
+    * gravado e ativo, de quem RESOLVE (técnico, supervisor, encarregado,
+      ASG): é ele;
+    * gravado e ativo, da GESTÃO (gerente, coordenador, administrador): a
+      regra do dono (``responsavel.exibir``) — aparece quem resolve no posto
+      (a pessoa da rota ou o encarregado) e a gestão vai em "Acompanha"; sem
+      ninguém no posto, "Não atribuído — está com a gestão: Fulano";
+    * ninguém gravado, ou gravado que não pode mais atender (desativado,
+      perdeu a operação): "Não atribuído", com o motivo e o que fazer — e a
+      sugestão de quem a regra indica. O chamado NÃO aparece no nome de quem
+      não foi atribuído de fato (essa pessoa não recebeu aviso nem tem as
+      ações do responsável).
+
+    ``memo``: um dicionário de quem monta uma lista, para a regra ser
+    consultada uma vez por operação, e não uma por chamado."""
+    from facilities import responsavel
+    agora = agora or datetime.utcnow()
+    memo = memo if memo is not None else {}
+    gravado = ch.responsavel
+    previsao = responsavel.previsao(ch.prazo, agora, MOTIVO_SEM_PRAZO, ACAO_SEM_PRAZO)
+    # "Vencida" é a régua do chamado: o prazo só estoura com o relógio
+    # andando (em "Aguardando" ele está parado; resolvido não vence mais).
+    previsao['vencida'] = ch.atrasado(agora)
+    if not ch.em_aberto:
+        # Resolvido, fechado ou cancelado: quem atendeu é quem está gravado —
+        # a regra de "quem está na rota hoje" não reescreve o que já passou.
+        if gravado is not None:
+            quem = {'id': gravado.id, 'nome': gravado.name, 'papel': responsavel.PAPEL_ATRIBUIDO,
+                    'regra': None, 'rotulo': gravado.name, 'atribuido': True,
+                    'motivo': None, 'acao': None, 'acompanha': None}
+        else:
+            quem = {'id': None, 'nome': None, 'papel': None, 'regra': None,
+                    'rotulo': responsavel.NAO_ATRIBUIDO, 'atribuido': False,
+                    'motivo': 'o chamado saiu de "em aberto" sem ninguém atribuído',
+                    'acao': 'Nada a fazer agora: o chamado não está mais em aberto.',
+                    'acompanha': None}
+        return {'responsavel': quem, 'previsao': previsao, 'proximo_passo': _proximo_passo(ch)}
+    chave = ('ativo', ch.responsavel_id, ch.client_id)
+    if chave not in memo:
+        memo[chave] = responsavel_ativo(ch.responsavel_id, ch.client_id)
+    if memo[chave]:
+        chave = ('exibir', ch.responsavel_id, ch.client_id)
+        if chave not in memo:
+            memo[chave] = responsavel.exibir(gravado, ch.client_id, agora)
+        quem = dict(memo[chave])
+    else:
+        chave = ('regra', ch.client_id)
+        if chave not in memo:
+            memo[chave] = responsavel_automatico(ch.client_id, agora=agora)
+        sugestao = memo[chave]
+        if gravado is not None:
+            motivo = (f'o responsável gravado, {gravado.name}, está inativo ou não cuida mais '
+                      'desta operação')
+        else:
+            motivo = 'ninguém foi atribuído a este chamado'
+        if sugestao.atribuido:
+            acao = (f'Atribua o chamado — pela regra, a {_texto_do_responsavel(sugestao)} — '
+                    'para a pessoa receber o aviso e poder atender.')
+        else:
+            acao = ('Atribua o chamado a alguém da equipe. Para o próximo já nascer com '
+                    f'responsável: {sugestao.acao[0].lower()}{sugestao.acao[1:]}')
+        quem = {'id': None, 'nome': None, 'papel': None, 'regra': None,
+                'rotulo': responsavel.NAO_ATRIBUIDO, 'atribuido': False,
+                'motivo': motivo, 'acao': acao, 'acompanha': None}
+    passo = _proximo_passo(ch)
+    if not quem['atribuido']:
+        passo = 'Atribuir um responsável: ' + quem['acao']
+    return {'responsavel': quem, 'previsao': previsao, 'proximo_passo': passo}
 
 
 # ── Números ─────────────────────────────────────────────────────────────
 
-def indicadores(client_ids, dias=30, agora=None):
+def indicadores(client_ids, dias=30, agora=None, so_reais=False):
     """O resumo do topo da tela de chamados, para a carteira dada.
 
-    * agora: em aberto, atrasados, aguardando confirmação;
+    * agora: em aberto, atrasados, aguardando confirmação e SEM RESPONSÁVEL
+      (em aberto sem ninguém que possa atender — ``sem_responsavel``);
     * nos últimos ``dias``: resolvidos, % resolvidos dentro do prazo e o
       tempo médio da abertura à solução (em horas).
+
+    O "% no prazo" só mede o que TINHA prazo: o chamado sem prazo não cumpriu
+    nem estourou nada, e ficava contado como "no prazo" — agora sai do
+    numerador e do denominador (``resolvidos_sem_prazo`` diz quantos são).
+    Sem nenhum resolvido com prazo, o percentual é ``None`` ("Sem dados").
+
+    ``so_reais``: quando a conta SOMA várias operações, as de teste e de
+    estresse ficam fora (``facilities.de_teste``); ``de_teste_em_aberto`` diz
+    quantos chamados em aberto ficaram de fora por isso. A tela de UMA
+    operação (o filtro) não tira nada.
     """
     agora = agora or datetime.utcnow()
     base = Chamado.query
     if client_ids is not None:
         base = base.filter(Chamado.client_id.in_(client_ids or [-1]))
+    de_teste_em_aberto = 0
+    if so_reais:
+        from facilities import de_teste
+        fora = de_teste.ids_de_teste()
+        if fora:
+            de_teste_em_aberto = base.filter(Chamado.client_id.in_(fora),
+                                             Chamado.status.in_(STATUS_EM_ABERTO)).count()
+            base = base.filter(Chamado.client_id.notin_(fora))
     abertos = base.filter(Chamado.status.in_(STATUS_EM_ABERTO)).all()
     atrasados = [c for c in abertos if c.atrasado(agora)]
     aguardando = sum(1 for c in abertos if c.status == AGUARDANDO)
     aguardando_conf = base.filter(Chamado.status == RESOLVIDO).count()
+    pode = {}
+    sem_dono = 0
+    for c in abertos:
+        chave = (c.responsavel_id, c.client_id)
+        if chave not in pode:
+            pode[chave] = responsavel_ativo(*chave)
+        sem_dono += not pode[chave]
     desde = agora - timedelta(days=dias)
     resolvidos = base.filter(Chamado.resolvido_em.isnot(None),
                              Chamado.resolvido_em >= desde).all()
-    no_prazo = [c for c in resolvidos if c.prazo is None or c.resolvido_em <= c.prazo]
+    com_prazo = [c for c in resolvidos if c.prazo is not None]
+    no_prazo = [c for c in com_prazo if c.resolvido_em <= c.prazo]
     horas = [(c.resolvido_em - c.aberto_em).total_seconds() / 3600 for c in resolvidos]
     return {
         'em_aberto': len(abertos),
         'atrasados': len(atrasados),
         'aguardando': aguardando,
         'aguardando_confirmacao': aguardando_conf,
+        'sem_responsavel': sem_dono,
         'resolvidos': len(resolvidos),
-        'pct_no_prazo': round(100.0 * len(no_prazo) / len(resolvidos), 1) if resolvidos else None,
+        'resolvidos_com_prazo': len(com_prazo),
+        'resolvidos_sem_prazo': len(resolvidos) - len(com_prazo),
+        'pct_no_prazo': round(100.0 * len(no_prazo) / len(com_prazo), 1) if com_prazo else None,
         'horas_medias': round(sum(horas) / len(horas), 1) if horas else None,
         'dias': dias,
+        'de_teste_em_aberto': de_teste_em_aberto,
     }
 
 
@@ -818,10 +1211,25 @@ def _antecedencia(ch):
     return min(ANTECEDENCIA_MAX, max(ANTECEDENCIA_MIN, total / 4))
 
 
+def _prazo_sem_destinatario(ch, assunto, o_que):
+    """O aviso de prazo não achou ninguém (sem responsável ativo e sem gestão
+    nem supervisão na operação): o administrador é alertado — uma vez por
+    chamado e por assunto — e o aviso NÃO é dado como entregue: quando alguém
+    passar a cuidar da operação, a próxima passada da rotina avisa."""
+    alertar_administradores(
+        ch, ch.contrato, assunto=assunto, o_que=o_que, uma_vez=True,
+        porque='o chamado não tem responsável ativo e não há gestor nem supervisor ativo '
+               'ligado a esta operação')
+
+
 def avisar_prazos(agora=None):
-    """Vence em breve: avisa quem atende (``quem_atende``: o responsável, ou a
-    gestão do local se ele foi desativado). Venceu: quem atende e a gestão.
-    Cada aviso uma vez só; em "Aguardando" o relógio está parado (D8)."""
+    """Vence em breve: avisa quem atende (``quem_atende``: o responsável, ou
+    quem cuida da operação — gestão e supervisão — se ele não pode mais
+    atender ou o chamado não tem responsável). Venceu: quem atende e a
+    gestão. Cada aviso uma vez só; em "Aguardando" o relógio está parado
+    (D8). Aviso que não achou NINGUÉM não é marcado como entregue: o
+    administrador é alertado (``_prazo_sem_destinatario``) e a rotina tenta
+    de novo na próxima passada."""
     from facilities import tempo
     from facilities.core import push
     from facilities.chamados.models import STATUS_CONTA_PRAZO
@@ -837,9 +1245,14 @@ def avisar_prazos(agora=None):
             ch.aviso_vencendo_em = ch.aviso_vencendo_em or agora
         elif agora > ch.prazo:
             todos = quem | gestores_do_contrato(ch.client_id)
-            # O push vai só a quem o sino aceitou (ativo, com o local na carteira).
+            # O push vai só a quem o sino aceitou (ativo, com a operação na carteira).
             avisados = _avisar(todos, ch, f'Prazo vencido: {ch.titulo}',
                                f'{ch.numero} venceu às {tempo.fmt(ch.prazo, "%d/%m %H:%M")}.')
+            if not avisados:
+                _prazo_sem_destinatario(
+                    ch, 'Prazo vencido sem ninguém avisado',
+                    f'venceu às {tempo.fmt(ch.prazo, "%d/%m %H:%M")} e ninguém recebeu o aviso')
+                continue
             push.avisar_ao_gravar(avisados, f'Prazo vencido: {ch.numero}', ch.titulo, link,
                                   marca=f'prazo-{ch.id}')
             ch.aviso_vencido_em = agora
@@ -848,6 +1261,11 @@ def avisar_prazos(agora=None):
         elif ch.aviso_vencendo_em is None and ch.prazo - agora <= _antecedencia(ch):
             avisados = _avisar(quem, ch, f'Vence às {tempo.fmt(ch.prazo, "%H:%M")}: {ch.titulo}',
                                f'{ch.numero} · prioridade {ch.prioridade_rotulo.lower()}.')
+            if not avisados:
+                _prazo_sem_destinatario(
+                    ch, 'Prazo perto de vencer sem ninguém avisado',
+                    f'vence às {tempo.fmt(ch.prazo, "%d/%m %H:%M")} e ninguém recebeu o aviso')
+                continue
             push.avisar_ao_gravar(avisados, f'Vence às {tempo.fmt(ch.prazo, "%H:%M")}: {ch.numero}',
                                   ch.titulo, link, marca=f'prazo-{ch.id}')
             ch.aviso_vencendo_em = agora
@@ -863,7 +1281,13 @@ LEMBRAR_CONFIRMACAO_APOS = timedelta(hours=24)
 def lembrar_confirmacao(agora=None):
     """A parte do agendador: resolvido há mais de 24 h sem confirmação → um
     lembrete (sino e celular) para quem abriu. Uma vez por resolução: se
-    reabrir e resolver de novo, lembra de novo."""
+    reabrir e resolver de novo, lembra de novo.
+
+    Quem abriu não recebe mais aviso desta operação (saiu, foi desativado,
+    perdeu a operação)? O lembrete vai à gestão dela, que também confirma
+    (``pode_confirmar``). Sem ninguém para lembrar, a trilha NÃO diz que o
+    lembrete foi enviado: o administrador é alertado (uma vez) e a rotina
+    tenta de novo na próxima passada."""
     from facilities.core import push
     agora = agora or datetime.utcnow()
     n = 0
@@ -874,13 +1298,27 @@ def lembrar_confirmacao(agora=None):
                                         ChamadoEvento.created_at >= ch.resolvido_em).first()
         if ja is not None:
             continue
+        texto = 'Lembrete para quem abriu conferir e confirmar.'
         avisados = _avisar([ch.solicitante_id], ch, f'Falta confirmar: {ch.titulo}',
                            'O chamado foi resolvido. Confira no local e confirme — '
                            'ou reabra se não ficou bom.')
+        if not avisados:
+            texto = ('Lembrete para a gestão da operação conferir e confirmar: quem abriu não '
+                     'recebe mais os avisos desta operação.')
+            avisados = _avisar(gestores_do_contrato(ch.client_id), ch,
+                               f'Falta confirmar: {ch.titulo}',
+                               'O chamado foi resolvido e quem abriu não recebe mais os avisos '
+                               'desta operação. Confira e confirme — ou reabra se não ficou bom.')
+        if not avisados:
+            alertar_administradores(
+                ch, ch.contrato, assunto='Resolvido sem ninguém para confirmar', uma_vez=True,
+                o_que='está resolvido há mais de um dia e ninguém foi lembrado de confirmar',
+                porque='quem abriu não recebe mais os avisos desta operação e não há gestor '
+                       'ativo ligado a ela')
+            continue
         push.avisar_ao_gravar(avisados, f'Falta confirmar: {ch.numero}', ch.titulo,
                               f'/chamados/{ch.id}', marca=f'resolvido-{ch.id}')
         db.session.add(ChamadoEvento(chamado_id=ch.id, tipo='lembrete', created_at=agora,
-                                     texto='Lembrete para quem abriu conferir e confirmar.'))
+                                     texto=texto))
         n += 1
     return n
-

@@ -36,9 +36,15 @@ def integracao_chaves():
 
 def _chave(c):
     """Uma linha da lista, como a antiga escreve (sem o texto nem o hash)."""
+    # O que a chave lê, em palavras (a tela chama o registro ``clients`` de
+    # "operação"). A chave sem nenhuma operação ligada diz isso — antes o
+    # texto ficava vazio e a linha começava com um separador solto.
+    if c.todos_os_locais:
+        le = 'todas as operações'
+    else:
+        le = ', '.join(x.name for x in c.locais) or 'nenhuma operação ligada'
     return {'id': c.id, 'nome': c.nome, 'prefixo': f'fac_{c.prefixo}_…',
-            'locais': ('todos os locais' if c.todos_os_locais
-                       else ', '.join(x.name for x in c.locais)),
+            'locais': le,
             'criada_em': _hora(c.criada_em, '%d/%m/%Y'),
             'ultimo_uso_em': _hora(c.ultimo_uso_em), 'ativa': bool(c.is_active)}
 
@@ -54,7 +60,10 @@ def api_integracao_chaves():
                      'chave': a.chave.nome if a.chave else 'chave inválida',
                      'rota': a.rota, 'parametros': a.parametros or '', 'status': a.status,
                      'itens': a.itens if a.itens is not None else ''} for a in c['acessos']],
-        'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
+        # ``ativa``: a operação desativada continua na lista (a chave pode ler o
+        # histórico dela), marcada na tela.
+        'locais': [{'id': x.id, 'nome': x.name, 'ativa': bool(x.is_active)}
+                   for x in c['locais']],
     })
 
 

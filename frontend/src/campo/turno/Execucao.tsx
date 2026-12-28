@@ -4,7 +4,8 @@
 // (exceção). "Não deu" abre a folha dos motivos.
 import { useRef, useState } from 'react';
 import { FolhaNaoDeu, type Material } from './Folhas';
-import { ehDeMarcar, faltantes, fraseDoQueFalta, respostaFeito, visivel } from './regras';
+import { palavra } from '../../textos';
+import { ehDeMarcar, faixaAceitavel, faltantes, fraseDoQueFalta, linha, respostaFeito, visivel } from './regras';
 import type { DadosDoTurno, ItemDoChecklist, MotivoNaoDeu, Preventiva, Tarefa, Troca, Versao } from './tipos';
 
 export type Envio = {
@@ -124,10 +125,10 @@ function LinhaDoItem({ it, dados, resposta, motivo, foto, oculto, responder, des
     const digitou = (v: string) => responder(v.trim() ? v.trim() : null);
     let entrada;
     if (it.tipo === 'numero') {
-      const faixa = (it.minimo !== null && it.minimo !== undefined ? 'de ' + it.minimo : '') +
-                    (it.maximo !== null && it.maximo !== undefined ? ' até ' + it.maximo : '');
+      // "Aceitável: de 1 até 3" — com vírgula no decimal e só com o limite
+      // que o item tem ("a partir de 2", "até 9").
       entrada = <input className="form-control form-control-lg" name={nome} inputMode="decimal" aria-label={it.texto}
-        placeholder={faixa ? 'Aceitável: ' + faixa.trim() : ''} ref={campo} onChange={(e) => digitou(e.target.value)} />;
+        placeholder={faixaAceitavel(it.minimo, it.maximo) || undefined} ref={campo} onChange={(e) => digitou(e.target.value)} />;
     } else if (it.tipo === 'escolha') {
       entrada = (
         <select className="form-select form-select-lg" name={nome} aria-label={it.texto} ref={campo}
@@ -224,11 +225,12 @@ export function Execucao(props: Props) {
   const docs = versao.documentos || [];
   return (
     <>
-      <h1 className="fc-titulo">{props.nome}</h1>
-      <p className="fc-sub fc-exec-sub">
-        {versao.modelo + (tarefa ? ' das ' + tarefa.hora : prev ? ' · preventiva ' + prev.numero : ' · fora da rota') +
-          (troca ? ' · ' + (tarefa ? 'adiantada' : 'motivo') + ': ' + troca.rotulo : '') +
-          (tarefa && tarefa.tempo_previsto_min ? ' · Previsto: ' + tarefa.tempo_previsto_min + ' min' : '')}
+      <h1 className="fc-titulo text-break">{props.nome}</h1>
+      <p className="fc-sub fc-exec-sub text-break">
+        {linha(versao.modelo + (tarefa ? ' das ' + tarefa.hora : ''),
+          !tarefa && (prev ? 'preventiva ' + prev.numero : 'fora da rota'),
+          troca && (tarefa ? 'adiantada' : 'motivo') + ': ' + troca.rotulo,
+          tarefa && tarefa.tempo_previsto_min ? 'Previsto: ' + tarefa.tempo_previsto_min + ' min' : '')}
       </p>
       {props.semSelo && (
         <p className="small text-muted fc-exec-sem-selo">Aberto sem ler o QR com a câmera: fica com a hora do celular.</p>
@@ -287,7 +289,9 @@ export function Execucao(props: Props) {
         </button>
         <p className="small text-muted text-center mt-2 fc-faltam" role="status">{fraseDoQueFalta(faltam)}</p>
         <button type="button" className="btn btn-link w-100 mt-1" onClick={props.voltar}>
-          {props.outras ? 'Outras coisas neste ponto (' + props.outras + ')' : 'Voltar'}
+          {props.outras
+            ? palavra(props.outras, 'Outra coisa neste ponto', 'Outras coisas neste ponto') + ' (' + props.outras + ')'
+            : 'Voltar'}
         </button>
       </form>
       {folha && (

@@ -23,7 +23,37 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   {% block head %}{% endblock %}
 </head>
-<body class="{% block corpo_classe %}{% if current_user.is_authenticated %}fc-com-menu{% endif %}{% endblock %}" {% block corpo_dados %}{% endblock %}>
+{# "Ver como": o modo em que o administrador vê o sistema como outra pessoa
+   (``ver_como_modo()``, só leitura). Nas páginas que ficaram no servidor — a
+   de erro, sobretudo — a faixa do modo NÃO some (testes novos, 27/12/2026):
+   é a mesma faixa das telas novas (frontend/src/VerComo.tsx; mesmas classes
+   em app.css). Na tela a que a pessoa vista não tem acesso (erro 403) ela
+   diz isso e o que fazer. #}
+{% set modo_ver_como = ver_como_modo() %}
+<body class="{% block corpo_classe %}{% if current_user.is_authenticated %}fc-com-menu{% endif %}{% endblock %}{% if modo_ver_como %} fc-em-ver-como{% endif %}" {% block corpo_dados %}{% endblock %}>
+{% if modo_ver_como %}
+<div class="fc-ver-como" role="region" aria-label="Modo Ver como" data-faixa-ver-como data-testid="faixa-ver-como">
+  <p class="fc-ver-como-texto">
+    <i class="bi bi-eye-fill" aria-hidden="true"></i>
+    <strong>Modo Ver como</strong> · você ({{ modo_ver_como.admin }}) está vendo o sistema como
+    <strong>{{ modo_ver_como.pessoa }}</strong> ({{ modo_ver_como.perfil }})<span class="fc-ver-como-desde">, desde {{ modo_ver_como.desde }}</span>.
+    {% if modo_ver_como.agir %}Os envios valem: o que você enviar fica gravado em nome de {{ modo_ver_como.pessoa }}.{% else %}Só para ver: os envios ficam bloqueados.{% endif %}
+    {% if codigo is defined and codigo == 403 %}
+    <span class="fc-ver-como-sem-acesso" data-testid="ver-como-sem-acesso"><strong>{{ modo_ver_como.pessoa }} não tem acesso a esta tela.</strong>
+      Volte ao início ou saia do Ver como (botão “Voltar ao Administrador”).</span>
+    {% endif %}
+    <span role="alert" data-ver-como-erro></span>
+  </p>
+  <span class="fc-ver-como-acoes">
+    {% if codigo is defined and codigo == 403 %}
+    <a class="btn btn-outline-light btn-sm fw-bold" href="{{ url_for('core.inicio') }}"><i class="bi bi-house" aria-hidden="true"></i> Voltar ao início</a>
+    {% endif %}
+    <button class="btn btn-light btn-sm fw-bold" type="button" data-sair-do-ver-como="{{ modo_ver_como.sair }}">
+      <i class="bi bi-box-arrow-left" aria-hidden="true"></i> Voltar ao Administrador
+    </button>
+  </span>
+</div>
+{% endif %}
 {% block topo %}
 {# A moldura das páginas que ficaram no servidor (o erro, a ficha do ponto do
    QR, instalar o aplicativo): o menu lateral e a barra do topo (_menu.html).
@@ -57,6 +87,7 @@
 <script src="{{ url_for('static', filename='js/foto-leve.js') }}"></script>
 <script src="{{ url_for('static', filename='js/app-instalavel.js') }}"></script>
 <script src="{{ url_for('static', filename='js/acoes.js') }}"></script>
+{% if modo_ver_como %}<script src="{{ url_for('static', filename='js/ver-como.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>

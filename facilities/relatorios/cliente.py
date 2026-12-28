@@ -16,7 +16,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 
-from facilities import tempo
+from facilities import nomes, tempo, textos
 from facilities.extensions import db
 from facilities.relatorios.models import RelatorioCliente
 
@@ -38,18 +38,63 @@ class RegraDoRelatorio(ValueError):
 # ── O mês ─────────────────────────────────────────────────────────────────
 
 def mes_de(bruto, hoje=None):
-    """'AAAA-MM' → o primeiro dia; vazio ou inválido → o mês ATUAL.
+    """'AAAA-MM' → o primeiro dia; vazio → o mês ATUAL.
 
     Era o mês passado (o último que pode ser liberado), e quem abria
     "Relatórios" para acompanhar o mês via os números de um mês que já
     tinha acabado (teste 360-3). O mês em andamento abre com a prévia; para
-    liberar, a tela aponta o mês que fechou."""
+    liberar, a tela aponta o mês que fechou.
+
+    Mês que não é mês ("2026-13", "abc") é RECUSADO com o motivo
+    (``tempo.DataInvalida`` → 400): antes virava o mês atual em silêncio, e
+    quem pedia um mês recebia os números de outro."""
     hoje = hoje or tempo.hoje()
-    try:
-        ano, m = (int(x) for x in str(bruto or '').split('-'))
-        return date(ano, m, 1)
-    except ValueError:
-        return hoje.replace(day=1)
+    return tempo.ler_mes(bruto, 'O mês do relatório', vazio=hoje.replace(day=1))
+
+
+# A situação do mês: só o que ACABOU é "fechado". O mês de hoje é parcial (os
+# números vão até hoje e ainda mudam); o que ainda não começou não tem número.
+MES_FECHADO, MES_EM_ABERTO, MES_FUTURO = 'fechado', 'em_aberto', 'futuro'
+
+
+def situacao_do_mes(primeiro, hoje=None):
+    hoje = hoje or tempo.hoje()
+    if fim_do_mes(primeiro) < hoje:
+        return MES_FECHADO
+    return MES_EM_ABERTO if primeiro <= hoje else MES_FUTURO
+
+
+def periodo_do_mes(primeiro, hoje=None):
+    """``{'situacao', 'rotulo', 'texto'}`` do mês, para a tela, o PDF e o
+    Excel dizerem a mesma coisa: "Mês fechado" só quando fechou; o mês em
+    aberto diz até que dia os números vão ("parcial até hoje (27/12)")."""
+    hoje = hoje or tempo.hoje()
+    situacao = situacao_do_mes(primeiro, hoje)
+    if situacao == MES_FECHADO:
+        return {'situacao': situacao, 'rotulo': 'Mês fechado',
+                'texto': f'Mês fechado: de {primeiro.strftime("%d/%m")} a '
+                         f'{fim_do_mes(primeiro).strftime("%d/%m/%Y")}.'}
+    if situacao == MES_EM_ABERTO:
+        # "hoje" só quando é mesmo hoje, em Brasília (``tempo.dia_relativo``);
+        # relatório apurado em outro dia mostra a data.
+        relativo = tempo.dia_relativo(hoje, formato='%d/%m')
+        ate = (f'{relativo} ({hoje.strftime("%d/%m")})'
+               if relativo != hoje.strftime('%d/%m') else relativo)
+        return {'situacao': situacao, 'rotulo': f'Mês em aberto — parcial até {ate}',
+                'texto': f'Mês em aberto: os números são parciais, vão até {ate} e ainda '
+                         f'mudam. O mês fecha em {fim_do_mes(primeiro).strftime("%d/%m/%Y")}.'}
+    return {'situacao': situacao, 'rotulo': 'Mês que ainda não começou',
+            'texto': f'{nome_do_mes(primeiro).capitalize()} ainda não começou: o relatório '
+                     f'aparece a partir de {primeiro.strftime("%d/%m/%Y")}.'}
+
+
+def exigir_mes_que_comecou(primeiro, hoje=None):
+    """O relatório de um mês que ainda não começou não existe: recusa com o
+    motivo, em vez de mostrar uma página de zeros com cara de resultado."""
+    if situacao_do_mes(primeiro, hoje) == MES_FUTURO:
+        raise tempo.DataInvalida(periodo_do_mes(primeiro, hoje)['texto']
+                                 + ' Escolha o mês atual ou um mês anterior.')
+    return primeiro
 
 
 def fim_do_mes(primeiro):
@@ -189,7 +234,9 @@ def tem_tarefa_em_aberto(d):
 
 
 def _br(v, sufixo=''):
-    return '—' if v is None else f'{v:.1f}'.replace('.', ',') + sufixo
+    """O número com vírgula decimal; sem valor, "Sem dados" (ausência não é
+    zero, nem traço). Zero de verdade aparece: "0,0"."""
+    return textos.SEM_DADOS if v is None else f'{v:.1f}'.replace('.', ',') + sufixo
 
 
 def frases_do_andamento(a):
@@ -215,13 +262,16 @@ def frases_do_andamento(a):
     partes = [f'{hoje_} de hoje']
     if depois:
         partes.append(f'{depois} já na agenda dos próximos dias')
-    partes.append(f"{t['programadas']} programada(s) até o fim do mês")
+    partes.append(textos.plural(t['programadas'], 'programada', 'programadas')
+                  + ' até o fim do mês')
     ainda = ', '.join(partes[:-1]) + ' e ' + partes[-1]
     frase = (f"Tarefas da rota até agora: {t['apuradas']} já venceram ou foram encerradas "
-             f"({t['no_prazo']} no prazo; {t['vencidas']} vencida(s) e ainda em aberto). "
+             f"({t['no_prazo']} no prazo; "
+             f"{textos.plural(t['vencidas'], 'vencida', 'vencidas')} e ainda em aberto). "
              f"Ainda vão vencer: {ainda}, pela programação atual das rotas.")
     if t.get('total_do_mes') is not None:
-        frase += (f" Total previsto para o mês: {t['total_do_mes']} tarefa(s) "
+        frase += (f" Total previsto para o mês: "
+                  f"{textos.plural(t['total_do_mes'], 'tarefa', 'tarefas')} "
                   f"({t['apuradas']} + {t['a_vencer']} + {t['programadas']}), cada uma "
                   f"contada uma vez só.")
     frases.append(frase)
@@ -315,8 +365,20 @@ def _horas(segundos):
     return round(segundos / 3600, 1) if segundos is not None else None
 
 
+# Como o tempo médio de solução é medido — uma definição só, escrita na tela,
+# no PDF e no Excel (antes cada lugar podia entender de um jeito).
+NOTA_DO_TEMPO_MEDIO = (
+    'Tempo médio de solução: da abertura até a solução, sem contar o tempo em que o chamado '
+    'ficou em "Aguardando" (peça, terceiro ou resposta de quem pediu).')
+# O que entra no "% no prazo" dos chamados.
+NOTA_DO_PRAZO_DOS_CHAMADOS = (
+    'No prazo: dos chamados resolvidos no mês que tinham prazo, quantos foram resolvidos '
+    'dentro dele. Chamado sem prazo não entra na conta.')
+
+
 def _chamados(local_id, de, ate):
     from facilities.chamados.models import CANCELADO, CATEGORIAS, STATUS, Chamado
+    from facilities.paineis.servico import chamado_na_conta
     ini, fim = _utc(de), _utc(ate + timedelta(days=1))
     abertos = (Chamado.query.filter(Chamado.client_id == local_id, Chamado.aberto_em >= ini,
                                     Chamado.aberto_em < fim, Chamado.status != CANCELADO)
@@ -325,16 +387,28 @@ def _chamados(local_id, de, ate):
                                       Chamado.resolvido_em.isnot(None),
                                       Chamado.resolvido_em >= ini,
                                       Chamado.resolvido_em < fim).all()
-    no_prazo = [c for c in resolvidos if c.prazo is None or c.resolvido_em <= c.prazo]
+    # A regra única (``paineis.servico.chamado_na_conta``): chamado SEM prazo
+    # fica fora do numerador e do denominador. Antes contava como "no prazo"
+    # e o percentual subia sem ninguém ter cumprido prazo nenhum.
+    com_prazo = [c for c in resolvidos if c.prazo is not None]
+    no_prazo = [c for c in com_prazo if chamado_na_conta(c.prazo, c.resolvido_em)]
     tempos = [max(0, (c.resolvido_em - c.aberto_em).total_seconds() - (c.pausa_total_seg or 0))
               for c in resolvidos]
     pendentes = Chamado.query.filter(
         Chamado.client_id == local_id, Chamado.aberto_em < fim, Chamado.status != CANCELADO,
         db.or_(Chamado.resolvido_em.is_(None), Chamado.resolvido_em >= fim)).count()
     categorias = Counter(CATEGORIAS.get(c.categoria, c.categoria) for c in abertos)
+    # A lista é a MESMA base dos números: os abertos no mês e os resolvidos no
+    # mês que vinham de antes (``de_antes``). Antes ela trazia só os abertos —
+    # "3 resolvidos" no resumo e nenhum deles na lista quando eram de outro mês.
+    ids_dos_abertos = {c.id for c in abertos}
+    na_lista = sorted(abertos + [c for c in resolvidos if c.id not in ids_dos_abertos],
+                      key=lambda c: c.aberto_em)
     return {
         'abertos': len(abertos), 'resolvidos': len(resolvidos), 'no_prazo': len(no_prazo),
-        'pct_no_prazo': round(100 * len(no_prazo) / len(resolvidos), 1) if resolvidos else None,
+        'resolvidos_com_prazo': len(com_prazo),
+        'resolvidos_sem_prazo': len(resolvidos) - len(com_prazo),
+        'pct_no_prazo': _pct(len(no_prazo), len(com_prazo)),
         'tempo_medio_h': _horas(sum(tempos) / len(tempos)) if tempos else None,
         'pendentes_no_fim': pendentes,
         'categorias': categorias.most_common(6),
@@ -342,10 +416,11 @@ def _chamados(local_id, de, ate):
                    'categoria': CATEGORIAS.get(c.categoria, c.categoria),
                    'aberto_em': c.aberto_em, 'prazo': c.prazo, 'resolvido_em': c.resolvido_em,
                    'situacao': STATUS.get(c.status, c.status),
-                   'no_prazo': (None if c.resolvido_em is None or c.prazo is None
-                                else c.resolvido_em <= c.prazo)}
-                  for c in abertos[:CHAMADOS_NA_LISTA]],
-        'lista_cortada': len(abertos) > CHAMADOS_NA_LISTA,
+                   'de_antes': c.aberto_em < ini,
+                   'no_prazo': chamado_na_conta(c.prazo, c.resolvido_em)}
+                  for c in na_lista[:CHAMADOS_NA_LISTA]],
+        'lista_cortada': len(na_lista) > CHAMADOS_NA_LISTA,
+        'lista_total': len(na_lista),
     }
 
 
@@ -365,18 +440,28 @@ def _nao_conformidades(local_id, de, ate):
             'itens': Counter(n.item_texto for n in ncs).most_common(5)}
 
 
-def _ocorrencias(local_id, de, ate):
+def _ocorrencias(local_id, de, ate, agora=None):
+    """Os avisos pelo QR do mês. O "% no prazo" é a regra ÚNICA do painel
+    (``paineis.servico.aviso_na_conta``): cumpridos ÷ (resolvidos com prazo +
+    os que venceram sem solução). Antes este relatório contava só os
+    resolvidos — o aviso vencido e largado não pesava — e o mesmo relatório
+    trazia DOIS percentuais diferentes para a mesma coisa (o do indicador, lá
+    em cima, e este)."""
+    from facilities.paineis.servico import aviso_na_conta
     from facilities.rotas.models import OCORRENCIA_RESOLVIDA, OcorrenciaPublica
+    agora = agora or datetime.utcnow()
     lista = OcorrenciaPublica.query.filter(
         OcorrenciaPublica.client_id == local_id,
         OcorrenciaPublica.criada_em >= _utc(de),
         OcorrenciaPublica.criada_em < _utc(ate + timedelta(days=1))).all()
     resolvidas = [o for o in lista if o.status == OCORRENCIA_RESOLVIDA and o.resolvida_em]
-    com_prazo = [o for o in resolvidas if o.prazo]
+    contas = [aviso_na_conta(o.status, o.prazo, o.resolvida_em, agora) for o in lista]
+    medidos = sum(1 for c in contas if c is not None)
+    no_prazo = sum(1 for c in contas if c)
     tempos = [(o.resolvida_em - o.criada_em).total_seconds() for o in resolvidas]
-    no_prazo = sum(1 for o in com_prazo if o.resolvida_em <= o.prazo)
     return {'total': len(lista), 'resolvidas': len(resolvidas),
-            'pct_no_prazo': round(100 * no_prazo / len(com_prazo), 1) if com_prazo else None,
+            'medidos': medidos, 'no_prazo': no_prazo,
+            'pct_no_prazo': _pct(no_prazo, medidos),
             'tempo_medio_min': (round(sum(tempos) / len(tempos) / 60) if tempos else None)}
 
 
@@ -391,7 +476,7 @@ def _elogios(local_id, de, ate):
     return {'total': len(lista),
             'media': round(sum(e.nota for e in lista) / len(lista), 1) if lista else None,
             'comentarios': [{'quando': e.criado_em, 'nota': e.nota, 'texto': e.texto,
-                             'onde': f'{e.ponto.ambiente.nome} · {e.ponto.nome}'}
+                             'onde': nomes.onde(e.ponto)}
                             for e in lista if e.texto][:ELOGIOS_NA_LISTA],
             # Teste 360-2: os pedidos de limpeza que o público fez pelo mesmo
             # QR, na mesma seção — quantos, quantos a equipe concluiu e em
@@ -444,6 +529,7 @@ def _cobrancas(local_id, de, ate):
 
 def dados(local, primeiro, agora=None):
     """Tudo o que o relatório mostra, num dicionário (tela, PDF e Excel)."""
+    from facilities import de_teste
     from facilities.paineis.servico import FAIXAS, INDICADORES, nota_do_local
     agora = agora or datetime.utcnow()
     ate = fim_do_mes(primeiro)
@@ -460,6 +546,12 @@ def dados(local, primeiro, agora=None):
                    if primeiro <= hoje <= ate else None)
     return {
         'local': local, 'cliente': local.contratante.nome if local.contratante else None,
+        # Cliente › Contrato › Operação (decisão do dono, 27/12/2026): o
+        # contrato da operação, quando há. Relatório liberado antes disto não
+        # tem a chave (``cabecalho`` monta com o que houver).
+        'contrato': (local.contrato.nome if getattr(local, 'contrato', None) is not None
+                     else None),
+        'de_teste': de_teste.e_de_teste(local),
         'mes': primeiro, 'ate': ate, 'nome_do_mes': nome_do_mes(primeiro),
         'nota': nota, 'nota_anterior': nota_ant, 'variacao': variacao,
         'faixas': FAIXAS, 'indicadores': INDICADORES,
@@ -470,12 +562,238 @@ def dados(local, primeiro, agora=None):
         'andamento': _andamento(local, primeiro, ate, agora, rotinas, nota, programadas),
         'chamados': _chamados(local.id, primeiro, ate),
         'ncs': _nao_conformidades(local.id, primeiro, ate),
-        'ocorrencias': _ocorrencias(local.id, primeiro, ate),
+        'ocorrencias': _ocorrencias(local.id, primeiro, ate, agora),
         'elogios': _elogios(local.id, primeiro, ate),
         'visitas': _visitas(local.id, primeiro, ate),
         'cobrancas': _cobrancas(local.id, primeiro, ate),
         'gerado_em': agora,
     }
+
+
+# ── As frases do relatório ────────────────────────────────────────────────
+# A tela, o PDF e o Excel escrevem as MESMAS frases (cada um refazendo o
+# texto do seu jeito é como o anexo e a tela passam a dizer coisas
+# diferentes). Regras de escrita: plural de verdade (``textos.plural``, nunca
+# "(s)"); o que não tem base diz "Sem dados" (nunca traço, nunca zero); e o
+# "0 de 0" vira a frase que diz que não havia nada previsto.
+
+def _ou(d, chave, padrao=None):
+    """A chave que o relatório liberado ANTES dela existir não tem."""
+    v = (d or {}).get(chave)
+    return padrao if v is None else v
+
+
+def frase_da_variacao(variacao):
+    """A nota contra a do mês anterior. Só há variação quando os DOIS meses
+    têm nota: sem um deles é "Sem dados" (não "0", nem "igual")."""
+    if variacao is None:
+        return (f'Variação sobre o mês anterior: {textos.SEM_DADOS} '
+                '(falta a nota de um dos dois meses para comparar).')
+    if variacao == 0:
+        return 'Nota igual à do mês anterior.'
+    pontos = textos.palavra(abs(variacao), 'ponto', 'pontos')
+    return (f"{'+' if variacao > 0 else ''}{_br(variacao)} {pontos} sobre o mês anterior")
+
+
+def sentido_da_variacao(variacao):
+    """``'sobe'``, ``'desce'``, ``'igual'`` ou None (sem comparação): a seta
+    que a tela desenha ao lado da variação."""
+    if variacao is None:
+        return None
+    return 'sobe' if variacao > 0 else 'desce' if variacao < 0 else 'igual'
+
+
+def frase_dos_chamados(d):
+    """Os chamados do mês numa frase, com a base de cada número."""
+    c = d['chamados']
+    fechado = periodo(d)['situacao'] == MES_FECHADO
+    partes = [textos.plural(c['abertos'], 'aberto no mês', 'abertos no mês'),
+              textos.plural(c['resolvidos'], 'resolvido', 'resolvidos')]
+    com_prazo = c.get('resolvidos_com_prazo')
+    if c['pct_no_prazo'] is not None:
+        base = f" ({c['no_prazo']} de {com_prazo} com prazo)" if com_prazo is not None else ''
+        partes.append(f"{_br(c['pct_no_prazo'], '%')} no prazo{base}")
+    elif c['resolvidos']:
+        partes.append(f'no prazo: {textos.SEM_DADOS} (nenhum dos resolvidos tinha prazo)')
+    else:
+        partes.append(f'no prazo: {textos.SEM_DADOS} (nenhum resolvido no mês)')
+    partes.append(f"tempo médio de solução {_br(c['tempo_medio_h'], ' h')}"
+                  if c['tempo_medio_h'] is not None
+                  else f'tempo médio de solução: {textos.SEM_DADOS}')
+    partes.append(f"{c['pendentes_no_fim']} em aberto "
+                  + ('no fim do mês' if fechado else 'até agora'))
+    # (Partes de uma frase, não níveis de um lugar: o separador da casa, sem
+    # a deduplicação de ``nomes.juntar``.)
+    return nomes.SEPARADOR.join(partes) + '.'
+
+
+def notas_dos_chamados(d):
+    """O que os números dos chamados medem — escrito na tela, no PDF e no
+    Excel. A lista traz a mesma base dos números."""
+    c = d['chamados']
+    notas = [NOTA_DO_PRAZO_DOS_CHAMADOS, NOTA_DO_TEMPO_MEDIO]
+    if c.get('lista_cortada'):
+        total = c.get('lista_total')
+        notas.append(
+            f'A lista mostra os primeiros {len(c["lista"])} '
+            + (f'de {total} chamados' if total else 'chamados')
+            + ' do mês; os números acima contam todos.')
+    return notas
+
+
+def frase_das_ncs(n):
+    if not n['total']:
+        return 'Nenhum item não conforme nos checklists do mês.'
+    return (textos.plural(n['total'], 'item não conforme', 'itens não conformes')
+            + ' nos checklists; '
+            + textos.plural(n['corrigidas'], 'já corrigido por chamado',
+                            'já corrigidos por chamado', nenhum='nenhum corrigido por chamado ainda')
+            + '.')
+
+
+ROTULO_DOS_AVISOS = 'Avisos pelo QR'
+
+
+def frase_dos_avisos(o):
+    if not o['total']:
+        return 'Nenhum aviso recebido no mês.'
+    medidos = o.get('medidos')
+    if o['pct_no_prazo'] is not None:
+        prazo = f"{_br(o['pct_no_prazo'], '%')} no prazo" + (
+            f" ({o['no_prazo']} de {medidos} com resultado)" if medidos is not None else '')
+    else:
+        prazo = f'no prazo: {textos.SEM_DADOS} (nenhum aviso com prazo teve resultado)'
+    tempo_medio = (f"tempo médio até resolver {o['tempo_medio_min']} min"
+                   if o['tempo_medio_min'] is not None
+                   else f'tempo médio até resolver: {textos.SEM_DADOS}')
+    return ', '.join([textos.plural(o['total'], 'recebido', 'recebidos'),
+                      textos.plural(o['resolvidas'], 'resolvido', 'resolvidos'),
+                      prazo, tempo_medio])
+
+
+def frase_das_visitas(v):
+    """"0 de 0 feitas" não diz nada: sem visita prevista, a frase diz isso."""
+    if not v['programadas']:
+        return 'Nenhuma visita prevista no mês.'
+    return (f"{textos.plural(v['feitas'], 'feita', 'feitas')} de "
+            f"{textos.plural(v['programadas'], 'prevista', 'previstas')}; "
+            + textos.plural(v['conformes'], 'sem nenhum item não conforme',
+                            'sem nenhum item não conforme'))
+
+
+def frase_das_cobrancas(cb):
+    if not cb['abertas']:
+        return 'Nenhuma cobrança aberta no mês.'
+    return (f"{textos.plural(cb['abertas'], 'aberta', 'abertas')}, "
+            f"{textos.plural(cb['respondidas'], 'respondida', 'respondidas')} "
+            f"({cb['no_prazo']} no prazo), "
+            f"{textos.plural(cb['encerradas'], 'encerrada', 'encerradas')}")
+
+
+def linhas_do_mes(d):
+    """A tabela "Avisos pelo QR, visitas e cobranças": [(o quê, a frase)]."""
+    return [(ROTULO_DOS_AVISOS, frase_dos_avisos(d['ocorrencias'])),
+            ('Visitas de supervisão', frase_das_visitas(d['visitas'])),
+            ('Cobranças do cliente', frase_das_cobrancas(d['cobrancas']))]
+
+
+def frase_dos_elogios(el):
+    """A média de estrelas só existe com avaliação: sem nenhuma é "Sem
+    dados" (a média de ninguém não é zero)."""
+    if not el or not el.get('total'):
+        return f'Média de estrelas: {textos.SEM_DADOS} — nenhuma avaliação pelo QR no mês.'
+    return (f"Média {_br(el['media'])} de 5 estrelas em "
+            f"{textos.plural(el['total'], 'avaliação', 'avaliações')} pelo QR dos pontos.")
+
+
+def frase_dos_pedidos_de_limpeza(el):
+    """Os pedidos de limpeza do público no mês, numa frase (teste 360-2).
+    ``None`` quando o relatório é de antes disto (sem a chave) ou não houve
+    pedido nenhum."""
+    p = (el or {}).get('pedidos_limpeza')
+    if not p or not p.get('total'):
+        return None
+    tempo_medio = (f' Tempo médio até concluir: {p["tempo_medio_min"]} min.'
+                   if p.get('tempo_medio_min') is not None
+                   else f' Tempo médio até concluir: {textos.SEM_DADOS} (nenhum concluído).')
+    return (f'Pedidos de limpeza pelo QR dos pontos: {p["total"]} no mês — '
+            + textos.plural(p['concluidos'], 'concluído pela equipe', 'concluídos pela equipe')
+            + f' e {p["abertos"]} em aberto.{tempo_medio}')
+
+
+def onde_do_elogio(texto):
+    """O "onde" do comentário, sem nome repetido — também o do relatório
+    liberado antes (o texto congelado é tratado na SAÍDA, o que está gravado
+    não muda)."""
+    return nomes.juntar(*str(texto or '').split(nomes.SEPARADOR))
+
+
+# ── O SLA dos avisos pelo QR em palavras ──────────────────────────────────
+# De onde vem o prazo (a chave é a de ``rotas.sla``: 'cliente', 'padrao',
+# 'sem_prazo'). "Sem prazo" aparece UMA vez, com o motivo e o que fazer —
+# a tela escrevia "sem prazo (sem prazo (decisão do cliente))".
+ORIGEM_DO_SLA = {'cliente': 'definido para este cliente', 'padrao': 'padrão do sistema',
+                 'sem_prazo': 'decisão do cliente'}
+MOTIVO_SEM_PRAZO = 'o cliente decidiu não ter prazo para este tipo de aviso'
+ACAO_SEM_PRAZO = ('Estes avisos não entram no cumprimento. Para medir, defina o prazo no '
+                  'cadastro do cliente (Cadastros › Clientes).')
+
+
+def sla_em_palavras(minutos, origem):
+    """O prazo de uma categoria como a tela e o Excel escrevem →
+    ``{'prazo', 'origem', 'sem_prazo', 'motivo', 'acao', 'texto'}``."""
+    from facilities.rotas import sla
+    de_onde = ORIGEM_DO_SLA.get(origem) or sla.ROTULO_DA_ORIGEM.get(origem, origem)
+    if not minutos:
+        return {'prazo': 'Sem prazo', 'origem': de_onde, 'sem_prazo': True,
+                'motivo': MOTIVO_SEM_PRAZO, 'acao': ACAO_SEM_PRAZO,
+                'texto': f'Sem prazo: {MOTIVO_SEM_PRAZO}. {ACAO_SEM_PRAZO}'}
+    prazo = sla.em_palavras(minutos)
+    return {'prazo': prazo, 'origem': de_onde, 'sem_prazo': False, 'motivo': None,
+            'acao': None, 'texto': f'{prazo} ({de_onde})'}
+
+
+PARCELAS_DO_SLA = (
+    ('no_prazo', 'resolvido no prazo', 'resolvidos no prazo'),
+    ('fora_do_prazo', 'resolvido fora do prazo', 'resolvidos fora do prazo'),
+    ('estourados', 'estourado em aberto', 'estourados em aberto'),
+    ('em_aberto_no_prazo', 'em aberto no prazo', 'em aberto no prazo'),
+    ('sem_prazo', 'sem prazo', 'sem prazo'),
+    ('legado', 'legado', 'legados'))
+
+
+def fechamento_do_sla(conta):
+    """A conta dos recebidos por extenso, com plural de verdade: "10
+    recebidos = 2 resolvidos no prazo + 1 resolvido fora do prazo + …". As
+    parcelas somam sempre os recebidos (as mesmas de ``rotas.sla.PARCELAS``)."""
+    return (textos.plural(conta['recebidos'], 'recebido', 'recebidos') + ' = '
+            + ' + '.join(textos.plural(conta[chave], um, varios)
+                         for chave, um, varios in PARCELAS_DO_SLA))
+
+
+def medidos_do_sla(conta):
+    """"3 de 4 no prazo" — ou, sem aviso com resultado, a frase que diz que
+    não há o que medir (nunca "0 de 0")."""
+    if not conta['medidos']:
+        return 'nada a medir: nenhum aviso com prazo teve resultado no período'
+    return f"{conta['no_prazo']} de {conta['medidos']} no prazo"
+
+
+def cabecalho(d):
+    """As linhas "Cliente: …", "Contrato: …", "Operação: …" do topo do
+    relatório (tela, PDF e Excel), por ``nomes.linhas_da_hierarquia`` — cada
+    nível com o nome dele, sem repetir. Serve ao relatório congelado antigo
+    (sem ``contrato``)."""
+    return nomes.linhas_da_hierarquia(d.get('cliente'), d.get('contrato'), d['local'].name)
+
+
+def periodo(d):
+    """A situação do mês do relatório NA HORA em que os números foram
+    apurados (``gerado_em``): o congelado, liberado com o mês fechado, diz
+    "Mês fechado"; a prévia do mês de hoje diz até que dia vai."""
+    gerado = d.get('gerado_em')
+    hoje = tempo.local(gerado).date() if gerado else tempo.hoje()
+    return periodo_do_mes(d['mes'], hoje)
 
 
 # ── As fotos ──────────────────────────────────────────────────────────────
@@ -496,8 +814,8 @@ def candidatas(local_id, primeiro):
                   .order_by(Execucao.concluida_em).all()):
         fotos.append({'ref': f'execucao:{f.id}', 'tipo': 'execucao', 'id': f.id,
                       'momento': f.momento, 'grupo': ex.ponto.ambiente.nome,
-                      'legenda': f'{ex.ponto.ambiente.nome} · {ex.ponto.nome} · '
-                                 f'{ex.versao.modelo.nome} · {tempo.fmt(ex.concluida_em)}',
+                      'legenda': nomes.juntar(nomes.onde(ex.ponto), ex.versao.modelo.nome,
+                                              tempo.fmt(ex.concluida_em)),
                       'quando': ex.concluida_em})
     for a, ch in (db.session.query(ChamadoAnexo, Chamado)
                   .join(Chamado, Chamado.id == ChamadoAnexo.chamado_id)
@@ -508,8 +826,8 @@ def candidatas(local_id, primeiro):
             continue
         fotos.append({'ref': f'chamado:{a.id}', 'tipo': 'chamado', 'id': a.id,
                       'momento': a.momento, 'grupo': ch.numero,
-                      'legenda': f'{ch.numero} · {ch.titulo} · '
-                                 f'{"depois" if a.momento == "depois" else "antes"}',
+                      'legenda': nomes.juntar(
+                          ch.numero, ch.titulo, 'depois' if a.momento == 'depois' else 'antes'),
                       'quando': ch.resolvido_em})
     for f, v in (db.session.query(VisitaFoto, Visita)
                  .join(Visita, Visita.id == VisitaFoto.visita_id)
@@ -518,8 +836,8 @@ def candidatas(local_id, primeiro):
                  .order_by(Visita.feita_em).all()):
         fotos.append({'ref': f'visita:{f.id}', 'tipo': 'visita', 'id': f.id,
                       'momento': f.momento, 'grupo': f'visita-{v.id}',
-                      'legenda': f'Visita de supervisão · {v.programada.nome} · '
-                                 f'{tempo.fmt(v.feita_em)}',
+                      'legenda': nomes.juntar('Visita de supervisão', v.programada.nome,
+                                              tempo.fmt(v.feita_em)),
                       'quando': v.feita_em})
     return fotos
 
@@ -572,7 +890,7 @@ def fotos_do_relatorio(rel, fotos):
 
 def escolher_fotos(local_id, primeiro, refs, user):
     if not user.e_gestao():
-        raise RegraDoRelatorio('Quem escolhe as fotos é a gestão do contrato.', 403)
+        raise RegraDoRelatorio('Quem escolhe as fotos é a gestão da operação.', 403)
     validas = {f['ref'] for f in candidatas(local_id, primeiro)}
     refs = [r for r in dict.fromkeys(refs) if r in validas]
     if len(refs) > FOTOS_MAX:
@@ -584,7 +902,7 @@ def escolher_fotos(local_id, primeiro, refs, user):
 
 def salvar_recado(local_id, primeiro, texto, user):
     if not user.e_gestao():
-        raise RegraDoRelatorio('O recado ao cliente é da gestão do contrato.', 403)
+        raise RegraDoRelatorio('O recado ao cliente é da gestão da operação.', 403)
     rel = relatorio_do_mes(local_id, primeiro, criar=True)
     rel.recado = (texto or '').strip()[:1500] or None
     return rel
@@ -691,7 +1009,7 @@ def mudancas(rel, atual):
         ('Chamados resolvidos', antes['chamados']['resolvidos'],
          atual['chamados']['resolvidos']),
         ('Não conformidades', antes['ncs']['total'], atual['ncs']['total']),
-        ('Avisos do público', antes['ocorrencias']['total'], atual['ocorrencias']['total']),
+        ('Avisos pelo QR', antes['ocorrencias']['total'], atual['ocorrencias']['total']),
         # Relatório liberado antes dos elogios existirem: sem a chave.
         ('Elogios do público', (antes.get('elogios') or {}).get('total'),
          (atual.get('elogios') or {}).get('total')),

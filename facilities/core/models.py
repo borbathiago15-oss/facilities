@@ -104,13 +104,17 @@ user_clients = db.Table(
 
 
 class Client(db.Model):
-    """Um LOCAL da operação (na origem, o "contrato"): o armazém, a loja, a sede.
+    """Na tela, a OPERAÇÃO: a frente de serviço dentro do contrato — o
+    armazém, a loja, a sede ("Armazém 1", "Swap"). Até 27/12/2026 a tela a
+    chamava de "local" (e, em alguns módulos, de "contrato" ou "centro de
+    custo"); a decisão do dono foi Cliente › Contrato › Operação.
 
-    O nome interno (``clients``, ``client_id``) vem do Trino e não muda. Desde
-    a Fase 1 o local pertence a um cliente (``contratante_id``, ver
-    ``facilities/cadastros/models.py``) e fica num estado; o ``cost_center``
-    é o SUBCENTRO de custo do local (o centro pai é do cliente). Os dois
-    campos são opcionais: local antigo, sem cliente, funciona como antes.
+    O nome interno (``clients``, ``client_id``) vem do Trino e não muda. A
+    operação pertence a um cliente (``contratante_id``) e, dentro dele, a um
+    contrato (``contrato_id``, ver ``facilities/cadastros/models.py``), e
+    fica num estado; o ``cost_center`` é o SUBCENTRO de custo da operação (o
+    centro pai é do cliente). Os campos são opcionais: a operação antiga, sem
+    cliente, funciona como antes — e não tem contrato.
     """
     __tablename__ = 'clients'
     id = db.Column(db.Integer, primary_key=True)
@@ -126,6 +130,15 @@ class Client(db.Model):
                                nullable=True, index=True)
     estado_id = db.Column(db.Integer, db.ForeignKey('estados.id', ondelete='RESTRICT'),
                           nullable=True, index=True)
+    # O contrato que agrupa esta operação (27/12/2026). Sempre do mesmo
+    # cliente de ``contratante_id``; vazio só na operação sem cliente.
+    contrato_id = db.Column(db.Integer, db.ForeignKey('contratos.id', ondelete='RESTRICT'),
+                            nullable=True, index=True)
+    # Operação de TESTE (teste de persona, 27/12/2026): fica fora de todo
+    # indicador, contagem e relatório — como as de um cliente de teste
+    # (``facilities/de_teste.py``).
+    de_teste = db.Column(db.Boolean, default=False, nullable=False,
+                         server_default=db.false())
     # GPS na leitura do QR (decisões do dono, 27/10/2026): a posição do local,
     # marcada pela gestão NO local ("Marcar a posição deste local"), e o raio
     # em metros (vazio = o padrão de ``rotas.gps.RAIO_PADRAO_M``).
@@ -138,6 +151,7 @@ class Client(db.Model):
 
     responsavel = db.relationship('User', foreign_keys=[responsible_user_id])
     contratante = db.relationship('Contratante', backref='locais')
+    contrato = db.relationship('Contrato', backref='operacoes')
     estado = db.relationship('Estado')
 
     def to_dict(self):

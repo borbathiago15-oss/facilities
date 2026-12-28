@@ -504,7 +504,7 @@ def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado
     c, cid = montado['c'], montado['cid']
     j = enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {
         'areas': 'Banheiro 01, Banheiro 02; Copa\tRecepção\nVestiário'})
-    assert frases(j) == ['5 área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.']
+    assert frases(j) == ['5 áreas cadastradas, cada uma com o seu QR e o seu checklist.']
     areas = _areas(app_module, cid)
     assert set(areas) == {'Banheiro 01', 'Banheiro 02', 'Copa', 'Recepção', 'Vestiário'}
     # Cada uma com o SEU checklist — o que só acontece com o nome separado.
@@ -514,7 +514,7 @@ def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado
     # O nome repetido continua recusando o lote inteiro, também separado por vírgula.
     j = enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {'areas': 'Doca 1, copa'},
                status=400)
-    assert j['error'].startswith('Já existe neste centro de custo: copa.')
+    assert j['error'].startswith('Já existe nesta operação: copa.')
     assert 'Doca 1' not in _areas(app_module, cid)
 
 

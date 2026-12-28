@@ -296,6 +296,55 @@ def test_o_pdf_do_relatorio_por_area_continua_pdf(mestre, piso, recife):
     assert 'Expedi' in r.headers.get('Content-Disposition', '')
 
 
+def test_os_numeros_de_pendencia_respeitam_o_filtro_de_area(mestre, piso, recife):
+    """Com "Expedição" escolhida, o cartão, a lista e a curva de pendências
+    contam a fila DA Expedição (mais as da operação inteira, deixadas pela
+    gestão) — antes somavam as do Almoxarifado ao lado de uma aderência que
+    era só da Expedição."""
+    assert _lancar(piso, recife, 'Expedição', pendencias=[
+        {'titulo': 'Doca 2 travada', 'prioridade': 'alta'}]).status_code == 201
+    assert _lancar(piso, recife, 'Almoxarifado', pendencias=[
+        {'titulo': 'Prateleira solta', 'prioridade': 'alta'}]).status_code == 201
+    r = mestre.post('/passagem-de-turno/api/pendencias', json={
+        'client_id': recife['client_id'], 'titulo': 'Vistoria do cliente',
+        'prioridade': 'alta'})
+    assert r.status_code == 201
+    base = f'/api/v1/passagem/painel?client_id={recife["client_id"]}&periodo=hoje'
+
+    def numeros(area=None):
+        d = ler(mestre, base + (f'&area_id={area}' if area else ''))['dados']
+        return (sorted(x['titulo'] for x in d['criticas']), d['n_criticas'],
+                d['resolucao']['abertas'], d['burndown']['criadas'][-1])
+
+    assert numeros() == (['Doca 2 travada', 'Prateleira solta', 'Vistoria do cliente'], 3, 3, 3)
+    assert numeros(recife['areas']['Expedição']['area']) == (
+        ['Doca 2 travada', 'Vistoria do cliente'], 2, 2, 2)
+    assert numeros(recife['areas']['Almoxarifado']['area']) == (
+        ['Prateleira solta', 'Vistoria do cliente'], 2, 2, 2)
+    # A regra, direto: ``do_recorte`` — a da gestão (sem turno) vale para todas.
+    with mestre.application.app_context():
+        from facilities.passagem.models import DiarioPendencia
+        todas = DiarioPendencia.query.all()
+        da_expedicao = an.do_recorte(todas, recife['areas']['Expedição']['area'])
+        assert sorted(p.titulo for p in da_expedicao) == ['Doca 2 travada', 'Vistoria do cliente']
+        assert len(an.do_recorte(todas)) == 3
+        assert len(an.do_recorte(todas, turno='Turno que não existe')) == 1
+
+
+def test_a_area_conta_so_os_modelos_ativos(app_module, mestre, recife):
+    """Modelo desativado não entra na contagem que a tela mostra
+    (``modelos_ativos``); o total (``modelos``) continua dizendo quantos
+    dependem da área."""
+    with app_module.app.app_context():
+        cfg = app_module.db.session.get(DiarioConfiguracao,
+                                        recife['areas']['Expedição']['cfg'])
+        cfg.ativo = False
+        app_module.db.session.commit()
+    tela = ler(mestre, f'/api/v1/passagem/configuracao?client_id={recife["client_id"]}')
+    assert {a['nome']: (a['modelos'], a['modelos_ativos']) for a in tela['areas']} == {
+        'Almoxarifado': (1, 1), 'Expedição': (1, 0)}
+
+
 # ── A tela de quem lança ─────────────────────────────────────────────────
 
 def test_a_tela_de_passagem_oferece_as_areas(piso, recife):
@@ -360,12 +409,13 @@ def test_area_sem_modelo_nao_e_oferecida_a_quem_lanca(app_module, mestre, piso,
 
 def test_o_cadastro_lista_as_areas_com_quantos_modelos_amparam(mestre, recife):
     tela = ler(mestre, f'/api/v1/passagem/configuracao?client_id={recife["client_id"]}')
-    # "Áreas deste contrato": cada uma com quantos modelos ampara.
+    # "Áreas desta operação": cada uma com quantos modelos ampara — e quantos
+    # deles estão ATIVOS (modelo desativado não entra na conta da tela).
     assert tela['areas'] == [
         {'id': recife['areas']['Almoxarifado']['area'], 'nome': 'Almoxarifado',
-         'ativo': True, 'modelos': 1},
+         'ativo': True, 'modelos': 1, 'modelos_ativos': 1},
         {'id': recife['areas']['Expedição']['area'], 'nome': 'Expedição',
-         'ativo': True, 'modelos': 1}]
+         'ativo': True, 'modelos': 1, 'modelos_ativos': 1}]
     # Um segundo modelo na Expedição conta para ela, e só para ela.
     r = mestre.post('/passagem-de-turno/api/configuracoes', json={
         'client_id': recife['client_id'], 'nome': 'Expedição — noite',

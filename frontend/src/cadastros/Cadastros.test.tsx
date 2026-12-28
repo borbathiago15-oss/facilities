@@ -294,7 +294,7 @@ describe('o convite', () => {
   });
 
   it('quem já trabalha aqui: mostra os locais da pessoa e deixa a gestão mudar', async () => {
-    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
+    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Operações de Rui atualizadas: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
     const d = equipe();
     d.equipe = [
       { id: 7, nome: 'Rui', perfil: 'Encarregado', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
@@ -393,7 +393,7 @@ describe('o convite', () => {
 
 describe('quem configura a passagem (R10)', () => {
   it('a gestão autoriza e retira, pessoa a pessoa, pelo mesmo caminho da tela antiga', async () => {
-    resposta = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Eva agora pode configurar a passagem de turno dos locais dele.' }], destino: '/novo/convites' } };
+    resposta = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Eva agora pode configurar a passagem de turno das operações em que trabalha.' }], destino: '/novo/convites' } };
     abrir(<Convites dados={{ convites: [], encarregados: [
       { id: 7, nome: 'Eva', locais: 'CD 9', autorizado: false },
       { id: 8, nome: 'Rui', locais: 'CD 9, CD 10', autorizado: true },

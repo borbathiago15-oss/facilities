@@ -21,8 +21,11 @@ def test_passagem_e_chamados_abrem_igual_com_e_sem_cliente(app_module, auth_clie
     assert {x['id'] for x in ler(auth_client, '/api/v1/chamados/')['contratos']} >= {com, sem}
     abertos = {}
     for cid, titulo, categoria in ((sem, 'Lâmpada', 'eletrica'), (com, 'Torneira', 'hidraulica')):
+        # Sem ninguém na rota nem encarregado, o chamado pede a fila de
+        # atendimento (a regra é a mesma na operação com e sem cliente).
         d = enviar(auth_client, '/api/v1/chamados/', {
-            'client_id': cid, 'titulo': titulo, 'prioridade': 'media', 'categoria': categoria})
+            'client_id': cid, 'titulo': titulo, 'prioridade': 'media', 'categoria': categoria,
+            'fila': 'manutencao'})
         abertos[cid] = int(d['destino'].rsplit('/', 1)[1])
         assert d['destino'] == f'/novo/chamados/{abertos[cid]}'
     with app_module.app.app_context():

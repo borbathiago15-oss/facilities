@@ -21,6 +21,11 @@ O banco é ZERADO (precisa ter "test" no nome). O ensaio:
 7. ``ensaiar_clientes_do_estresse_4``: os três clientes do teste de estresse
    4 semeados antes de ``b7e4d2a9c1f3`` — só os vazios saem, com quarentena,
    trilha e aviso; a volta devolve as linhas; a segunda ida dá o mesmo.
+8. ``_conferir_contratos`` (``c3f9a1d5e7b2``, Cliente › Contrato › Operação):
+   depois da ida, cada cliente tem o contrato único, toda operação com
+   cliente está num contrato desse cliente e nenhum chamado em aberto ficou
+   sem responsável e sem fila; o segundo contrato e a fila trocados à mão
+   (``SEMENTES_DEPOIS_DA_CIFRA``) voltam iguais da volta e ida.
 
 Sai com código 1 e diz a tabela quando algo se perde.
 """
@@ -364,6 +369,24 @@ SEMENTES_DEPOIS_DA_CIFRA = [
     "now(),'voltou',true,3 FROM users u WHERE u.name='Gerente'",
     "INSERT INTO ver_como_registros (admin_id,pessoa_id,perfil,iniciado_em,pode_agir,envios) "
     "SELECT u.id,u.id,'encarregado',now(),false,0 FROM users u WHERE u.name='Gerente'",
+    # Cliente › Contrato › Operação (27/12/2026): a migração já deu ao cliente
+    # o contrato único. Aqui entra um SEGUNDO contrato, com a operação passada
+    # para ele à mão, e a fila do chamado trocada — a volta e a ida têm de
+    # devolver exatamente isto, e não o que a migração preencheria sozinha.
+    "INSERT INTO contratos (contratante_id,nome,is_active,created_at) "
+    "SELECT id,'Frio 2026',true,now() FROM contratantes WHERE nome='Grupo GL'",
+    "UPDATE clients SET contrato_id=(SELECT id FROM contratos WHERE nome='Frio 2026') "
+    "WHERE name='GL Armazém 1'",
+    "UPDATE chamados SET fila='seguranca'",
+    # Registros de teste fora dos indicadores: um cliente de teste marcado à
+    # mão e uma operação de teste — a volta e a ida devolvem as duas marcas.
+    "INSERT INTO contratantes (empresa_id,nome,is_active,created_at,mostrar_nome_executor,"
+    "de_teste) SELECT empresa_id,'Cliente de treinamento',true,now(),false,true "
+    "FROM contratantes WHERE nome='Grupo GL'",
+    "INSERT INTO contratos (contratante_id,nome,is_active,created_at) "
+    "SELECT id,nome,true,now() FROM contratantes WHERE nome='Cliente de treinamento'",
+    "INSERT INTO clients (name,is_active,is_deleted,de_teste) "
+    "VALUES ('Operação de treinamento',true,false,true)",
 ]
 
 
@@ -412,6 +435,33 @@ def _sem_campo_aberto(engine):
         raise SystemExit(f'Campos sensíveis em texto aberto depois da cifra: {faltando}')
 
 
+def _conferir_contratos(engine):
+    """O que ``c3f9a1d5e7b2`` preenche: cada cliente com o contrato único (de
+    mesmo nome), toda operação com cliente dentro de um contrato DESSE
+    cliente, e o chamado em aberto sem responsável com fila."""
+    with engine.connect() as c:
+        sem_contrato = c.execute(sa.text(
+            'SELECT count(*) FROM contratantes k WHERE NOT EXISTS (SELECT 1 FROM contratos x '
+            'WHERE x.contratante_id = k.id AND lower(x.nome) = lower(k.nome))')).scalar()
+        fora = c.execute(sa.text(
+            'SELECT count(*) FROM clients o LEFT JOIN contratos x ON x.id = o.contrato_id '
+            'WHERE (o.contratante_id IS NOT NULL AND (x.id IS NULL '
+            'OR x.contratante_id <> o.contratante_id)) '
+            'OR (o.contratante_id IS NULL AND o.contrato_id IS NOT NULL)')).scalar()
+        sem_fila = c.execute(sa.text(
+            "SELECT count(*) FROM chamados WHERE responsavel_id IS NULL AND fila IS NULL "
+            "AND status IN ('aberto','em_atendimento','aguardando')")).scalar()
+        operacoes = c.execute(sa.text(
+            'SELECT count(*) FROM clients WHERE contrato_id IS NOT NULL')).scalar()
+    if sem_contrato or fora or sem_fila or not operacoes:
+        raise SystemExit(f'Contratos: {sem_contrato} cliente(s) sem o contrato único, '
+                         f'{fora} operação(ões) fora do contrato do cliente dela, '
+                         f'{sem_fila} chamado(s) em aberto sem responsável e sem fila, '
+                         f'{operacoes} operação(ões) com contrato.')
+    print('ok: cada cliente com o contrato único, as operações dentro dele, '
+          'e nenhum chamado em aberto sem responsável e sem fila')
+
+
 def ensaiar(url, sementes=SEMENTES, sementes_depois=SEMENTES_DEPOIS_DA_CIFRA):
     nome = sa.engine.make_url(url).database or ''
     if 'test' not in nome.lower():
@@ -427,6 +477,7 @@ def ensaiar(url, sementes=SEMENTES, sementes_depois=SEMENTES_DEPOIS_DA_CIFRA):
             c.execute(sa.text(sql))
     _flask('upgrade', url=url)
     _sem_campo_aberto(engine)
+    _conferir_contratos(engine)
     with engine.begin() as c:
         for sql in sementes_depois:
             c.execute(sa.text(sql))

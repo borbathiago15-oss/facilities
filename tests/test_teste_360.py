@@ -229,24 +229,24 @@ def test_gestao_muda_os_locais_de_quem_ja_trabalha_no_local(app_module, equipe_d
     r = fabrica.enviar(c, f"{NC}/{e['shopping']}/equipe/{enc}/locais",
                        {'locais': [str(e['shopping']), str(e['hospital'])]})
     assert fabrica.frases(r) == [
-        'Locais de Encarregado T360 atualizados: Hospital Norte, Shopping Centro.']
+        'Operações de Encarregado T360 atualizadas: Hospital Norte, Shopping Centro.']
     assert r['destino'] == f"/novo/novo-contrato/{e['shopping']}/equipe"
     assert sorted(_na_equipe(c, e['shopping'], enc)['locais']) == sorted(
         [e['shopping'], e['hospital']])
     with app_module.app.app_context():
         # A pessoa fica sabendo que os locais dela mudaram.
-        aviso = Notification.query.filter_by(user_id=enc, title='Os seus locais mudaram').one()
+        aviso = Notification.query.filter_by(user_id=enc, title='As suas operações mudaram').one()
         assert 'Gerente T360' in aviso.message and 'Hospital Norte' in aviso.message
     # Sem mudança: diz que já eram estes, sem aviso novo.
     r = fabrica.enviar(c, f"{NC}/{e['shopping']}/equipe/{enc}/locais",
                        {'locais': [str(e['shopping']), str(e['hospital'])]})
-    assert fabrica.frases(r) == ['Os locais de Encarregado T360 já eram estes.']
+    assert fabrica.frases(r) == ['As operações de Encarregado T360 já eram estas.']
     # Tira um: fica só o Hospital (e some da equipe do Shopping).
     fabrica.enviar(c, f"{NC}/{e['shopping']}/equipe/{enc}/locais", {'locais': [str(e['hospital'])]})
     with app_module.app.app_context():
         assert [x.name for x in db.session.get(User, enc).clients] == ['Hospital Norte']
         assert Notification.query.filter_by(user_id=enc,
-                                            title='Os seus locais mudaram').count() == 2
+                                            title='As suas operações mudaram').count() == 2
 
 
 def test_gestao_so_mexe_nos_locais_da_carteira_dela(app_module, equipe_do_gerente):
@@ -256,7 +256,7 @@ def test_gestao_so_mexe_nos_locais_da_carteira_dela(app_module, equipe_do_gerent
     url = f"{NC}/{e['shopping']}/equipe/{enc}/locais"
     # Local que não é do gerente: recusa, e nada muda.
     r = fabrica.enviar(c, url, {'locais': [str(e['shopping']), str(e['sul'])]}, status=400)
-    assert r['error'] == 'Um dos locais escolhidos não está entre os seus.'
+    assert r['error'] == 'Uma das operações escolhidas não está entre as suas.'
     # Sem nenhum local: recusa (quem trabalha por local fica com ao menos um).
     r = fabrica.enviar(c, url, {}, status=400)
     assert 'precisa ficar com ao menos um local' in r['error']
@@ -315,13 +315,13 @@ def test_gestao_inclui_no_local_quem_ja_tem_acesso(app_module, equipe_do_gerente
     assert 'Incluir quem já tem acesso' in r['error']
     r = fabrica.enviar(c, url, {'email': 'T360.Tec@trino.com '})
     assert fabrica.frases(r) == [
-        'Técnico T360 agora também vê Hospital Norte e recebe os avisos deste local. '
+        'Técnico T360 agora também vê Hospital Norte e recebe os avisos desta operação. '
         'Não precisa de convite: ela continua entrando com a senha dela.']
     with app_module.app.app_context():
         assert sorted(x.name for x in db.session.get(User, tec).clients) == [
             'Condomínio Sul', 'Hospital Norte']
     assert fabrica.frases(fabrica.enviar(c, url, {'email': 't360.tec@trino.com'})) == [
-        'Técnico T360 já tinha este local.']
+        'Técnico T360 já tinha esta operação.']
     # Quem não existe, e o perfil que não é por local marcado.
     r = fabrica.enviar(c, url, {'email': 'ninguem.t360@trino.com'}, status=400)
     assert r['error'].startswith('Não há ninguém com este e-mail no sistema.')

@@ -48,7 +48,8 @@ def test_admin_cadastra_empresa_cliente_estado_e_liga_o_local(app_module, auth_c
         mg = Estado.query.filter_by(sigla='MG').one().id
     j = fabrica.enviar(auth_client, f'{API}/clientes', {'nome': 'Grupo GL', 'empresa_id': emp,
                                                         'centro_custo': 'GL'})
-    assert fabrica.frases(j) == ['Cliente Grupo GL cadastrado. Agora ligue os locais dele em Locais.']
+    assert fabrica.frases(j) == [
+        'Cliente Grupo GL cadastrado. Agora ligue as operações dele em Operações.']
     j = fabrica.enviar(auth_client, f'{API}/estados/{mg}/ativo', {'ativo': '1'})
     assert fabrica.frases(j) == ['Minas Gerais ativado.']
     with app_module.app.app_context():
@@ -57,7 +58,7 @@ def test_admin_cadastra_empresa_cliente_estado_e_liga_o_local(app_module, auth_c
     j = fabrica.enviar(auth_client, '/api/v1/admin/contratos', {
         'name': 'GL — Armazém 2', 'cost_center': 'GL-02', 'contratante_id': cli,
         'estado_id': mg})
-    assert fabrica.frases(j)[0].startswith('Local GL — Armazém 2 cadastrado.')
+    assert fabrica.frases(j)[0].startswith('Operação GL — Armazém 2 cadastrada.')
     assert j['destino'] == '/novo/admin/contratos'
     with app_module.app.app_context():
         from app import Client
@@ -70,10 +71,22 @@ def test_admin_cadastra_empresa_cliente_estado_e_liga_o_local(app_module, auth_c
     [na_tela] = [x for x in d['locais'] if x['id'] == lid]
     assert (na_tela['nome'], na_tela['cliente'], na_tela['estado'], na_tela['centro_de_custo']) == \
         ('GL — Armazém 2', 'Grupo GL', 'MG', 'GL-02')
-    assert {'id': cli, 'nome': 'Grupo GL', 'ativo': True} in d['clientes']
-    # E os cadastros do grupo, o cliente com o local dele.
+    # Cliente › Contrato › Operação: a operação nova caiu no contrato único do
+    # cliente (o de mesmo nome), e a tela recebe o contrato dela.
+    assert (na_tela['contrato'], na_tela['de_teste'], na_tela['pessoas']) == ('Grupo GL', False, 0)
+    [do_admin] = [x for x in d['clientes'] if x['id'] == cli]
+    assert (do_admin['nome'], do_admin['ativo']) == ('Grupo GL', True)
+    [unico] = do_admin['contratos']
+    assert unico == {'id': na_tela['contrato_id'], 'nome': 'Grupo GL', 'unico': True}
+    assert do_admin['contrato_padrao_id'] == unico['id']
+    # E os cadastros do grupo, o cliente com a operação dele, dentro do contrato.
     [gl] = [x for x in fabrica.ler(auth_client, f'{API}/clientes')['clientes'] if x['id'] == cli]
-    assert gl['locais'] == [{'id': lid, 'nome': 'GL — Armazém 2', 'estado': 'MG'}]
+    [op] = gl['locais']
+    assert (op['id'], op['nome'], op['estado'], op['ativo'], op['contrato'], op['pessoas']) == \
+        (lid, 'GL — Armazém 2', 'MG', True, 'Grupo GL', 0)
+    [k] = gl['contratos']
+    assert (k['nome'], k['ativo'], k['unico']) == ('Grupo GL', True, True)
+    assert [o['id'] for o in k['operacoes']] == [lid]
 
 
 def test_local_aceita_qualquer_estado_e_ele_entra_em_uso(app_module, auth_client):
@@ -93,7 +106,7 @@ def test_local_aceita_qualquer_estado_e_ele_entra_em_uso(app_module, auth_client
     # O estado que não existe continua recusado.
     j = fabrica.enviar(auth_client, '/api/v1/admin/contratos',
                        {'name': 'Local em lugar nenhum', 'estado_id': 99999}, status=400)
-    assert j['error'] == 'Escolha o estado do local.'
+    assert j['error'] == 'Escolha o estado da operação.'
     assert j['destino'] == '/novo/admin/contratos'
     with app_module.app.app_context():
         assert Client.query.filter_by(name='Local em lugar nenhum').first() is None
@@ -102,7 +115,7 @@ def test_local_aceita_qualquer_estado_e_ele_entra_em_uso(app_module, auth_client
 def test_local_sem_cliente_continua_valendo(app_module, auth_client):
     j = fabrica.enviar(auth_client, '/api/v1/admin/contratos',
                        {'name': 'Local antigo sem cliente'})
-    assert fabrica.frases(j)[0].startswith('Local Local antigo sem cliente cadastrado.')
+    assert fabrica.frases(j)[0].startswith('Operação Local antigo sem cliente cadastrada.')
     with app_module.app.app_context():
         from app import Client
         loc = Client.query.filter_by(name='Local antigo sem cliente').one()
@@ -295,12 +308,17 @@ def test_menu_mostra_cadastros_para_a_gestao(app_module, auth_client):
             Estado.query.filter_by(is_active=True).count()) == (1, 1, 1)
         ativos = {c.id for c in Client.query.filter_by(is_active=True, is_deleted=False)}
     assert ativos and ativos <= {x['id'] for x in d['locais']}
-    assert {'id': ids['local'], 'nome': 'Shopping Centro', 'cliente': 'Grupo GL',
-            'estado': 'BA'} in d['locais']
+    [shopping] = [x for x in d['locais'] if x['id'] == ids['local']]
+    assert shopping == {'id': ids['local'], 'nome': 'Shopping Centro', 'cliente': 'Grupo GL',
+                        'estado': 'BA', 'contrato': 'Grupo GL',
+                        'contrato_id': shopping['contrato_id'], 'de_teste': False,
+                        'de_teste_marcada': False, 'selo_de_teste': None}
+    # O que a tela escreve na conta: só os ativos (aqui, todos).
+    assert (d['n_empresas_ativas'], d['n_clientes_ativos']) == (1, 1)
     menu = {i['rotulo']: i['url'] for g in fabrica.ler(auth_client, '/api/v1/eu')['menu']
             if g['titulo'] == 'Cadastros' for i in g['itens']}
     assert menu['Empresas do grupo'] == '/novo/cadastros/empresas'
-    assert menu['Estrutura e QR dos locais'] == '/novo/cadastros/'
+    assert menu['Estrutura e QR das operações'] == '/novo/cadastros/'
 
 
 def test_mudar_de_ambiente_pela_tela(app_module, auth_client):

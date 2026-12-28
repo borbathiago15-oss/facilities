@@ -1,6 +1,6 @@
 // As folhas que sobem de baixo (a mesma .fc-folha da tela antiga): por que
 // foi a outra área (troca de área, 27/10/2026) e por que um item "Não deu"
-// ("Faltou material" abre o catálogo do local; "Outro" pede o texto).
+// ("Faltou material" abre o catálogo da operação; "Outro" pede o texto).
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DadosDoTurno, ItemDoChecklist, MotivoNaoDeu, Troca } from './tipos';

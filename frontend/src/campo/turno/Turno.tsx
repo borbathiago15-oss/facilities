@@ -2,12 +2,14 @@
 // para React; a tela antiga era static/js/rotas-turno.js, com o mesmo
 // comportamento e as mesmas chaves no aparelho).
 //
-//   /novo/app/turno              → um cartão por local ("ler o QR da entrada" /
-//                                  "Você está no X — Ver o turno")
-//   /novo/app/turno?local=<id>   → o turno de hoje DAQUELE local
-//   /novo/app/turno?ponto=<QR>   → QR da ENTRADA: registra a chegada e abre o
-//                                  turno do local; QR comum: abre DIRETO no que
-//                                  é para fazer agora ali (foto do antes → um
+//   /novo/app/turno              → um cartão por operação ("ler o QR da
+//                                  entrada" / "Você está em: X — Ver o turno")
+//   /novo/app/turno?local=<id>   → o turno de hoje DAQUELA operação
+//   /novo/app/turno?ponto=<QR>   → QR da ENTRADA: abre "Confirmar chegada" (ler
+//                                  o QR não registra nada: só o toque no botão,
+//                                  com a localização válida — ``../gps.ts``) e,
+//                                  confirmada, o turno; QR comum: abre DIRETO no
+//                                  que é para fazer agora ali (foto do antes → um
 //                                  check por item → foto do depois → Pronto)
 //
 // Com sinal, a hora da leitura é a do SERVIDOR (o selo de /app/api/leitura).
@@ -19,12 +21,17 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router';
 import { enviarBruto } from '../../api';
+import { acha, CampoBusca, SemResultado } from '../../Busca';
+import { juntar } from '../../nomes';
+import { plural } from '../../textos';
+import { type Gps, gpsSemLocalizacao, gpsValido, obterGps, semLocalizacao } from '../gps';
 import { Execucao, type Envio } from './Execucao';
 import { FolhaTroca, type Material } from './Folhas';
 import {
-  apagarMarcasVencidas, chaveFeitas, chegadaDe, desdeQuando, exigeChegada, feitasNoAparelho, gravarJson,
-  guardarTroca, hora, lerTroca, limparTroca, localDe, marcarChegadaLocal, marcarFeita, regrasDoTurno,
-  type RegrasDoTurno, versoesDe,
+  apagarMarcasVencidas, chaveFeitas, chegadaDe, desdeQuando, diaDosDados, exigeChegada, feitasNoAparelho,
+  fraseDoChamado, gravarJson, guardarTroca, hora, horaComDia, lerTroca, limparTroca, linha, localDe,
+  marcarChegadaLocal, marcarFeita, ondeDe, ondeDoPonto, quandoChegou, regrasDoTurno, resumoDasTarefas,
+  type RegrasDoTurno, todasDeHoje, versoesDe,
 } from './regras';
 import type {
   DadosDoTurno, LocalDaCarteira, OcorrenciaDoPonto, Ponto, Preventiva, Tarefa, Troca, Versao,
@@ -32,7 +39,6 @@ import type {
 
 const LER_QR = '/app/ler-qr';
 
-type Gps = { lat?: number; lng?: number; precisao?: number; erro?: string };
 type Leitura = {
   ponto: string; selo: string | null; lido_em: string; comCamera: boolean; gps: Gps | null;
   pronta: Promise<string | null>; gpsPronta: Promise<Gps>;
@@ -48,7 +54,11 @@ type Tela =
   | { tipo: 'locais' }
   | { tipo: 'turno'; localId: string; mensagem?: string }
   | { tipo: 'chegada'; nome: string; entrada_nome?: string | null }
-  | { tipo: 'registrando' }
+  // Leu o QR da entrada: a chegada só é registrada no toque em "Confirmar".
+  | { tipo: 'confirmar_chegada'; codigo: string }
+  // Sem localização válida: o motivo, o que fazer e o caminho "sem localização".
+  | { tipo: 'sem_gps'; codigo: string; motivo: string; acao: string; recusa?: string }
+  | { tipo: 'registrando'; texto?: string }
   | { tipo: 'ponto_desconhecido' }
   | { tipo: 'ponto'; codigo: string }
   | { tipo: 'execucao' }
@@ -67,23 +77,15 @@ const NA_LISTA = ['locais', 'turno'];
 const NA_EXECUCAO = ['execucao', 'nao_realizada'];
 
 // GPS na leitura do QR (27/10/2026): a posição do celular SÓ neste instante,
-// para mostrar que a leitura foi no local. Nunca trava: sem resposta em 10 s,
-// sem permissão ou sem GPS, a leitura segue "sem GPS".
-function obterGps(): Promise<Gps> {
-  if (!navigator.geolocation) return Promise.resolve({ erro: 'indisponivel' });
-  return new Promise((ok) => {
-    let feito = false;
-    const limite = setTimeout(() => { if (!feito) { feito = true; ok({ erro: 'sem_resposta' }); } }, 10000);
-    navigator.geolocation.getCurrentPosition((pos) => {
-      if (feito) return;
-      feito = true; clearTimeout(limite);
-      ok({ lat: pos.coords.latitude, lng: pos.coords.longitude, precisao: Math.round(pos.coords.accuracy || 0) });
-    }, (e) => {
-      if (feito) return;
-      feito = true; clearTimeout(limite);
-      ok({ erro: e && e.code === 1 ? 'negado' : 'indisponivel' });
-    }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
-  });
+// para mostrar que a leitura foi na operação (``obterGps``, em ``../gps.ts``).
+// No CHECKLIST ela nunca trava: sem resposta, sem permissão ou sem GPS, a
+// leitura segue "sem GPS". Na CHEGADA a regra é outra (27/12/2026): só o
+// toque em "Confirmar chegada" registra, e só com a localização válida.
+
+/** "Chegada às 07:02" — "Chegada ontem às 22:05" na que ficou guardada no
+ * aparelho em outro dia; e "sem localização", quando foi por esse caminho. */
+function fraseDaChegada(ch: { hora: string; data?: string; sem_localizacao?: boolean }) {
+  return 'Chegada ' + quandoChegou(ch) + (ch.sem_localizacao ? ' (sem localização)' : '');
 }
 
 function novoId() {
@@ -112,15 +114,15 @@ function CartaoTarefa({ t, n, proxima, dados, r, children }: {
     <div className={'fc-app-item' + (proxima ? ' fc-proxima' : '')} data-tarefa={t.id}>
       <div className="d-flex align-items-center gap-2 flex-wrap">
         {n ? <span className="fc-roteiro-n" aria-label={'Passo ' + n + ' do roteiro'}>{String(n)}</span> : null}
-        <span className="fs-5 fw-bold">{t.hora}</span>
+        <span className="fs-5 fw-bold">{horaComDia(t)}</span>
         {proxima && <span className="badge text-bg-danger">Próxima</span>}
         <span className={'badge fc-sit fc-sit-' + s.cod}>{s.rotulo}</span>
         {t.minha && <span className="badge text-bg-light">Sua</span>}
       </div>
-      <span className="fw-semibold">{t.ambiente + ' · ' + t.ponto_nome}</span>
-      <span className="small text-muted">
-        {(v.modelo || t.rota) + (t.tempo_previsto_min ? ' · ' + t.tempo_previsto_min + ' min' : '') +
-          (t.escalado && !t.minha ? ' · escala: ' + t.escalado : '')}
+      <span className="fw-semibold text-break">{ondeDe(t)}</span>
+      <span className="small text-muted text-break">
+        {linha(v.modelo || t.rota, t.tempo_previsto_min ? 'Previsto: ' + t.tempo_previsto_min + ' min' : '',
+          t.escalado && !t.minha ? 'escala: ' + t.escalado : '')}
       </span>
       {children}
     </div>
@@ -143,11 +145,11 @@ function LinhaDaOcorrencia({ o, agir }: {
   };
   return (
     <div className="fc-app-item">
-      <span className="fw-semibold">{o.tipo + (o.atrasada ? ' · fora do prazo' : '')}</span>
-      <span className="small text-muted">
-        {'às ' + o.hora + (o.texto ? ' · "' + o.texto + '"' : '') + (o.prazo ? ' · prazo ' + o.prazo : '')}
+      <span className="fw-semibold text-break">{linha(o.tipo, o.atrasada && 'fora do prazo')}</span>
+      <span className="small text-muted text-break">
+        {linha(o.aberto || 'aberto às ' + o.hora, o.texto && '"' + o.texto + '"', o.prazo && 'prazo: ' + o.prazo)}
       </span>
-      <div className="d-flex gap-2 mt-2">
+      <div className="d-flex flex-wrap gap-2 mt-2">
         {comAtender && (
           <button type="button" className="btn btn-outline-primary flex-fill fc-app-acao"
             disabled={!!botoes.atender?.ocupado} onClick={() => tocar('atender')}>
@@ -191,7 +193,9 @@ function TelaAtraso({ dados, tela }: { dados: DadosDoTurno; tela: Extract<Tela, 
   return (
     <>
       <h1 className="fc-titulo">
-        {'Esta limpeza levou ' + tela.extra.duracao_min + ' min; o previsto era ' + tela.extra.previsto_min + '.'}
+        {tela.extra.duracao_min != null && tela.extra.previsto_min != null
+          ? 'Esta tarefa levou ' + tela.extra.duracao_min + ' min; o previsto era ' + tela.extra.previsto_min + ' min.'
+          : 'Esta tarefa levou mais tempo que o previsto.'}
       </h1>
       <p className="fc-sub">O que aconteceu?</p>
       <div className="fc-cartao">
@@ -221,7 +225,7 @@ function TelaAtraso({ dados, tela }: { dados: DadosDoTurno; tela: Extract<Tela, 
 /** "Não deu para fazer": a tarefa inteira não foi feita (avisa a gestão). */
 function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
   t: Tarefa; dados: DadosDoTurno; dizer: (texto: string, tipo?: string) => void;
-  registrada: (chamadoId: number | null) => void; cancelar: () => void;
+  registrada: (resposta: Record<string, unknown>) => void; cancelar: () => void;
 }) {
   const [motivo, setMotivo] = useState('');
   const [texto, setTexto] = useState('');
@@ -230,7 +234,7 @@ function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
   return (
     <>
       <h1 className="fc-titulo">Não deu para fazer</h1>
-      <p className="fc-sub">{t.hora + ' · ' + t.ponto_nome}</p>
+      <p className="fc-sub">{linha(horaComDia(t), ondeDe(t))}</p>
       <form onSubmit={(ev) => {
         ev.preventDefault();
         if (!motivo) { dizer('Escolha o motivo.', 'warning'); return; }
@@ -242,7 +246,7 @@ function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
           .then((res) => {
             if (!res.ok) { setOcupado(false); dizer(res.x.error || 'Não foi possível registrar.', 'danger'); return; }
             t.status = 'nao_realizada';
-            registrada(res.x.chamado_id || null);
+            registrada(res.x || {});
           }, () => {
             setOcupado(false);
             dizer('Sem sinal: "não realizada" precisa de sinal para avisar a gestão. Tente de novo quando voltar.', 'warning');
@@ -264,6 +268,12 @@ function NaoRealizada({ t, dados, dizer, registrada, cancelar }: {
             <input type="checkbox" name="chamado" checked={chamado} onChange={(e) => setChamado(e.target.checked)} />
             <span>Abrir chamado para resolver</span>
           </label>
+          {chamado && (
+            <p className="small text-muted mb-0 mt-1" data-testid="regra-do-chamado">
+              O chamado vai para quem está na rota hoje ou para o encarregado da operação. Sem nenhum dos dois,
+              fica na fila de atendimento, marcado como não atribuído, e a gestão é avisada para atribuir.
+            </p>
+          )}
         </div>
         <button type="submit" className="btn btn-primary btn-lg w-100 fc-app-acao" disabled={ocupado}>Registrar</button>
         <button type="button" className="btn btn-link w-100" onClick={cancelar}>Cancelar</button>
@@ -283,6 +293,8 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
   const [folhaTroca, setFolhaTroca] = useState<{ titulo: string; devolver: (t: Troca | null) => void } | null>(null);
   const [aberta, setAberta] = useState<Aberta | null>(null);
   const [verColegas, setVerColegas] = useState(false);
+  // A busca da lista de tarefas do turno (lista longa: rota de 20 paradas).
+  const [buscaTarefa, setBuscaTarefa] = useState('');
   const leitura = useRef<Leitura | null>(null);
   const materiais = useRef<Record<string, Material[]>>({});
   const chaves = useRef(0);
@@ -370,7 +382,18 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     if (!p) { mostrar({ tipo: 'ponto_desconhecido' }); return; }
     lerNoServidor(codigo, comCamera);
     const local = localDe(dados, p.local_id);
-    if (p.entrada) { registrarChegada(p, codigo, local); return; }
+    if (p.entrada) {
+      // Ler o QR da entrada NÃO registra a chegada (27/12/2026): abre a tela
+      // "Confirmar chegada". Quem já chegou vai direto ao turno.
+      const ja = chegadaDe(usuario, local);
+      if (ja) {
+        irPara('/app/turno?local=' + p.local_id, true);
+        mostrarTurno(p.local_id, 'Sua chegada já estava registrada ' + quandoChegou(ja) + '.');
+        return;
+      }
+      mostrar({ tipo: 'confirmar_chegada', codigo });
+      return;
+    }
     if (exigeChegada(usuario, local)) { telaConfirmeChegada(local!); return; }
     const agora = r.tarefaDaHora(codigo);
     const troca = lerTroca(usuario);
@@ -386,42 +409,80 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     telaPonto(codigo);
   }
 
-  // A pessoa leu o QR da ENTRADA: a chegada do dia fica registrada (com
-  // sinal, na hora; sem sinal, guardada no aparelho e enviada depois).
-  function registrarChegada(p: Ponto, codigo: string, local: LocalDaCarteira | null) {
-    mostrar({ tipo: 'registrando' });
+  // O toque em "Confirmar chegada" (27/12/2026). A chegada só é registrada
+  // como LOCALIZADA com a localização válida do celular neste instante
+  // (``gpsValido``). Sem ela — negada, desligada, sem resposta, imprecisa —
+  // nada é registrado: a tela diz o motivo e o que fazer (``sem_gps``). O
+  // caminho que sobra é um segundo toque, "Registrar chegada sem
+  // localização" (``semLocal``): vai ao servidor só com o motivo, fica
+  // marcado assim para a gestão e nunca aparece como chegada localizada.
+  function confirmarChegada(codigo: string, semLocal = false) {
+    const p = dados.pontos[codigo];
+    if (!p) { mostrar({ tipo: 'ponto_desconhecido' }); return; }
+    const local = localDe(dados, p.local_id);
+    if (!leitura.current || leitura.current.ponto !== codigo) lerNoServidor(codigo);
+    const esta = leitura.current!;
+    mostrar({ tipo: 'registrando',
+              texto: semLocal ? 'Registrando a chegada sem localização…' : 'Conferindo a localização do celular…' });
+    // A posição que veio com a leitura do QR serve se for válida; senão, o
+    // celular é perguntado de novo agora (a pessoa pode ter ligado o GPS).
+    const posicao: Promise<Gps | null> = semLocal ? Promise.resolve(esta.gps)
+      : esta.gpsPronta.then((g) => (gpsValido(g) ? g : obterGps().then((novo) => { esta.gps = novo; return novo; })));
+    posicao.then((g) => {
+      const falta = semLocalizacao(g);
+      if (falta && !semLocal) { mostrar({ tipo: 'sem_gps', codigo, motivo: falta.motivo, acao: falta.acao }); return; }
+      registrarChegada(p, codigo, local, falta ? gpsSemLocalizacao(g) : (g as Gps), !!falta);
+    });
+  }
+
+  // A chegada confirmada vai ao servidor (com sinal, na hora; sem sinal,
+  // guardada no aparelho e enviada depois). ``semLocal``: pelo caminho "sem
+  // localização" — a mensagem e a marca dizem isso, nunca "localizada".
+  function registrarChegada(p: Ponto, codigo: string, local: LocalDaCarteira | null, gps: Gps, semLocal: boolean) {
     const esta = leitura.current!;
     const nome = local ? local.nome : p.local;
+    // Não registrou: a pessoa volta para onde pode tentar de novo.
+    const naoRegistrou = (recusa?: string) => {
+      if (!semLocal) { mostrar({ tipo: 'confirmar_chegada', codigo }); return; }
+      const falta = semLocalizacao(esta.gps) || { motivo: 'A chegada foi pedida sem localização.',
+                                                  acao: 'Ligue a localização (GPS) do celular e toque em “Tentar de novo”.' };
+      mostrar({ tipo: 'sem_gps', codigo, motivo: falta.motivo, acao: falta.acao, recusa });
+    };
     const chegou = (h: string, guardada: boolean) => {
-      if (local) local.chegada = guardada ? null : { hora: h };
-      if (guardada) marcarChegadaLocal(usuario, p.local_id, h);
+      if (local) local.chegada = guardada ? null : { hora: h, ...(semLocal ? { sem_localizacao: true } : {}) };
+      if (guardada) marcarChegadaLocal(usuario, p.local_id, h, Date.now(), semLocal);
       irPara('/app/turno?local=' + p.local_id, true);
-      mostrarTurno(p.local_id, 'Você chegou ao ' + nome + ' às ' + h +
-        (guardada ? '. Sem sinal: a chegada ficou guardada no aparelho.' : '.'));
+      mostrarTurno(p.local_id,
+        (semLocal ? 'Chegada registrada SEM localização: ' : 'Chegada registrada: ') + nome + ', às ' + h + '.' +
+        (semLocal ? ' A gestão vê este registro como “sem localização”.' : '') +
+        (guardada ? ' Sem sinal: a chegada ficou guardada no aparelho e sobe sozinha quando o sinal voltar.' : ''));
     };
     const guardar = () => {
       if (!window.TrinoFila) {
         dizer('Sem sinal, e este aparelho não guarda envios. Tente de novo com sinal.', 'danger');
-        telaConfirmeChegada(local || { nome: p.local });
+        naoRegistrou();
         return;
       }
       const h = hora(esta.lido_em);
-      window.TrinoFila.guardar({ tipo: 'chegada', rotulo: 'Chegada · ' + nome,
-        corpo: { ponto: codigo, lido_em: esta.lido_em, com_camera: esta.comCamera, gps: esta.gps } })
+      window.TrinoFila.guardar({ tipo: 'chegada', rotulo: linha('Chegada', nome),
+        corpo: { ponto: codigo, lido_em: esta.lido_em, com_camera: esta.comCamera, gps,
+                 confirmada: true, sem_localizacao: semLocal } })
         .then(() => chegou(h, true),
-              () => dizer('Sem sinal, e não foi possível guardar. Tente de novo.', 'danger'));
+              () => { dizer('Sem sinal, e não foi possível guardar. Tente de novo.', 'danger'); naoRegistrou(); });
     };
-    Promise.all([esta.pronta, esta.gpsPronta]).then(([selo]) => {
+    esta.pronta.then((selo) => {
       if (semSinal()) { guardar(); return; }
       return enviarBruto('/app/api/chegada', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ponto: codigo, selo_leitura: selo, com_camera: esta.comCamera, gps: esta.gps }),
+        body: JSON.stringify({ ponto: codigo, selo_leitura: selo, com_camera: esta.comCamera, gps,
+                               confirmada: true, sem_localizacao: semLocal }),
       }).then((resp) => {
         if (window.TrinoFila && window.TrinoFila.ehFalhaDeConexao(resp)) { guardar(); return; }
         return resp.json().then((x) => {
           if (!resp.ok) {
-            dizer(x.error || 'Não foi possível registrar a chegada.', 'danger');
-            telaConfirmeChegada(local || { nome: p.local });
+            const recusa = x.error || 'Não foi possível registrar a chegada.';
+            dizer(recusa, 'danger');
+            naoRegistrou(recusa);
             return;
           }
           chegou(x.chegada.hora, false);
@@ -517,7 +578,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       // Sem sinal: a hora da conclusão é a do aparelho, e a execução vai
       // marcada assim.
       corpo.sem_sinal = true;
-      window.TrinoFila.guardar({ tipo: 'execucao', rotulo: (tarefa ? tarefa.hora + ' · ' : '') + p.nome,
+      window.TrinoFila.guardar({ tipo: 'execucao', rotulo: linha(tarefa ? tarefa.hora : '', p.nome),
         tarefa_id: tarefa ? tarefa.id : null, corpo, fotos: fotos as { campo: string; arquivo: File }[] })
         .then(() => {
           if (tarefa) marcarFeita(usuario, tarefa.id, 'Guardada no aparelho');
@@ -645,23 +706,27 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     return (
       <>
         <h1 className="fc-titulo">Meu turno</h1>
-        <p className="fc-sub">Escolha o local, ou leia o QR da entrada ao chegar.</p>
+        <p className="fc-sub">Escolha a operação, ou leia o QR da entrada ao chegar.</p>
         <BotaoLerQr classe="btn btn-primary btn-lg w-100 fc-app-acao mb-3" />
         {!(dados.locais || []).length ? (
-          <div className="fc-cartao fc-vazio">Você ainda não tem local liberado. Peça ao seu supervisor ou à gestão.</div>
+          <div className="fc-cartao fc-vazio">Você ainda não tem operação liberada. Peça ao seu supervisor ou à gestão.</div>
         ) : dados.locais.map((l) => {
-          const n = r.tarefasDoLocal(l.id);
+          // As MESMAS tarefas que a lista do turno mostra ao abrir (as minhas;
+          // sem nenhuma minha, todas): o cartão não conta as dos colegas.
+          const n = r.tarefasVisiveis(l.id, false).lista;
           const abertas = n.filter(r.emAberto).length;
           const ch = chegadaDe(usuario, l);
-          const plural = n.length > 1 ? ' tarefas' : ' tarefa';
-          const sub = n.length ? abertas + ' de ' + n.length + plural + ' por fazer' : 'Nenhuma tarefa da rota hoje';
+          // "hoje" só enquanto os dados forem de hoje (a cópia de ontem diz "ontem").
+          const dia = diaDosDados(dados);
+          const sub = resumoDasTarefas(abertas, n.length, dia);
           if (l.entrada && !ch) {
             return (
               <Link key={l.id} className="fc-cartao fc-local-turno mb-2" to={LER_QR} data-local={l.id}
                 data-situacao="sem_chegada">
-                <span className="fc-local-turno-nome">{l.nome}</span>
-                <span className="fc-local-turno-sub">
-                  {(n.length ? n.length + plural + ' hoje · ' : '') + 'Ao chegar, leia o QR da entrada (' + l.entrada_nome + ')'}
+                <span className="fc-local-turno-nome text-break">{l.nome}</span>
+                <span className="fc-local-turno-sub text-break">
+                  {linha(n.length ? plural(n.length, 'tarefa', 'tarefas') + ' ' + dia : '',
+                    'Ao chegar, leia o QR da entrada' + (l.entrada_nome ? ' (' + l.entrada_nome + ')' : ''))}
                 </span>
                 <span className="fc-local-turno-acao"><i className="bi bi-qr-code-scan"></i> Ler o QR da entrada</span>
               </Link>
@@ -671,8 +736,8 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
             <Link key={l.id} className={'fc-cartao fc-local-turno mb-2' + (ch ? ' fc-local-turno-aqui' : '')}
               to={'/app/turno?local=' + l.id} data-local={l.id} data-situacao={ch ? 'chegou' : 'sem_entrada'}
               onClick={(ev) => { ev.preventDefault(); irPara('/app/turno?local=' + l.id); mostrarTurno(l.id); }}>
-              <span className="fc-local-turno-nome">{ch ? 'Você está no ' + l.nome : l.nome}</span>
-              <span className="fc-local-turno-sub">{(ch ? 'Chegou às ' + ch.hora + ' · ' : '') + sub}</span>
+              <span className="fc-local-turno-nome text-break">{ch ? 'Você está em: ' + l.nome : l.nome}</span>
+              <span className="fc-local-turno-sub text-break">{linha(ch ? fraseDaChegada(ch) : '', sub)}</span>
               <span className="fc-local-turno-acao"><i className="bi bi-list-check"></i> Ver o turno</span>
             </Link>
           );
@@ -687,7 +752,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
   function cartaoChecarAvisos(lista: OcorrenciaDoPonto[]) {
     return (
       <div className="fc-cartao mb-3 border-warning" id="turno-avisos">
-        <h2 className="h6 fw-bold">{'Checar avisos do público (' + lista.length + ')'}</h2>
+        <h2 className="h6 fw-bold">{'Avisos do público para checar: ' + lista.length}</h2>
         {lista.slice().sort((a, b) => (b.minha ? 1 : 0) - (a.minha ? 1 : 0)).map((o) => {
           const url = '/app/turno?ponto=' + encodeURIComponent(o.ponto);
           return (
@@ -699,10 +764,10 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
                 {o.status === 'em_atendimento' && <span className="badge fc-ocor-em_atendimento">Em atendimento</span>}
                 {o.minha && <span className="badge text-bg-light">Sua</span>}
               </div>
-              <span className="fw-semibold">{o.tipo}</span>
-              <span className="small text-muted">
-                {o.ambiente + ' · ' + o.ponto_nome + ' · às ' + o.hora + (o.texto ? ' · "' + o.texto + '"' : '') +
-                  (o.responsavel && !o.minha ? ' · com ' + o.responsavel : '')}
+              <span className="fw-semibold text-break">{o.tipo}</span>
+              <span className="small text-muted text-break">
+                {linha(ondeDe(o), o.aberto || 'aberto às ' + o.hora, o.texto && '"' + o.texto + '"',
+                  o.responsavel && !o.minha ? 'com ' + o.responsavel : '')}
               </span>
             </Link>
           );
@@ -716,9 +781,9 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     if (!l) {
       return (
         <>
-          <div className="alert alert-warning">Este local não está entre os seus.</div>
+          <div className="alert alert-warning">Esta operação não está entre as suas.</div>
           <button type="button" className="btn btn-outline-secondary w-100 fc-app-acao" onClick={mostrarLocais}>
-            Ver meus locais
+            Ver minhas operações
           </button>
         </>
       );
@@ -728,12 +793,20 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     const proxima = r.proximaTarefa(l.id, null);
     const avisos = (dados.ocorrencias || []).filter((o) => (dados.pontos[o.ponto] || {}).local_id === l.id);
     const prevs = (dados.preventivas || []).filter((x) => (dados.pontos[x.ponto] || {}).local_id === l.id);
+    // A busca não muda o número da parada: a 7ª continua "7" quando é a
+    // única que sobrou na tela.
+    const achadas = visiveis.lista.map((x, i) => ({ x, n: i + 1 })).filter(({ x }) => acha(
+      [ondeDe(x), x.hora, x.rota, (dados.versoes[x.versao] || ({} as Versao)).modelo, x.escalado], buscaTarefa));
     return (
       <>
         {t.mensagem && <div className="alert alert-success" role="status">{t.mensagem}</div>}
-        <h1 className="fc-titulo">{ch ? 'Você está no ' + l.nome : l.nome}</h1>
+        <h1 className="fc-titulo text-break">{ch ? 'Você está em: ' + l.nome : l.nome}</h1>
         <p className="fc-sub">
-          {(ch ? 'Chegou às ' + ch.hora + (ch.guardada ? ' (chegada guardada no aparelho)' : '') + ' · ' : '') + 'Tarefas de hoje'}
+          {/* "Tarefas de hoje" só quando todas são de hoje, em Brasília: com o
+              turno que começou ontem (ou a cópia de outro dia), cada tarefa
+              diz o dia dela e o título não promete "hoje". */}
+          {linha(ch ? fraseDaChegada(ch) + (ch.guardada ? ' (chegada guardada no aparelho)' : '') : '',
+            todasDeHoje(visiveis.lista) && diaDosDados(dados) === 'hoje' ? 'Tarefas de hoje' : 'Tarefas do turno')}
         </p>
         <BotaoLerQr classe="btn btn-primary btn-lg w-100 fc-app-acao mb-2" />
         {/* Ir a outra área antes da ordem da rota: pergunta o motivo e manda
@@ -750,18 +823,25 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
         {avisos.length > 0 && cartaoChecarAvisos(avisos)}
         {prevs.length > 0 && (
           <div className="alert alert-info">
-            {prevs.length + ' preventiva(s) em aberto. Leia o QR do ponto para fazer o checklist.'}
+            {plural(prevs.length, 'preventiva em aberto', 'preventivas em aberto') +
+              '. Leia o QR do ponto para fazer o checklist.'}
           </div>
         )}
         {!visiveis.lista.length ? (
-          <div className="fc-cartao fc-vazio">Nenhuma tarefa de rota para hoje aqui.</div>
+          <div className="fc-cartao fc-vazio">{'Nenhuma tarefa da rota para você aqui ' + diaDosDados(dados) + '.'}</div>
         ) : (
           <>
-            <div className="fc-cartao" id="turno-itens">
-              {visiveis.lista.map((x, i) => (
-                <CartaoTarefa key={x.id} t={x} n={i + 1} proxima={x === proxima} dados={dados} r={r} />
-              ))}
-            </div>
+            <CampoBusca id="busca-tarefa" rotulo="Buscar tarefa" dica="Área, horário ou rota" busca={buscaTarefa}
+              aoMudar={setBuscaTarefa} achados={achadas.length} total={visiveis.lista.length} um="tarefa" varios="tarefas" />
+            {achadas.length === 0 && buscaTarefa.trim() ? (
+              <SemResultado busca={buscaTarefa} dica="a área, o horário ou a rota" limpar={() => setBuscaTarefa('')} />
+            ) : (
+              <div className="fc-cartao" id="turno-itens">
+                {achadas.map(({ x, n }) => (
+                  <CartaoTarefa key={x.id} t={x} n={n} proxima={x === proxima} dados={dados} r={r} />
+                ))}
+              </div>
+            )}
             {visiveis.minhas > 0 && visiveis.minhas < visiveis.todas && (
               <button type="button" className="btn btn-link w-100 mt-1" onClick={() => {
                 setVerColegas(!verColegas);
@@ -775,7 +855,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
           </>
         )}
         <button type="button" className="btn btn-link w-100 mt-2"
-          onClick={() => { irPara('/app/turno', true); mostrarLocais(); }}>Outro local</button>
+          onClick={() => { irPara('/app/turno', true); mostrarLocais(); }}>Outra operação</button>
       </>
     );
   }
@@ -791,8 +871,10 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     const extras = versoesDe(dados, p.extras);
     return (
       <>
-        <h1 className="fc-titulo">{p.nome}</h1>
-        <p className="fc-sub">{p.ambiente + ' · ' + p.local}</p>
+        <h1 className="fc-titulo text-break">{p.nome}</h1>
+        {/* A área e a operação, sem repetir o nome do título (no cadastro
+            simplificado a área e o ponto têm o mesmo nome). */}
+        <p className="fc-sub text-break">{ondeDoPonto(p)}</p>
         {p.descricao && (
           <div className="fc-cartao mb-3">
             <div className="small fw-semibold text-muted">Sobre este ponto</div>
@@ -812,13 +894,13 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
             <h2 className="h6 fw-bold">Preventiva a fazer aqui</h2>
             {prevs.map((x) => (
               <div className="fc-app-item" key={x.id}>
-                <div className="d-flex align-items-center gap-2">
-                  <span className="fw-semibold">{x.titulo}</span>
+                <div className="d-flex align-items-center flex-wrap gap-2">
+                  <span className="fw-semibold text-break">{x.titulo}</span>
                   {x.atrasada && <span className="badge fc-sit fc-sit-atrasada">Atrasada</span>}
                   {x.minha && <span className="badge text-bg-light">Sua</span>}
                 </div>
                 <span className="small text-muted">
-                  {x.numero + ' · vence ' + x.vence + ' · ' + (dados.versoes[x.versao] || ({} as Versao)).modelo}
+                  {linha(x.numero, x.vence ? 'vence ' + x.vence : '', (dados.versoes[x.versao] || ({} as Versao)).modelo)}
                 </span>
                 <button type="button" className="btn btn-primary fc-app-acao w-100 mt-2"
                   onClick={() => abrirExecucao(null, dados.versoes[x.versao], x)}>
@@ -829,15 +911,17 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
           </div>
         )}
         <div className="fc-cartao mb-3">
-          <h2 className="h6 fw-bold">Tarefas deste ponto hoje</h2>
-          {!doPonto.length && <p className="small text-muted mb-0">Nenhuma tarefa de rota aqui hoje.</p>}
+          <h2 className="h6 fw-bold">
+            {todasDeHoje(doPonto) && diaDosDados(dados) === 'hoje' ? 'Tarefas deste ponto hoje' : 'Tarefas deste ponto no turno'}
+          </h2>
+          {!doPonto.length && <p className="small text-muted mb-0">{'Nenhuma tarefa da rota aqui ' + diaDosDados(dados) + '.'}</p>}
           {doPonto.map((t) => {
             const s = r.situacao(t).cod;
             const aberta = s === 'prevista' || s === 'no_horario' || s === 'atrasada';
             return (
               <CartaoTarefa key={t.id} t={t} dados={dados} r={r}>
                 {aberta && (
-                  <div className="d-flex gap-2 mt-2">
+                  <div className="d-flex flex-wrap gap-2 mt-2">
                     {r.podeFazer(t) ? (
                       <button type="button" className="btn btn-primary fc-app-acao flex-grow-1"
                         onClick={() => abrirExecucao(t, dados.versoes[t.versao])}>Fazer agora</button>
@@ -845,7 +929,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
                       // Adiantar (27/10/2026): pergunta o motivo e abre o checklist.
                       <button type="button" className="btn btn-outline-primary fc-app-acao flex-grow-1"
                         data-adiantar={t.id} onClick={() => setFolhaTroca({
-                          titulo: 'Adiantar: ' + t.ambiente + ' das ' + t.hora,
+                          titulo: 'Adiantar: ' + ondeDe(t) + ' das ' + t.hora,
                           devolver: (troca) => { if (troca) abrirExecucao(t, dados.versoes[t.versao], null, troca); },
                         })}>Adiantar esta área</button>
                     ) : (
@@ -893,20 +977,23 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       <>
         <div className="fc-cartao fc-pronto-feito text-center mb-3">
           <i className="bi bi-check-circle-fill fc-pronto-icone" aria-hidden="true"></i>
-          <h1 className="fc-titulo">{'Pronto. ' + t.nome + ' feito às ' + t.h + '.'}</h1>
+          <h1 className="fc-titulo text-break">{'Pronto: ' + t.nome + '. Registro feito às ' + t.h + '.'}</h1>
           {t.guardada && <p className="small text-muted mb-0">Guardada no aparelho: sobe sozinha quando o sinal voltar.</p>}
           {!t.guardada && resposta && (
             <>
               {resposta.situacao && !t.tarefa && <p className="small text-muted mb-0">{resposta.situacao + '.'}</p>}
               {!!resposta.nao_conformes && (
                 <p className="small text-muted mb-0">
-                  {resposta.nao_conformes + (resposta.nao_conformes > 1 ? ' itens com problema' : ' item com problema') +
+                  {plural(resposta.nao_conformes, 'item com problema', 'itens com problema') +
                     ': a gestão foi avisada' +
                     (resposta.pedidos_insumo && resposta.pedidos_insumo.length ? ' e o material foi pedido' : '') + '.'}
                 </p>
               )}
               {resposta.motivo_atraso && (
-                <p className="small text-muted mb-0">{'Levou ' + resposta.duracao_min + ' min; o motivo ficou registrado.'}</p>
+                <p className="small text-muted mb-0">
+                  {(resposta.duracao_min != null ? 'Levou ' + resposta.duracao_min + ' min; ' : 'Levou mais que o previsto; ') +
+                    'o motivo ficou registrado.'}
+                </p>
               )}
             </>
           )}
@@ -914,7 +1001,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
         {prox ? (
           <div className="fc-cartao fc-proxima-tarefa">
             <div className="small fw-semibold text-muted">Próxima tarefa</div>
-            <div className="fs-4 fw-bold">{prox.ambiente + ' · ' + prox.ponto_nome}</div>
+            <div className="fs-4 fw-bold text-break">{ondeDe(prox)}</div>
             <div className="fc-sub">
               {(dados.versoes[prox.versao] || ({} as Versao)).modelo + ' às ' + prox.hora +
                 (t.proxPode ? '' : ' (a partir das ' + desdeQuando(prox) + ')')}
@@ -941,17 +1028,57 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
           <div className="fc-cartao fc-chegada text-center">
             <i className="bi bi-door-open fc-chegada-icone" aria-hidden="true"></i>
             <h1 className="fc-titulo">Confirme a chegada</h1>
-            <p className="fc-sub">{'Leia o QR da entrada do ' + t.nome + (t.entrada_nome ? ' (' + t.entrada_nome + ')' : '') + '.'}</p>
+            <p className="fc-sub text-break">{'Leia o QR da entrada: ' + juntar(t.nome, t.entrada_nome) + '.'}</p>
             <BotaoLerQr />
           </div>
         );
+      case 'confirmar_chegada': {
+        const p = dados.pontos[t.codigo];
+        const l = p ? localDe(dados, p.local_id) : null;
+        return (
+          <div className="fc-cartao fc-chegada text-center" data-tela="confirmar-chegada">
+            <i className="bi bi-door-open fc-chegada-icone" aria-hidden="true"></i>
+            <h1 className="fc-titulo">Confirmar chegada</h1>
+            <p className="fc-sub text-break">{juntar(l ? l.nome : p ? p.local : '', p ? p.nome : '')}</p>
+            <p className="small text-muted">
+              Ler o QR ainda não registra a chegada: toque no botão. O aplicativo confere a localização do
+              celular só neste momento.
+            </p>
+            <button type="button" className="btn btn-primary btn-lg w-100 fc-app-acao" data-confirmar-chegada="1"
+              onClick={() => confirmarChegada(t.codigo)}>
+              <i className="bi bi-geo-alt"></i> Confirmar chegada
+            </button>
+          </div>
+        );
+      }
+      case 'sem_gps':
+        return (
+          <div className="fc-cartao fc-chegada" data-tela="sem-localizacao">
+            <h1 className="fc-titulo">Chegada NÃO registrada: sem localização</h1>
+            <p className="mb-1"><b>Motivo:</b> {t.motivo}</p>
+            <p><b>O que fazer:</b> {t.acao}</p>
+            {t.recusa && <div className="alert alert-danger" role="alert">{t.recusa}</div>}
+            <button type="button" className="btn btn-primary btn-lg w-100 fc-app-acao" data-tentar-localizacao="1"
+              onClick={() => confirmarChegada(t.codigo)}>
+              <i className="bi bi-geo-alt"></i> Tentar de novo
+            </button>
+            <p className="small text-muted mt-3 mb-2">
+              Não deu? Você pode registrar a chegada <b>sem localização</b>: ela fica marcada assim para a gestão e
+              não conta como chegada localizada. Ou peça à gestão para liberar a sua chegada.
+            </p>
+            <button type="button" className="btn btn-outline-secondary w-100 fc-app-acao" data-chegada-sem-localizacao="1"
+              onClick={() => confirmarChegada(t.codigo, true)}>
+              Registrar chegada sem localização
+            </button>
+          </div>
+        );
       case 'registrando':
-        return <p className="fc-sub" role="status">Registrando a chegada…</p>;
+        return <p className="fc-sub" role="status">{t.texto || 'Registrando a chegada…'}</p>;
       case 'ponto_desconhecido':
         return (
           <>
             <div className="alert alert-warning">
-              Este QR não é de um ponto dos seus locais (ou foi desativado). Confira a etiqueta ou avise a gestão.
+              Este QR não é de um ponto das suas operações (ou foi desativado). Confira a etiqueta ou avise a gestão.
             </div>
             <button type="button" className="btn btn-outline-secondary w-100 fc-app-acao" onClick={mostrarLocais}>
               Voltar ao meu turno
@@ -993,8 +1120,11 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
         )}
         {tela?.tipo === 'nao_realizada' && (
           <NaoRealizada t={tela.t} dados={dados} dizer={dizer} cancelar={voltarDoPonto}
-            registrada={(chamadoId) => {
-              dizer('Registrado como não realizada.' + (chamadoId ? ' Chamado aberto.' : ''), 'success');
+            registrada={(resposta) => {
+              // Com chamado, a mensagem diz QUEM ficou responsável — ou que
+              // ficou sem responsável, e em que fila (``fraseDoChamado``).
+              const chamado = fraseDoChamado(resposta);
+              dizer('Registrado como não realizada.' + (chamado ? ' ' + chamado : ''), 'success');
               voltarDoPonto();
             }} />
         )}

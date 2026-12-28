@@ -37,7 +37,8 @@ ENTIDADES = {
     'empresa': 'Empresa',
     'estado': 'Estado',
     'contratante': 'Cliente',
-    'local': 'Local',
+    'contrato': 'Contrato',
+    'local': 'Operação',
     'setor': 'Setor',
     'ambiente': 'Ambiente',
     'equipamento': 'Equipamento',
@@ -99,7 +100,9 @@ class Estado(db.Model):
 
 
 class Contratante(db.Model):
-    """Na tela, o CLIENTE: quem contrata (ex.: Grupo GL), com vários locais."""
+    """Na tela, o CLIENTE: quem contrata (ex.: Grupo GL). O cliente tem um ou
+    mais CONTRATOS (``Contrato``), e cada contrato agrupa as OPERAÇÕES dele
+    (a tabela ``clients``: "Armazém 1", "Swap")."""
     __tablename__ = 'contratantes'
     id = db.Column(db.Integer, primary_key=True)
     empresa_id = db.Column(db.Integer, db.ForeignKey('empresas.id', ondelete='RESTRICT'),
@@ -129,12 +132,48 @@ class Contratante(db.Model):
     # A logo do cliente (assistente "Novo contrato", 22/10/2026): PNG reduzido
     # guardado no armazenamento; vai na etiqueta do QR. Vazio = o nome em texto.
     logo_key = db.Column(db.String(200))
+    # Cliente de TESTE (teste de persona, 27/12/2026): o cliente criado para
+    # treinar, demonstrar ou estressar o sistema. As operações dele ficam fora
+    # de todo indicador, contagem e relatório (``facilities/de_teste.py``).
+    de_teste = db.Column(db.Boolean, default=False, nullable=False,
+                         server_default=db.false())
 
     empresa = db.relationship('Empresa')
     gerente = db.relationship('User', foreign_keys=[gerente_id])
 
     __table_args__ = (
         db.UniqueConstraint('empresa_id', 'nome', name='uq_contratantes_empresa_nome'),
+    )
+
+
+class Contrato(db.Model):
+    """Na tela, o CONTRATO: o que o cliente contratou, e que agrupa as
+    operações (decisão do dono, 27/12/2026: Cliente › Contrato › Operação).
+
+    O Grupo GL é um contrato com seis operações (Armazém 1 a 5 e Swap); outro
+    cliente tem um contrato só, com uma operação só. Todo cliente nasce com um
+    contrato de mesmo nome — o "contrato único" de quem não precisa dividir —,
+    e a tela não escreve esse nome duas vezes (``facilities/nomes.py``).
+
+    A operação (``Client``) aponta para o contrato por ``clients.contrato_id``
+    e continua apontando para o cliente por ``clients.contratante_id``: o
+    contrato de uma operação é sempre do cliente dela
+    (``cadastros.servico.acertar_contrato``).
+    """
+    __tablename__ = 'contratos'
+    id = db.Column(db.Integer, primary_key=True)
+    contratante_id = db.Column(db.Integer,
+                               db.ForeignKey('contratantes.id', ondelete='RESTRICT'),
+                               nullable=False, index=True)
+    nome = db.Column(db.String(120), nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    contratante = db.relationship('Contratante', backref=db.backref(
+        'contratos', order_by='Contrato.nome'))
+
+    __table_args__ = (
+        db.UniqueConstraint('contratante_id', 'nome', name='uq_contratos_contratante_nome'),
     )
 
 
@@ -313,4 +352,4 @@ class Convite(db.Model):
 
 # Ordem segura para limpar nos testes (filho antes do pai).
 MODELOS_EM_ORDEM_DE_LIMPEZA = (Convite, CadastroEvento, PontoInspecao, Equipamento, Ambiente,
-                               Setor, Contratante, Empresa)
+                               Setor, Contrato, Contratante, Empresa)

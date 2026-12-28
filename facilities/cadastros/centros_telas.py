@@ -16,6 +16,7 @@ from facilities.core.models import Client
 from facilities.cadastros import centros, montagem
 from facilities.cadastros.models import Contratante, PontoInspecao
 from facilities.cadastros.servico import CadastroInvalido
+from facilities.textos import plural
 
 bp = Blueprint('centros', __name__)
 
@@ -92,7 +93,7 @@ def acao_criar_centro(ctid, dados):
         db.session.commit()
     except CadastroInvalido as erro:
         return _erro(erro, url_for('centros.cliente', ctid=c.id))
-    flash(f'Centro de custo "{loc.name}" criado. Agora cadastre as áreas.', 'success')
+    flash(f'Operação "{loc.name}" criada. Agora cadastre as áreas.', 'success')
     return url_for('centros.centro', cid=loc.id)
 
 
@@ -129,8 +130,9 @@ def acao_criar_areas(cid, dados):
         db.session.commit()
     except _regras() as erro:
         return _erro(erro, url_for('centros.centro', cid=loc.id))
-    flash(f'{len(novas)} área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.',
-          'success')
+    quantas = plural(len(novas), 'área cadastrada, com o seu QR e o seu checklist',
+                     'áreas cadastradas, cada uma com o seu QR e o seu checklist')
+    flash(f'{quantas}.', 'success')
     return url_for('centros.centro', cid=loc.id)
 
 
@@ -144,7 +146,9 @@ def acao_trocar_checklist(cid, pid, dados):
     except _regras() as erro:
         return _erro(erro, url_for('centros.centro', cid=loc.id))
     # Teste de estresse 2: a troca também acerta a rota já montada.
-    nas_rotas = (f'{mudadas} linha(s) de rota desta área passaram para ele; as tarefas que '
+    passaram = plural(mudadas, 'linha de rota desta área passou',
+                      'linhas de rota desta área passaram')
+    nas_rotas = (f'{passaram} para ele; as tarefas que '
                  'ainda não começaram já saem com o checklist novo.' if mudadas else
                  'Vale para as linhas de rota desta área daqui em diante.')
     flash(f'{ponto.nome}: checklist "{m.nome}". {nas_rotas}', 'success')

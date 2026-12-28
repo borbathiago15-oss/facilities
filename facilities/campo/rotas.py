@@ -2,7 +2,7 @@
 
 Duas portas, um sistema: o aplicativo em ``/app/`` (instalado no celular,
 abre direto na tela do posto) e o site de gestão em ``/``. Mesmo login,
-mesmo banco, mesma carteira. Encarregado, ASG, técnico e supervisor caem
+mesmo banco, mesma carteira de operações. Encarregado, ASG, técnico e supervisor caem
 aqui depois do login; a gestão cai no site — e cada um pode abrir o outro
 lado (o site tem o link "Aplicativo de campo"; o aplicativo, o "Site").
 
@@ -34,7 +34,13 @@ def destino_depois_do_login(user):
 
 
 def _hoje_do_posto(locais):
-    """O que há para fazer hoje e o que ficou pendente, nos locais da pessoa."""
+    """O que há para fazer hoje e o que ficou pendente, nas operações da pessoa.
+
+    As tarefas da gestão são as de hoje e as de ontem que ficaram pendentes —
+    cada uma leva o dia dela para a tela (que só escreve "hoje" no que é de
+    hoje). Os chamados já vêm com o responsável carregado: a tela mostra quem
+    resolve, a previsão e o próximo passo de cada um."""
+    from sqlalchemy.orm import selectinload
     from facilities.passagem.models import (TAREFA_TURNO_PENDENTE, DiarioPendencia,
                                             DiarioTarefaTurno)
     from facilities.chamados.models import STATUS_EM_ABERTO, Chamado
@@ -54,36 +60,56 @@ def _hoje_do_posto(locais):
     if current_user.e_tecnico():
         chamados_q = chamados_q.filter(or_(Chamado.responsavel_id == current_user.id,
                                            Chamado.responsavel_id.is_(None)))
-    chamados = chamados_q.order_by(Chamado.prazo.is_(None), Chamado.prazo).limit(50).all()
+    chamados = (chamados_q.options(selectinload(Chamado.responsavel))
+                .order_by(Chamado.prazo.is_(None), Chamado.prazo).limit(50).all())
     return {'tarefas': tarefas, 'pendencias': pendencias, 'chamados': chamados}
 
 
+def tarefas_do_turno_de_agora(ids, user, agora_utc=None):
+    """As tarefas da rota que a pessoa tem AGORA nas operações ``ids``: as
+    dos turnos de hoje (o dia de Brasília) e as do turno de ontem que ainda
+    não acabou — o noturno, na madrugada. É o MESMO recorte da tela "Meu
+    turno" (``rotas.telas._dados_do_turno``): o cartão do início e a lista
+    que abre dele contam as mesmas tarefas (teste 360, 27/12/2026: à 0h30 o
+    cartão dizia "Nenhuma tarefa" com o turno da noite em curso)."""
+    from datetime import datetime
+    from facilities.rotas import servico
+    agora_utc = agora_utc or datetime.utcnow()
+    hoje = tempo.local(agora_utc).date()
+    return [t for t in servico.tarefas_do_dia_operacional(ids, agora_utc, user=user)
+            if t.data == hoje or t.fim_do_turno >= agora_utc]
+
+
 def _turno_por_local(locais):
-    """Um cartão por local (etapa 2 do bloco do técnico): o local tem QR de
+    """Um cartão por operação (etapa 2 do bloco do técnico): ela tem QR de
     entrada? A pessoa já chegou hoje (hora)? Quantas tarefas da rota ela tem
-    lá hoje? A lista do turno só abre depois de escolher o local."""
+    lá agora (``tarefas_do_turno_de_agora``)? A lista do turno só abre depois
+    de escolher a operação. → ``(cartões, tarefas)``."""
     from facilities.rotas import chegadas, servico
     ids = [c.id for c in locais]
     servico.garantir_hoje_e_gravar(locais)
     hoje = tempo.hoje()
+    tarefas = tarefas_do_turno_de_agora(ids, current_user)
     por_local = {}
-    for t in servico.tarefas_do_dia(ids, hoje, user=current_user):
-        n = por_local.setdefault(t.client_id, {'total': 0, 'abertas': 0})
+    for t in tarefas:
+        n = por_local.setdefault(t.client_id, {'total': 0, 'abertas': 0, 'de_ontem': 0})
         n['total'] += 1
         n['abertas'] += t.status == 'prevista'
+        n['de_ontem'] += t.data < hoje
     entradas, de_hoje = chegadas.dos_locais(current_user, ids)
     saida = []
     for c in locais:
         entrada = entradas.get(c.id)
         chegada = de_hoje.get(c.id)
         saida.append({'local': c, 'entrada': entrada, 'chegada': chegada,
-                      'tarefas': por_local.get(c.id, {'total': 0, 'abertas': 0})})
-    return saida
+                      'tarefas': por_local.get(c.id, {'total': 0, 'abertas': 0, 'de_ontem': 0})})
+    return saida, tarefas
 
 
 def contexto_inicio():
     """Tudo o que o início do aplicativo mostra (a tela em React,
     ``/api/v1/campo/inicio``)."""
+    from facilities.campo import meu_dia
     from facilities.rotas import ocorrencias
     from facilities.rotas.models import TIPOS_OCORRENCIA_PUBLICA
     from facilities.equipes.servico import PERFIS_QUE_LANCAM, PERFIS_QUE_VEEM_A_EQUIPE
@@ -91,8 +117,12 @@ def contexto_inicio():
     from facilities.visitas import servico as visitas
     locais = clientes_visiveis()
     lanca = current_user._effective_role() in PERFIS_QUE_LANCAM
+    turno_por_local, tarefas_da_rota = _turno_por_local(locais)
     return dict(locais=locais, **_hoje_do_posto(locais),
-                turno_por_local=_turno_por_local(locais),
+                turno_por_local=turno_por_local,
+                # O horário de hoje, o endereço e o supervisor de quem está
+                # no posto (``campo/meu_dia.py``).
+                meu_dia=meu_dia.montar(current_user, locais, tarefas_da_rota),
                 lanca_presenca=lanca,
                 # O encarregado vê a equipe do dia, sem lançar a presença
                 # (teste de estresse 2).

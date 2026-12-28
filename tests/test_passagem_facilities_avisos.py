@@ -120,8 +120,14 @@ def test_o_tecnico_do_contrato_recebe_a_tarefa_do_turno(app_module, mestre, cena
     enc = pessoas('Encarregada de A', 'encarregado', [cena['A']])
     tec = pessoas('Técnico de A', 'tecnico', [cena['A']])
     tec_b = pessoas('Técnico de B', 'tecnico', [cena['B']])
-    assert _tarefa(mestre, cena).status_code == 201
-    titulo = f'Tarefa para o Tarde de {tempo.hoje().strftime("%d/%m")}'
+    r = _tarefa(mestre, cena)
+    assert r.status_code == 201
+    # "turno Tarde", sem o artigo solto do antigo "Tarefa para o Tarde".
+    titulo = f'Tarefa para o turno Tarde de {tempo.hoje().strftime("%d/%m")}'
+    # A resposta diz QUANTAS pessoas foram avisadas (o número real).
+    assert r.get_json()['avisados'] == 2
+    assert r.get_json()['mensagem'] == ('Tarefa enviada para o turno Tarde de hoje. '
+                                        '2 pessoas da equipe foram avisadas.')
     assert _avisos(app_module, enc) == [titulo]
     assert _avisos(app_module, tec) == [titulo]
     assert _avisos(app_module, tec_b) == []
@@ -134,7 +140,7 @@ def test_a_pendencia_critica_sem_responsavel_chega_ao_tecnico(app_module, mestre
         'client_id': cena['A'], 'titulo': 'Quadro elétrico do 3º andar desarmando',
         'prioridade': 'alta'})
     assert r.status_code == 201
-    assert _avisos(app_module, tec) == ['Pendência crítica']
+    assert _avisos(app_module, tec) == ['Pendência de prioridade alta']
 
 
 def test_contrato_atendido_so_por_tecnicos_tem_piso(app_module, cena, pessoas):
@@ -257,10 +263,19 @@ def test_responsavel_de_outro_contrato_e_recusado(app_module, mestre, cena, pess
     for prioridade in ('media', 'alta'):
         r = _pendencia(mestre, cena, de_b, prioridade)
         assert r.status_code == 400
-        assert r.is_json and 'não trabalha neste contrato' in r.get_json()['error']
+        # Em A não há ninguém da equipe: o motivo é esse, com o que fazer.
+        assert r.is_json and r.get_json()['error'] == rotas.MSG_SEM_QUEM_ASSUMA
     with app_module.app.app_context():
         assert DiarioPendencia.query.count() == 0
     assert _avisos(app_module, de_b) == []
+    # Com gente em A, o motivo é outro: a pessoa escolhida não é de lá.
+    pessoas('Técnico de A', 'tecnico', [cena['A']])
+    r = _pendencia(mestre, cena, de_b)
+    assert r.status_code == 400
+    assert r.get_json()['error'] == ('O responsável escolhido não trabalha nesta operação (ou não '
+                                     'está mais ativo). Escolha alguém da operação.')
+    with app_module.app.app_context():
+        assert DiarioPendencia.query.count() == 0
 
 
 def test_responsavel_que_nao_existe_ou_desativado_e_recusado(app_module, mestre, cena,
@@ -283,7 +298,7 @@ def test_responsavel_do_contrato_e_aceito_e_avisado(app_module, mestre, cena, pe
         assert r.status_code == 201
         with app_module.app.app_context():
             assert DiarioPendencia.query.get(r.get_json()['id']).assigned_to == responsavel
-        assert _avisos(app_module, responsavel) == ['Pendência crítica']
+        assert _avisos(app_module, responsavel) == ['Pendência de prioridade alta']
 
 
 def test_prazo_invalido_e_400_e_nao_500(mestre, cena):

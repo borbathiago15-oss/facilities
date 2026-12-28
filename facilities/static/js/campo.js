@@ -15,6 +15,47 @@
 
   // ── Presença (D48): pergunta ao servidor a cada minuto com a tela à vista.
   // O aviso no celular também chega, mas quem está com o app aberto vê aqui.
+  //
+  // A regra da confirmação (27/12/2026, a mesma da tela em React,
+  // frontend/src/campo/gps.ts): abrir a tela não confirma nada; só o toque em
+  // "Confirmar presença" confirma, e só com a localização VÁLIDA do celular
+  // naquele instante. Sem localização, a faixa diz o motivo e o que fazer, e
+  // nada é enviado como confirmado.
+  var PRECISAO_MAXIMA_M = 500;
+  function obterGps() {
+    return new Promise(function (ok) {
+      if (!navigator.geolocation) { ok({erro: 'indisponivel'}); return; }
+      var feito = false;
+      var limite = setTimeout(function () { if (!feito) { feito = true; ok({erro: 'sem_resposta'}); } }, 10000);
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        if (feito) return;
+        feito = true; clearTimeout(limite);
+        ok({lat: pos.coords.latitude, lng: pos.coords.longitude,
+            precisao: Math.round(pos.coords.accuracy || 0)});
+      }, function (e) {
+        if (feito) return;
+        feito = true; clearTimeout(limite);
+        ok({erro: e && e.code === 1 ? 'negado' : 'indisponivel'});
+      }, {enableHighAccuracy: true, timeout: 9000, maximumAge: 60000});
+    });
+  }
+  // Por que não há localização válida, e o que fazer; com ela, null.
+  function semLocalizacao(g) {
+    if (g && !g.erro && typeof g.lat === 'number' && typeof g.lng === 'number') {
+      if (!(g.precisao > PRECISAO_MAXIMA_M)) return null;
+      return 'A localização do celular está imprecisa (erro de cerca de ' + g.precisao + ' m). ' +
+        'Vá para perto de uma porta, janela ou área aberta e toque em "Tentar de novo".';
+    }
+    if (g && g.erro === 'negado') {
+      return 'O celular não deixou o aplicativo ver a localização. Permita a localização para ' +
+        'este site nas configurações e toque em "Tentar de novo".';
+    }
+    if (g && g.erro === 'sem_resposta') {
+      return 'O celular não respondeu com a localização a tempo. Vá para perto de uma porta, ' +
+        'janela ou área aberta e toque em "Tentar de novo".';
+    }
+    return 'O celular não informou a localização. Ligue a localização (GPS) e toque em "Tentar de novo".';
+  }
   var faixa = document.getElementById('fc-presenca');
   function perguntar() {
     if (!faixa || document.hidden || navigator.onLine === false) return;
@@ -29,26 +70,42 @@
     if (!p) return;
     var texto = document.createElement('div');
     texto.className = 'fw-semibold mb-2';
-    texto.textContent = 'Confirme que você está no posto (até ' + p.ate + ').';
+    var pedido = 'Confirme que você está no posto (até ' + p.ate + '). O aplicativo confere a ' +
+      'localização do celular neste momento.';
+    texto.textContent = pedido;
     var botao = document.createElement('button');
     botao.type = 'button';
     botao.className = 'btn btn-light btn-lg w-100 fw-bold';
-    botao.textContent = 'Estou no posto';
+    botao.textContent = 'Confirmar presença';
     botao.addEventListener('click', function () {
       botao.disabled = true;
-      fetch('/app/api/presenca/' + p.id, {method: 'POST', credentials: 'same-origin'})
-        .then(function (r) { return r.json().then(function (x) { return {ok: r.ok, x: x}; }); })
-        .then(function (res) {
-          while (faixa.firstChild) faixa.removeChild(faixa.firstChild);
-          var ok = document.createElement('div');
-          ok.className = 'fw-semibold';
-          ok.textContent = res.ok ? res.x.mensagem : (res.x.error || 'Não foi possível confirmar.');
-          faixa.appendChild(ok);
-          setTimeout(perguntar, 4000);
-        }, function () {
+      botao.textContent = 'Conferindo a localização…';
+      obterGps().then(function (gps) {
+        var falta = semLocalizacao(gps);
+        if (falta) {
+          // Sem localização válida, nada é enviado: o motivo e o que fazer.
           botao.disabled = false;
-          texto.textContent = 'Sem sinal: a confirmação precisa de internet. Tente de novo.';
-        });
+          botao.textContent = 'Tentar de novo';
+          texto.textContent = 'Presença NÃO confirmada: sem localização. ' + falta +
+            ' Se não der até ' + p.ate + ', avise o supervisor: ele lança a sua presença na Equipe de hoje.';
+          return;
+        }
+        return fetch('/app/api/presenca/' + p.id, {method: 'POST', credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gps: gps})})
+          .then(function (r) { return r.json().then(function (x) { return {ok: r.ok, x: x}; }); })
+          .then(function (res) {
+            while (faixa.firstChild) faixa.removeChild(faixa.firstChild);
+            var ok = document.createElement('div');
+            ok.className = 'fw-semibold';
+            ok.textContent = res.ok ? res.x.mensagem : (res.x.error || 'Não foi possível confirmar.');
+            faixa.appendChild(ok);
+            setTimeout(perguntar, 4000);
+          }, function () {
+            botao.disabled = false;
+            botao.textContent = 'Confirmar presença';
+            texto.textContent = 'Sem sinal: a confirmação precisa de internet. Tente de novo.';
+          });
+      });
     });
     faixa.appendChild(texto);
     faixa.appendChild(botao);

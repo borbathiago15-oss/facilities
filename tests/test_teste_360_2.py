@@ -751,7 +751,7 @@ def test_passagem_sem_modelo_ou_sem_turno_nao_salva_nem_encerra(app_module, pass
                                            turno=sem_turno))
             assert r.status_code == 400 and r.get_json()['error'] == MSG_SEM_TURNO
     # As frases dizem o que falta e a quem pedir (não "falta o configuracao_id").
-    assert 'modelo de passagem' in MSG_SEM_MODELO and 'gestor do local' in MSG_SEM_MODELO
+    assert 'modelo de passagem' in MSG_SEM_MODELO and 'gestão da operação' in MSG_SEM_MODELO
     assert 'Escolha o turno' in MSG_SEM_TURNO
     with app_module.app.app_context():
         assert DiarioTurno.query.count() == 0

@@ -230,6 +230,9 @@ def test_o_painel_mostra_a_os_no_lugar_do_botao(app_module, mestre, cena):
     # escreve "Ver OS-… (situação)", com o endereço do chamado.
     assert painel['pode_chamado'] is True and painel['pode_ver_chamado'] is True
     chamados = _chamados_do_painel(painel)
+    # O chamado em aberto traz com quem está, para quando e o próximo passo.
+    acomp = chamados[com_os].pop('acompanhamento')
+    assert set(acomp) == {'responsavel', 'previsao', 'proximo_passo'} and acomp['proximo_passo']
     assert chamados[com_os] == {'id': chamado_id, 'numero': numero,
                                 'status_rotulo': 'Aberto',
                                 'url': f'/novo/chamados/{chamado_id}'}

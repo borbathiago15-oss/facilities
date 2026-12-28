@@ -392,7 +392,11 @@ def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
                               'pessoa': f"u{cena['ana_u']}", 'continua': False}]
     corpo = fabrica.enviar(sup, '/api/v1/campo/equipe/presenca',
                            {'escala_id': cena['escala'], 'situacao': 'faltou'})
-    assert fabrica.frases(corpo) == ['Ana: faltou. Registre quem cobriu, se alguém cobriu.']
+    # A falta sem cobertura sai como AVISO, e diz o que acontece com a rota.
+    assert fabrica.frases(corpo) == [
+        'Ana: faltou. Falta sem cobertura: as tarefas da rota de hoje continuam no nome de '
+        'Ana até alguém cobrir. Registre quem cobriu.']
+    assert corpo['recados'][0]['tipo'] == 'warning'
     assert corpo['destino'] == f"/novo/app/equipe?data={hoje}#escala-{cena['escala']}"
     with app_module.app.app_context():
         pid = Presenca.query.one().id
@@ -429,3 +433,228 @@ def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
     assert r.status_code == 403 and r.is_json
     with app_module.app.app_context():
         assert Presenca.query.one().situacao == 'faltou'
+
+
+# ── Correções do teste 360 e do teste de persona (27/12/2026) ──────────────
+
+def test_contar_pessoas_e_a_fonte_unica_e_bate_com_a_tela(app_module, cena):
+    """A contagem de pessoas tem UMA fonte (``contar_pessoas``): o número da
+    tela de Equipes é o dela — ativos, cada pessoa uma vez, sem desligado,
+    sem login inativo ou excluído, sem rota desativada."""
+    from app import User, db
+    from facilities.equipes import servico as eq
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import Rota
+    cid = cena['local']
+    api = f'/api/v1/equipes/locais/{cid}'
+    coord = fabrica.entrar(app_module, 'coord.eq@trino.com')
+    with app_module.app.app_context():
+        outro = fabrica.local('Hospital Norte')
+        # Ana e Bia (cadastro + login, a Ana também na rota) e Mariana: 3
+        # pessoas, cada uma contada uma vez.
+        assert eq.contar_pessoas([cid]) == {cid: 3}
+        # Operação sem ninguém vem com zero (não some do dicionário).
+        assert eq.contar_pessoas([cid, outro.id]) == {cid: 3, outro.id: 0}
+        assert eq.contar_pessoas([]) == {} and eq.contar_pessoas(None) == {}
+        # Quem está só na rota (sem cadastro de funcionário) entra na conta.
+        duda = fabrica.pessoa(app_module, 'duda.eq@trino.com', 'encarregado',
+                              locais=['Shopping Centro'], nome='Duda')
+        rota = db.session.get(Rota, cena['rota'])
+        rotas.salvar_escala(rota, {'user_id': duda, 'dias_semana': '6',
+                                   'data_inicio': tempo.hoje().isoformat()})
+        db.session.commit()
+        assert eq.contar_pessoas([cid]) == {cid: 4}
+        # O funcionário desligado continua na lista, mas não conta.
+        db.session.get(eq.Funcionario, cena['mariana']).is_active = False
+        db.session.commit()
+        assert eq.contar_pessoas([cid]) == {cid: 3}
+    d = fabrica.ler(coord, api)
+    # A tela mostra os 5 registros (a desligada com o selo) e conta 3.
+    assert d['total_de_pessoas'] == 3
+    assert sum(1 for p in d['equipe'] if p['ativo']) == 3
+    assert [p['nome'] for p in d['equipe'] if not p['ativo']] == ['Mariana']
+    with app_module.app.app_context():
+        # O login inativo e o excluído saem da rota — e da conta.
+        db.session.get(User, duda).is_active = False
+        db.session.commit()
+        assert eq.contar_pessoas([cid]) == {cid: 2}
+        # … e a rota desativada não põe ninguém na equipe.
+        db.session.get(User, duda).is_active = True
+        db.session.get(Rota, cena['rota']).is_active = False
+        db.session.commit()
+        assert eq.contar_pessoas([cid]) == {cid: 2}
+        assert eq.contar_pessoas([cid]) == {
+            cid: eq.pessoas_na_equipe(eq.equipe_do_local(fabrica.local()))}
+    assert fabrica.ler(coord, api)['total_de_pessoas'] == 2
+
+
+def test_rota_que_ja_se_chama_rota_nao_repete_o_prefixo():
+    from facilities.equipes import servico as eq
+    assert eq.rotulo_da_rota('Manhã') == 'Rota Manhã'
+    assert eq.rotulo_da_rota('Rota Banheiros') == 'Rota Banheiros'
+    assert eq.rotulo_da_rota('ROTA 2 — tarde') == 'ROTA 2 — tarde'
+    assert eq.rotulo_da_rota('rotas da manhã') == 'rotas da manhã'
+    # "Rotativa" não é "Rota": o prefixo entra.
+    assert eq.rotulo_da_rota('Rotativa') == 'Rota Rotativa'
+    assert eq.rotulo_da_rota('  Banheiros ') == 'Rota Banheiros'
+
+
+def test_mes_conta_cada_falta_uma_vez_mesmo_com_a_escala_relancada(app_module, cena):
+    """A escala encerrada e relançada no MESMO posto dá duas linhas no mês; a
+    presença do dia aparecia (e contava) nas duas."""
+    from app import db
+    from facilities.equipes import servico as eq
+    with app_module.app.app_context():
+        loc = fabrica.local()
+        hoje = tempo.hoje()
+        sup = _u(cena['sup'])
+        # (a escala nova começa dois dias depois do fim da antiga: a regra da
+        # sobreposição guarda um dia de folga para o turno da noite)
+        anteontem = hoje - timedelta(days=2)
+        eq.encerrar_escala(_escala(), anteontem)
+        nova = eq.salvar_escala(loc, {'funcionario_id': cena['ana'], 'posto_id': cena['posto'],
+                                      'dias_semana': TODOS, 'data_inicio': hoje.isoformat()},
+                                _u(cena['coord']))
+        db.session.commit()
+        eq.registrar_presenca(sup, nova, hoje, 'faltou')
+        db.session.commit()
+        g = eq.mes(cena['local'], hoje.year, hoje.month)
+        assert g['totais']['faltas'] == 1 and g['totais']['lancados'] == 1
+        # Cada dia do mês é previsto numa linha só (ontem, entre uma escala e
+        # a outra, é da linha da rota em que a Ana está escalada).
+        assert g['totais']['previstos'] == hoje.day
+        com_presenca = [(n, c['dia']) for n, linha in enumerate(g['linhas'])
+                        for c in linha['celulas'] if c['presenca'] is not None]
+        assert len(com_presenca) == 1 and com_presenca[0][1] == hoje
+        # A presença está na linha em que o dia estava PREVISTO (a escala nova).
+        dona = g['linhas'][com_presenca[0][0]]
+        assert dona['escala'].id == nova.id
+        # A escala antiga só aparece se ainda valeu algum dia deste mês.
+        das_escalas = [linha for linha in g['linhas'] if linha['escala'] is not None]
+        assert len(das_escalas) == (2 if anteontem.month == hoje.month else 1)
+
+
+def test_mes_nao_mostra_a_escala_que_nao_previu_dia_nenhum(app_module, cena):
+    from app import db
+    from facilities.equipes import servico as eq
+    with app_module.app.app_context():
+        loc = fabrica.local()
+        hoje = tempo.hoje()
+        # A escala lançada e encerrada antes de valer um dia (só aos domingos,
+        # de uma segunda a uma terça) não vira linha vazia na conferência.
+        segunda = hoje - timedelta(days=hoje.isoweekday() - 1)
+        tarde = eq.salvar_posto(loc, None, {'nome': 'Tarde', 'hora_inicio': '15:00',
+                                            'hora_fim': '23:00'})
+        e = eq.salvar_escala(loc, {'funcionario_id': cena['mariana'], 'posto_id': tarde.id,
+                                   'dias_semana': '7', 'data_inicio': segunda.isoformat()},
+                             _u(cena['coord']))
+        e.data_fim = segunda + timedelta(days=1)
+        db.session.commit()
+        g = eq.mes(cena['local'], segunda.year, segunda.month)
+        assert [linha['nome'] for linha in g['linhas']] == ['Ana']
+
+
+def test_mes_da_conferencia_diz_o_estado_real_e_recusa_mes_invalido(app_module, cena):
+    api = f"/api/v1/equipes/locais/{cena['local']}/mes"
+    coord = fabrica.entrar(app_module, 'coord.eq@trino.com')
+    hoje = tempo.hoje()
+    d = fabrica.ler(coord, api)
+    assert d['estado']['estado'] == 'aberto'
+    assert d['estado']['rotulo'] == f"Mês em aberto — parcial até {hoje.strftime('%d/%m/%Y')}"
+    passado = (hoje.replace(day=1) - timedelta(days=1)).strftime('%Y-%m')
+    d = fabrica.ler(coord, f'{api}?m={passado}')
+    assert d['estado'] == {'estado': 'fechado', 'rotulo': 'Mês encerrado',
+                           'texto': 'Mês encerrado: os números são do mês inteiro.'}
+    futuro = (hoje.replace(day=1) + timedelta(days=32)).strftime('%Y-%m')
+    d = fabrica.ler(coord, f'{api}?m={futuro}')
+    assert d['estado']['estado'] == 'futuro' and d['totais']['previstos'] == 0
+    # Mês que não é mês: recusado com o motivo, não vira o mês de hoje.
+    for errado in ('2026-13', 'abc', '13/2026'):
+        corpo = fabrica.ler(coord, f'{api}?m={errado}', status=400)
+        assert 'não é um mês válido' in corpo['error'], corpo
+
+
+def test_dia_invalido_na_equipe_do_dia_e_recusado_e_nao_vira_hoje(app_module, cena):
+    from facilities.equipes.models import Presenca
+    sup = fabrica.entrar(app_module, 'sup.eq@trino.com')
+    hoje = tempo.hoje()
+    assert fabrica.ler(sup, '/api/v1/campo/equipe')['data'] == hoje.isoformat()
+    ontem = (hoje - timedelta(days=1)).isoformat()
+    assert fabrica.ler(sup, f'/api/v1/campo/equipe?data={ontem}')['data'] == ontem
+    corpo = fabrica.ler(sup, '/api/v1/campo/equipe?data=2026-02-31', status=400)
+    assert 'não é uma data válida' in corpo['error']
+    antigo = hoje - timedelta(days=30)
+    corpo = fabrica.ler(sup, f'/api/v1/campo/equipe?data={antigo.isoformat()}', status=400)
+    assert antigo.strftime('%d/%m/%Y') in corpo['error'] and 'até hoje' in corpo['error']
+    amanha = (hoje + timedelta(days=1)).isoformat()
+    fabrica.ler(sup, f'/api/v1/campo/equipe?data={amanha}', status=400)
+    # O envio com a data errada é recusado: a falta NÃO é lançada em hoje.
+    r = sup.post('/api/v1/campo/equipe/presenca?data=31-12-2026',
+                 data={'escala_id': cena['escala'], 'situacao': 'faltou'})
+    assert r.status_code == 400 and r.is_json
+    with app_module.app.app_context():
+        assert Presenca.query.count() == 0
+
+
+def test_cobertura_sem_ninguem_disponivel_e_recusada_com_o_motivo(app_module, cena):
+    """N9: sem ninguém para cobrir, o servidor recusa com o motivo e o que
+    fazer (a mesma frase que a tela mostra) — não aceita um envio vazio."""
+    from app import db
+    from facilities.equipes import servico as eq
+    from facilities.equipes import telas as eqt
+    from facilities.equipes.servico import RegraDaEquipe
+    with app_module.app.app_context():
+        loc = fabrica.local()
+        hoje = tempo.hoje()
+        sup, coord = _u(cena['sup']), _u(cena['coord'])
+        p = eq.registrar_presenca(sup, _escala(), hoje, 'faltou')
+        db.session.commit()
+        assert [nome for _, nome in eq.quem_pode_cobrir(p)] == ['Bia', 'Mariana']
+        assert eqt._recado_da_presenca('Ana', p)[1] == 'warning'
+        # A Mariana é desligada e a Bia também falta: não sobra ninguém.
+        db.session.get(eq.Funcionario, cena['mariana']).is_active = False
+        tarde = eq.salvar_posto(loc, None, {'nome': 'Tarde', 'hora_inicio': '15:00',
+                                            'hora_fim': '23:00'})
+        eb = eq.salvar_escala(loc, {'funcionario_id': cena['bia'], 'posto_id': tarde.id,
+                                    'dias_semana': TODOS, 'data_inicio': hoje.isoformat()}, coord)
+        eq.registrar_presenca(sup, eb, hoje, 'faltou')
+        db.session.commit()
+        assert eq.quem_pode_cobrir(p) == []
+        with pytest.raises(RegraDaEquipe) as recusa:
+            eq.registrar_cobertura(sup, p, {'funcionario_id': cena['bia'], 'motivo': 'atestado'})
+        assert recusa.value.mensagem == eq.MSG_SEM_QUEM_CUBRA and recusa.value.codigo == 409
+        texto, tom = eqt._recado_da_presenca('Ana', p)
+        assert tom == 'warning' and eq.MSG_SEM_QUEM_CUBRA in texto
+        pid = p.id
+    # A tela do supervisor recebe quais faltas estão sem ninguém para cobrir.
+    sup_c = fabrica.entrar(app_module, 'sup.eq@trino.com')
+    r = sup_c.post(f'/api/v1/campo/equipe/presencas/{pid}/cobertura',
+                   data={'funcionario_id': cena['bia'], 'motivo': 'atestado'})
+    assert r.is_json and eq.MSG_SEM_QUEM_CUBRA in fabrica.frases(r.get_json())
+    with app_module.app.app_context():
+        from facilities.equipes.models import Cobertura
+        assert Cobertura.query.count() == 0
+
+
+def test_recado_da_cobertura_concorda_com_o_numero(app_module, cena):
+    """"3 tarefa(s) da rota" → "3 tarefas da rota passaram" / "1 tarefa da
+    rota passou"; sem aplicativo, é aviso e diz o que fazer."""
+    from app import db
+    from facilities.equipes.models import Presenca
+    from facilities.rotas import servico as rotas
+    with app_module.app.app_context():
+        rotas.gerar(tempo.hoje(), [cena['local']])
+        db.session.commit()
+    sup = fabrica.entrar(app_module, 'sup.eq@trino.com')
+    fabrica.enviar(sup, '/api/v1/campo/equipe/presenca',
+                   {'escala_id': cena['escala'], 'situacao': 'faltou'})
+    with app_module.app.app_context():
+        pid = Presenca.query.one().id
+    corpo = fabrica.enviar(sup, f'/api/v1/campo/equipe/presencas/{pid}/cobertura',
+                           {'funcionario_id': cena['mariana'], 'motivo': 'atestado'})
+    [recado] = corpo['recados']
+    assert recado['tipo'] == 'warning'
+    assert recado['texto'] == (
+        'Cobertura registrada: Mariana. 3 tarefas da rota ficaram sem escalado: Mariana não '
+        'usa o aplicativo. Qualquer pessoa da operação pode fazer; avise a equipe.')
+    assert '(s)' not in recado['texto']

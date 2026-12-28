@@ -405,7 +405,7 @@ a { text-decoration: none; }
   .tab-cartao, .tab-cartao tbody, .tab-cartao tr, .tab-cartao td { display: block; width: 100%; }
   .tab-cartao tr {
     border: 1px solid var(--gray-200); border-radius: 12px;
-    padding: .6rem .75rem; margin-bottom: .6rem; background: #fff;
+    padding: .6rem .75rem; margin-bottom: .6rem; background: var(--surface, #fff);
   }
   .tab-cartao tr:last-child { margin-bottom: 0; }
   .tab-cartao td {
@@ -418,8 +418,16 @@ a { text-decoration: none; }
   }
   .tab-cartao td > * { min-width: 0; }
   .tab-cartao td { overflow-wrap: anywhere; }
-  .tab-cartao td[data-rot=""]::before { content: none; }
+  .tab-cartao td[data-rot=""]::before, .tab-cartao td:not([data-rot])::before { content: none; }
   .tab-cartao td[data-rot=""] { padding-top: .5rem !important; }
+  /* Célula sem rótulo (os botões da linha, ou a que esqueceu o data-rot):
+     ocupa a linha inteira do cartão e o que há nela quebra, com espaço. */
+  .tab-cartao td[data-rot=""], .tab-cartao td:not([data-rot]) { flex-wrap: wrap; gap: .4rem; }
+  /* No cartão a célula quebra: o "text-nowrap" da tabela larga (data e hora,
+     nome comprido) estourava a largura do celular. */
+  .tab-cartao td.text-nowrap, .tab-cartao td .text-nowrap { white-space: normal !important; }
+  .tab-cartao td .btn { white-space: normal; }
+  .tab-cartao td .form-select, .tab-cartao td .form-control { max-width: 100%; min-width: 0; }
   .tab-cartao td[colspan] { display: block; }
   .tab-cartao td[colspan]::before { content: none; }
   .tab-cartao tr:has(td[colspan]) { border: 0; padding: 0; }
@@ -722,9 +730,10 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
   letter-spacing: .2px; white-space: nowrap; text-decoration: none; }
 .fc-app-topo .fc-marca img { height: 28px; width: 28px; border-radius: 7px; background: #fff; }
 .fc-app-topo .fc-marca small { color: var(--prata); font-weight: 600; }
-.fc-app-pessoa { background: none; border: 0; color: #fff; min-height: 44px; font-weight: 600; }
+.fc-app-pessoa { background: none; border: 0; color: #fff; min-height: 44px; font-weight: 600;
+  max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fc-app-rede { background: var(--aviso); color: #fff; border-radius: 999px; padding: 2px 10px;
-  font-size: 13px; font-weight: 700; }
+  font-size: 13px; font-weight: 700; white-space: nowrap; }
 .fc-app-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1030; display: grid;
   grid-auto-flow: column; grid-auto-columns: 1fr; background: #fff; border-top: 1px solid var(--linha);
   padding-bottom: env(safe-area-inset-bottom); }
@@ -812,8 +821,19 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-dem-sem_prazo { background: var(--gray-100); color: var(--gray-700); }
 
 /* ── Equipe: presença no mês e no aplicativo (Fase 6) ───────────────── */
-.fc-mes-rolar { overflow-x: auto; position: relative; }
+/* A grade larga (o mês tem de 29 a 32 colunas) rola DENTRO do bloco — a
+   página não rola de lado — e a 1ª coluna (o nome) fica presa à esquerda,
+   com fundo, para a pessoa não perder de quem é a linha. */
+.fc-mes-rolar { overflow-x: auto; position: relative; max-width: 100%; min-width: 0;
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .fc-mes th, .fc-mes td { padding: .25rem .3rem; vertical-align: middle; }
+.fc-mes th[scope="row"], .fc-mes thead th:first-child { position: sticky; left: 0; z-index: 2;
+  background: var(--surface, #fff); box-shadow: 1px 0 0 var(--linha); }
+.fc-mes thead th:first-child { z-index: 3; }
+@media (max-width: 768px) {
+  /* No celular o nome não toma a tela: quebra em linhas e para em 40%. */
+  .fc-mes th[scope="row"] { max-width: 40vw; white-space: normal !important; overflow-wrap: anywhere; }
+}
 .fc-pres { display: inline-block; min-width: 1.4rem; border-radius: .3rem; font-size: .75rem;
   font-weight: 700; text-align: center; line-height: 1.4rem; }
 .fc-pres-veio, .fc-pres-badge.fc-pres-veio { background: var(--ok); color: #fff; }
@@ -882,7 +902,8 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-item { background: var(--surface); border: 1px solid var(--linha); border-radius: var(--radius-lg);
   padding: 10px 12px; }
 .fc-item-topo { display: flex; align-items: center; gap: 10px; }
-.fc-item-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 600; font-size: 16px; }
+.fc-item-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 600; font-size: 16px;
+  overflow-wrap: anywhere; }
 .fc-item-estado { font-size: 13px; font-weight: 700; color: var(--gray-500); }
 .fc-check { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 2px solid var(--gray-300);
   background: var(--surface); color: var(--gray-400); font-size: 24px; display: inline-flex;
@@ -931,6 +952,9 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
 .fc-previa-faixa { background: #fff3cd; border: 2px solid #b58900; border-radius: 12px;
   padding: 14px 16px; color: #3d2f00; position: sticky;
   top: calc(var(--topbar-h) + var(--ver-como-h, 0px) + 8px); z-index: 5; }
+/* No celular a faixa da prévia é alta (o texto quebra em várias linhas) e,
+   presa no alto, cobria o conteúdo: abaixo de 768 px ela rola com a página. */
+@media (max-width: 768px) { .fc-previa-faixa { position: static; } }
 .fc-previa-moldura { border: 2px dashed #b58900; border-radius: 12px; padding: 16px; }
 .fc-rel-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 .fc-rel-fotos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-sm);
@@ -965,8 +989,12 @@ body.dark .page-title, body.dark .pg-titulo, body.dark .pg-num-v, body.dark .pg-
   flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
   padding: 8px 16px; background: #7a1f1f; color: #fff; font-size: 14px; line-height: 1.35;
   box-shadow: 0 2px 8px rgba(0,0,0,.25); }
-.fc-ver-como-texto { margin: 0; flex: 1 1 280px; }
+.fc-ver-como-texto { margin: 0; flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
 .fc-ver-como .btn { white-space: nowrap; }
+/* A tela a que a pessoa vista não tem acesso: a faixa diz isso (e o que
+   fazer) numa linha própria, e os botões ficam lado a lado, quebrando. */
+.fc-ver-como-sem-acesso { display: block; margin-top: 2px; }
+.fc-ver-como-acoes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 body.fc-em-ver-como { padding-top: var(--ver-como-h, 44px); }
 body.fc-em-ver-como .fc-barra, body.fc-em-ver-como .fc-app-topo { top: var(--ver-como-h, 44px); }
 body.fc-em-ver-como .fc-lateral { top: var(--ver-como-h, 44px); }
@@ -980,3 +1008,52 @@ body.fc-em-ver-como .fc-lateral { top: var(--ver-como-h, 44px); }
 /* Teste de estresse 4: a mesma pessoa em outro turno do dia fica colada à
    linha dela (sem a divisória de "outra pessoa"). */
 .fc-app-continua { border-top: 0; padding-top: 0; margin-left: 12px; }
+
+/* ── Celular sem estouro: o padrão da casa ───────────────────────────────
+   (teste 360 e auditoria tela a tela, 27/12/2026). A PÁGINA nunca rola de
+   lado; o que é largo rola dentro do próprio bloco ou vira cartão. Como usar,
+   em qualquer tela (site, aplicativo de campo, portal do cliente):
+
+   1. TABELA DE DADOS  →  <div class="table-responsive">
+                            <table class="table … tab-cartao">
+                              <td data-rot="Rótulo">valor</td>
+      Até 768 px o cabeçalho some e cada linha vira um cartão empilhado
+      ("RÓTULO  valor"). A célula dos botões leva data-rot="" (linha inteira,
+      os botões quebram); a célula sem data-rot também ocupa a linha inteira.
+      Dentro do cartão o "text-nowrap" deixa de valer (a célula quebra).
+      Exemplo pronto: frontend/src/materiais/Materiais.tsx.
+
+   2. GRADE LARGA (o mês: 29 a 32 colunas)  →  <div class="fc-mes-rolar">
+                                                  <table class="table fc-mes">
+      Rola de lado DENTRO do bloco e a 1ª coluna (<th scope="row">) fica
+      presa à esquerda. Só "fc-mes-rolar", sem "fc-mes": rolagem contida,
+      sem coluna presa. Exemplo: frontend/src/equipes/Equipe.tsx (o mês).
+
+   3. LINHA DE ITENS LADO A LADO  →  class="fc-linha"
+      Um flex que QUEBRA em linhas, com espaço entre os itens (no lugar de
+      "d-flex" sem "flex-wrap", que estoura no celular). "fc-linha-pontas"
+      separa o primeiro do último (título de um lado, valor do outro).
+
+   4. TEXTO QUE PODE SER COMPRIDO (nome, e-mail, endereço, código, link)
+      dentro de flex, grade ou selo  →  class="fc-quebra"
+      Quebra em qualquer ponto e deixa o item encolher. Num selo (.badge),
+      "badge fc-quebra" deixa o selo quebrar em vez de estourar.
+
+   5. CAMPO DE LARGURA AUTOMÁTICA ("form-select w-auto", "form-control
+      w-auto")  →  nada a fazer: a regra geral abaixo não o deixa passar da
+      largura do bloco em que está.
+
+   Nenhuma classe que já existia mudou de aparência: o que há aqui só entra
+   em ação quando o conteúdo passaria da largura. */
+.fc-quebra { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.badge.fc-quebra { white-space: normal; text-align: left; }
+.fc-linha { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.fc-linha > * { min-width: 0; max-width: 100%; }
+.fc-linha-pontas { justify-content: space-between; }
+/* Campo de largura automática: o <select> tem a largura da opção mais
+   comprida ("GL Armazém 1 — Centro de distribuição…") e saía da tela. */
+.form-select.w-auto, .form-control.w-auto { max-width: 100%; min-width: 0; }
+.fc-conteudo .form-select, .fc-conteudo .form-control { max-width: 100%; }
+/* Palavra comprida sem espaço (e-mail, link, código) quebra em vez de
+   empurrar a página para o lado. Só age no que passaria da largura. */
+.fc-conteudo { overflow-wrap: break-word; }

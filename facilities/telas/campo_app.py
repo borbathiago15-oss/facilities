@@ -31,7 +31,7 @@ tela diz que precisa de sinal, e o que a pessoa preencheu continua na tela.
 from flask import request, url_for
 from flask_login import login_required
 
-from facilities import atrasos
+from facilities import atrasos, nomes
 from facilities.equipes import servico as eqs
 from facilities.equipes import telas as eqt
 from facilities.materiais import telas as mtt
@@ -44,6 +44,47 @@ from facilities.visitas import telas as vst
 
 def _hm(t):
     return t.strftime('%H:%M')
+
+
+def _numero(valor):
+    """O número como a tela escreve: sem casa decimal inútil e com VÍRGULA
+    ("0", "8", "1,5") — nunca o ``0.0`` do Python."""
+    try:
+        texto = f'{float(valor):.6f}'.rstrip('0').rstrip('.')
+    except (TypeError, ValueError):
+        return str(valor)
+    return (texto or '0').replace('.', ',')
+
+
+def _cortado(texto, maximo):
+    """O texto longo cortado COM reticências: quem lê sabe que continua."""
+    texto = (texto or '').strip()
+    return texto if len(texto) <= maximo else texto[:maximo - 1].rstrip() + '…'
+
+
+# Como a tela escreve a resposta de um item de checklist (o valor gravado é
+# o código: ``nao_conforme``).
+_RESPOSTAS = {'sim': 'Sim', 'nao': 'Não', 'conforme': 'Conforme',
+              'nao_conforme': 'Não conforme', 'na': 'Não se aplica'}
+SEM_RESPOSTA = 'Sem resposta'
+
+
+def _resposta_em_palavras(valor, tipo=None):
+    if valor is None or valor == '' or valor == '—':
+        return SEM_RESPOSTA
+    if isinstance(valor, bool):
+        return 'Sim' if valor else 'Não'
+    if isinstance(valor, (int, float)):
+        return _numero(valor)
+    texto = str(valor)
+    if texto in _RESPOSTAS:
+        return _RESPOSTAS[texto]
+    if tipo == 'numero':
+        try:
+            return _numero(float(texto.replace(',', '.')))
+        except ValueError:
+            return texto
+    return texto
 
 
 # ── As páginas (a casca), com a porta das antigas ─────────────────────────
@@ -81,14 +122,17 @@ def visitas_app_ver(vid):
 def _linha_da_equipe(linha):
     e, p = linha['escala'], linha['presenca']
     # O horário com rótulo (teste de estresse 2): "das 06:00 às 14:00".
-    detalhe = f"{linha['posto_nome']} · das {_hm(linha['inicio'])} às {_hm(linha['fim'])}"
-    if linha['funcao']:
-        detalhe += f" · {linha['funcao']}"
     # Teste de estresse 4: o funcionário do posto que também está escalado
     # numa rota (pelo login de mesmo nome) aparece UMA vez, e a linha diz a rota.
     na_rota = [r.nome for r in linha.get('tambem_na_rota') or []]
-    if na_rota:
-        detalhe += ' · também na rota ' + ', '.join(sorted(set(na_rota)))
+    # A função igual ao nome do posto ("Limpeza · … · Limpeza") não se repete
+    # (``nomes.sem_repetir``); o horário e o "também na rota" não são nome de
+    # lugar e entram como estão, com o separador único.
+    detalhe = nomes.SEPARADOR.join(parte for parte in (
+        nomes.juntar(linha['posto_nome']),
+        f"das {_hm(linha['inicio'])} às {_hm(linha['fim'])}",
+        nomes.sem_repetir(linha['posto_nome'], linha['funcao']),
+        'também na rota ' + ', '.join(sorted(set(na_rota))) if na_rota else '') if parte)
     presenca = None
     if p is not None:
         presenca = {'id': p.id, 'situacao': p.situacao, 'rotulo': p.situacao_rotulo,
@@ -215,12 +259,17 @@ def api_materiais_app():
     return _sem_cache({
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
         'materiais': [{'id': m.id, 'nome': m.nome, 'unidade': m.unidade} for m in c['materiais']],
-        'chamados': [{'id': ch.id, 'rotulo': f'{ch.numero} · {ch.titulo[:50]}'}
+        # O título longo é cortado com reticências (antes parava no meio da
+        # palavra); a operação e a rota de mesmo nome não se repetem.
+        'chamados': [{'id': ch.id,
+                      'rotulo': nomes.SEPARADOR.join((ch.numero, _cortado(ch.titulo, 50)))}
                      for ch in c['chamados']],
-        'rotas': [{'id': r.id, 'rotulo': f'{r.local.name} · {r.nome}'} for r in c['rotas']],
+        'rotas': [{'id': r.id, 'rotulo': nomes.juntar(r.local.name, r.nome)}
+                  for r in c['rotas']],
         'meus': [{'id': p.id, 'resumo': p.resumo,
-                  'detalhe': f"{p.local.name} · {_hora(p.criado_em, '%d/%m %H:%M')} · "
-                             f'{p.situacao_rotulo}'} for p in c['meus']],
+                  'detalhe': nomes.SEPARADOR.join((
+                      p.local.name, _hora(p.criado_em, '%d/%m %H:%M'), p.situacao_rotulo))}
+                 for p in c['meus']],
         'links': _links(),
     })
 
@@ -247,6 +296,9 @@ def api_visitas_app_lista():
     return _sem_cache({
         'visitas': [{'id': v.id, 'nome': v.programada.nome, 'local': v.local.name,
                      'ate': v.vencimento.strftime('%d/%m'),
+                     # O dia do vencimento, para a tela escrever "hoje",
+                     # "ontem" ou a data pela regra única.
+                     'ate_dia': v.vencimento.isoformat(),
                      # O selo: "Atrasada" (venceu) ou "Hoje" (vence hoje).
                      'selo': ('atrasada' if v.vencimento < hoje
                               else 'hoje' if v.vencimento == hoje else None),
@@ -263,9 +315,10 @@ def _item_da_visita(it, textos):
         # A frase da antiga: Responda só se "<texto da pergunta>" for "<valor>".
         'mostrar_se': ({'codigo': se['codigo'], 'valor': se['valor'],
                         'texto': textos.get(se['codigo'], se['codigo'])} if se else None),
-        # Como a antiga escreve o "Aceitável: de 0.0 até 8.0" (o número do Python).
-        'minimo': None if it.get('minimo') is None else str(it['minimo']),
-        'maximo': None if it.get('maximo') is None else str(it['maximo']),
+        # O "Aceitável: de 0 até 8" (e "de 1,5 até 3"): o número como se
+        # escreve em português, não o ``0.0`` do Python.
+        'minimo': None if it.get('minimo') is None else _numero(it['minimo']),
+        'maximo': None if it.get('maximo') is None else _numero(it['maximo']),
         'opcoes': list(it.get('opcoes') or []), 'exige_foto': bool(it.get('exige_foto')),
     }
 
@@ -296,7 +349,12 @@ def api_visitas_app_ver(vid):
                                 if f.momento == 'item' else f.momento_rotulo)}
                    for f in v.fotos] if feita else []),
         'respostas': ([{'codigo': it['codigo'], 'texto': it['texto'],
-                        'valor': respostas.get(it['codigo'], '—')} for it in c['itens']]
+                        'valor': respostas.get(it['codigo'], '—'),
+                        # A resposta em palavras: "Não conforme", não o
+                        # código ``nao_conforme``; sem resposta, diz isso.
+                        'valor_rotulo': _resposta_em_palavras(
+                            respostas.get(it['codigo']), it.get('tipo'))}
+                       for it in c['itens']]
                       if feita else []),
         'itens': [_item_da_visita(it, textos) for it in c['itens']] if c['pode_fazer'] else [],
         'exige_foto_antes': bool(versao and versao.exige_foto_antes),

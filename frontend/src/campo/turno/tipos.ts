@@ -19,6 +19,8 @@ export type Tarefa = {
   status: string;                // a situação no servidor ("prevista" = em aberto)
   situacao: string;
   tempo_previsto_min: number | null;
+  /** Onde é, numa linha sem repetir nome — quando o servidor já manda. */
+  onde?: string | null;
 };
 
 export type ItemDoChecklist = {
@@ -69,9 +71,19 @@ export type OcorrenciaDoPonto = {
   id: number; ponto: string; ponto_nome: string; ambiente: string; tipo: string;
   minha: boolean; responsavel: string; texto: string; hora: string; status: string;
   prazo: string; atrasada: boolean;
+  /** Onde é, numa linha sem repetir nome — quando o servidor já manda. */
+  onde?: string | null;
+  /** "aberto às 10:15" / "aberto em 20/12 às 10:15" — quando o servidor já
+   * manda o dia (``hora`` sozinha não diz de que dia é o aviso). */
+  aberto?: string | null;
 };
 
-export type Chegada = { id?: number; hora: string; data?: string; guardada?: boolean };
+/** A chegada na operação. ``data``/``em``: o dia (Brasília) e o instante da
+ * que ficou guardada no aparelho; ``sem_localizacao``: registrada pelo
+ * caminho "sem localização" (nunca aparece como localizada). */
+export type Chegada = {
+  id?: number; hora: string; data?: string; em?: number; guardada?: boolean; sem_localizacao?: boolean;
+};
 
 export type LocalDaCarteira = {
   id: number;

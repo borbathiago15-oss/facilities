@@ -32,7 +32,7 @@ import calendar
 import unicodedata
 from datetime import date, datetime, timedelta
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
 from facilities.core.models import PERFIS_DE_GESTAO, User
 from facilities.equipes.models import (FALTOU, SITUACOES_PRESENCA, Cobertura, EscalaTrabalho,
@@ -111,7 +111,7 @@ def salvar_funcionario(local, func, dados, autor):
         outro = Funcionario.query.filter_by(client_id=local.id, matricula=matricula,
                                             is_active=True).first()
         if outro is not None and (func is None or outro.id != func.id):
-            raise RegraDaEquipe(f'A matrícula {matricula} já é de {outro.nome} neste local.')
+            raise RegraDaEquipe(f'A matrícula {matricula} já é de {outro.nome} nesta operação.')
     # Teste de estresse 4: a mesma pessoa não entra duas vezes na equipe do
     # local. Vale para o cadastro novo e para quem troca o nome; o cadastro
     # que já existia repetido continua editável (é por ele que se conserta).
@@ -123,13 +123,13 @@ def salvar_funcionario(local, func, dados, autor):
             if matricula and outro.matricula and matricula != outro.matricula:
                 continue                    # homônimos, cada um com a sua matrícula
             raise RegraDaEquipe(
-                f'{outro.nome} já está na equipe deste local. Se é a mesma pessoa, edite o '
+                f'{outro.nome} já está na equipe desta operação. Se é a mesma pessoa, edite o '
                 'cadastro que já existe (é nele que se liga o login). Se é outra pessoa com '
                 'o mesmo nome, informe a matrícula das duas para distinguir.')
     uid = _id(dados, 'user_id') or None
     if uid:
         if uid not in {u.id for u in logins_possiveis(local.id)}:
-            raise RegraDaEquipe('O login escolhido não atende este local.')
+            raise RegraDaEquipe('O login escolhido não atende esta operação.')
         outro = Funcionario.query.filter_by(user_id=uid).first()
         if outro is not None and (func is None or outro.id != func.id):
             raise RegraDaEquipe(f'Este login já está ligado a {outro.nome} '
@@ -152,7 +152,7 @@ def salvar_posto(local, posto, dados):
     outro = Posto.query.filter(Posto.client_id == local.id,
                                db.func.lower(Posto.nome) == nome.lower()).first()
     if outro is not None and (posto is None or outro.id != posto.id):
-        raise RegraDaEquipe('Já existe um posto com este nome neste local.')
+        raise RegraDaEquipe('Já existe um posto com este nome nesta operação.')
     try:
         inicio = _hora(dados.get('hora_inicio'), 'Início')
         fim = _hora(dados.get('hora_fim'), 'Fim')
@@ -164,7 +164,7 @@ def salvar_posto(local, posto, dados):
     if _id(dados, 'rota_id'):
         rota = db.session.get(Rota, _id(dados, 'rota_id'))
         if rota is None or rota.client_id != local.id:
-            raise RegraDaEquipe('Escolha uma rota deste local.')
+            raise RegraDaEquipe('Escolha uma rota desta operação.')
     if posto is not None and (posto.hora_inicio, posto.hora_fim) != (inicio, fim):
         # O horário novo pode fazer escalas que já existem se sobreporem.
         for e in EscalaTrabalho.query.filter_by(posto_id=posto.id, is_active=True):
@@ -245,10 +245,10 @@ def _dias(bruto):
 def salvar_escala(local, dados, autor):
     func = db.session.get(Funcionario, _id(dados, 'funcionario_id'))
     if func is None or func.client_id != local.id or not func.is_active:
-        raise RegraDaEquipe('Escolha um funcionário ativo deste local.')
+        raise RegraDaEquipe('Escolha um funcionário ativo desta operação.')
     posto = db.session.get(Posto, _id(dados, 'posto_id'))
     if posto is None or posto.client_id != local.id or not posto.is_active:
-        raise RegraDaEquipe('Escolha um posto ativo deste local.')
+        raise RegraDaEquipe('Escolha um posto ativo desta operação.')
     dias = _dias(dados.get('dias_semana') or ''.join(
         d for d in '1234567' if dados.get(f'dia_{d}')))
     inicio = _data(dados.get('data_inicio') or tempo.hoje().isoformat(), 'o começo da escala')
@@ -290,6 +290,15 @@ def _linha_da_escala(e, presenca):
             'inicio': e.posto.hora_inicio, 'fim': e.posto.hora_fim}
 
 
+def rotulo_da_rota(nome):
+    """O nome da rota como "posto" de quem está escalado nela: "Rota Manhã".
+    A rota que já se chama "Rota Banheiros" não vira "Rota Rota Banheiros"
+    (teste 360: o prefixo era posto sem olhar o nome)."""
+    nome = (nome or '').strip()
+    primeira = nomes.chave(nome).split()[:1]
+    return nome if primeira in (['rota'], ['rotas']) else f'Rota {nome}'
+
+
 def _linha_da_rota(rota, pessoa, funcionario, posto, presenca):
     """A linha de quem está escalado NA ROTA (sem escala de posto): o posto é
     a própria rota, com o horário dela."""
@@ -298,7 +307,7 @@ def _linha_da_rota(rota, pessoa, funcionario, posto, presenca):
             'local': rota.local, 'nome': pessoa.name,
             'funcao': (funcionario.funcao if funcionario is not None else None)
             or pessoa.perfil_rotulo,
-            'posto_nome': f'Rota {rota.nome}',
+            'posto_nome': rotulo_da_rota(rota.nome),
             'inicio': rota.hora_inicio, 'fim': rota.hora_fim}
 
 
@@ -447,15 +456,65 @@ def equipe_do_local(local, hoje=None):
       de antes desta regra): aparecem dentro do registro dela, não ao lado.
 
     Só leitura."""
+    return equipes_dos_locais([local.id], hoje)[local.id]
+
+
+def pessoas_na_equipe(registros):
+    """Quantas pessoas há nos registros de UMA equipe (``equipe_do_local``):
+    a conta que a tela "Equipe" escreve e que ``contar_pessoas`` devolve."""
+    return sum(1 for r in registros if conta_como_pessoa(r))
+
+
+def conta_como_pessoa(registro):
+    """O registro da equipe (``equipe_do_local``) conta em "pessoas da
+    equipe"? Conta quem está ATIVO: o funcionário não desligado e quem está
+    numa rota ativa da operação sem cadastro ainda (esse só entra na equipe
+    com o login ativo e não excluído). O cadastro desligado continua na
+    lista, com o selo "desligado", e fica fora da conta."""
+    f = registro['funcionario']
+    return f is None or bool(f.is_active)
+
+
+def contar_pessoas(client_ids, hoje=None):
+    """Quantas PESSOAS há na equipe de cada operação → ``{client_id: n}``.
+
+    A FONTE ÚNICA da contagem de pessoas (teste de persona, 27/12/2026: o
+    número de pessoas do cadastro não batia com o da tela de Equipes). É a
+    mesma lista que a tela "Equipe" mostra (``equipe_do_local``), contada
+    pela mesma regra (``conta_como_pessoa``):
+
+    * entra o funcionário ATIVO da operação e quem está escalado numa rota
+      ATIVA dela (escala da rota em vigor), mesmo sem cadastro;
+    * a mesma pessoa conta UMA vez: o cadastro e o login dela são um
+      registro só, e os cadastros repetidos do legado ficam dentro dele;
+    * não entra o funcionário desligado, o login inativo ou excluído, a
+      rota desativada nem a escala encerrada.
+
+    Toda tela que escreve "N pessoas" de uma operação (Equipes, Cadastros,
+    carteira do gerente) chama esta função — ninguém conta por fora. A
+    operação pedida que não tem ninguém vem com 0. Só leitura."""
+    return {cid: pessoas_na_equipe(registros)
+            for cid, registros in equipes_dos_locais(client_ids, hoje).items()}
+
+
+def equipes_dos_locais(local_ids, hoje=None):
+    """``{local_id: registros}`` — a equipe de várias operações de uma vez
+    (as mesmas consultas para uma ou para cem: é o que ``equipe_do_local`` e
+    ``contar_pessoas`` usam). Os registros são os de ``equipe_do_local``."""
     from facilities.rotas.models import Rota, RotaEscala
     hoje = hoje or tempo.hoje()
-    funcs = (Funcionario.query.filter_by(client_id=local.id)
-             .order_by(Funcionario.is_active.desc(), Funcionario.nome, Funcionario.id).all())
-    # Quem está nas rotas ativas do local, pela escala da rota vigente.
-    rotas_do_login, pessoas = {}, {}
+    ids = list(dict.fromkeys(i for i in (local_ids or []) if i))
+    if not ids:
+        return {}
+    funcs = {i: [] for i in ids}
+    for f in (Funcionario.query.filter(Funcionario.client_id.in_(ids))
+              .order_by(Funcionario.is_active.desc(), Funcionario.nome, Funcionario.id)):
+        funcs[f.client_id].append(f)
+    # Quem está nas rotas ativas de cada local, pela escala da rota vigente.
+    rotas_do_login, pessoas = {i: {} for i in ids}, {i: {} for i in ids}
     for escala, rota in (db.session.query(RotaEscala, Rota)
                          .join(Rota, Rota.id == RotaEscala.rota_id)
-                         .filter(Rota.client_id == local.id, Rota.is_active.is_(True),
+                         .filter(Rota.client_id.in_(ids), Rota.is_active.is_(True),
                                  RotaEscala.is_active.is_(True),
                                  db.or_(RotaEscala.data_fim.is_(None),
                                         RotaEscala.data_fim >= hoje))
@@ -463,19 +522,29 @@ def equipe_do_local(local, hoje=None):
         pessoa = escala.pessoa
         if pessoa is None or not pessoa.is_active or pessoa.is_deleted:
             continue
-        pessoas[pessoa.id] = pessoa
-        if rota.nome not in rotas_do_login.setdefault(pessoa.id, []):
-            rotas_do_login[pessoa.id].append(rota.nome)
+        pessoas[rota.client_id][pessoa.id] = pessoa
+        if rota.nome not in rotas_do_login[rota.client_id].setdefault(pessoa.id, []):
+            rotas_do_login[rota.client_id][pessoa.id].append(rota.nome)
     # … e pelo posto que tem rota (quem não tem login faz a rota pelo posto).
-    rotas_do_func = {}
-    for e in (EscalaTrabalho.query.filter_by(client_id=local.id, is_active=True)
+    rotas_do_func = {i: {} for i in ids}
+    for e in (EscalaTrabalho.query.filter(EscalaTrabalho.client_id.in_(ids),
+                                          EscalaTrabalho.is_active.is_(True))
               .filter(db.or_(EscalaTrabalho.data_fim.is_(None),
                              EscalaTrabalho.data_fim >= hoje))):
         rota = e.posto.rota if e.posto is not None else None
-        if rota is not None and rota.is_active and rota.nome not in rotas_do_func.setdefault(
-                e.funcionario_id, []):
-            rotas_do_func[e.funcionario_id].append(rota.nome)
+        do_func = rotas_do_func[e.client_id].setdefault(e.funcionario_id, [])
+        if rota is not None and rota.is_active and rota.nome not in do_func:
+            do_func.append(rota.nome)
+    # O cadastro de funcionário de cada login das rotas (um login = um cadastro).
+    logins = {uid for por_local in pessoas.values() for uid in por_local}
+    cadastro_do_login = {f.user_id: f for f in Funcionario.query.filter(
+        Funcionario.user_id.in_(list(logins) or [-1]))}
+    return {i: _montar_equipe(funcs[i], pessoas[i], rotas_do_login[i], rotas_do_func[i],
+                              cadastro_do_login) for i in ids}
 
+
+def _montar_equipe(funcs, pessoas, rotas_do_login, rotas_do_func, cadastro_do_login):
+    """Os registros da equipe de UM local, a partir do que já foi lido."""
     def registro(func=None, pessoa=None, origem='cadastro'):
         login = pessoa or (func.usuario if func is not None else None)
         nomes = list(rotas_do_func.get(func.id, [])) if func is not None else []
@@ -506,8 +575,8 @@ def equipe_do_local(local, hoje=None):
     # 2. Quem está nas rotas e não tem o cadastro aqui.
     com_login = {r['pessoa'].id for r in registros if r['pessoa'] is not None}
     com_login |= {x.user_id for r in registros for x in r['repetidos'] if x.user_id}
-    de_fora = {f.user_id: f for f in Funcionario.query.filter(
-        Funcionario.user_id.in_([uid for uid in pessoas if uid not in com_login] or [-1]))}
+    de_fora = {uid: cadastro_do_login[uid] for uid in pessoas
+               if uid not in com_login and uid in cadastro_do_login}
     for uid, pessoa in sorted(pessoas.items(), key=lambda x: (x[1].name or '').lower()):
         if uid in com_login:
             continue
@@ -580,7 +649,7 @@ def _pode_lancar(user, client_id):
         raise RegraDaEquipe('A presença é lançada pelo supervisor ou pela gestão.', 403)
     permitidos = allowed_client_ids_or_none(user)
     if permitidos is not None and client_id not in permitidos:
-        raise RegraDaEquipe('Este local não está entre os seus.', 403)
+        raise RegraDaEquipe('Esta operação não está entre as suas operações.', 403)
 
 
 def _dia_permitido(dia):
@@ -735,6 +804,29 @@ def cobridores(local_id):
     return sorted(saida, key=lambda x: x[1].lower())
 
 
+# Ninguém para cobrir (teste de persona): a tela não oferece um seletor vazio
+# e o servidor recusa com o motivo e o que fazer — a mesma frase nos dois.
+MSG_SEM_QUEM_CUBRA = (
+    'Não há ninguém disponível para cobrir esta falta: nesta operação não há outra pessoa '
+    'ativa na equipe, ou as outras também estão com falta neste dia. Cadastre quem vai '
+    'cobrir em Equipe (Rotina das operações) ou ligue a pessoa a esta operação em Pessoas '
+    'e acessos. Enquanto isso, a falta fica sem cobertura e as tarefas da rota continuam '
+    'no nome de quem faltou.')
+
+
+def quem_pode_cobrir(presenca):
+    """Quem pode cobrir ESTA falta → ``[(chave, nome)]``: os cobridores da
+    operação (``cobridores``) menos quem faltou e menos quem também está com
+    falta no mesmo dia. Lista vazia = ninguém disponível
+    (``MSG_SEM_QUEM_CUBRA``)."""
+    com_falta = {fid for (fid,) in db.session.query(Presenca.funcionario_id).filter(
+        Presenca.client_id == presenca.client_id, Presenca.data == presenca.data,
+        Presenca.situacao == FALTOU)}
+    com_falta.add(presenca.funcionario_id)
+    return [(chave, nome) for chave, nome in cobridores(presenca.client_id)
+            if chave not in com_falta]
+
+
 def funcionario_que_cobre(dados, local_id, autor):
     """O ``funcionario_id`` do envio da cobertura; quando veio ``user_id``
     (pessoa do campo sem cadastro de funcionário), cria o cadastro dela."""
@@ -742,7 +834,7 @@ def funcionario_que_cobre(dados, local_id, autor):
     if uid and not _id(dados, 'funcionario_id'):
         pessoa = next((u for u in _logins_que_cobrem(local_id) if u.id == uid), None)
         if pessoa is None:
-            raise RegraDaEquipe('Escolha um funcionário ativo deste local para cobrir.')
+            raise RegraDaEquipe('Escolha um funcionário ativo desta operação para cobrir.')
         return funcionario_da_pessoa(pessoa, local_id, autor).id
     return _id(dados, 'funcionario_id')
 
@@ -756,12 +848,14 @@ def registrar_cobertura(user, presenca, dados, agora_utc=None):
     if presenca.cobertura is not None:
         raise RegraDaEquipe(f'Esta falta já foi coberta por {presenca.cobertura.funcionario.nome}.',
                             409)
+    if not quem_pode_cobrir(presenca):
+        raise RegraDaEquipe(MSG_SEM_QUEM_CUBRA, 409)
     motivo = (dados.get('motivo') or '').strip()[:300]
     if len(motivo) < 3:
         raise RegraDaEquipe('Diga o motivo da cobertura (ex.: atestado, folga trocada).')
     quem = db.session.get(Funcionario, _id(dados, 'funcionario_id'))
     if quem is None or not quem.is_active or not _e_do_local(quem, presenca.client_id):
-        raise RegraDaEquipe('Escolha um funcionário ativo deste local para cobrir.')
+        raise RegraDaEquipe('Escolha um funcionário ativo desta operação para cobrir.')
     if quem.id == presenca.funcionario_id:
         raise RegraDaEquipe('Quem faltou não cobre a própria falta.')
     faltou_tambem = Presenca.query.filter_by(funcionario_id=quem.id, data=presenca.data,
@@ -841,7 +935,16 @@ def substituto(rota, dia, user_id):
 def mes(local_id, ano, mes_):
     """A grade do mês: uma linha por escala, uma coluna por dia, com o que
     estava previsto e o que foi lançado. Quem está escalado só na rota (sem
-    escala de posto) também tem linha — a mesma conta da equipe do dia."""
+    escala de posto) também tem linha — a mesma conta da equipe do dia.
+
+    Cada presença aparece e conta UMA vez (teste 360, 27/12/2026). A pessoa
+    que teve a escala encerrada e relançada no mesmo posto tem duas linhas
+    no mês, e a presença era procurada por (pessoa, posto, dia) nas duas: a
+    falta do dia 10 saía "F" duas vezes e "Faltas" contava 2. Agora a
+    presença é da linha em que o dia estava PREVISTO; a lançada num dia que
+    nenhuma linha previa fica na primeira linha da pessoa naquele posto. A
+    escala que não previu nenhum dia do mês e não tem presença (a que "nunca
+    valeu") não vira linha."""
     dias = [date(ano, mes_, d) for d in range(1, calendar.monthrange(ano, mes_)[1] + 1)]
     escalas = (EscalaTrabalho.query.filter_by(client_id=local_id)
                .filter(EscalaTrabalho.data_inicio <= dias[-1])
@@ -849,37 +952,59 @@ def mes(local_id, ano, mes_):
                               EscalaTrabalho.data_fim >= dias[0])).all())
     presencas = {(p.funcionario_id, p.posto_id, p.data): p for p in Presenca.query.filter(
         Presenca.client_id == local_id, Presenca.data >= dias[0], Presenca.data <= dias[-1])}
-    linhas, totais = [], {'previstos': 0, 'lancados': 0, 'faltas': 0, 'cobertas': 0}
     hoje = tempo.hoje()
+    brutas = [{'escala': e, 'rota': None, 'nome': e.funcionario.nome,
+               'posto_nome': e.posto.nome, 'chave': (e.funcionario_id, e.posto_id),
+               'previstos': {d for d in dias
+                             if e.is_active and str(d.isoweekday()) in e.dias_semana
+                             and e.data_inicio <= d and (e.data_fim is None or d <= e.data_fim)}}
+              for e in sorted(escalas, key=lambda x: (x.funcionario.nome, x.posto.nome,
+                                                      x.data_inicio, x.id))]
+    brutas += _linhas_das_rotas_no_mes(local_id, dias, escalas)
 
-    def celula(d, previsto, p):
-        if previsto and d <= hoje:
-            totais['previstos'] += 1
-            if p is not None:
-                totais['lancados'] += 1
-        if p is not None and p.situacao == FALTOU:
-            totais['faltas'] += 1
-            if p.cobertura is not None:
-                totais['cobertas'] += 1
-        return {'dia': d, 'previsto': previsto, 'presenca': p,
-                'pendente': previsto and p is None and d <= hoje}
+    def da_linha(linha, d):
+        return presencas.get(linha['chave'] + (d,)) if linha['chave'] else None
 
-    for e in sorted(escalas, key=lambda x: (x.funcionario.nome, x.posto.nome)):
-        celulas = []
+    # De que linha é cada presença: primeiro a que previa o dia; depois, para
+    # a que sobrou, a primeira linha da mesma pessoa no mesmo posto.
+    dona = {}
+    for so_previstos in (True, False):
+        for n, linha in enumerate(brutas):
+            for d in (sorted(linha['previstos']) if so_previstos else dias):
+                p = da_linha(linha, d)
+                if p is not None:
+                    dona.setdefault(p.id, n)
+
+    linhas, totais = [], {'previstos': 0, 'lancados': 0, 'faltas': 0, 'cobertas': 0}
+    for n, linha in enumerate(brutas):
+        celulas, da_vez = [], dict(totais)
         for d in dias:
-            previsto = (str(d.isoweekday()) in e.dias_semana and e.data_inicio <= d
-                        and (e.data_fim is None or d <= e.data_fim) and e.is_active)
-            celulas.append(celula(d, previsto, presencas.get((e.funcionario_id, e.posto_id, d))))
-        linhas.append({'escala': e, 'rota': None, 'nome': e.funcionario.nome,
-                       'posto_nome': e.posto.nome, 'celulas': celulas})
-    linhas += _linhas_das_rotas_no_mes(local_id, dias, escalas, presencas, celula)
+            previsto = d in linha['previstos']
+            p = da_linha(linha, d)
+            if p is not None and dona.get(p.id) != n:
+                p = None
+            if previsto and d <= hoje:
+                da_vez['previstos'] += 1
+                if p is not None:
+                    da_vez['lancados'] += 1
+            if p is not None and p.situacao == FALTOU:
+                da_vez['faltas'] += 1
+                if p.cobertura is not None:
+                    da_vez['cobertas'] += 1
+            celulas.append({'dia': d, 'previsto': previsto, 'presenca': p,
+                            'pendente': previsto and p is None and d <= hoje})
+        if not linha['previstos'] and not any(c['presenca'] is not None for c in celulas):
+            continue
+        totais = da_vez
+        linhas.append({'escala': linha['escala'], 'rota': linha['rota'], 'nome': linha['nome'],
+                       'posto_nome': linha['posto_nome'], 'celulas': celulas})
     return {'dias': dias, 'linhas': linhas, 'totais': totais}
 
 
-def _linhas_das_rotas_no_mes(local_id, dias, escalas, presencas, celula):
-    """As linhas de quem está escalado só na rota, dia a dia do mês, pela
-    mesma régua de ``escalados_pelas_rotas`` (a escala de posto do dia vale
-    no lugar da rota)."""
+def _linhas_das_rotas_no_mes(local_id, dias, escalas):
+    """As linhas (ainda sem as células) de quem está escalado só na rota, dia
+    a dia do mês, pela mesma régua de ``escalados_pelas_rotas`` (a escala de
+    posto do dia vale no lugar da rota). Rota desativada não entra."""
     from sqlalchemy.orm import selectinload
     from facilities.rotas import feriados, servico as rotas
     from facilities.rotas.models import Rota, RotaEscala
@@ -913,12 +1038,11 @@ def _linhas_das_rotas_no_mes(local_id, dias, escalas, presencas, celula):
         rota = por_id[rid]
         pessoa = next(e.pessoa for e in rota.escalas if e.user_id == uid)
         func, posto = funcs.get(uid), postos.get(rid)
-        celulas = [celula(d, d in dias_previstos,
-                          presencas.get((func.id, posto.id, d))
-                          if func is not None and posto is not None else None)
-                   for d in dias]
         linhas.append({'escala': None, 'rota': rota, 'nome': pessoa.name,
-                       'posto_nome': f'Rota {rota.nome}', 'celulas': celulas})
+                       'posto_nome': rotulo_da_rota(rota.nome),
+                       'chave': ((func.id, posto.id)
+                                 if func is not None and posto is not None else None),
+                       'previstos': dias_previstos})
     return sorted(linhas, key=lambda x: (x['nome'], x['posto_nome']))
 
 

@@ -5,12 +5,16 @@ A nota é a média, com PESOS IGUAIS, dos indicadores do período que têm dado
 
 * **Aderência à rota** — tarefas concluídas no prazo ÷ tarefas que já
   venceram ou foram encerradas (a mesma conta da tela "Hoje" das rotas).
-* **Ocorrências no prazo** — avisos do QR público com prazo, abertos no
+* **Avisos pelo QR no prazo** — avisos do QR público com prazo, abertos no
   período: resolvidos dentro do prazo ÷ (resolvidos + os que já venceram).
+  A regra é uma só (``aviso_na_conta``): o painel, o relatório do cliente e
+  o portal leem dela.
 * **Visitas conformes** — visitas de supervisão com vencimento no período:
   feitas sem não conformidade ÷ (feitas + as que venceram sem ser feitas).
 * **Chamados no prazo** — chamados resolvidos no período dentro do prazo ÷
-  resolvidos no período (a mesma conta do topo da tela de Chamados).
+  resolvidos no período QUE TINHAM PRAZO (``chamado_na_conta``). Chamado sem
+  prazo não entra — nem em cima, nem embaixo: sem prazo combinado não há
+  "no prazo" para medir (antes contava como cumprido e inflava o número).
 
 Indicador sem dado no período sai da média (F8-1) — não conta como zero.
 Faixas (F8-1): abaixo de 70 crítica; de 70 a menos de 85 atenção; 85 ou
@@ -35,9 +39,9 @@ nota e sem faixa, com o que já foi apurado escrito ao lado
 
 Estas MESMAS funções alimentam a tela e a API: o número é um só.
 """
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
-from facilities import tempo
+from facilities import tempo, textos
 
 
 FAIXA_CRITICA = 70
@@ -47,8 +51,13 @@ FAIXAS = {'critica': 'Crítica', 'atencao': 'Atenção', 'boa': 'Boa'}
 # precisa ter para a nota aparecer. Abaixo disso um item sozinho move a nota
 # em 20 pontos ou mais — e muda a faixa. Período fechado não depende disto.
 BASE_MINIMA = 5
-INDICADORES = {'aderencia': 'Aderência à rota', 'ocorrencias': 'Ocorrências no prazo',
+# O nome é um só em todas as telas, no PDF e no Excel: "Avisos pelo QR" (o
+# mesmo aviso já se chamou "ocorrência" numa tela e "aviso do público" em
+# outra). A CHAVE continua ``ocorrencias`` (é contrato da integração).
+INDICADORES = {'aderencia': 'Aderência à rota', 'ocorrencias': 'Avisos pelo QR no prazo',
                'visitas': 'Visitas conformes', 'chamados': 'Chamados no prazo'}
+# A operação sem cliente ligado: um nome só (o do relatório de SLA).
+SEM_CLIENTE = 'Sem cliente ligado'
 
 
 def faixa(nota):
@@ -109,10 +118,36 @@ def _aderencia(ids, de, ate, agora, mov=None):
     return contas
 
 
+def aviso_na_conta(status, prazo, resolvida_em, agora):
+    """A regra ÚNICA de "aviso pelo QR no prazo" → ``True`` (cumpriu),
+    ``False`` (não cumpriu) ou ``None`` (fora da conta).
+
+    Fora da conta: o aviso sem prazo, o legado (tirado da fila) e o que ainda
+    está em aberto DENTRO do prazo. Entra: o resolvido (no prazo ou não) e o
+    que venceu sem solução. O relatório do cliente contava só os resolvidos —
+    o aviso vencido e abandonado sumia da conta e o percentual subia; agora
+    painel, relatório e portal usam esta função."""
+    from facilities.rotas.models import OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA
+    if prazo is None or status == OCORRENCIA_LEGADO:
+        return None
+    if status == OCORRENCIA_RESOLVIDA:
+        return bool(resolvida_em and resolvida_em <= prazo)
+    return False if agora > prazo else None
+
+
+def chamado_na_conta(prazo, resolvido_em):
+    """A regra ÚNICA de "chamado no prazo" → ``True``, ``False`` ou ``None``
+    (fora da conta: não resolvido ou SEM prazo — sem prazo não há o que
+    cumprir, então não conta nem em cima nem embaixo)."""
+    if prazo is None or resolvido_em is None:
+        return None
+    return resolvido_em <= prazo
+
+
 def _ocorrencias(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
-    from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
-                                         OCORRENCIAS_EM_ABERTO, OcorrenciaPublica as O)
+    from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIAS_EM_ABERTO,
+                                         OcorrenciaPublica as O)
     contas = {}
     for cid, status, prazo, resolvida in db.session.query(
             O.client_id, O.status, O.prazo, O.resolvida_em).filter(
@@ -127,10 +162,10 @@ def _ocorrencias(ids, de, ate, agora, mov=None):
             if m is not None and status in OCORRENCIAS_EM_ABERTO:
                 m['avisos_sem_prazo'] += 1
             continue
-        if status == OCORRENCIA_RESOLVIDA or agora > prazo:
+        ok = aviso_na_conta(status, prazo, resolvida, agora)
+        if ok is not None:
             bom, base = contas.get(cid, (0, 0))
-            ok = status == OCORRENCIA_RESOLVIDA and resolvida and resolvida <= prazo
-            contas[cid] = (bom + bool(ok), base + 1)
+            contas[cid] = (bom + ok, base + 1)
         elif m is not None:
             m['avisos_no_prazo'] += 1
     return contas
@@ -164,8 +199,11 @@ def _chamados(ids, de, ate, agora, mov=None):
             Chamado.client_id, Chamado.prazo, Chamado.resolvido_em).filter(
             Chamado.client_id.in_(ids), Chamado.resolvido_em.isnot(None),
             Chamado.resolvido_em >= ini, Chamado.resolvido_em < fim):
+        ok = chamado_na_conta(prazo, resolvido)
+        if ok is None:
+            continue                # sem prazo: fora da conta (não é "no prazo")
         bom, base = contas.get(cid, (0, 0))
-        contas[cid] = (bom + (prazo is None or resolvido <= prazo), base + 1)
+        contas[cid] = (bom + ok, base + 1)
     if mov is not None:
         # Os que não entram na conta acima: abertos no período e os que
         # continuam em aberto (nenhum resolvido para medir o prazo).
@@ -185,6 +223,10 @@ def _chamados(ids, de, ate, agora, mov=None):
 CALCULO = {'aderencia': _aderencia, 'ocorrencias': _ocorrencias, 'visitas': _visitas,
            'chamados': _chamados}
 
+# O texto sob o indicador sem base nenhuma (a nota e o percentual dele dizem
+# "Sem dados"; aqui vai o porquê, em minúsculas, para caber sob o número).
+SEM_O_QUE_MEDIR = 'nada a medir'
+
 COM_NOTA, EM_ANDAMENTO, SEM_MOVIMENTO = 'com_nota', 'em_andamento', 'sem_movimento'
 BASE_INSUFICIENTE = 'base_insuficiente'
 
@@ -195,7 +237,7 @@ def tem_movimento(mov):
 
 
 def _n(n, um, varios):
-    return f'{n} {um if n == 1 else varios}'
+    return textos.plural(n, um, varios)
 
 
 def frases_do_movimento(mov):
@@ -213,11 +255,11 @@ def frases_do_movimento(mov):
                          'chamados abertos no período'))
     em_atendimento = (mov.get('avisos_no_prazo') or 0) + (mov.get('avisos_sem_prazo') or 0)
     if em_atendimento:
-        frases.append(_n(em_atendimento, 'aviso do público em atendimento',
-                         'avisos do público em atendimento'))
+        frases.append(_n(em_atendimento, 'aviso pelo QR em atendimento',
+                         'avisos pelo QR em atendimento'))
     elif mov.get('avisos'):
-        frases.append(_n(mov['avisos'], 'aviso do público, sem prazo definido',
-                         'avisos do público, sem prazo definido'))
+        frases.append(_n(mov['avisos'], 'aviso pelo QR, sem prazo definido',
+                         'avisos pelo QR, sem prazo definido'))
     if mov.get('visitas_a_fazer'):
         frases.append(_n(mov['visitas_a_fazer'], 'visita de supervisão por fazer',
                          'visitas de supervisão por fazer'))
@@ -246,7 +288,13 @@ def sem_nota(linha, periodo='no período'):
                               'decidiria a nota.')}
     mov = linha.get('movimento')
     if not tem_movimento(mov):
-        return {'situacao': SEM_MOVIMENTO, 'texto': f'sem movimento {periodo}', 'detalhe': ''}
+        # Ausência não é zero: sem nada para medir, a tela diz "Sem dados" e
+        # o porquê (não uma nota 0, nem só um traço).
+        # (Linha congelada antes de haver ``movimento``: sem o detalhe.)
+        return {'situacao': SEM_MOVIMENTO, 'texto': f'{textos.SEM_DADOS}: sem movimento {periodo}',
+                'detalhe': '' if mov is None else (
+                    f'Nada para medir {periodo}: nenhuma tarefa da rota, aviso pelo QR, '
+                    'visita ou chamado. A nota aparece quando houver o que medir.')}
     frases = frases_do_movimento(mov)
     lista = (', '.join(frases[:-1]) + ' e ' + frases[-1]) if len(frases) > 1 else ''.join(frases)
     return {'situacao': EM_ANDAMENTO, 'texto': 'sem nota ainda',
@@ -274,7 +322,9 @@ def base_do_indicador(chave, indicador, mov=None):
     if chave == 'chamados' and mov.get('chamados_em_aberto'):
         return _n(mov['chamados_em_aberto'], 'em aberto, nenhum resolvido',
                   'em aberto, nenhum resolvido')
-    return 'sem movimento'
+    if chave == 'chamados' and mov.get('chamados_abertos_no_periodo'):
+        return 'nenhum resolvido com prazo'
+    return SEM_O_QUE_MEDIR
 
 
 def _linha(local, contas, mov=None, fechado=True):
@@ -334,7 +384,7 @@ def por_cliente(linhas):
     grupos = {}
     for x in linhas:
         c = x['local'].contratante
-        nome = c.nome if c is not None else 'Sem cliente'
+        nome = c.nome if c is not None else SEM_CLIENTE
         grupos.setdefault(nome, []).append(x)
     return [{'cliente': k, 'linhas': v, 'resumo': resumo(v)}
             for k, v in sorted(grupos.items())]
@@ -347,19 +397,135 @@ def periodo_padrao(hoje=None):
 
 
 def ler_periodo(args, maximo_dias=None):
+    """O período que a tela pediu (``de`` e ``ate``, AAAA-MM-DD) → (de, ate).
+
+    Sem nada, os últimos 30 dias. Data que não é data e período invertido são
+    RECUSADOS com o motivo (``tempo.DataInvalida`` → 400): antes a data errada
+    virava o padrão e o período invertido era trocado, em silêncio — e a
+    pessoa lia números de outro período achando que eram do que pediu.
+    ``maximo_dias``: período maior que o que a tela aguenta também é recusado
+    (antes o começo era cortado sem aviso)."""
     de_p, ate_p = periodo_padrao()
-    try:
-        de = datetime.strptime(args.get('de') or '', '%Y-%m-%d').date()
-    except ValueError:
-        de = de_p
-    try:
-        ate = datetime.strptime(args.get('ate') or '', '%Y-%m-%d').date()
-    except ValueError:
-        ate = ate_p
-    if de > ate:
-        de, ate = ate, de
+    de = tempo.ler_dia(args.get('de'), 'A data inicial', vazio=None)
+    ate = tempo.ler_dia(args.get('ate'), 'A data final', vazio=None)
+    if de is None and ate is None:
+        de, ate = de_p, ate_p
+    elif de is None:
+        # Só o fim: os 30 dias que terminam nele.
+        de = ate - timedelta(days=29)
+    elif ate is None:
+        # Só o começo: até hoje (ou, se o começo é futuro, só aquele dia).
+        ate = max(ate_p, de)
+    tempo.exigir_periodo(de, ate)
     if maximo_dias and (ate - de).days + 1 > maximo_dias:
-        de = ate - timedelta(days=maximo_dias - 1)
+        raise tempo.DataInvalida(
+            f'O período de {de.strftime("%d/%m/%Y")} a {ate.strftime("%d/%m/%Y")} tem '
+            f'{(ate - de).days + 1} dias, e esta tela mostra no máximo {maximo_dias}. '
+            'Escolha um período menor e tente de novo.')
     return de, ate
 
 
+# ── A tendência (visão executiva, teste de persona 27/12/2026) ────────────
+# Um número só não diz se a operação está melhorando ou piorando. A tendência
+# traz, para a nota e para cada indicador da carteira: o valor do período, o
+# do período ANTERIOR (o mesmo tamanho, logo antes), a variação entre os dois
+# e a série dentro do período (por dia, semana ou mês, conforme o tamanho).
+#
+# Ausência não é zero: balde sem nada apurado tem ``valor`` None (a tela
+# escreve "Sem dados" e NÃO desenha barra no zero), e a variação só existe
+# quando os DOIS períodos têm valor.
+
+PASSO_DIA, PASSO_SEMANA, PASSO_MES = 'dia', 'semana', 'mes'
+PASSOS = {PASSO_DIA: 'por dia', PASSO_SEMANA: 'por semana', PASSO_MES: 'por mês'}
+# Até 14 baldes na tela: 14 dias por dia; até 14 semanas por semana; daí, mês.
+DIAS_POR_DIA = 14
+DIAS_POR_SEMANA = 98
+SOBE, DESCE, IGUAL = 'sobe', 'desce', 'igual'
+
+
+def passo_do_periodo(de, ate):
+    dias = (ate - de).days + 1
+    if dias <= DIAS_POR_DIA:
+        return PASSO_DIA
+    return PASSO_SEMANA if dias <= DIAS_POR_SEMANA else PASSO_MES
+
+
+def baldes(de, ate, passo=None):
+    """O período cortado em pedaços seguidos → ``[(de, ate), …]``, cobrindo
+    tudo, sem sobra e sem buraco. A semana é de 7 dias a contar do começo do
+    período; o mês é o do calendário (o primeiro e o último podem ser
+    parciais)."""
+    passo = passo or passo_do_periodo(de, ate)
+    pedacos, ini = [], de
+    while ini <= ate:
+        if passo == PASSO_DIA:
+            fim = ini
+        elif passo == PASSO_SEMANA:
+            fim = ini + timedelta(days=6)
+        else:
+            proximo = date(ini.year + (ini.month == 12), ini.month % 12 + 1, 1)
+            fim = proximo - timedelta(days=1)
+        fim = min(fim, ate)
+        pedacos.append((ini, fim))
+        ini = fim + timedelta(days=1)
+    return pedacos
+
+
+def periodo_anterior(de, ate):
+    """O período do MESMO tamanho, logo antes de ``de``."""
+    dias = (ate - de).days + 1
+    return de - timedelta(days=dias), de - timedelta(days=1)
+
+
+def variacao(atual, anterior):
+    """A variação entre dois períodos → ``{'variacao', 'sentido'}``.
+
+    Só existe quando os DOIS têm valor: comparar com "Sem dados" não é subir
+    nem cair (``variacao`` e ``sentido`` ficam None — nunca 0)."""
+    if atual is None or anterior is None:
+        return {'variacao': None, 'sentido': None}
+    v = round(atual - anterior, 1)
+    return {'variacao': v, 'sentido': SOBE if v > 0 else DESCE if v < 0 else IGUAL}
+
+
+def _valores(locais, de, ate, agora):
+    """A nota média e o percentual de cada indicador da carteira no período
+    → ``{'nota': 83.2 ou None, 'aderencia': …}``. As MESMAS contas do painel
+    (``CALCULO``, ``_linha``, ``resumo``): o número é um só."""
+    ids = [loc.id for loc in locais]
+    contas = {chave: conta(ids, de, ate, agora) for chave, conta in CALCULO.items()}
+    fechado = ate < tempo.local(agora).date()
+    valores = {'nota': resumo([_linha(loc, contas, None, fechado) for loc in locais])['media']}
+    for chave in CALCULO:
+        bom = sum(b for b, _ in contas[chave].values())
+        base = sum(n for _, n in contas[chave].values())
+        valores[chave] = _pct(bom, base)
+    return valores
+
+
+ITENS_DA_TENDENCIA = ('nota',) + tuple(INDICADORES)
+
+
+def tendencia(locais, de, ate, agora=None):
+    """A evolução da carteira no período e contra o período anterior.
+
+    Devolve ``{'passo', 'anterior': {'de', 'ate'}, 'itens': {chave: {'atual',
+    'anterior', 'variacao', 'sentido', 'serie': [{'de', 'ate', 'valor'}]}}}``
+    para ``nota`` e cada indicador. Sem operação na carteira os valores são
+    todos None ("Sem dados"). Dia que ainda não chegou não entra na série."""
+    agora = agora or datetime.utcnow()
+    hoje = tempo.local(agora).date()
+    passo = passo_do_periodo(de, ate)
+    ant_de, ant_ate = periodo_anterior(de, ate)
+    vazio = {k: None for k in ITENS_DA_TENDENCIA}
+    atual = _valores(locais, de, ate, agora) if locais else vazio
+    anterior = _valores(locais, ant_de, ant_ate, agora) if locais else vazio
+    pedacos = [(a, b) for a, b in baldes(de, ate, passo) if a <= hoje]
+    por_balde = [(a, b, _valores(locais, a, b, agora) if locais else vazio) for a, b in pedacos]
+    itens = {}
+    for chave in ITENS_DA_TENDENCIA:
+        itens[chave] = dict(variacao(atual[chave], anterior[chave]),
+                            atual=atual[chave], anterior=anterior[chave],
+                            serie=[{'de': a, 'ate': b, 'valor': v[chave]}
+                                   for a, b, v in por_balde])
+    return {'passo': passo, 'anterior': {'de': ant_de, 'ate': ant_ate}, 'itens': itens}

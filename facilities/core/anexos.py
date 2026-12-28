@@ -133,6 +133,23 @@ class FalhaNoArmazenamento(Exception):
     """O armazenamento não guardou o arquivo (fora do ar, lento demais)."""
 
 
+class ArquivoVazio(FalhaNoArmazenamento):
+    """O arquivo chegou sem conteúdo (0 KB): não é guardado nem vira linha
+    de foto (auditoria tela a tela, 27/12/2026). Herda de
+    ``FalhaNoArmazenamento``: quem já trata "não guardou" trata este também."""
+
+
+ARQUIVO_VAZIO = ('O arquivo chegou vazio (0 KB) e não foi gravado. Tire a foto de novo (ou '
+                 'escolha outro arquivo) e envie outra vez.')
+
+
+def exigir_conteudo(dados):
+    """Recusa o arquivo vazio antes de guardar ou de gravar a linha dele."""
+    if not dados:
+        raise ArquivoVazio(ARQUIVO_VAZIO)
+    return dados
+
+
 def _apagar_sem_falhar(destino, chave):
     try:
         destino.delete(chave)
@@ -145,6 +162,7 @@ def subir(chave, dados, mime):
     do armazenamento → ``FalhaNoArmazenamento`` (quem chama decide: gravar
     sem a foto, com aviso, ou pedir para tentar de novo)."""
     from facilities.core import pos_commit
+    exigir_conteudo(dados)
     destino = storage()
     try:
         destino.save(chave, dados, mime)

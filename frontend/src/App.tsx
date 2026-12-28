@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Component, type ComponentType, type ReactNode, Suspense, lazy, useEffect } from 'react';
+import { Component, type ComponentType, type ReactNode, Suspense, lazy, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { buscarEu } from './api';
+import { ErroDaApi, buscarEu } from './api';
 import { Casca } from './Casca';
 import { NaoEncontrada } from './paginas/NaoEncontrada';
 import { FaixaVerComo } from './VerComo';
@@ -151,9 +151,24 @@ export function useEuEmDia() {
   }, [cliente, pathname]);
 }
 
+/** A tela aberta foi recusada por FALTA DE ACESSO? Verdadeiro enquanto uma
+ * leitura em uso na tela está em erro 403. No "Ver como" é com isto que a
+ * faixa do modo diz "Fulano não tem acesso a esta tela" (27/12/2026: a tela
+ * ficava só com o recado da recusa, sem dizer que era da pessoa vista). Só
+ * olha o que as telas já leram; não muda o que elas mostram. */
+export function useTelaSemAcesso(): boolean {
+  const cliente = useQueryClient();
+  const assinar = useCallback((avisar: () => void) => cliente.getQueryCache().subscribe(avisar), [cliente]);
+  const ler = useCallback(() => cliente.getQueryCache().getAll().some((q) =>
+    q.getObserversCount() > 0 && q.state.status === 'error'
+    && q.state.error instanceof ErroDaApi && q.state.error.status === 403), [cliente]);
+  return useSyncExternalStore(assinar, ler);
+}
+
 export function App() {
   const eu = useQuery({ queryKey: ['eu'], queryFn: buscarEu, staleTime: EU_VALE_POR_MS });
   useEuEmDia();
+  const semAcesso = useTelaSemAcesso();
   if (eu.isPending) {
     return CARREGANDO;
   }
@@ -170,7 +185,7 @@ export function App() {
   return (
     <>
     {/* "Ver como": a faixa do modo fica no alto de TODA tela (site e aplicativo de campo). */}
-    {eu.data.ver_como && <FaixaVerComo modo={eu.data.ver_como} />}
+    {eu.data.ver_como && <FaixaVerComo modo={eu.data.ver_como} semAcesso={semAcesso} inicio={eu.data.links.inicio} />}
     <Routes>
       {/* O aplicativo de campo tem a moldura própria (topo curto, navegação embaixo). */}
       <Route path="/app" element={<Carregar><PaginaInicioCampo eu={eu.data} /></Carregar>} />

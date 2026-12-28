@@ -1,5 +1,6 @@
-"""API das telas novas das pessoas e dos locais do administrador (Fase 6a da
-migração para React).
+"""API das telas novas das pessoas e das operações do administrador (Fase 6a
+da migração para React). Na tela, "Operações" (Cliente › Contrato › Operação);
+nos nomes internos, ``locais``/``contratos`` como sempre.
 
 As telas, nos mesmos endereços das antigas, abaixo de ``/novo``:
 ``/novo/admin/usuarios`` (cadastrar, editar, ativar/desativar, "Gerar senha
@@ -33,7 +34,9 @@ from facilities.core.acesso import ID_MAXIMO, admin_required
 from facilities.core.hierarquia import (alcance, cadeia_acima,
                                         superiores_por_perfil_para_a_tela)
 from facilities.telas import _casca, api, bp
-from facilities.telas.cadastros import _dados, _feito, _recados, _sem_cache, nova
+from facilities.telas.cadastros import (_contrato_de, _contratos_para_escolher, _dados, _feito,
+                                        _pessoas_das_operacoes, _recados, _selo_de_teste,
+                                        _sem_cache, nova)
 from facilities.telas.conta import _derrubada
 
 
@@ -204,15 +207,24 @@ def api_admin_desligar_codigo(uid):
     return _feito(destino)
 
 
-# ── Locais ───────────────────────────────────────────────────────────────
+# ── Operações (os ``locais``) ────────────────────────────────────────────
 
-def _local(c):
+def _local(c, pessoas=None):
+    r = c.responsavel
     return {
         'id': c.id, 'nome': c.name, 'centro_de_custo': c.cost_center or '',
         'endereco': c.endereco or '', 'responsavel_id': c.responsible_user_id,
-        'responsavel': c.responsavel.name if c.responsavel else None,
+        'responsavel': r.name if r else None,
+        # O gestor responsável que saiu (desativado ou excluído) não responde
+        # mais: a lista avisa, em vez de mostrar o nome como se valesse.
+        'responsavel_ativo': bool(r is not None and r.is_active and not r.is_deleted),
         'cliente_id': c.contratante_id,
         'cliente': c.contratante.nome if c.contratante else None,
+        # Cliente › Contrato › Operação: o contrato da operação (ou nenhum,
+        # na operação sem cliente) e a marca de teste (fora dos indicadores).
+        **_contrato_de(c), **_selo_de_teste(c),
+        # Pela fonte única da contagem (a mesma da tela de Equipes).
+        'pessoas': (pessoas or {}).get(c.id, 0),
         'estado_id': c.estado_id, 'estado': c.estado.sigla if c.estado else None,
         'ativo': bool(c.is_active),
         'links': {'estrutura': nova(url_for('cadastros.local', cid=c.id)),
@@ -226,14 +238,18 @@ def _local(c):
 @admin_required
 def api_admin_contratos():
     c = adm.contexto_contratos()
+    pessoas = _pessoas_das_operacoes(x.id for x in c['contratos'])
     return _sem_cache({
-        'locais': [_local(x) for x in c['contratos']],
+        'locais': [_local(x, pessoas) for x in c['contratos']],
         # ``pendente``: convidado que ainda não aceitou — já pode ser o
         # gestor responsável do local (teste 360-3).
         'gestores': [{'id': g.id, 'nome': g.name,
                       **({'pendente': True} if g.convite_pendente else {})}
                      for g in c['gestores']],
-        'clientes': [{'id': k.id, 'nome': k.nome, 'ativo': bool(k.is_active)}
+        # Com os contratos ativos de cada cliente: o campo "Contrato" do
+        # formulário da operação oferece os do cliente escolhido.
+        'clientes': [{'id': k.id, 'nome': k.nome, 'ativo': bool(k.is_active),
+                      **_contratos_para_escolher(k)}
                      for k in c['clientes']],
         'estados': [{'id': e.id, 'nome': e.nome, 'ativo': bool(e.is_active)}
                     for e in c['estados']],

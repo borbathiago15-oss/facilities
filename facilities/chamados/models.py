@@ -53,6 +53,30 @@ CATEGORIAS = {
     'outro': 'Outro',
 }
 
+# As filas de atendimento (teste 360, 27/12/2026). O chamado que nasce sem
+# responsável fica numa fila — a equipe que atende aquele tipo de serviço —,
+# para nunca existir chamado "de ninguém". A categoria sugere a fila
+# (``FILA_DA_CATEGORIA``); quem abre à mão sem responsável automático
+# ESCOLHE a fila (é obrigatório).
+FILAS = {
+    'manutencao': 'Manutenção',
+    'limpeza': 'Limpeza e conservação',
+    'seguranca': 'Segurança e portaria',
+    'gestao': 'Gestão e administração',
+}
+FILA_PADRAO = 'gestao'
+FILA_DA_CATEGORIA = {
+    'eletrica': 'manutencao',
+    'hidraulica': 'manutencao',
+    'ar_condicionado': 'manutencao',
+    'civil': 'manutencao',
+    'marcenaria': 'manutencao',
+    'equipamento': 'manutencao',
+    'limpeza': 'limpeza',
+    'seguranca': 'seguranca',
+    'outro': 'gestao',
+}
+
 ABERTO = 'aberto'
 EM_ATENDIMENTO = 'em_atendimento'
 AGUARDANDO = 'aguardando'
@@ -113,6 +137,10 @@ class Chamado(db.Model):
     status = db.Column(db.String(20), nullable=False, default=ABERTO, index=True)
     solicitante_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     responsavel_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True, index=True)
+    # A fila de atendimento (teste 360, 27/12/2026): quem atende o chamado
+    # enquanto ele não tem responsável. Todo chamado sem responsável tem
+    # fila — é a regra que acaba com o chamado "de ninguém". Ver ``FILAS``.
+    fila = db.Column(db.String(20), nullable=True)
     prazo = db.Column(db.DateTime, nullable=True)          # UTC
     solucao = db.Column(db.Text)
     motivo_espera = db.Column(db.String(300))
@@ -180,6 +208,15 @@ class Chamado(db.Model):
     @property
     def categoria_rotulo(self):
         return CATEGORIAS.get(self.categoria, self.categoria)
+
+    @property
+    def fila_rotulo(self):
+        return FILAS.get(self.fila, self.fila) if self.fila else None
+
+    @property
+    def sem_responsavel(self):
+        """Em aberto e sem ninguém atribuído: está na fila, não com alguém."""
+        return self.em_aberto and self.responsavel_id is None
 
 
 class ChamadoEvento(db.Model):

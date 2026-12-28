@@ -12,7 +12,7 @@ import { ListaDeVisitas, Visita } from './Visitas';
 export function PaginaEquipeDoCampo({ eu }: { eu: Eu }) {
   const { search } = useLocation();
   return (
-    <PaginaDoCampo<DadosDaEquipe> eu={eu} api={`/campo/equipe${search}`} titulo="Equipe de hoje">
+    <PaginaDoCampo<DadosDaEquipe> eu={eu} api={`/campo/equipe${search}`} titulo="Equipe do dia">
       {(d) => <Equipe dados={d} />}
     </PaginaDoCampo>
   );

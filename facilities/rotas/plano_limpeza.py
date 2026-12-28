@@ -783,10 +783,12 @@ def semear_trino_frio(autor=None):
         loc = Client(name=NOME_LOCAL_TRINO_FRIO, is_active=True, contratante_id=cli.id,
                      cost_center=None if cad.local_com_o_centro_de_custo('TF-01') else 'TF-01')
         db.session.add(loc)
+        cad.acertar_contrato(loc, autor=autor)
         db.session.flush()
         registrar_local(loc, None, autor, nova=True)
     elif loc.contratante_id is None:
         loc.contratante_id = cli.id
+        cad.acertar_contrato(loc, autor=autor)
     previa = planejar(ler(caminho_da_planilha_trino_frio()), loc)
     resumo = aplicar(previa, loc, autor, pular_existentes=True)
     resumo['avisos'] = previa.avisos

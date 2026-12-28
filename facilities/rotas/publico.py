@@ -130,7 +130,7 @@ def _ocorrencia_da_carteira(oid):
     oc = db.get_or_404(OcorrenciaPublica, oid)
     permitidos = allowed_client_ids_or_none()
     if permitidos is not None and oc.client_id not in permitidos:
-        raise Forbidden('Esta ocorrência é de um local que não está entre os seus.')
+        raise Forbidden('Esta ocorrência é de uma operação que não está entre as suas.')
     if current_user._effective_role() not in PERFIS_QUE_EXECUTAM:
         raise Forbidden('Seu perfil não atende ocorrências.')
     return oc
@@ -161,11 +161,11 @@ def api_ocorrencia(oid, acao):
 
 
 def _dia_valido(bruto):
-    """O dia (AAAA-MM-DD) da página de onde veio o envio, ou None."""
-    try:
-        return datetime.strptime(bruto or '', '%Y-%m-%d').date().isoformat()
-    except ValueError:
-        return None
+    """O dia (AAAA-MM-DD) da página de onde veio o envio, ou None quando o
+    envio não diz o dia. O que veio e não é data é recusado com o motivo
+    (``tempo.DataInvalida``, 400): a tela não volta para "hoje" em silêncio."""
+    dia = tempo.ler_dia(bruto, 'A data da página')
+    return dia.isoformat() if dia else None
 
 
 def acao_ocorrencia_no_site(oid, acao, dia=None):
@@ -173,6 +173,8 @@ def acao_ocorrencia_no_site(oid, acao, dia=None):
     (``/api/v1/rotas/ocorrencias/...``, Fase 3b) recebe o recado e o endereço
     em JSON."""
     oc = _ocorrencia_da_carteira(oid)
+    # O dia é lido ANTES de gravar: envio com data inválida é recusado inteiro.
+    dia = _dia_valido(dia)
     try:
         _agir(oc, acao)
         db.session.commit()
@@ -183,7 +185,6 @@ def acao_ocorrencia_no_site(oid, acao, dia=None):
         flash(erro.mensagem, 'danger')
     # Volta para o dia que a pessoa estava vendo (a ocorrência em aberto aparece
     # em todos os dias); sem dia, o de hoje, como antes.
-    dia = _dia_valido(dia)
     return url_for('rotas.dia', cid=oc.client_id, **({'data': dia} if dia else {}))
 
 
@@ -250,13 +251,25 @@ def presenca_agora():
 @bp.post('/app/api/presenca/<int:pid>')
 @login_required
 def presenca_confirmar(pid):
+    """O "Estou no posto": ``{'gps': {'lat', 'lng', 'precisao'}}`` (ou
+    ``{'gps': {'erro': 'negado' | 'indisponivel'}}``). Só confirma com a
+    posição válida do celular; sem ela, a recusa diz o motivo e o que fazer
+    (``presenca.confirmar``)."""
+    from facilities.rotas import gps
     c = db.get_or_404(ConfirmacaoPresenca, pid)
+    dados = request.get_json(silent=True)
+    dados = dados if isinstance(dados, dict) else {}
     try:
-        presenca.confirmar(c, current_user)
+        presenca.confirmar(c, current_user, gps_bruto=dados.get('gps'))
         db.session.commit()
     except RegraDaRota as erro:
         db.session.rollback()
-        return jsonify({'error': erro.mensagem}), erro.codigo
-    return jsonify({'ok': True, 'status': c.status,
-                    'mensagem': 'Presença confirmada.' if c.status == 'confirmada' else
-                    'O prazo já tinha passado: a resposta ficou registrada como tardia.'})
+        return jsonify(erro.como_json()), erro.codigo
+    mensagem = ('Presença confirmada.' if c.status == 'confirmada' else
+                'O prazo já tinha passado: a resposta ficou registrada como tardia.')
+    localizacao = getattr(c, 'localizacao', None)
+    if localizacao == gps.SEM_REFERENCIA:
+        mensagem += (' A operação ainda não tem a posição marcada: a distância não foi '
+                     'conferida.')
+    return jsonify({'ok': True, 'status': c.status, 'mensagem': mensagem,
+                    'localizacao': localizacao})

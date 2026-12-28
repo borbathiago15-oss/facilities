@@ -447,18 +447,22 @@ def test_janelas_nomeadas():
     assert an.janela('7d', hoje=hoje)[:2] == (date(2026, 9, 15), hoje)
     assert an.janela('30d', hoje=hoje)[:2] == (date(2026, 8, 23), hoje)
     assert an.janela('mes', hoje=hoje)[:2] == (date(2026, 9, 1), hoje)
+    # O mês em curso não está fechado: o rótulo diz até onde vai o número.
+    assert an.janela('mes', hoje=hoje)[2] == 'Mês atual (parcial até 21/09)'
 
 
-def test_janela_personalizada_e_a_inversao_silenciosa():
+def test_janela_personalizada_recusa_o_periodo_invertido():
     hoje = date(2026, 9, 21)
     de, ate, rotulo = an.janela('custom', date(2026, 9, 3), date(2026, 9, 10),
                                 hoje=hoje)
     assert (de, ate) == (date(2026, 9, 3), date(2026, 9, 10))
     assert rotulo == '03/09/2026 a 10/09/2026'
-    # De depois de Até é erro de digitação, não motivo para negar a tela.
-    de2, ate2, _ = an.janela('custom', date(2026, 9, 10), date(2026, 9, 3),
-                             hoje=hoje)
-    assert (de2, ate2) == (date(2026, 9, 3), date(2026, 9, 10))
+    # De depois de Até NÃO é invertido em silêncio: é recusado com o motivo
+    # e o que fazer (quem lê um período achando que é outro decide errado).
+    with pytest.raises(tempo.DataInvalida) as recusa:
+        an.janela('custom', date(2026, 9, 10), date(2026, 9, 3), hoje=hoje)
+    assert str(recusa.value) == ('A data inicial (10/09/2026) é depois da data final '
+                                 '(03/09/2026). Acerte o período e tente de novo.')
 
 
 def test_periodo_desconhecido_cai_nos_7_dias():
@@ -570,16 +574,33 @@ def test_periodo_invalido_na_url_cai_no_padrao(auth_client, cenario):
     assert corpo['dados']['periodo_label'] == 'Últimos 7 dias'
 
 
-def test_data_personalizada_invalida_nao_derruba_a_tela(auth_client, cenario):
-    corpo = ler(auth_client, '/api/v1/passagem/painel'
-                             f'?client_id={cenario["client_id"]}'
-                             '&periodo=custom&de=31/02/2026&ate=xxx')
-    # Data que não se lê vira o recorte padrão do "personalizado": os últimos
-    # 7 dias, até hoje.
+def test_data_personalizada_invalida_e_recusada_com_o_motivo(auth_client, cenario):
+    """Data que não se lê NÃO vira "os últimos 7 dias" em silêncio: a tela
+    recebe 400 com o motivo e o que fazer."""
+    base = f'/api/v1/passagem/painel?client_id={cenario["client_id"]}&periodo=custom'
+    corpo = ler(auth_client, base + '&de=31/02/2026&ate=xxx', 400)
+    assert corpo == {'error': 'A data inicial “31/02/2026” não é uma data válida. Escolha a '
+                              'data no calendário (dia, mês e ano) e tente de novo.'}
+    corpo = ler(auth_client, base + '&de=2026-09-01&ate=2026-13-40', 400)
+    assert corpo['error'].startswith('A data final “2026-13-40” não é uma data válida.')
+    # O período invertido também é recusado — não é trocado de ordem.
+    corpo = ler(auth_client, base + '&de=2026-09-10&ate=2026-09-03', 400)
+    assert corpo == {'error': 'A data inicial (10/09/2026) é depois da data final '
+                              '(03/09/2026). Acerte o período e tente de novo.'}
+
+
+def test_data_personalizada_vazia_vale_o_padrao_e_fora_do_personalizado_nao_conta(
+        auth_client, cenario):
+    """Sem as datas, o personalizado é o padrão da tela (os últimos 7 dias);
+    nos outros períodos as datas do endereço nem são lidas."""
     hoje = tempo.hoje()
+    base = f'/api/v1/passagem/painel?client_id={cenario["client_id"]}'
+    corpo = ler(auth_client, base + '&periodo=custom&de=&ate=')
     assert corpo['periodo'] == 'custom'
     assert corpo['dados']['inicio'] == (hoje - timedelta(days=6)).strftime('%d/%m/%Y')
     assert corpo['dados']['fim'] == hoje.strftime('%d/%m/%Y')
+    corpo = ler(auth_client, base + '&periodo=30d&de=xxx&ate=yyy')
+    assert corpo['dados']['periodo_label'] == 'Últimos 30 dias'
 
 
 # ── Ocorrência → chamado de manutenção ───────────────────────────────────
@@ -609,7 +630,23 @@ def test_abrir_chamado_cria_com_a_origem_certa(auth_client, app_module, cenario)
         assert 'Ocorrência de Devolução.' in ch.descricao
         assert ch.prioridade == 'media'
         assert ch.status == 'aberto'
-        assert [e.tipo for e in ch.eventos] == ['aberto']
+        # Sem ninguém na rota nem encarregado, o chamado nasce NÃO ATRIBUÍDO
+        # e a trilha diz isso (regra dos chamados, 27/12/2026).
+        assert [e.tipo for e in ch.eventos] == ['aberto', 'sem_responsavel']
+        assert ch.responsavel_id is None
+    # A Passagem diz a verdade sobre o chamado que abriu: não atribuído, em
+    # que fila está — e não promete aviso que não saiu.
+    assert corpo['sem_responsavel'] is True and corpo['tom'] == 'warning'
+    assert corpo['mensagem'].startswith(f'Chamado {corpo["numero"]} aberto. ATENÇÃO: ele não '
+                                        'foi atribuído — está na fila ')
+    assert 'foram avisados' not in corpo['mensagem']
+    assert corpo['fila'] and corpo['fila'] in corpo['mensagem']
+    # Responsável, previsão e próximo passo do chamado: nada em branco.
+    acomp = corpo['acompanhamento']
+    assert acomp['responsavel']['atribuido'] is False
+    assert acomp['responsavel']['rotulo'] == 'Não atribuído' and acomp['responsavel']['acao']
+    assert acomp['previsao']['tem'] is True
+    assert acomp['proximo_passo'].startswith('Atribuir um responsável: ')
 
 
 def test_ocorrencia_critica_vira_chamado_de_prioridade_alta(auth_client, app_module,

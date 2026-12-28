@@ -3,11 +3,12 @@
 // as datas e os números já escritos como elas escrevem.
 
 import type { Rotina } from '../cadastros/comum';
+import type { Acompanhamento, QuemResolve } from '../Responsavel';
 
 export type Pares = [string, string][];
 
 /** O selo do prazo (templates/chamados/_selo.html). */
-export type SeloDoPrazo = { tipo: 'ok' | 'atrasado' | 'vence' | 'parado'; perto: boolean; texto: string } | null;
+export type SeloDoPrazo = { tipo: 'ok' | 'atrasado' | 'vence' | 'parado' | 'sem_prazo'; perto: boolean; texto: string } | null;
 
 export type ResumoDoChamado = {
   id: number; numero: string; titulo: string;
@@ -15,6 +16,23 @@ export type ResumoDoChamado = {
   prazo_selo: SeloDoPrazo; atrasado: boolean;
   contrato: string; area: string | null; local: string; categoria_rotulo: string;
   responsavel: string | null;
+  /** Cliente · Contrato · Operação, sem repetir nome. */
+  operacao?: string;
+  /** O "Onde?" do chamado, passado pela regra única (sem nome repetido). */
+  onde?: string;
+  /** A linha de baixo da lista, pronta: operação, área, onde e categoria. */
+  linha?: string;
+  /** A fila de atendimento (manutenção, limpeza, segurança, gestão). */
+  fila?: string; fila_rotulo?: string;
+  /** Em aberto e sem ninguém que possa atender (nunca atribuído, ou o
+   *  responsável gravado está inativo ou perdeu a operação). */
+  sem_responsavel?: boolean;
+  /** O nome do responsável gravado que não pode mais atender. */
+  responsavel_inativo?: string | null;
+  /** Responsável, previsão e próximo passo — os três, sempre (N6). */
+  acompanhamento?: Acompanhamento;
+  /** O selo da operação de teste ("Teste — fora dos indicadores"). */
+  de_teste?: string | null;
 };
 
 export type Numeros = {
@@ -23,11 +41,17 @@ export type Numeros = {
   /** Os avisos do público pelo QR em aberto nos mesmos locais (teste de
    *  estresse 2): o cartão "em aberto" conta só chamados. */
   avisos_qr?: number; avisos_qr_atrasados?: number;
+  /** Os chamados em aberto sem ninguém que possa atender. */
+  sem_responsavel?: number;
+  /** De onde sai o "% no prazo": só o resolvido que tinha prazo é medido. */
+  base_no_prazo?: string;
+  /** O que ficou fora dos números por ser de operação de teste (ou nulo). */
+  de_teste?: string | null;
 };
 
 export type DadosDaLista = {
   chamados: ResumoDoChamado[]; cortada: boolean; por_pagina: number;
-  contratos: { id: number; nome: string }[]; client_id: number | null;
+  contratos: Operacao[]; client_id: number | null;
   visao: string; visoes: Pares; prioridade: string; categoria: string;
   prioridades: Pares; categorias: Pares; numeros: Numeros; pode_abrir: boolean;
   /** Os avisos do público pelo QR em aberto nos mesmos locais (teste de
@@ -38,22 +62,40 @@ export type DadosDaLista = {
 export type AvisoDoQr = {
   id: number; titulo: string; onde: string; situacao: string; quando: string;
   prazo: string | null; atrasada: boolean; responsavel: string | null; url: string;
+  acompanhamento?: Acompanhamento;
+};
+
+/** Uma operação (o registro ``clients``) nas listas de escolha: ``rotulo``
+ * traz o cliente e o contrato na frente (Cliente · Contrato · Operação). */
+export type Operacao = { id: number; nome: string; rotulo?: string };
+
+/** A régua de prazo que vale numa operação, com a origem de cada valor. */
+export type ReguaDePrazo = {
+  cliente: string | null; do_cliente: boolean; origem: string; texto: string;
+  itens: { prioridade: string; rotulo: string; prazo: string; origem: 'cliente' | 'padrao'; origem_rotulo: string }[];
 };
 
 /** Quem recebe o aviso de um chamado novo num local (a lista de antes de
  * salvar). ``so_voce``: ninguém mais, porque só quem abre cuida do local. */
 export type Avisados = {
   client_id: number; pessoas: { nome: string; perfil: string }[]; so_voce: boolean;
+  /** Quem será o responsável automático (a pessoa da rota de hoje ou o
+   *  encarregado) — ou, com ``atribuido`` falso, o motivo e o que fazer. */
+  responsavel?: QuemResolve & { e_voce?: boolean };
+  /** A régua de prazo efetiva desta operação. */
+  regua?: ReguaDePrazo;
 };
 
 export type DadosDoNovo = {
-  contratos: { id: number; nome: string }[];
+  contratos: Operacao[];
   /** As áreas de cada contrato: as da Passagem (id numérico) e as do local
    *  que têm QR (``ponto:<id>``). */
   areas: Record<string, { id: number | string; nome: string }[]>;
   client_id: number | null; prioridades: Pares; categorias: Pares;
   // Do contrato já escolhido (um só, ou o do endereço); dos outros, a tela pede.
   avisados?: Avisados | null;
+  /** As filas de atendimento e a que cada categoria sugere. */
+  filas?: Pares; fila_da_categoria?: Record<string, string>;
 };
 
 export type DadosDoChamado = {
@@ -66,6 +108,8 @@ export type DadosDoChamado = {
   };
   acoes: string[];
   tecnicos: { id: number; nome: string; perfil: string }[];
+  /** N9: por que não dá para atribuir (ninguém disponível) — ou nulo. */
+  sem_tecnicos?: string | null;
   prioridades: Pares;
   eventos: { tipo: string; autor: string; rotulo: string; quando: string; texto: string }[];
   anexos: { id: number; nome: string; momento: string; imagem: boolean; url: string }[];
@@ -81,12 +125,24 @@ export type ItemDaDemanda = {
   prazo: string | null; link: string;
   // O andamento do aviso do público ("26/12 10:02 — Recebido pelo QR do local").
   historico?: string[];
+  /** Cliente · Contrato · Operação, sem repetir nome. */
+  operacao?: string;
+  /** O chamado em aberto sem ninguém que possa atender, e a fila dele. */
+  sem_responsavel?: boolean; fila_rotulo?: string | null;
+  /** Responsável, previsão e próximo passo — os três, sempre (N6). */
+  acompanhamento?: Acompanhamento | null;
+  /** O pedido de insumo: quem pediu (não é o responsável pelo pedido). */
+  pedido_por?: string | null;
+  /** O selo da operação de teste (fora dos cartões de contagem). */
+  de_teste?: string | null;
 };
 
 export type DadosDasDemandas = {
-  itens: ItemDaDemanda[]; locais: { id: number; nome: string }[];
+  itens: ItemDaDemanda[]; locais: Operacao[];
   local: number | null; tipo: string; situacao: string;
   tipos: Pares; situacoes: Pares; contagem: Record<string, number>;
+  /** Quantas demandas de operações de teste ficaram fora dos cartões. */
+  fora_por_teste?: string | null;
   /** Teste de estresse 2: os avisos do QR sem prazo e sem responsável (no
    *  local do filtro) e os já marcados como legado. Ausente/``null`` = este
    *  perfil não faz o saneamento. */
@@ -107,10 +163,19 @@ export type PlanoPreventivo = {
   equipamento_id: number | null; equipamento: string | null; modelo_id: number; modelo: string;
   intervalo_dias: number; antecedencia_dias: number; proxima_em: string; proxima_em_iso: string;
   prioridade: string; prioridade_rotulo: string; responsavel_id: number | null; responsavel: string | null;
-  ciclos: { vencimento: string; chamado: { url: string; numero: string; status_rotulo: string } | null }[];
+  /** O próximo vencimento já passou (a rotina ainda não abriu a ordem). */
+  proxima_vencida?: boolean;
+  /** O responsável gravado não atende mais esta operação (inativo). */
+  responsavel_inativo?: boolean;
+  /** Quem recebe a próxima ordem, pela regra única do responsável. */
+  quem_recebe?: QuemResolve;
+  // ``quando``: "Vence em 05/11/2026" / "Venceu em 01/10/2026" / "Vence hoje".
+  ciclos: { vencimento: string; quando?: string; vencido?: boolean;
+    chamado: { url: string; numero: string; status_rotulo: string } | null }[];
   // Quando a ordem do próximo vencimento abre: o dia; se já está aberta (pelo
-  // "Abrir agora"), se abre hoje ou depois; e se esta pessoa pode abrir já.
-  abre_em: string; abre: 'aberta' | 'hoje' | 'depois';
+  // "Abrir agora"), se abre hoje, se a data de abrir já passou (atrasada) ou
+  // se é depois; e se esta pessoa pode abrir já.
+  abre_em: string; abre: 'aberta' | 'hoje' | 'atrasada' | 'depois';
   ordem_aberta: { numero: string; url: string } | null;
   pode_abrir_agora: boolean;
 };
@@ -118,13 +183,15 @@ export type PlanoPreventivo = {
 export type DadosDaPreventiva = {
   // Quando a ordem abre e o "Abrir agora" (teste 360).
   rotina: Rotina; pode_abrir: boolean;
-  local: { id: number; nome: string };
+  local: { id: number; nome: string; rotulo?: string; de_teste?: string | null };
   planos: PlanoPreventivo[];
   // Com o item desativado que um plano ainda usa (só no "Editar" dele).
   modelos: { id: number; nome: string; ativo: boolean }[];
   pontos: { id: number; rotulo: string; ativo: boolean }[];
   equipamentos: { id: number; nome: string; ativo: boolean }[];
-  tecnicos: { id: number; nome: string }[];
+  tecnicos: { id: number; nome: string; perfil?: string }[];
+  /** N9: por que não há quem escolher como responsável — ou nulo. */
+  sem_tecnicos?: string | null;
   prioridades: Pares; hoje: string; pode_montar: boolean;
   links: { pontos: string; checklists: string };
 };

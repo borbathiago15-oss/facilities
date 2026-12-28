@@ -63,8 +63,8 @@ def test_centro_de_custo_do_local_nao_se_repete(app_module, base):  # noqa: F811
     codigo = f'EST-{uuid.uuid4().hex[:6].upper()}'
     j = _novo_local(c, base, ctid, codigo, nome=f'Armazém {codigo}')
     assert 'cadastrado' in frases(j)[0]
-    esperado = (f'O centro de custo "{codigo}" já é do local "Armazém {codigo}" (cliente '
-                'Cliente Um do Estresse). Cada local tem o seu código: use outro ou deixe o '
+    esperado = (f'O centro de custo "{codigo}" já é da operação "Armazém {codigo}" (cliente '
+                'Cliente Um do Estresse). Cada operação tem o seu código: use outro ou deixe o '
                 'campo em branco.')
     # No mesmo cliente, com outra caixa e espaços nas pontas.
     j = _novo_local(c, base, ctid, f'  {codigo.lower()} ', status=400)
@@ -94,7 +94,7 @@ def test_centro_de_custo_na_administracao_de_locais(app_module, auth_client):
     nome_a, nome_b = f'Local A {codigo}', f'Local B {codigo}'
     enviar(auth_client, api, {'name': nome_a, 'cost_center': codigo})
     j = enviar(auth_client, api, {'name': nome_b, 'cost_center': codigo.lower()}, status=400)
-    assert j['error'] == (f'O centro de custo "{codigo}" já é do local "{nome_a}". Cada local '
+    assert j['error'] == (f'O centro de custo "{codigo}" já é da operação "{nome_a}". Cada local '
                           'tem o seu código: use outro ou deixe o campo em branco.')
     enviar(auth_client, api, {'name': nome_b, 'cost_center': codigo + '-2'})
     with app_module.app.app_context():
@@ -103,7 +103,7 @@ def test_centro_de_custo_na_administracao_de_locais(app_module, auth_client):
     # Trocar o código de B para o de A: recusado, e B fica como estava.
     j = enviar(auth_client, f'{api}/{b}', {'name': nome_b, 'cost_center': codigo,
                                            'is_active': '1'}, status=400)
-    assert f'já é do local "{nome_a}"' in j['error']
+    assert f'já é da operação "{nome_a}"' in j['error']
     with app_module.app.app_context():
         assert db.session.get(Client, b).cost_center == codigo + '-2'
         # Um repetido ANTIGO (gravado antes da regra) não trava a edição do resto.
@@ -111,7 +111,7 @@ def test_centro_de_custo_na_administracao_de_locais(app_module, auth_client):
         db.session.commit()
     j = enviar(auth_client, f'{api}/{b}', {'name': nome_b, 'cost_center': codigo,
                                            'endereco': 'Rua do Estresse, 1', 'is_active': '1'})
-    assert frases(j) == [f'Local {nome_b} atualizado.']
+    assert frases(j) == [f'Operação {nome_b} atualizada.']
     # O local desativado continua dono do código (o histórico dele sai com ele).
     enviar(auth_client, f'{api}/{a}', {'name': nome_a, 'cost_center': codigo})
     with app_module.app.app_context():
@@ -119,7 +119,7 @@ def test_centro_de_custo_na_administracao_de_locais(app_module, auth_client):
         db.session.get(Client, b).cost_center = None
         db.session.commit()
     j = enviar(auth_client, api, {'name': f'Local C {codigo}', 'cost_center': codigo}, status=400)
-    assert j['error'].startswith(f'O centro de custo "{codigo}" já é do local "{nome_a}", que '
+    assert j['error'].startswith(f'O centro de custo "{codigo}" já é da operação "{nome_a}", que '
                                  'está desativado.')
 
 
@@ -258,7 +258,7 @@ def test_convite_e_locais_de_outro_cliente_continuam_ao_alcance(app_module, dois
     d = dois_clientes
     j = enviar(d['c'], f"{CADASTROS}/novo-contrato/{d['a1']}/equipe/{d['sup_a']}/locais",
                {'locais': [str(d['a1']), str(d['b1'])]})
-    assert frases(j)[0].startswith('Locais de Supervisor Alfa atualizados: ')
+    assert frases(j)[0].startswith('Operações de Supervisor Alfa atualizadas: ')
     with app_module.app.app_context():
         assert {c.id for c in db.session.get(User, d['sup_a']).clients} == {d['a1'], d['b1']}
     # Agora ele cuida também do Beta: entra no "Responde a" do local do Beta,
@@ -1220,7 +1220,7 @@ def test_os_27_estados_aparecem_no_cadastro_do_local(app_module, dois_clientes):
     j = enviar(d['c'], f'{CADASTROS}/novo-contrato/cliente/{d["alfa"]}/local', {
         'name': f'Alfa sem estado {d["sufixo"]}', 'estado_id': '99999', 'cost_center': ''},
         status=400)
-    assert j['error'] == 'Escolha o estado do local.'
+    assert j['error'] == 'Escolha o estado da operação.'
 
 
 def test_etiqueta_do_qr_diz_o_cliente_e_o_local(app_module, qr_do_sla):
@@ -1384,7 +1384,7 @@ def test_recusas_falam_a_lingua_de_quem_esta_no_posto(app_module, dois_clientes)
     c = dois_clientes['c']
     r = c.post('/passagem-de-turno/api/turnos', json={})
     assert r.status_code == 400
-    assert r.get_json()['error'] == ('Envio incompleto: falta o local. '
+    assert r.get_json()['error'] == ('Envio incompleto: falta a operação. '
                                      'Recarregue a tela e tente de novo.')
     r = c.get('/app/api/turno')
     assert r.status_code == 400 and r.get_json()['error'] == 'Escolha o local.'

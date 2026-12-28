@@ -9,8 +9,12 @@
 * Prazo por tipo, configurável por cliente; sem valor configurado, vale o
   SLA padrão da categoria (teste de estresse, 27/12/2026 — ``rotas/sla.py``:
   antes ficava sem prazo). ``0`` no cadastro do cliente = sem prazo.
-* Sem ninguém escalado no ponto, o aviso não fica sem dono: assume quem
-  cuida do local (supervisor, coordenador, gerente — ``sla.quem_assume``).
+* O responsável do aviso sai da regra única do sistema (regra do dono do
+  produto, 27/12/2026 — ``facilities.responsavel.quem_resolve``): quem está
+  na rota (no ponto; depois na operação) ou o encarregado da operação. Sem
+  nenhum dos dois, o aviso fica "Não atribuído", com o motivo e o que fazer
+  na tela, e a gestão (supervisor, coordenador, gerente) é AVISADA para
+  atribuir — ela não vira dona do aviso.
 * Quem abriu acompanha pelo link com o código de acompanhamento (Q3).
 * Bloco do técnico (22/10/2026): o formulário mostra os ITENS do checklist
   ativo do ponto como problemas marcáveis ("Falta papel", "Lixeira cheia";
@@ -28,7 +32,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
 from facilities.rotas.models import (OCORRENCIA_ABERTA, OCORRENCIA_EM_ATENDIMENTO,
                                      OCORRENCIA_LEGADO, OCORRENCIA_RESOLVIDA,
@@ -162,17 +166,21 @@ def abrir(ponto, tipo, texto, foto=None, agora_utc=None, itens=None, autor=None)
             # O pedido de limpeza continua com o nome dele na fila, mesmo
             # quando a pessoa também marcou itens do checklist.
             oc.resumo = f'{TIPOS_OCORRENCIA_PUBLICA[tipo]}: {oc.resumo}'[:300]
-    # O dono do aviso: quem está escalado no ponto; sem ninguém escalado, quem
-    # cuida do local (teste de estresse — antes ficava sem responsável). O
-    # aviso da hora segue a régua de sempre: vai ao campo só para o escalado.
+    # O dono do aviso é quem RESOLVE (``facilities.responsavel``): quem está
+    # na rota ou o encarregado da operação. Sem nenhum dos dois, o aviso nasce
+    # sem responsável — a tela diz "Não atribuído" — e a gestão é avisada
+    # para atribuir. O aviso da hora vai ao campo para quem está escalado no
+    # ponto e para o dono (o encarregado que assumiu sem estar na rota).
     from facilities.rotas import sla
     escalado, oc.responsavel_id = sla.responsavel_automatico(ponto, agora_utc)
     db.session.add(oc)
     db.session.flush()
-    na_rota = {escalado} if escalado else set()
+    na_rota = {uid for uid in (escalado, oc.responsavel_id) if uid}
     acompanham = _destinatarios(ponto, escalado)
     titulo = f'Checar aviso: {oc.titulo}'[:200]
-    onde = f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}'
+    onde = nomes.onde(ponto, com_operacao=True)
+    if not oc.responsavel_id:
+        onde = f'{onde} — sem responsável: atribua a alguém da operação'[:300]
     link_campo = f'/app/turno?ponto={ponto.codigo_qr}'
     link_gestao = f'/rotas/locais/{ponto.client_id}/dia'
     avisados = set()
@@ -312,10 +320,10 @@ def historico(oc, com_nomes=True):
     horas, sem o nome de ninguém da equipe e sem a anotação interna de quem
     concluiu (a página de antes também não a mostrava)."""
     def por(pessoa):
-        return f'por {pessoa.name}' if (com_nomes and pessoa) else 'pela equipe do local'
+        return f'por {pessoa.name}' if (com_nomes and pessoa) else 'pela equipe'
 
     passos = [{'quando': oc.criada_em, 'passo': 'recebido',
-               'texto': 'Recebido pelo QR do local'}]
+               'texto': 'Recebido pelo QR'}]
     if oc.atendida_em:
         passos.append({'quando': oc.atendida_em, 'passo': 'em_atendimento',
                        'texto': f'Em atendimento {por(oc.quem_atendeu)}'})
@@ -363,7 +371,7 @@ def elogiar(ponto, nota, texto, agora_utc=None, autor=None):
     db.session.flush()
     if el.responsavel_id:
         titulo = f'Elogio: {nota} de 5 estrelas'
-        onde = f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}'
+        onde = nomes.onde(ponto, com_operacao=True)
         if el.texto:
             onde = f'{onde} — "{el.texto}"'[:300]
         quem = avisar_no_sino({el.responsavel_id}, titulo, onde, '/app/', tipo='elogio',

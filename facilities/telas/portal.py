@@ -34,7 +34,9 @@ de cliente abrir só estas páginas e estas APIs das telas novas (e o
 from flask import request, url_for
 from flask_login import login_required
 
+from facilities import de_teste, nomes
 from facilities.extensions import limiter
+from facilities.portal import servico as pts
 from facilities.portal import telas as ptl
 from facilities.portal.models import ABERTA, FECHADA, RESPONDIDA
 from facilities.telas import _casca, api, bp
@@ -133,9 +135,12 @@ def _situacao_da_cobranca(c, agora):
     return {'classe': classe, 'texto': 'Atrasada' if c.atrasada(agora) else c.status_rotulo}
 
 
-def _cobranca_na_lista(c, agora):
+def _cobranca_na_lista(c, agora, memo=None):
     return {'id': c.id, 'numero': c.numero, 'titulo': c.titulo, 'local': c.local.name,
             'prazo': _hora(c.prazo, '%d/%m/%Y'), 'situacao': _situacao_da_cobranca(c, agora),
+            # Quem resolve (a função, sem o nome da equipe), para quando e o
+            # que acontece agora — toda cobrança mostra os três.
+            'acompanhamento': pts.acompanhamento_da_cobranca_para_o_cliente(c, agora, memo),
             'url': nova(url_for('portal.cobranca', cobid=c.id))}
 
 
@@ -145,17 +150,30 @@ def _abas(rota):
 
 
 def _avisos(c, rota, interno):
+    from datetime import datetime
     situacoes = c['situacoes']
+    agora, memo = datetime.utcnow(), {}
 
     def aviso(o):
-        p = o.ponto
-        onde = f'{p.ambiente.setor.local.name} · {p.ambiente.nome} · {p.nome}'
+        # Onde, do geral para o específico e sem nome repetido
+        # (``nomes.onde``: "Armazém 1 · Banheiro 01", não "Banheiro · Banheiro").
+        onde = nomes.onde(o.ponto, com_operacao=True)
         x = {'id': o.id, 'status': o.status, 'situacao': situacoes[o.status], 'titulo': o.titulo,
              'onde': onde, 'texto': o.texto or None,
-             'quando': _hora(o.criada_em, '%d/%m %H:%M')}
+             'quando': _hora(o.criada_em, '%d/%m %H:%M'),
+             # O aviso em aberto: quem resolve, para quando e o próximo passo
+             # (``None`` no que já teve desfecho).
+             'acompanhamento': pts.acompanhamento_do_aviso(o, agora, memo,
+                                                           para_o_cliente=not interno),
+             # O público mandou foto junto? (a contagem é a do registro)
+             'tem_foto': bool(o.foto_key)}
         if interno:
             x.update(atrasada=bool(c['atrasada'](o)),
                      responsavel=o.responsavel.name if o.responsavel else None,
+                     # A foto pelo endereço que a equipe já usa (a mesma
+                     # checagem de carteira de ``publico.foto_da_ocorrencia``).
+                     foto=(url_for('publico.foto_da_ocorrencia', oid=o.id)
+                           if o.foto_key else None),
                      url=nova(url_for('rotas.dia', cid=o.client_id,
                                       data=_hora(o.criada_em, '%Y-%m-%d'))))
         else:
@@ -173,6 +191,8 @@ def _avisos(c, rota, interno):
                     + [[v, nova(url_for(rota, aba='qr', situacao=k)), c['situacao'] == k]
                        for k, v in situacoes.items()]),
         'avisos': [aviso(o) for o in c['avisos']],
+        # A lista vazia diz por quê (o filtro, ou nenhum aviso recebido).
+        'vazio': (None if c['avisos'] else pts.avisos_vazios(c['situacao'], situacoes)),
         'abas': _abas(rota),
     }
 
@@ -192,11 +212,14 @@ def _evento(e, autor):
 def api_portal_inicio():
     c = ptl.contexto_inicio()
     de, ate, agora = c['de'], c['ate'], c['agora']
+    memo = {}
     return _sem_cache({
         'de': de.isoformat(), 'ate': ate.isoformat(),
         'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
-        'cobrancas': [_cobranca_na_lista(x, agora) for x in c['cobrancas']],
+        'cobrancas': [_cobranca_na_lista(x, agora, memo) for x in c['cobrancas']],
         'linhas': [{'id': x['local'].id, 'nome': x['local'].name,
+                    # A operação de teste aparece (é do cliente), com o selo.
+                    'de_teste': de_teste.ROTULO if de_teste.e_de_teste(x['local']) else None,
                     'nota': _nota(x, c['faixas']),
                     'sem_nota': _sem_nota(x),
                     'abertos': c['abertos'].get(x['local'].id, 0),
@@ -223,36 +246,51 @@ def api_portal_local(cid):
                 'pct': numero(i['pct'], 1, '%'),
                 'base': base_do_indicador(k, i, nota.get('movimento'))}
 
+    memo = {}
+
     def chamado(ch):
         if ch.resolvido_em:
             quando = 'resolvido ' + _hora(ch.resolvido_em, '%d/%m %H:%M')
         elif ch.prazo:
             quando = 'prazo ' + _hora(ch.prazo, '%d/%m %H:%M')
         else:
-            quando = ''
+            quando = 'sem prazo combinado'
         atrasado = ch.atrasado(agora)
+        fotos = c['fotos'][ch.id]
         return {'id': ch.id, 'numero': ch.numero, 'titulo': ch.titulo,
                 'situacao': 'Atrasado' if atrasado else ch.status_rotulo, 'atrasado': atrasado,
-                'fotos': len(c['fotos'][ch.id]), 'quando': quando,
+                # A contagem é a das fotos que a lista traz (``fotos_lista``):
+                # as mesmas linhas, pelos endereços do portal que já existem.
+                'fotos': len(fotos), 'quando': quando,
+                'fotos_lista': [_foto_do_chamado(a) for a in fotos],
+                # O chamado em aberto: quem resolve, para quando, o que
+                # acontece agora (o resolvido já diz quando foi).
+                'acompanhamento': (pts.acompanhamento_do_chamado_para_o_cliente(
+                    ch, loc, agora, memo) if ch.em_aberto else None),
                 'url': nova(url_for('portal.chamado', chamado_id=ch.id))}
 
     def execucao(ex):
-        return {'id': ex.id, 'onde': f'{ex.ponto.ambiente.nome} · {ex.ponto.nome}',
-                'detalhe': f'{ex.versao.modelo.nome} · {_hora(ex.concluida_em)} · '
-                           f'{quem_fez(ex, loc)}',
+        return {'id': ex.id, 'onde': nomes.onde(ex.ponto),
+                'detalhe': nomes.juntar(ex.versao.modelo.nome, _hora(ex.concluida_em),
+                                        quem_fez(ex, loc)),
                 'nao_conformes': ex.n_nao_conformes or 0,
                 'fotos': [{'id': f.id, 'url': url_for('portal.foto_checklist', fid=f.id),
                            'alt': f'Foto {f.momento} do checklist'} for f in ex.fotos]}
 
     def visita(v):
         return {'id': v.id, 'nome': v.programada.nome,
-                'detalhe': f'{_hora(v.feita_em)} · {quem_fez(v, loc)}',
+                'detalhe': nomes.juntar(_hora(v.feita_em), quem_fez(v, loc)),
                 'nao_conformes': v.n_nao_conformes or 0,
                 'fotos': [{'id': f.id, 'url': url_for('portal.foto_visita', vfid=f.id),
                            'alt': 'Foto da visita de supervisão'} for f in v.fotos]}
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
+        # Cliente › Contrato › Operação, cada nível com o nome dele.
+        'cabecalho': [[r, n] for r, n in nomes.linhas_da_hierarquia(
+            *nomes.partes_da_operacao(loc))],
+        'de_teste': de_teste.ROTULO if de_teste.e_de_teste(loc) else None,
         'de': c['de'].isoformat(), 'ate': c['ate'].isoformat(),
+        'de_br': c['de'].strftime('%d/%m/%Y'), 'ate_br': c['ate'].strftime('%d/%m/%Y'),
         'nota': _nota(nota, c['faixas']),
         'sem_nota': _sem_nota(nota),
         'indicadores': [indicador(k, v) for k, v in c['indicadores'].items()],
@@ -267,26 +305,34 @@ def api_portal_local(cid):
     })
 
 
+def _foto_do_chamado(a):
+    """A foto do chamado pelo endereço do portal (``portal.foto_chamado``: a
+    checagem de que o chamado é de uma operação do cliente mora lá)."""
+    return {'id': a.id, 'url': url_for('portal.foto_chamado', anexo_id=a.id),
+            'alt': 'Foto ' + ('do serviço feito' if a.momento == 'depois' else 'do problema'),
+            'legenda': 'Depois' if a.momento == 'depois' else 'Antes'}
+
+
 @api.get('/cliente/chamados/<int:chamado_id>')
 @login_required
 def api_portal_chamado(chamado_id):
+    from facilities.chamados.servico import onde_do_chamado
     c = ptl.contexto_chamado(chamado_id)
     ch, loc = c['ch'], c['local']
     return _sem_cache({
         'id': ch.id, 'numero': ch.numero, 'titulo': ch.titulo,
         'situacao': 'Atrasado' if ch.atrasado(c['agora']) else ch.status_rotulo,
-        'categoria': ch.categoria_rotulo, 'onde': ch.local or None,
+        # O "Onde?" gravado, sem nome repetido (a regra única, na saída).
+        'categoria': ch.categoria_rotulo, 'onde': onde_do_chamado(ch) or None,
         'aberto_em': _hora(ch.aberto_em),
-        'prazo': _hora(ch.prazo) if ch.prazo else 'sem prazo',
+        'prazo': _hora(ch.prazo) if ch.prazo else 'Sem prazo combinado',
         'aguardando': ch.status == 'aguardando',
         'resolvido_em': _hora(ch.resolvido_em) if ch.resolvido_em else None,
         'solucao': ch.solucao or None,
+        # Quem resolve (a função), para quando e o que acontece agora.
+        'acompanhamento': pts.acompanhamento_do_chamado_para_o_cliente(ch, loc, c['agora']),
         # Só as fotos (o PDF anexado pode ser orçamento: custo).
-        'fotos': [{'id': a.id, 'url': url_for('portal.foto_chamado', anexo_id=a.id),
-                   'alt': 'Foto ' + ('do serviço feito' if a.momento == 'depois'
-                                     else 'do problema'),
-                   'legenda': 'Depois' if a.momento == 'depois' else 'Antes'}
-                  for a in c['fotos']],
+        'fotos': [_foto_do_chamado(a) for a in c['fotos']],
         'local': {'id': loc.id, 'nome': loc.name},
         'links': {'inicio': nova(url_for('portal.inicio')),
                   'local': nova(url_for('portal.local', cid=loc.id)),
@@ -334,10 +380,13 @@ def api_portal_cobrancas():
         return _sem_cache(_avisos(c, 'portal.cobrancas', interno=False))
     agora = c['agora']
     escolhido = c['local_escolhido']
+    memo = {}
     return _sem_cache({
         'aba': 'cobrancas',
         'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
-        'cobrancas': [_cobranca_na_lista(x, agora) for x in c['cobrancas']],
+        'cobrancas': [_cobranca_na_lista(x, agora, memo) for x in c['cobrancas']],
+        # A lista vazia diz por quê (e o que fazer).
+        'vazio': None if c['cobrancas'] else pts.lista_vazia_do_cliente(c['locais']),
         'minimo': c['minimo'].isoformat(), 'minimo_br': c['minimo'].strftime('%d/%m/%Y'),
         'local_escolhido': escolhido,
         'abrir_aberto': bool(not c['cobrancas'] or escolhido),
@@ -355,6 +404,11 @@ def api_portal_cobranca(cobid):
         'situacao': _situacao_da_cobranca(cob, c['agora']),
         'prazo': _hora(cob.prazo, '%d/%m/%Y'),
         'respondida': c['respondida'], 'aberta': cob.status == ABERTA,
+        # Aberta e sem ninguém da equipe ligado à operação para responder: a
+        # tela não diz "a coordenação foi avisada" (não foi; o administrador,
+        # sim).
+        'sem_quem_responda': cob.status == ABERTA and not pts.tem_quem_responda(cob),
+        'acompanhamento': pts.acompanhamento_da_cobranca_para_o_cliente(cob, c['agora']),
         'minimo': c['minimo'].isoformat(), 'minimo_br': c['minimo'].strftime('%d/%m/%Y'),
         # O nome de quem é da equipe sai como "Coordenação" (autor_para_o_cliente).
         'eventos': [_evento(e, c['autor']) for e in cob.eventos],
@@ -397,8 +451,11 @@ def api_cobrancas_lista():
     if c['aba'] == 'qr':
         return _sem_cache(_avisos(c, 'cobrancas.lista', interno=True))
     agora, status = c['agora'], c['status']
+    memo = {}
     return _sem_cache({
         'aba': 'cobrancas', 'status': status,
+        # Por que a lista está vazia (filtro, carteira, portal desligado…).
+        'vazio': c.get('vazio'),
         'filtros': ([['Todas', nova(url_for('cobrancas.lista')), not status]]
                     + [[v, nova(url_for('cobrancas.lista', status=k)), status == k]
                        for k, v in c['rotulos'].items()]),
@@ -406,6 +463,12 @@ def api_cobrancas_lista():
                    'local': x.local.name, 'autor': x.autor.name,
                    'prazo': _hora(x.prazo, '%d/%m/%Y'),
                    'situacao': _situacao_interna(x, agora),
+                   # Responsável, previsão e próximo passo de cada cobrança
+                   # (``facilities.responsavel``: quem está na rota ou o
+                   # encarregado) — e, sem ninguém para responder, o alerta.
+                   'acompanhamento': pts.acompanhamento_da_cobranca(x, agora, memo),
+                   'sem_quem_responda': (x.status == ABERTA
+                                         and not pts.tem_quem_responda(x, memo)),
                    'url': nova(url_for('cobrancas.ver', cobid=x.id))} for x in c['itens']],
         'abas': _abas('cobrancas.lista'),
     })
@@ -422,6 +485,8 @@ def api_cobrancas_ver(cobid):
         'situacao': 'Atrasada' if cob.atrasada(c['agora']) else cob.status_rotulo,
         'prazo': _hora(cob.prazo, '%d/%m/%Y'), 'reaberturas': cob.reaberturas or 0,
         'status': cob.status, 'pode_responder': bool(c['pode_responder']),
+        'acompanhamento': pts.acompanhamento_da_cobranca(cob, c['agora']),
+        'sem_quem_responda': cob.status == ABERTA and not pts.tem_quem_responda(cob),
         'eventos': [_evento(e, lambda ev: ev.autor.name) for e in cob.eventos],
         'links': {'lista': nova(url_for('cobrancas.lista'))},
     })

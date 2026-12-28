@@ -10,6 +10,38 @@ A Passagem de Turno veio do Trino Intelligence, com os mesmos nomes internos
 permite trazer correções de lá para cá sem tradução. O Trino Intelligence
 continua com a sua própria Passagem; os dois sistemas são independentes.
 
+## As palavras da tela (uma língua só)
+
+A hierarquia do cadastro é **Cliente › Contrato › Operação** (definição do
+dono do produto, 27/12/2026):
+
+| Na tela | O que é | Onde mora |
+|---|---|---|
+| **Cliente** | quem contrata (ex.: Grupo GL) | tabela `contratantes` |
+| **Contrato** | agrupa as operações do cliente; todo cliente nasce com um contrato de mesmo nome e pode ter outros | tabela `contratos` |
+| **Operação** | a frente de serviço dentro do contrato (ex.: Armazém 1, Swap) — o que a tela já chamou de "local" | tabela `clients` (`contrato_id`) |
+
+"Local" fica só para o lugar físico ("Leia o QR do local"). Os nomes internos
+herdados (`client_id`, `clients`, `diario_operacional_*`) não mudam.
+
+Regras que valem para todas as telas, cada uma com uma fonte só:
+
+* **Nomes** de setor, ambiente, área e operação saem de `facilities/nomes.py`
+  (no React, `frontend/src/nomes.ts`): nada de nome repetido ou colado.
+* **Contagem, plural e "Sem dados"** saem de `facilities/textos.py` /
+  `frontend/src/textos.ts`: ausência de dado não é zero.
+* **"Hoje", "ontem", "amanhã"** saem de `tempo.dia_relativo` /
+  `frontend/src/datas.ts`; **data inválida** é recusada com o motivo
+  (`tempo.ler_dia`), nunca trocada por hoje.
+* **Quem resolve para o cliente** (o responsável de atraso, cobrança e
+  chamado) é quem está na rota da operação no dia ou, sem ele, o encarregado
+  — `facilities/responsavel.py`. Sem nenhum dos dois, a tela mostra "Não
+  atribuído" com o motivo e o que fazer.
+* **Cliente e operação de teste** (marcados no cadastro, ou com nome
+  começando por `[ESTRESSE` / `[TESTE`) ficam fora de todo indicador —
+  `facilities/de_teste.py`.
+* **Listas longas** têm busca (`frontend/src/Busca.tsx`).
+
 ## O que tem
 
 | Módulo | O que faz |

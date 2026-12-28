@@ -13,7 +13,9 @@ export type Acesso = {
 };
 
 export type DadosDaIntegracao = {
-  chaves: Chave[]; acessos: Acesso[]; locais: { id: number; nome: string }[];
+  chaves: Chave[]; acessos: Acesso[];
+  /** As operações que uma chave pode ler (``ativa``: false = desativada). */
+  locais: { id: number; nome: string; ativa?: boolean }[];
 };
 
 /** A chave recém-criada: só na memória da tela, até sair dela. */

@@ -184,9 +184,13 @@ def test_telas_da_visita(app_module, cena):
     with app_module.app.app_context():
         ch = Chamado.query.filter_by(origem=ORIGEM_VISITA, origem_id=vid).one()
         numero = ch.numero
+    # "1 item não conforme" (não "1 item(ns) não conforme(s)"); e a gestão
+    # (a coordenadora da operação) recebeu mesmo o aviso do chamado.
     assert corpo['recados'] == [{'tipo': 'warning', 'texto': (
-        f'Visita registrada. 1 item(ns) não conforme(s): o chamado {numero} foi aberto '
-        'e a gestão avisada.')}]
+        f'Visita registrada. 1 item não conforme: o chamado {numero} foi aberto '
+        'e a gestão foi avisada.')}]
+    with app_module.app.app_context():
+        assert ch.titulo == 'Visita de supervisão: 1 não conformidade — Visita semanal'
     assert corpo['destino'] == tela
     # Depois de feita: a tela mostra o "Feita por", o chamado e não oferece mais o registro.
     d = fabrica.ler(sup, f'/api/v1/campo/visitas/{vid}')
@@ -210,3 +214,104 @@ def test_telas_da_visita(app_module, cena):
     assert not any('/app/visitas/' in i['link'] for i in itens)
     with app_module.app.app_context():
         assert VisitaProgramada.query.count() == 1
+
+
+# ── Sem supervisor: o alerta, não o campo em branco (teste 360, 27/12/2026) ──
+
+def test_quem_faz_a_visita_e_dito_pela_mesma_regra_do_aviso(app_module, cena):
+    from app import db
+    from facilities.visitas import servico
+    with app_module.app.app_context():
+        cid = cena['local']
+        # Escolhido: o nome dele.
+        q = servico.situacao_de_quem_faz(cid, cena['sup'])
+        assert (q['papel'], q['texto'], q['sem_supervisor']) == ('escolhido', 'Sueli', False)
+        # Ninguém escolhido: os supervisores da operação, pelo nome.
+        q = servico.situacao_de_quem_faz(cid, None)
+        assert q['papel'] == 'supervisores' and q['sem_supervisor'] is False
+        assert q['texto'].startswith('qualquer supervisor da operação (') and 'Sueli' in q['texto']
+        assert servico.quem_faz(cid, None) == ({cena['sup'], cena['sup2']}, 'supervisores')
+        # O escolhido que foi desligado: alerta com o motivo e a ação.
+        _u(cena['sup']).is_active = False
+        db.session.commit()
+        q = servico.situacao_de_quem_faz(cid, cena['sup'])
+        assert q['sem_supervisor'] is True and q['texto'] == 'Sem supervisor'
+        assert q['alerta'].startswith('Sueli foi desligado(a) ou não atende mais esta operação')
+        assert q['acao'] == 'Edite a programação e escolha quem faz a visita.'
+        # Sem nenhum supervisor: o aviso vai para a gestão — e a tela diz isso.
+        _u(cena['sup2']).is_active = False
+        db.session.commit()
+        q = servico.situacao_de_quem_faz(cid, None)
+        assert q['papel'] == 'gestao' and q['sem_supervisor'] is True
+        assert 'não tem supervisor ativo' in q['alerta'] and 'gestão da operação' in q['alerta']
+        # Nem supervisor nem gestão: ninguém recebe.
+        _u(cena['coord']).is_active = False
+        db.session.commit()
+        q = servico.situacao_de_quem_faz(cid, None)
+        assert q['papel'] is None and q['sem_supervisor'] is True and q['nomes'] == []
+        assert 'ninguém recebe o aviso' in q['alerta']
+        assert q['acao'] == ('Ligue um supervisor ou um gestor a esta operação em Pessoas e '
+                             'acessos.')
+        assert servico.quem_faz(cid, None) == (set(), None)
+
+
+def test_tela_das_visitas_mostra_sem_supervisor_e_o_recado_nao_promete_aviso(app_module, cena):
+    from app import db
+    cid = cena['local']
+    api = f'/api/v1/visitas/locais/{cid}'
+    coord = fabrica.entrar(app_module, 'coord.vis@trino.com')
+    # Com supervisor: o recado diz quem recebe o aviso.
+    corpo = fabrica.enviar(coord, api, {
+        'nome': 'Visita quinzenal', 'modelo_id': str(cena['modelo']), 'intervalo_dias': '15',
+        'proxima_em': (tempo.hoje() + timedelta(days=3)).isoformat(),
+        'supervisor_id': str(cena['sup'])})
+    assert fabrica.frases(corpo) == [
+        'Visita programada. Ela abre sozinha na data e avisa Sueli.']
+    d = fabrica.ler(coord, api)
+    assert d['sem_supervisor'] is None
+    [p] = d['programadas']
+    assert p['quem_faz'] == {'texto': 'Sueli', 'sem_supervisor': False, 'alerta': None,
+                             'acao': None, 'nomes': ['Sueli']}
+    # A operação fica sem supervisor: a programação que apontava para a Sueli
+    # e a que não aponta para ninguém viram ALERTA, com o motivo e a ação.
+    with app_module.app.app_context():
+        _u(cena['sup']).is_active = False
+        _u(cena['sup2']).is_active = False
+        db.session.commit()
+    corpo = fabrica.enviar(coord, api, {
+        'nome': 'Visita mensal', 'modelo_id': str(cena['modelo']), 'intervalo_dias': '30',
+        'proxima_em': (tempo.hoje() + timedelta(days=5)).isoformat(), 'supervisor_id': ''})
+    [recado] = corpo['recados']
+    assert recado['tipo'] == 'warning'
+    assert recado['texto'].startswith(
+        'Visita programada. Atenção — sem supervisor: esta operação não tem supervisor ativo')
+    assert 'Ligue um supervisor a esta operação em Pessoas e acessos' in recado['texto']
+    d = fabrica.ler(coord, api)
+    assert d['sem_supervisor']['alerta'].startswith('esta operação não tem supervisor ativo')
+    por_nome = {p['nome']: p['quem_faz'] for p in d['programadas']}
+    assert por_nome['Visita quinzenal']['sem_supervisor'] is True
+    assert por_nome['Visita quinzenal']['alerta'].startswith('Sueli foi desligado(a)')
+    assert por_nome['Visita mensal']['sem_supervisor'] is True
+    assert por_nome['Visita mensal']['texto'] == 'Sem supervisor'
+    # Data que não é data: recusada com o motivo, não vira "hoje".
+    r = coord.post(api, data={'nome': 'Visita X', 'modelo_id': str(cena['modelo']),
+                              'intervalo_dias': '7', 'proxima_em': '31/02/2027'})
+    assert r.status_code == 400 and r.is_json
+    assert r.get_json()['error'] == ('Informe a data da próxima visita: escolha o dia no '
+                                     'calendário.')
+    assert len(fabrica.ler(coord, api)['programadas']) == 2
+
+
+def test_recado_da_visita_concorda_com_o_numero(app_module, cena):
+    from facilities.chamados.models import ORIGEM_VISITA, Chamado
+    with app_module.app.app_context():
+        vid = _visita(cena).id
+    sup = fabrica.entrar(app_module, 'sup.vis@trino.com')
+    corpo = fabrica.enviar(sup, f'/api/v1/campo/visitas/{vid}',
+                           {'r_uniforme_completo': 'nao', 'r_banheiros': 'nao_conforme'})
+    [recado] = fabrica.frases(corpo)
+    assert recado.startswith('Visita registrada. 2 itens não conformes: o chamado ')
+    assert '(s)' not in recado and '(ns)' not in recado
+    with app_module.app.app_context():
+        ch = Chamado.query.filter_by(origem=ORIGEM_VISITA, origem_id=vid).one()
+        assert ch.titulo == 'Visita de supervisão: 2 não conformidades — Visita semanal'
