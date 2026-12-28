@@ -328,7 +328,10 @@ def _dias(bruto):
     return dias
 
 
-def salvar_rota(local, rota, dados):
+def salvar_rota(local, rota, dados, roteiro=None):
+    """Cria ou muda um TURNO. A rota nova nasce com o modelo dela
+    (``rotas/roteiros.py``); com ``roteiro``, entra como mais um turno dele."""
+    from facilities.rotas import roteiros
     nome = (dados.get('nome') or '').strip()[:150]
     turno = (dados.get('turno') or '').strip()[:50]
     if not nome or not turno:
@@ -364,6 +367,7 @@ def salvar_rota(local, rota, dados):
         raise RegraDaRota('Confirmação de presença: de 0 a 6 por turno, com 5 a 60 minutos '
                           'para responder.')
     intervalo = _intervalo(dados, inicio, fim, rota)
+    antes = (rota.nome, rota.turno) if rota is not None else None
     rota = rota or Rota(client_id=local.id)
     # Feriado: só mexe quando o formulário trouxe a opção (a marca escondida
     # ``feriado_no_form``): rota pronta e planilha não desligam sem querer.
@@ -378,8 +382,13 @@ def salvar_rota(local, rota, dados):
     if 'observacoes' in dados:
         rota.observacoes = (dados.get('observacoes') or '').strip()[:OBSERVACOES_MAX] or None
     if rota.id is None:
+        if roteiro is not None:
+            rota.roteiro = roteiro
         db.session.add(rota)
     db.session.flush()
+    roteiros.garantir_roteiro(rota)
+    if antes is not None and antes != (rota.nome, rota.turno):
+        roteiros.acompanhar_nome(rota)
     return rota
 
 
@@ -586,6 +595,9 @@ def salvar_item(rota, item, dados, autor=None):
         if d not in (dias or rota.dias_semana):
             raise RegraDaRota(f'Horários de {DIAS_DA_SEMANA[d]}: a atividade não acontece '
                               'nesse dia.')
+    from facilities.rotas import roteiros
+    antes = ({c: getattr(item, c) for c in roteiros.CAMPOS_DO_MODELO}
+             if item is not None else None)
     item = item or RotaItem(rota_id=rota.id)
     item.ponto_id, item.modelo_id = ponto.id, modelo.id
     # Na ordem do turno, não a do relógio: no noturno, 23:00 antes de 01:00.
@@ -604,6 +616,9 @@ def salvar_item(rota, item, dados, autor=None):
         # a ter o item (o agendador rodando na mesma operação o enxerga).
         rota.itens.append(item)
     db.session.flush()
+    # A área, o checklist, a ordem e o tempo previsto são do modelo: os outros
+    # turnos acompanham. Quem chama refaz a agenda de ``turnos_mexidos``.
+    item.turnos_mexidos = roteiros.refletir_item(rota, item, antes)
     return item
 
 

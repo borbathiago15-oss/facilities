@@ -213,6 +213,11 @@ def _replanejar(r):
     refazer(r)
 
 
+def _replanejar_turnos(rotas, recado):
+    from facilities.rotas.telas import _replanejar_turnos as refazer
+    refazer(rotas, recado)
+
+
 def acao_adicionar_linhas(cid, rid, form):
     loc = _centro(cid)
     r = _rota(loc, rid)
@@ -227,6 +232,8 @@ def acao_adicionar_linhas(cid, rid, form):
     flash(centros.recado_das_linhas(conta), 'success' if conta['incluidos'] else 'info')
     if conta['incluidos']:
         _replanejar(r)
+    _replanejar_turnos(conta.get('turnos'), 'A área nova entrou também nos turnos {turnos}, com o '
+                       'horário contado a partir do início de cada um. Confira em cada turno.')
     return url_for('centros.rota', cid=loc.id, rid=r.id)
 
 
@@ -236,12 +243,14 @@ def acao_remover_linha(cid, rid, iid, dados):
     r = _rota(loc, rid)
     item = db.get_or_404(RotaItem, iid)
     try:
-        centros.remover_horario(r, item, (dados.get('hora') or '').strip())
+        mexidos = centros.remover_horario(r, item, (dados.get('hora') or '').strip())
         db.session.commit()
     except CadastroInvalido as erro:
         return _erro(erro, url_for('centros.rota', cid=loc.id, rid=r.id))
     flash('Horário tirado da rota (o que já foi feito continua no histórico).', 'success')
     _replanejar(r)
+    _replanejar_turnos(mexidos, 'Era o último horário da área: ela saiu também dos turnos '
+                       '{turnos}.')
     return url_for('centros.rota', cid=loc.id, rid=r.id)
 
 

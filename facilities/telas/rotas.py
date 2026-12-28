@@ -27,8 +27,10 @@ from flask import request, url_for
 from flask_login import login_required
 
 from facilities import nomes
+from facilities.extensions import db
 from facilities.rotas import ocorrencias as ocorrencias_do_publico
-from facilities.rotas import publico
+from facilities.rotas import publico, roteiros
+from facilities.rotas.models import Roteiro
 from facilities.rotas import telas as rt
 from facilities.rotas.gps import texto as texto_gps
 from facilities.telas import _casca, api, bp
@@ -202,6 +204,24 @@ def api_rotas_ao_vivo():
     })
 
 
+def _modelos_da_lista(c):
+    """O que a lista diz de cada rota MODELO: quantas áreas e de onde foi
+    copiada (o nome da operação de origem só para quem a tem na carteira)."""
+    saida = {}
+    for r in c['rotas']:
+        m = r.roteiro
+        if m is None or m.id in saida:
+            continue
+        origem = db.session.get(Roteiro, m.origem_id) if m.origem_id else None
+        copiada = None
+        if origem is not None:
+            ve = c['permitidos'] is None or origem.client_id in c['permitidos']
+            copiada = origem.local.name if ve else 'outra operação'
+        saida[m.id] = {'id': m.id, 'nome': m.nome, 'copiada_de': copiada,
+                       'areas': sum(1 for i in m.itens if i.is_active and i.ponto.is_active)}
+    return list(saida.values())
+
+
 def _versao(m):
     return m.versao_atual.numero if m.versao_atual else None
 
@@ -224,7 +244,14 @@ def api_rotas_local(cid):
                    'atividades': len(rt.servico.itens_ativos(r)),
                    'ativa': bool(r.is_active),
                    # Linhas com checklist divergente do ponto (estresse 4).
-                   'divergentes': c['divergentes'].get(r.id, 0)} for r in c['rotas']],
+                   'divergentes': c['divergentes'].get(r.id, 0),
+                   # Cada rota é um TURNO do modelo, com o responsável dele.
+                   'roteiro_id': r.roteiro_id, 'dias_semana': r.dias_semana or '',
+                   'responsaveis': roteiros.responsaveis(r)} for r in c['rotas']],
+        'roteiros': _modelos_da_lista(c),
+        'destinos': [{'id': d.id, 'nome': d.name,
+                      'cliente': d.contratante.nome if d.contratante else None}
+                     for d in c['destinos']],
         'pode_montar': c['pode_montar'],
         've_estrutura': c['ve_estrutura'],
         'dias': _dias(c['dias']),
@@ -476,6 +503,14 @@ def api_rotas_rota(rid):
         'pode_montar': c['pode_montar'],
         'dias': _dias(dias),
         'hoje': c['hoje'],
+        # A rota modelo deste turno e os turnos dela.
+        'roteiro': ({'id': r.roteiro.id, 'nome': r.roteiro.nome,
+                     'turnos': [{'id': t.id, 'turno': t.turno, 'nome': t.nome,
+                                 'inicio': _hm(t.hora_inicio), 'fim': _hm(t.hora_fim),
+                                 'ativa': bool(t.is_active),
+                                 'responsaveis': roteiros.responsaveis(t)}
+                                for t in roteiros.turnos(r.roteiro)]}
+                    if r.roteiro is not None else None),
         # Teste 360-3: as tarefas de hoje que já estão na agenda ou, sem
         # nenhuma, por quê e quando é a primeira. ``tem_hoje`` é da regra
         # (``servico.agenda_de_hoje``): a rota desativada não tem "tarefas de
@@ -708,6 +743,20 @@ def api_rotas_remover_feriado(cid, fid):
 @login_required
 def api_rotas_criar_rota(cid):
     return _feito(rt.acao_criar_rota(cid, _dados()))
+
+
+@api.post('/rotas/<int:rid>/turnos')
+@login_required
+def api_rotas_criar_turno(rid):
+    """Mais um turno da rota modelo (as mesmas áreas, QR e checklists)."""
+    return _feito(rt.acao_criar_turno(rid, _dados()))
+
+
+@api.post('/rotas/<int:rid>/copiar')
+@login_required
+def api_rotas_copiar_rota(rid):
+    """A rota modelo e os turnos, copiados para outra operação."""
+    return _feito(rt.acao_copiar_rota(rid, _dados()))
 
 
 @api.post('/rotas/<int:rid>')

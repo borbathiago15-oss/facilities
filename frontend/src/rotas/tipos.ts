@@ -13,12 +13,21 @@ export type DadosDoInicio = {
   pode_montar: boolean;
 };
 
+/** Quem está escalado num turno; ``desde``: só quando ainda não começou. */
+export type Responsavel = { nome: string; dias_semana: string; desde: string | null };
+
 export type DadosDoLocal = {
   local: { id: number; nome: string };
   modelos: { id: number; nome: string; versao: number | null; copia: boolean }[];
   biblioteca: { id: number; nome: string }[];
   /** ``divergentes``: linhas com checklist diferente do que o ponto pede (estresse 4). */
-  rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; atividades: number; ativa: boolean; divergentes?: number }[];
+  /** Cada linha é um TURNO; ``roteiro_id``: a rota modelo dele. */
+  rotas: { id: number; nome: string; turno: string; inicio: string; fim: string; atividades: number; ativa: boolean; divergentes?: number;
+    roteiro_id?: number | null; dias_semana?: string; responsaveis?: Responsavel[] }[];
+  /** As rotas modelo: áreas e checklists montados uma vez. */
+  roteiros?: { id: number; nome: string; areas: number; copiada_de: string | null }[];
+  /** As outras operações da carteira, para onde dá para copiar. */
+  destinos?: { id: number; nome: string; cliente: string | null }[];
   pode_montar: boolean;
   ve_estrutura: boolean;
   dias: Dias;
@@ -144,6 +153,9 @@ export type DadosDaRota = {
   pode_montar: boolean;
   dias: Dias;
   hoje: string;
+  /** A rota modelo deste turno e os turnos dela. */
+  roteiro?: { id: number; nome: string; turnos: { id: number; turno: string; nome: string; inicio: string; fim: string;
+    ativa: boolean; responsaveis: Responsavel[] }[] } | null;
   // As tarefas de hoje que já estão na agenda ou, sem nenhuma, por quê e
   // quando é a primeira (teste 360-3).
   agenda?: { texto: string; tem_hoje: boolean };

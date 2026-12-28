@@ -17,15 +17,17 @@ from datetime import datetime, timedelta
 from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, request,
                    send_file, url_for)
 from flask_login import current_user, login_required
+from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import Forbidden
 
 from facilities import nomes, tempo
 from facilities.extensions import db
 from facilities.textos import plural
-from facilities.core.acesso import allowed_client_ids_or_none, clientes_visiveis, require_client
+from facilities.core.acesso import (allowed_client_ids_or_none, clientes_visiveis, id_do_caminho,
+                                    require_client)
 from facilities.core.models import Client
 from facilities.cadastros.models import PontoInspecao
-from facilities.rotas import servico
+from facilities.rotas import roteiros, servico
 from facilities.rotas.models import (MOTIVOS_NAO_REALIZADA, SITUACOES, TIPOS_DE_ITEM,
                                      ChecklistModelo, Execucao, ExecucaoFoto, NaoConformidade,
                                      Rota, RotaEscala, RotaItem, TarefaDia)
@@ -39,6 +41,8 @@ from facilities.rotas.models import (MOTIVOS_ATRASO, MOTIVOS_NAO_FEITO, MOTIVOS_
 bp = Blueprint('rotas', __name__)
 
 LINHAS_EM_BRANCO = 4
+JA_GRAVADO = ('Outra gravação com o mesmo nome entrou agora há pouco. Abra a lista de rotas, '
+              'confira e tente de novo.')
 
 
 def _perfil():
@@ -81,11 +85,13 @@ def _rota(rid, montar=False):
     return r
 
 
-def _gravar(funcao, *args, sucesso=None, destino, replanejar=None, alerta=None):
+def _gravar(funcao, *args, sucesso=None, destino, replanejar=None, alerta=None,
+            nos_turnos=None):
     """Grava, deixa o recado e devolve o endereço de volta. A API das telas
     (``telas/rotas.py``) devolve o recado e o endereço em JSON (Fase 3b).
     ``alerta(obj)``: uma frase para conferir (ou None) — o que foi gravado
-    vale; o alerta só chama a atenção."""
+    vale; o alerta só chama a atenção. ``nos_turnos``: o recado (com
+    ``{turnos}``) quando a mudança no modelo foi para outros turnos."""
     try:
         obj = funcao(*args)
         db.session.commit()
@@ -100,7 +106,32 @@ def _gravar(funcao, *args, sucesso=None, destino, replanejar=None, alerta=None):
         flash(aviso, 'warning')
     if replanejar is not None:
         _replanejar(replanejar)
+    if nos_turnos:
+        _replanejar_turnos(_turnos_mexidos(obj), nos_turnos)
     return destino
+
+
+def _turnos_mexidos(linhas):
+    """Os outros turnos que a gravação das ``linhas`` (uma ou várias) mudou."""
+    linhas = linhas if isinstance(linhas, (list, tuple)) else [linhas]
+    return list({t.id: t for i in linhas for t in getattr(i, 'turnos_mexidos', ())}.values())
+
+
+def _replanejar_turnos(rotas, recado):
+    """Os outros turnos mexidos pelo modelo: diz quais são e refaz a agenda de
+    cada um."""
+    if not rotas:
+        return
+    flash(recado.format(turnos=roteiros.nomes_dos_turnos(rotas)), 'info')
+    for rota in rotas:
+        try:
+            servico.replanejar(rota)
+            db.session.commit()
+        except Exception:                   # noqa: BLE001 — a mudança já valeu
+            db.session.rollback()
+            current_app.logger.exception('replanejar a rota %s falhou', rota.id)
+            flash(f'A agenda do turno "{rota.turno}" não pôde ser refeita agora. Abra o turno '
+                  'em instantes e salve de novo.', 'warning')
 
 
 def _replanejar(rota):
@@ -224,6 +255,10 @@ def contexto_local(cid):
                              for r in rotas if r.is_active},
                 biblioteca=[b for b in biblioteca if b.versao_atual],
                 rotas=rotas, pode_montar=_pode_montar(),
+                # Para onde dá para copiar: as outras operações da carteira.
+                destinos=([c for c in clientes_visiveis() if c.id != loc.id]
+                          if _pode_montar() else []),
+                permitidos=allowed_client_ids_or_none(),
                 ve_estrutura=_pode_montar() or _perfil() == 'visualizador',
                 dias=servico.DIAS_DA_SEMANA)
 
@@ -636,6 +671,74 @@ def _com_dias(form):
     return dados
 
 
+# ── Rota modelo: mais um turno, e a cópia para outra operação ────────────
+
+
+def acao_criar_turno(rid, dados):
+    """"Incluir turno": as mesmas áreas, QR e checklists; horário, responsável
+    e registros próprios."""
+    r = _rota(id_do_caminho(rid), montar=True)
+    volta = url_for('rotas.local', cid=r.client_id)
+    try:
+        nova = roteiros.novo_turno(r, _com_dias(dados))
+        db.session.commit()
+    except RegraDaRota as erro:
+        db.session.rollback()
+        flash(erro.mensagem, 'danger')
+        return volta
+    except IntegrityError:
+        db.session.rollback()
+        flash(JA_GRAVADO, 'danger')
+        return volta
+    areas = len(servico.itens_ativos(nova))
+    flash(f'Turno "{nova.turno}" incluído com {plural(areas, "atividade", "atividades")} da '
+          'mesma rota (nenhuma área ou QR novo). Confira os horários e diga quem faz em "Quem '
+          'executa".', 'success')
+    _replanejar(nova)
+    return url_for('rotas.rota', rid=nova.id)
+
+
+def acao_copiar_rota(rid, dados):
+    """"Copiar para outra operação": exige montar rotas NAS DUAS operações."""
+    r = _rota(id_do_caminho(rid), montar=True)
+    volta = url_for('rotas.local', cid=r.client_id)
+    bruto = str(dados.get('destino_id') or '').strip()
+    if not bruto:
+        flash('Escolha a operação de destino.', 'danger')
+        return volta
+    # Id que não é número ou não cabe na coluna é operação que não existe.
+    destino = _local(id_do_caminho(int(bruto) if bruto.isascii() and bruto.isdigit()
+                                   and len(bruto) <= 9 else 0), montar=True)
+    try:
+        _modelo_novo, novas, resumo = roteiros.copiar_para_operacao(r, destino, current_user)
+        db.session.commit()
+    except RegraDaRota as erro:
+        db.session.rollback()
+        flash(erro.mensagem, 'danger')
+        return volta
+    except IntegrityError:
+        db.session.rollback()
+        flash(JA_GRAVADO, 'danger')
+        return volta
+    for nova in novas:
+        try:
+            servico.replanejar(nova)
+            db.session.commit()
+        except Exception:                   # noqa: BLE001 — a cópia já valeu
+            db.session.rollback()
+            current_app.logger.exception('replanejar a rota %s falhou', nova.id)
+    flash(f'Rota copiada para {destino.name}: {plural(len(novas), "turno", "turnos")} e '
+          f'{plural(resumo["areas"], "área", "áreas")}. '
+          f'{plural(resumo["reaproveitadas"], "área já existia", "áreas já existiam")} lá; '
+          f'{plural(resumo["pontos"], "ponto com QR novo", "pontos com QR novos")} para imprimir '
+          f'e {plural(resumo["checklists"], "checklist copiado", "checklists copiados")}. '
+          'Falta dizer quem faz cada turno.', 'success')
+    if resumo['sem_anexo']:
+        flash('As fotos de referência e os POP/FIT que são só da operação de origem não foram '
+              'copiados. Anexe os desta operação no checklist.', 'warning')
+    return url_for('rotas.local', cid=destino.id)
+
+
 def contexto_rota(rid):
     r = _rota(rid)
     pontos = (PontoInspecao.query.filter_by(client_id=r.client_id, is_active=True)
@@ -675,8 +778,13 @@ def acao_ativo_rota(rid, dados):
     r = _rota(rid, montar=True)
     r.is_active = dados.get('ativo') == '1'
     db.session.commit()
-    flash('Rota reativada.' if r.is_active else
-          'Rota desativada: não gera mais tarefas (o histórico fica).', 'success')
+    if roteiros.outros_turnos(r):
+        flash('Turno reativado.' if r.is_active else
+              'Turno desativado: não gera mais tarefas (o histórico fica). Os outros turnos '
+              'continuam como estão.', 'success')
+    else:
+        flash('Rota reativada.' if r.is_active else
+              'Rota desativada: não gera mais tarefas (o histórico fica).', 'success')
     _replanejar(r)
     return url_for('rotas.rota', rid=r.id)
 
@@ -700,7 +808,9 @@ def acao_criar_item(rid, dados):
     return _gravar(incluir,
                    sucesso=lambda itens: servico.recado_da_inclusao(itens, automatico),
                    alerta=centros.alerta_da_inclusao,
-                   destino=url_for('rotas.rota', rid=r.id), replanejar=r)
+                   destino=url_for('rotas.rota', rid=r.id), replanejar=r,
+                   nos_turnos='Entrou também nos turnos {turnos}, com os mesmos horários '
+                              'contados a partir do início de cada turno. Confira em cada um.')
 
 
 def acao_editar_item(rid, iid, dados):
@@ -710,15 +820,21 @@ def acao_editar_item(rid, iid, dados):
     if it.rota_id != r.id:
         abort(404)
     if dados.get('ativo') in ('0', '1'):
-        it.is_active = dados.get('ativo') == '1'
+        ativo = dados.get('ativo') == '1'
+        mexidos = roteiros.ativar_area(r, it, ativo)
         db.session.commit()
-        flash('Atividade reativada.' if it.is_active else 'Atividade tirada da rota.', 'success')
+        flash('Atividade reativada.' if ativo else 'Atividade tirada da rota.', 'success')
         _replanejar(r)
+        _replanejar_turnos(mexidos, 'Voltou também nos turnos {turnos}.' if ativo else
+                           'Saiu também dos turnos {turnos}: a área é do modelo da rota. O que '
+                           'já foi feito continua no histórico.')
         return url_for('rotas.rota', rid=r.id)
     return _gravar(servico.salvar_item, r, it, _com_dias(dados), current_user,
                    alerta=lambda item: centros.alerta_da_inclusao([item]),
                    sucesso='Atividade atualizada.', destino=url_for('rotas.rota', rid=r.id),
-                   replanejar=r)
+                   replanejar=r,
+                   nos_turnos='Área, checklist, ordem e tempo previsto são do modelo: mudaram '
+                              'também nos turnos {turnos}. Os horários deles ficaram como estavam.')
 
 
 def _recado_do_acerto(acertadas, outras, recusas):
@@ -744,7 +860,6 @@ def acao_acertar_checklist(rid, iid=None):
     pede. Só a gestão, só no local dela (a mesma porta de mexer na rota)."""
     from facilities.cadastros import centros
     from facilities.cadastros.servico import CadastroInvalido
-    from facilities.core.acesso import id_do_caminho
     # Id que não cabe na coluna é registro que não existe: 404, nunca 500.
     r = _rota(id_do_caminho(rid), montar=True)
     destino = url_for('rotas.rota', rid=r.id)
@@ -768,6 +883,8 @@ def acao_acertar_checklist(rid, iid=None):
     _recado_do_acerto(acertadas, outras, recusas)
     if acertadas:
         _replanejar(r)
+        _replanejar_turnos(_turnos_mexidos(list(r.itens)),
+                           'O checklist é do modelo: mudou também nos turnos {turnos}.')
     return destino
 
 

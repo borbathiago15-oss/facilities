@@ -135,8 +135,12 @@ export type DadosDaRota = {
   local: Id;
   rota: { id: number; nome: string; turno: string; inicio: string; fim: string; dias: string[]; tolerancia_min?: number };
   /** ``dia_seguinte``: no turno noturno, o horário depois da meia-noite. */
-  linhas: { hora: string; item_id: number; area: string; checklist: string; dia_seguinte?: boolean }[];
+  linhas: { hora: string; item_id: number; area: string; checklist: string; dia_seguinte?: boolean;
+    /** Tirar este horário tira a área da rota, de todos os turnos. */
+    sai_de_todos?: boolean }[];
   areas: Id[];
+  /** Os outros turnos da mesma rota modelo (nomes). */
+  outros_turnos?: string[];
   pessoas: Id[];
   escalados: { nome: string; desde: string }[];
   hoje: string;
