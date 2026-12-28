@@ -14,7 +14,7 @@ cliente, os feriados, o dia e a execução.
 """
 import io
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -433,7 +433,15 @@ def test_rota_feriados_dia_e_execucao_trazem_os_dados_da_tela(app_module, cena, 
     [it] = d['itens']
     assert it['ponto'] == 'Banheiro masculino 2º andar · Porta do banheiro'
     assert it['modelo'] == f'Checklist {SEGREDO}' and it['horarios'] == horario
-    assert it['hoje'] == [horario]                 # a rota vale todos os dias
+    # A rota vale todos os dias: "hoje" é a hora que a agenda gera de verdade
+    # hoje, como a tela a escreve (``tempo.hora_com_data``: de madrugada, com
+    # a data na frente), e a frase pronta da linha.
+    previsto = tempo.para_utc(hoje, datetime.strptime(horario, '%H:%M').time())
+    assert it['hoje'] == [tempo.hora_com_data(previsto)]
+    assert it['roda_hoje'] is True and it['hoje_texto'] == f"hoje: {it['hoje'][0]}"
+    assert it['area_ativa'] is True
+    # Há quem escalar: a tela mostra o seletor, sem o aviso de "ninguém".
+    assert d['sem_quem_escalar'] is None
     # Quem pode ser escalado: a encarregada do local está na lista, e a lista
     # é a da regra (``pessoas_escalaveis``), em ordem alfabética — outras
     # pessoas do mesmo local, criadas por outros testes, entram também.
@@ -453,7 +461,12 @@ def test_rota_feriados_dia_e_execucao_trazem_os_dados_da_tela(app_module, cena, 
     assert [x['data'] for x in d['lista']] == ['01/01', '19/04', '21/04', '01/05', '07/09',
                                                '12/10', '02/11', '15/11', '20/11', '25/12']
     assert all(x['id'] is None for x in d['lista'])
-    assert ler(c, f'{API}/locais/{a}/feriados?ano=xx')['ano'] == hoje.year
+    # Ano que não é ano é recusado com o motivo — nunca vira o ano de hoje
+    # (``tempo.ler_ano``); sem ano, o de hoje.
+    assert ler(c, f'{API}/locais/{a}/feriados?ano=xx', 400)['error'] == (
+        'O ano dos feriados “xx” não é válido. Escolha um ano entre 2000 e 2100 e tente '
+        'de novo.')
+    assert ler(c, f'{API}/locais/{a}/feriados')['ano'] == hoje.year
     d = ler(c, f'{API}/locais/{a}/feriados')
     [do_local] = [x for x in d['lista'] if x['id'] is not None]
     assert do_local == {'id': cena['feriado'], 'data': '02/07', 'nome': f'Feriado {SEGREDO}',
@@ -525,7 +538,7 @@ def test_checklists_criar_copiar_publicar_e_documentos(app_module, cena, auth_cl
     # Copiar da biblioteca: uma cópia por local.
     j = _enviar_json(c, f'{API}/locais/{a}/copiar', {'modelo_id': cena['biblioteca']})
     assert j['recados'] == [{'tipo': 'success', 'texto': '"Checklist da biblioteca" copiado para '
-                             'este local. Ajuste o que precisar e publique.'}]
+                             'esta operação. Ajuste o que precisar e publique.'}]
     assert j['destino'] == f'/novo/rotas/locais/{a}'
     with app_module.app.app_context():
         copia = ChecklistModelo.query.filter_by(client_id=a, origem_id=cena['biblioteca']).one()
@@ -535,7 +548,7 @@ def test_checklists_criar_copiar_publicar_e_documentos(app_module, cena, auth_cl
     assert {'id': copia, 'nome': 'Checklist da biblioteca', 'versao': 1, 'copia': True} in \
         ler(c, f'{API}/locais/{a}')['modelos']
     j = enviar(c, f'{API}/locais/{a}/copiar', {'modelo_id': cena['biblioteca']}, status=400)
-    _recusa(j, 'Este local já tem uma cópia: "Checklist da biblioteca".')
+    _recusa(j, 'Esta operação já tem uma cópia: "Checklist da biblioteca".')
     with app_module.app.app_context():
         assert ChecklistModelo.query.filter_by(client_id=a, origem_id=cena['biblioteca']).count() == 1
     # Publicar: com a foto de referência (o arquivo vai pela mesma ação).
@@ -605,7 +618,8 @@ def test_biblioteca_e_rotas_prontas_instalar_salvar_e_aplicar(app_module, cena, 
     # Os modelos prontos: instala o que falta; de novo, não duplica.
     nomes = [m['nome'] for m in MODELOS] + [r['nome'] for r in ROTAS]
     j = enviar(c, f'{API}/biblioteca/modelos-prontos')
-    assert j['recados'] == [{'tipo': 'success', 'texto': f'{len(nomes)} modelo(s) instalado(s): '
+    assert len(nomes) == 8
+    assert j['recados'] == [{'tipo': 'success', 'texto': '8 modelos instalados: '
                              f'{", ".join(nomes)}.'}]
     assert j['destino'] == '/novo/rotas/biblioteca'
     j = enviar(c, f'{API}/biblioteca/modelos-prontos')
@@ -631,8 +645,8 @@ def test_biblioteca_e_rotas_prontas_instalar_salvar_e_aplicar(app_module, cena, 
             'checklist_id': [str(cena['biblioteca']), ''], 'horarios': ['09:00', ''],
             'quantidade': ['1', '1']}
     j = enviar(c, f'{API}/biblioteca/rotas/nova', {**form, 'nome': 'Pronta nova'})
-    assert j['recados'] == [{'tipo': 'success', 'texto': 'Rota pronta "Pronta nova" salva. Os '
-                             'locais que já aplicaram não mudam.'}]
+    assert j['recados'] == [{'tipo': 'success', 'texto': 'Rota pronta "Pronta nova" salva. As '
+                             'operações que já aplicaram não mudam.'}]
     with app_module.app.app_context():
         p = RotaModelo.query.filter_by(nome='Pronta nova').one()
         assert (p.segmento, p.turno, p.hora_inicio.strftime('%H:%M'), p.hora_fim.strftime('%H:%M'),
@@ -658,9 +672,9 @@ def test_biblioteca_e_rotas_prontas_instalar_salvar_e_aplicar(app_module, cena, 
                'setor': ['Sanitários', 'Sanitários'], 'ambiente': ['Banheiro 1', 'Banheiro 2'],
                'checklist_id': [str(cena['biblioteca'])] * 2, 'horarios': ['08:00', '08:00']}
     j = enviar(c, f"{API}/locais/{a}/rota-pronta/{cena['pronta']}", aplicar)
-    assert j['recados'] == [{'tipo': 'success', 'texto': 'Rota "Aplicada" criada com 1 ponto(s) '
-                             'de checklist. Novos neste local: 1 ambiente(s), 1 ponto(s) com QR e '
-                             '1 checklist(s). Falta a escala: quem faz esta rota. A confirmação '
+    assert j['recados'] == [{'tipo': 'success', 'texto': 'Rota "Aplicada" criada com 1 ponto '
+                             'de checklist. Novos nesta operação: 1 ambiente, 1 ponto com QR e '
+                             '1 checklist. Falta a escala: quem faz esta rota. A confirmação '
                              'de presença começa desligada.'}]
     with app_module.app.app_context():
         rota = Rota.query.filter_by(client_id=a, nome='Aplicada').one()
@@ -704,14 +718,14 @@ def test_planilha_previa_recusa_e_criar(app_module, cena):
     assert j2['destino'] == f'/novo/rotas/locais/{a}/importar-plano'
     # Criar: o recado e as rotas.
     j3 = enviar(c, url + '/criar', {'chave': j['chave']})
-    assert frases(j3) == ['Plano importado: 8 rota(s) com 52 atividade(s). Novos neste local: '
-                          '4 setor(es), 11 bloco(s), 11 ponto(s) com QR e 37 checklist(s). Falta '
+    assert frases(j3) == ['Plano importado: 8 rotas com 52 atividades. Novos nesta operação: '
+                          '4 setores, 11 blocos, 11 pontos com QR e 37 checklists. Falta '
                           'a escala: quem faz cada rota.']
     assert j3['recados'][0]['tipo'] == 'success' and j3['destino'] == f'/novo/rotas/locais/{a}'
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=a).count() == 9
     j3 = enviar(c, url + '/criar', {'chave': j['chave']}, status=400)
-    assert 'Já existe neste local' in j3['error'] and 'Substituir as rotas que já existem' in j3['error']
+    assert 'Já existe nesta operação' in j3['error'] and 'Substituir as rotas que já existem' in j3['error']
     assert j3['destino'] == f'/novo/rotas/locais/{a}/importar-plano'
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=a).count() == 9
@@ -778,7 +792,7 @@ def test_rota_atividades_escala_e_feriados(app_module, cena, auth_client):
     # Escala: escalar e encerrar.
     esc = {'user_id': str(cena['enc']), 'data_inicio': tempo.hoje().isoformat(), 'dias_semana': ['1']}
     j = enviar(c, f'{API}/{rid}/escalas', esc)
-    _recado(j, 'Encarregada Rotina escalado(a) nesta rota.')
+    _recado(j, 'Encarregada Rotina entrou na escala desta rota.')
     with app_module.app.app_context():
         eid = RotaEscala.query.filter_by(rota_id=rid).one().id
     j = enviar(c, f'{API}/{rid}/escalas/{eid}/encerrar')
@@ -805,7 +819,7 @@ def test_rota_atividades_escala_e_feriados(app_module, cena, auth_client):
                              'rotas que não funcionam em feriado não geram tarefa nesse dia.'}]
     assert j['destino'] == f'/novo/rotas/locais/{a}/feriados?ano={ano}'
     j = enviar(c, f'{API}/locais/{a}/feriados', {'data': f'{ano}-03-11', 'nome': 'X'}, status=400)
-    _recusa(j, f'11/03/{ano} já está cadastrado neste local.')
+    _recusa(j, f'11/03/{ano} já está cadastrado nesta operação.')
     assert j['destino'] == f'/novo/rotas/locais/{a}/feriados'
     with app_module.app.app_context():
         fid = Feriado.query.filter_by(client_id=a, nome='Fer novo').one().id
@@ -986,8 +1000,8 @@ def test_salvar_e_aplicar_rota_pronta_mantem_o_tempo_previsto(app_module, cena, 
     form = _form_da_rota_pronta(d)
     assert form['tempo_previsto_min'][0] == '47'
     j = enviar(c, f'{API}/biblioteca/rotas/{rmid}', form)
-    assert frases(j) == ['Rota pronta "Rota pronta de teste" salva. Os locais que já aplicaram '
-                         'não mudam.']
+    assert frases(j) == ['Rota pronta "Rota pronta de teste" salva. As operações que já '
+                         'aplicaram não mudam.']
     with app_module.app.app_context():
         m = db.session.get(RotaModelo, rmid)
         assert [(i.ambiente, i.quantidade, i.tempo_previsto_min) for i in m.itens] == [
@@ -1015,17 +1029,26 @@ def test_resolver_ocorrencia_volta_para_o_dia_que_estava_aberto(app_module, cena
     d = ler(c, f'{API}/locais/{cid}/dia?data={ontem}')
     assert d['data'] == ontem and [o['id'] for o in d['ocorrencias']] == [oid]
     assert d['ocorrencias'][0]['status'] == 'aberta' and d['pode_atender']
+    # Um dia que não é data é recusado INTEIRO, com o motivo, antes de agir
+    # (``tempo.ler_dia``: data inválida nunca vira hoje) — a ocorrência segue
+    # em aberto.
+    j = enviar(c, f'{API}/ocorrencias/{oid}/resolver', {'resolucao': 'x', 'data': 'ontem'},
+               status=400)
+    assert j['error'] == ('A data da página “ontem” não é uma data válida. Escolha a data no '
+                          'calendário (dia, mês e ano) e tente de novo.')
+    with app_module.app.app_context():
+        oc = db.session.get(OcorrenciaPublica, oid)
+        assert (oc.status, oc.resolucao) == ('aberta', None)
     j = _enviar_json(c, f'{API}/ocorrencias/{oid}/resolver', {'resolucao': 'Feito', 'data': d['data']})
     assert frases(j) == ['Ocorrência resolvida.']
     assert j['destino'] == f'/novo/rotas/locais/{cid}/dia?data={ontem}'
     with app_module.app.app_context():
         oc = db.session.get(OcorrenciaPublica, oid)
         assert (oc.status, oc.resolucao) == ('resolvida', 'Feito')
-    # Sem o dia, ou com um dia que não é data: hoje, como antes.
-    for dados in ({'resolucao': 'x', 'data': 'ontem'}, {'resolucao': 'x'}):
-        j = enviar(c, f'{API}/ocorrencias/{oid}/resolver', dados, status=400)
-        _recusa(j, 'Esta ocorrência já foi resolvida.')
-        assert j['destino'] == f'/novo/rotas/locais/{cid}/dia'
+    # Sem o dia: hoje, como antes.
+    j = enviar(c, f'{API}/ocorrencias/{oid}/resolver', {'resolucao': 'x'}, status=400)
+    _recusa(j, 'Esta ocorrência já foi resolvida.')
+    assert j['destino'] == f'/novo/rotas/locais/{cid}/dia'
 
 
 def test_copiar_com_id_que_nao_e_numero_e_nao_encontrado(app_module, cena, auth_client):

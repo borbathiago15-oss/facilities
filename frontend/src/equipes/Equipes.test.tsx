@@ -88,8 +88,9 @@ describe('a equipe do local', () => {
     expect(screen.queryByRole('button', { name: 'Encerrar' })).toBeNull();
     unmount();
     abrir(<Equipe dados={equipe({ funcionarios: [], postos: [], escalas: [] })} />);
-    expect(screen.getByText('Nenhum funcionário ainda — e ninguém escalado nas rotas deste local.')).toBeInTheDocument();
-    expect(screen.getByText('Ninguém escalado ainda.')).toBeInTheDocument();
+    // O vazio diz o que fazer (quem pode cadastrar é convidado a cadastrar).
+    expect(screen.getByText('Nenhum funcionário ainda — e ninguém escalado nas rotas desta operação. Cadastre o primeiro logo abaixo.')).toBeInTheDocument();
+    expect(screen.getByText('Ninguém escalado ainda. Com um funcionário e um posto cadastrados, lance a escala logo abaixo.')).toBeInTheDocument();
     expect(screen.getByText('Cadastrar funcionário').closest('details')).toHaveAttribute('open');
     expect(screen.queryByText('Lançar escala')).toBeNull();
   });
@@ -123,13 +124,13 @@ describe('a equipe do local', () => {
     expect(screen.getByTestId('rotas-de-f5')).toHaveTextContent('ana@x.com · Nas rotas: Manhã, Tarde');
     const bia_ = screen.getByTestId('pessoa-f6');
     expect(bia_).toHaveTextContent('sem login');
-    expect(screen.getByTestId('ligar-f6')).toHaveTextContent('O login Bia Lima (bia@x.com) está escalado em rota deste local e tem o mesmo nome deste cadastro: é a mesma pessoa, por isso aparece uma vez só.');
-    expect(screen.getByTestId('repetidos-f6')).toHaveTextContent('Há outro cadastro desta mesma pessoa neste local');
+    expect(screen.getByTestId('ligar-f6')).toHaveTextContent('O login Bia Lima (bia@x.com) está escalado em rota desta operação e tem o mesmo nome deste cadastro: é a mesma pessoa, por isso aparece uma vez só.');
+    expect(screen.getByTestId('repetidos-f6')).toHaveTextContent('Há outro cadastro desta mesma pessoa nesta operação');
     expect(screen.getByTestId('repetidos-f6')).toHaveTextContent('Nada foi apagado');
     const caio = screen.getByTestId('pessoa-u14');
     expect(caio).toHaveTextContent('pela rota, ainda sem cadastro');
     expect(caio).toHaveTextContent('usa o aplicativo');
-    expect(screen.getByTestId('pessoa-f40')).toHaveTextContent('cadastro em CD 2');
+    expect(screen.getByTestId('pessoa-f40')).toHaveTextContent('cadastro em outra operação: CD 2');
     expect(screen.getByTestId('pessoa-f40').querySelector('details')).toBeNull();     // edita-se no local dele
     // Um toque liga o login ao cadastro que já existe (o mesmo caminho de "Editar").
     await userEvent.click(screen.getByRole('button', { name: 'Ligar o login de Bia Lima' }));
@@ -147,7 +148,7 @@ describe('a equipe do local', () => {
       { chave: 'u14', nome: 'Caio Reis', funcao: 'Encarregado', matricula: '', ativo: true, origem: 'rota', outro_local: null,
         rotas: ['Tarde'], funcionario: null, login: { id: 14, nome: 'Caio Reis', email: 'caio@x.com' }, ligar: null, repetidos: [] },
     ] })} />);
-    expect(screen.getByTestId('rotas-de-f6')).toHaveTextContent('Fora das rotas deste local');
+    expect(screen.getByTestId('rotas-de-f6')).toHaveTextContent('Fora das rotas desta operação');
     await userEvent.click(screen.getByRole('button', { name: 'Cadastrar Caio Reis na equipe' }));
     await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/equipes/locais/3/funcionarios')).toBe(true));
     const novo = chamadas.find((c) => c.url === '/api/v1/equipes/locais/3/funcionarios')!.init!.body as FormData;
@@ -210,7 +211,99 @@ describe('a grade do mês', () => {
 
   it('sem escala, a linha vazia ocupa a tabela toda', () => {
     abrir(<Mes dados={mes({ linhas: [] })} />);
-    expect(screen.getByText('Nenhuma escala neste mês.')).toHaveAttribute('colspan', '4');
+    expect(screen.getByText('Nenhuma escala neste mês: ninguém estava escalado nesta operação. A escala é lançada na tela da equipe.')).toHaveAttribute('colspan', '4');
+  });
+
+  // Teste 360 (27/12/2026): "Dias escalados até hoje" aparecia em qualquer
+  // mês — no que já acabou e no que ainda nem começou.
+  it('o rótulo e o aviso seguem o estado real do mês: em aberto, encerrado ou futuro', () => {
+    const aberto = { estado: 'aberto' as const, rotulo: 'Mês em aberto — parcial até 27/12/2026',
+      texto: 'Mês em aberto: os números são parciais, até hoje (27/12/2026), e ainda mudam.' };
+    const { unmount } = abrir(<Mes dados={mes({ estado: aberto })} />);
+    expect(screen.getByTestId('totais-do-mes')).toHaveTextContent('Dias escalados até hoje4');
+    expect(screen.getByTestId('estado-do-mes')).toHaveTextContent('Mês em aberto: os números são parciais, até hoje (27/12/2026), e ainda mudam.');
+    unmount();
+    const fechado = abrir(<Mes dados={mes({ estado: { estado: 'fechado', rotulo: 'Mês encerrado', texto: 'Mês encerrado: os números são do mês inteiro.' } })} />);
+    expect(screen.getByTestId('totais-do-mes')).toHaveTextContent('Dias escalados no mês4');
+    expect(screen.getByTestId('totais-do-mes')).not.toHaveTextContent('até hoje');
+    expect(screen.getByTestId('estado-do-mes')).toHaveTextContent('Mês encerrado: os números são do mês inteiro.');
+    fechado.unmount();
+    abrir(<Mes dados={mes({ estado: { estado: 'futuro', rotulo: 'Mês ainda não começou', texto: 'Este mês ainda não começou: não há o que conferir por enquanto.' },
+      totais: { previstos: 0, lancados: 0, faltas: 0, cobertas: 0 } })} />);
+    const totais = screen.getByTestId('totais-do-mes');
+    expect(totais).toHaveTextContent('Dias escalados (o mês ainda não começou)Nada previsto');
+    // Sem nada previsto nem lançado não há o que medir: "Sem dados", não "0".
+    expect(totais).toHaveTextContent('Presença lançadaSem dados');
+    expect(totais).toHaveTextContent('FaltasSem dados');
+    expect(totais).not.toHaveTextContent('até hoje');
+  });
+
+  it('a conta diz a base e acusa a falta sem cobertura; a legenda explica todas as marcas', () => {
+    abrir(<Mes dados={mes({ totais: { previstos: 4, lancados: 2, faltas: 3, cobertas: 1 } })} />);
+    const totais = screen.getByTestId('totais-do-mes');
+    expect(totais).toHaveTextContent('Presença lançada2de 4 dias escalados');
+    expect(totais).toHaveTextContent('Faltas cobertas12 faltas sem cobertura');
+    expect(screen.getByText(/escalado, o dia ainda não chegou/)).toBeInTheDocument();
+    expect(screen.getByText(/escalado, sem lançamento/)).toBeInTheDocument();
+  });
+
+  it('a grade larga rola dentro do bloco e o nome é o cabeçalho da linha (fica preso à esquerda)', () => {
+    abrir(<Mes dados={mes()} />);
+    const grade = screen.getByTestId('grade-do-mes');
+    expect(grade).toHaveClass('fc-mes-rolar');
+    expect(grade.querySelector('table')).toHaveClass('fc-mes');
+    const nome = grade.querySelector('tbody th[scope="row"]')!;
+    expect(nome).toHaveTextContent('AnaLimpeza');
+    // Sem "text-nowrap": no celular o nome quebra em vez de tomar a tela.
+    expect(nome).not.toHaveClass('text-nowrap');
+  });
+
+  it('com muitas linhas, a busca acha a pessoa ou o posto', async () => {
+    const linhas = Array.from({ length: 9 }, (_, i) => ({ funcionario: `Pessoa ${i + 1}`, posto: i === 4 ? 'Portaria' : 'Limpeza', celulas: [null, null, null] }));
+    abrir(<Mes dados={mes({ linhas })} />);
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(9);
+    await userEvent.type(screen.getByLabelText('Buscar na grade'), 'portaria');
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(screen.getByTestId('busca-linhas-do-mes-achados')).toHaveTextContent('1 de 9 linhas');
+    await userEvent.clear(screen.getByLabelText('Buscar na grade'));
+    await userEvent.type(screen.getByLabelText('Buscar na grade'), 'zzz');
+    expect(screen.getByText(/Nada encontrado com “zzz”/)).toBeInTheDocument();
+  });
+});
+
+describe('a equipe: contagem, escala futura e busca', () => {
+  it('o número de pessoas é o do servidor (a fonte única da contagem), não uma conta da tela', () => {
+    const ana = { id: 5, nome: 'Ana', funcao: 'ASG', matricula: '', user_id: null, usa_app: false, ativo: true };
+    const pessoa = (chave: string, nome: string, ativo = true) => ({ chave, nome, funcao: '', matricula: '', ativo, origem: 'cadastro' as const,
+      outro_local: null, rotas: [], funcionario: { ...ana, id: Number(chave.slice(1)), nome, ativo }, login: null, ligar: null, repetidos: [] });
+    const { unmount } = abrir(<Equipe dados={equipe({ equipe: [pessoa('f5', 'Ana'), pessoa('f6', 'Zé', false)], total_de_pessoas: 1 })} />);
+    expect(screen.getByTestId('total-da-equipe')).toHaveTextContent('(1 pessoa)');
+    unmount();
+    // Só desligados: não é "0 pessoas".
+    abrir(<Equipe dados={equipe({ equipe: [pessoa('f6', 'Zé', false)], total_de_pessoas: 0 })} />);
+    expect(screen.getByTestId('total-da-equipe')).toHaveTextContent('(nenhuma pessoa ativa)');
+  });
+
+  it('a escala que ainda não começou não aparece como "em vigor desde"', () => {
+    abrir(<Equipe dados={equipe({ escalas: [
+      { id: 11, funcionario: 'Ana', posto: 'Limpeza', dias: 'Seg Qua Sex', data_inicio: '01/10/2026', data_fim: null },
+      { id: 12, funcionario: 'Ana', posto: 'Portaria', dias: 'Sáb', data_inicio: '05/01/2027', data_fim: null, futura: true }] })} />);
+    expect(screen.getByTestId('escala-11')).toHaveTextContent('Limpeza · Seg Qua Sex · desde 01/10/2026');
+    expect(screen.getByTestId('escala-11')).not.toHaveTextContent('ainda não começou');
+    expect(screen.getByTestId('escala-12')).toHaveTextContent('ainda não começou');
+    expect(screen.getByTestId('escala-12')).toHaveTextContent('Portaria · Sáb · a partir de 05/01/2027');
+  });
+
+  it('lista longa ganha a busca; lista curta não', async () => {
+    abrir(<Equipe dados={equipe()} />);
+    expect(screen.queryByLabelText('Buscar pessoa')).toBeNull();
+    const muitos = Array.from({ length: 9 }, (_, i) => ({ id: 20 + i, nome: i === 3 ? 'Mariana Lima' : `Pessoa ${i + 1}`, funcao: 'ASG', matricula: '',
+      user_id: null, usa_app: false, ativo: true }));
+    document.body.innerHTML = '';
+    abrir(<Equipe dados={equipe({ funcionarios: muitos })} />);
+    await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'mariana');
+    expect(document.querySelectorAll('[data-testid^="pessoa-"]')).toHaveLength(1);
+    expect(screen.getByTestId('busca-pessoas-achados')).toHaveTextContent('1 de 9 registros');
   });
 });
 
@@ -234,12 +327,15 @@ function visitas(extra: Partial<DadosDasVisitas> = {}): DadosDasVisitas {
 describe('as visitas do local', () => {
   it('mostra a programação e as recentes como a antiga', () => {
     abrir(<Visitas dados={visitas()} />);
-    expect(screen.getByText('Limpeza · a cada 7 dia(s) · Sueli')).toBeInTheDocument();
-    expect(screen.getByText('Qualidade · a cada 30 dia(s) · qualquer supervisor')).toBeInTheDocument();
+    expect(screen.getByText('Limpeza · a cada 7 dias')).toBeInTheDocument();
+    expect(screen.getByTestId('quem-faz-21')).toHaveTextContent('Quem faz: Sueli');
+    // Sem ninguém escolhido, diz QUEM é o "qualquer supervisor" (não um rótulo no ar).
+    expect(screen.getByText('Qualidade · a cada 30 dias')).toBeInTheDocument();
+    expect(screen.getByTestId('quem-faz-22')).toHaveTextContent('Quem faz: Sueli');
     expect(screen.getByText('05/11/2026').tagName).toBe('STRONG');
     expect(screen.queryByText('01/12/2026')).toBeNull();
     expect(screen.getByText('desativada')).toBeInTheDocument();
-    expect(screen.getByText('Feita · 2 não conforme(s)')).toHaveClass('badge', 'text-bg-warning');
+    expect(screen.getByText('Feita · 2 itens não conformes')).toHaveClass('badge', 'text-bg-warning');
     // A visita em si é do aplicativo antigo: link normal, fora do roteador.
     expect(screen.getByText('até 29/10/2026 · Sueli').closest('a')).toHaveAttribute('href', '/app/visitas/31');
     expect(document.getElementById('vm21')).toHaveValue('5');
@@ -253,7 +349,9 @@ describe('as visitas do local', () => {
     abrir(<Visitas dados={visitas({ modelos: [], programadas: [], recentes: [] })} />);
     expect(screen.getByText(/precisa de um checklist publicado/)).toBeInTheDocument();
     expect(screen.queryByText('Programar visita')).toBeNull();
-    expect(screen.getByText('Nenhuma visita ainda.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma visita ainda. As visitas aparecem aqui depois que a primeira programação abrir.')).toBeInTheDocument();
+    // Sem checklist, o vazio diz o que falta para programar.
+    expect(screen.getByText('Nenhuma visita programada ainda. Publique um checklist para poder programar.')).toBeInTheDocument();
   });
 
   it('a cor do selo segue a situação', () => {
@@ -318,6 +416,43 @@ describe('as visitas do local', () => {
       programadas: base.programadas.map((p) => ({ ...p, pode_abrir_agora: false })) })} />);
     expect(screen.queryByRole('button', { name: /Abrir agora/ })).toBeNull();
     expect(screen.getByRole('region', { name: 'Quando a visita abre' })).not.toHaveTextContent('Abrir agora');
+  });
+
+  // Teste 360 (27/12/2026): a programação sem supervisor aparecia em branco,
+  // ou como "qualquer supervisor" numa operação que não tem nenhum.
+  it('sem supervisor, mostra o alerta com o motivo e a ação — nunca em branco', async () => {
+    const base = visitas();
+    const semNinguem = { texto: 'Sem supervisor', sem_supervisor: true, nomes: [],
+      alerta: 'esta operação não tem supervisor nem gestão ativa: a visita abre na data, mas ninguém recebe o aviso',
+      acao: 'Ligue um supervisor ou um gestor a esta operação em Pessoas e acessos.' };
+    abrir(<Visitas dados={visitas({ supervisores: [], sem_supervisor: { alerta: semNinguem.alerta, acao: semNinguem.acao },
+      programadas: [{ ...base.programadas[0], supervisor_id: null, supervisor: null, quem_faz: semNinguem }] })} />, '/visitas/locais/3');
+    const linha = screen.getByTestId('programada-21');
+    expect(linha).toHaveTextContent('Sem supervisor');
+    expect(linha).toHaveTextContent('Motivo: esta operação não tem supervisor nem gestão ativa');
+    expect(linha).toHaveTextContent('Ligue um supervisor ou um gestor a esta operação em Pessoas e acessos.');
+    expect(linha).not.toHaveTextContent('qualquer supervisor');
+    expect(screen.getByTestId('operacao-sem-supervisor')).toHaveTextContent('Sem supervisor. Motivo: esta operação não tem supervisor nem gestão ativa');
+    // O campo de escolher não oferece um "qualquer supervisor" que não existe.
+    expect(document.querySelector('#vs21 option')!.textContent).toBe('Sem supervisor — ninguém para escolher');
+    // E o "Abrir agora" avisa que ninguém recebe o aviso.
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir agora a visita Semanal' }));
+    expect(screen.getByRole('alertdialog', { name: 'Confirmação' })).toHaveTextContent('Ninguém será avisado');
+  });
+
+  it('o supervisor escolhido que saiu da operação vira alerta, não um nome solto', () => {
+    const base = visitas();
+    abrir(<Visitas dados={visitas({ programadas: [{ ...base.programadas[0], quem_faz: { texto: 'Sem supervisor', sem_supervisor: true, nomes: [],
+      alerta: 'Sueli foi desligado(a) ou não atende mais esta operação: a visita abre na data, mas ninguém recebe o aviso',
+      acao: 'Edite a programação e escolha quem faz a visita.' } }] })} />);
+    expect(screen.getByTestId('sem-supervisor')).toHaveTextContent('Motivo: Sueli foi desligado(a) ou não atende mais esta operação');
+    expect(screen.queryByTestId('quem-faz-21')).toBeNull();
+  });
+
+  it('a resposta de antes (sem "quem_faz") cai na mesma regra', () => {
+    const base = visitas();
+    abrir(<Visitas dados={visitas({ supervisores: [], programadas: [{ ...base.programadas[1], ativo: true }] })} />);
+    expect(screen.getByTestId('sem-supervisor')).toHaveTextContent('Sem supervisor');
   });
 
   it('desativar envia o "ativo" ao mesmo caminho da antiga', async () => {

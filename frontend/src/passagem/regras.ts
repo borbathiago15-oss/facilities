@@ -143,12 +143,12 @@ export function valoresDoRascunho(dados: Record<string, unknown> | null | undefi
  * em vez de deixar tocar e responder com um erro. */
 export function bloqueioDoEnvio(temModelo: boolean, turno: string, dia: string): string | null {
   if (!temModelo) {
-    return 'Este local ainda não tem um modelo de passagem para esta área. Sem o modelo não dá para ' +
-      'salvar nem encerrar: peça ao gestor do local ou ao administrador para cadastrar o modelo de passagem.';
+    return 'Esta operação ainda não tem um modelo de passagem para esta área. Sem o modelo não dá para ' +
+      'salvar nem encerrar: peça ao gestor da operação ou ao administrador para cadastrar o modelo de passagem.';
   }
   if (!(turno || '').trim()) {
     return 'Falta o turno. Sem o turno não dá para salvar nem encerrar: escolha o turno no alto da tela — ' +
-      'se a lista está vazia, peça ao gestor do local para cadastrar os turnos no modelo de passagem.';
+      'se a lista está vazia, peça ao gestor da operação para cadastrar os turnos no modelo de passagem.';
   }
   if (!dia) return 'Falta a data do turno. Informe a data no alto da tela para salvar ou encerrar.';
   return null;

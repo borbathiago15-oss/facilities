@@ -17,6 +17,10 @@ from tests import fabrica
 from tests.test_rotas_servico import utc
 
 SEGUNDA = date(2026, 10, 19)
+# A posição do celular (regra de 27/12/2026: presença só com a localização
+# válida). A operação do cenário não tem posição marcada: qualquer posição
+# válida serve — sem posição nenhuma, não confirma.
+POSICAO = {'lat': -12.977749, 'lng': -38.501630, 'precisao': 20}
 
 
 def _cedo(dia):
@@ -117,7 +121,17 @@ def test_aviso_confirmacao_e_sem_resposta(app_module, cena):
         presenca.avisar_e_fechar(p1.pedido_em + timedelta(minutes=2))
         assert len([e for e in enviados if e[0] == cena['ana']]) == 1
         ana = db.session.get(User, cena['ana'])
-        presenca.confirmar(p1, ana, p1.pedido_em + timedelta(minutes=5))
+        # Sem a posição do celular, a presença não é confirmada: a recusa diz
+        # o motivo e o que fazer, e nada fica gravado.
+        with pytest.raises(s.RegraDaRota) as recusa:
+            presenca.confirmar(p1, ana, p1.pedido_em + timedelta(minutes=5))
+        assert (recusa.value.codigo, recusa.value.codigo_app, recusa.value.extra) == \
+            (409, 'sem_localizacao', {'gps': 'sem_gps'})
+        assert recusa.value.mensagem == (
+            'A presença não foi confirmada: o celular não informou a localização. Ligue a '
+            'localização (GPS) do aparelho, espere alguns segundos e tente de novo.')
+        assert p1.status == 'pendente' and p1.respondida_em is None
+        presenca.confirmar(p1, ana, p1.pedido_em + timedelta(minutes=5), gps_bruto=POSICAO)
         db.session.commit()
         assert p1.status == 'confirmada'
         # O segundo é avisado na hora e vence sem resposta: o superior (a
@@ -130,7 +144,7 @@ def test_aviso_confirmacao_e_sem_resposta(app_module, cena):
                                                title='Presença sem resposta').all()
         assert len(alertas) == 1 and 'não confirmou' in alertas[0].message
         # Responder depois do prazo fica registrado, mas continua sem resposta.
-        presenca.confirmar(p2, ana, p2.prazo_ate + timedelta(minutes=3))
+        presenca.confirmar(p2, ana, p2.prazo_ate + timedelta(minutes=3), gps_bruto=POSICAO)
         assert p2.status == 'sem_resposta' and p2.respondida_em
 
 
@@ -151,8 +165,25 @@ def test_pela_api_so_a_propria_pessoa_confirma(app_module, cena):
     assert sup.post(f'/app/api/presenca/{cid}').status_code == 403
     ana = fabrica.entrar(app_module, 'ana.pres@trino.com')
     assert ana.get('/app/api/presenca').get_json()['pedido']['id'] == cid
+    # Sem a posição do celular (o corpo vazio, ou o celular que negou a
+    # localização), não confirma: 409 com o motivo, e o pedido segue aberto.
     r = ana.post(f'/app/api/presenca/{cid}')
+    assert r.status_code == 409 and r.get_json()['motivo'] == 'sem_localizacao'
+    assert r.get_json()['extra'] == {'gps': 'sem_gps'}
+    r = ana.post(f'/app/api/presenca/{cid}', json={'gps': {'erro': 'negado'}})
+    assert r.status_code == 409 and r.get_json()['error'] == (
+        'A presença não foi confirmada: o celular não deixou o aplicativo ver a localização. '
+        'Nas configurações do aparelho, permita a localização para o Trino Facilities e tente '
+        'de novo.')
+    assert ana.get('/app/api/presenca').get_json()['pedido']['id'] == cid
+    # Com a posição, confirma (a operação ainda não tem a posição marcada: a
+    # resposta diz que a distância não foi conferida).
+    r = ana.post(f'/app/api/presenca/{cid}', json={'gps': POSICAO})
     assert r.status_code == 200 and r.get_json()['status'] == 'confirmada'
+    assert r.get_json()['localizacao'] == 'sem_referencia'
+    assert r.get_json()['mensagem'] == (
+        'Presença confirmada. A operação ainda não tem a posição marcada: a distância não foi '
+        'conferida.')
     assert ana.get('/app/api/presenca').get_json()['pedido'] is None
 
 

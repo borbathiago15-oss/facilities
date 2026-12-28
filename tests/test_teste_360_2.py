@@ -336,7 +336,7 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
     acompanhar = r.headers['Location']
     html = visitante.get(acompanhar).get_data(as_text=True)
     assert 'Recebemos o seu pedido de limpeza' in html and 'Pedido de limpeza' in html
-    assert 'Recebido pelo QR do local' in html
+    assert 'Recebido pelo QR' in html and 'Recebido pelo QR do local' not in html
     assert 'fica aberto até a equipe concluir' in html
     with app_module.app.app_context():
         oc = OcorrenciaPublica.query.one()
@@ -351,11 +351,11 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
     [item] = _publico_nas_demandas(coord, cid)
     assert 'Pedido de limpeza' in item['titulo'] and item['estado'] == 'Recebida'
     assert len(item['historico']) == 1 and item['historico'][0].endswith(
-        ' — Recebido pelo QR do local')
+        ' — Recebido pelo QR')
     # E na tela do dia do local.
     dia = fabrica.ler(coord, f'/api/v1/rotas/locais/{cid}/dia')
     [da_tela] = [o for o in dia['ocorrencias'] if o['id'] == oid]
-    assert da_tela['historico'][0].endswith(' — Recebido pelo QR do local')
+    assert da_tela['historico'][0].endswith(' — Recebido pelo QR')
 
     # A supervisora pega: continua ABERTO, e o andamento ganha o passo.
     sup = fabrica.entrar(app_module, 't3602.qr.sup@trino.com')
@@ -365,7 +365,7 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
     assert item['historico'][1].endswith(' — Em atendimento por Sueli Supervisora')
     # A página pública mostra o passo, sem o nome de ninguém da equipe.
     html = visitante.get(acompanhar).get_data(as_text=True)
-    assert 'Em atendimento pela equipe do local' in html and 'Sueli' not in html
+    assert 'Em atendimento pela equipe' in html and 'Sueli' not in html
     assert 'fica aberto até a equipe concluir' in html
 
     # Só sai das Demandas quando a equipe conclui.
@@ -373,11 +373,12 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
                    {'resolucao': 'Lavei o piso e repus o papel (anotação da equipe)'})
     assert _publico_nas_demandas(coord, cid) == []
     html = visitante.get(acompanhar).get_data(as_text=True)
-    assert 'Concluído pela equipe do local' in html and 'Concluído.' in html
+    assert 'Concluído pela equipe' in html and 'Concluído.' in html
     assert 'fica aberto até a equipe concluir' not in html
-    # A anotação de quem concluiu é da equipe: não vai para a página pública
-    # (nem o nome de quem concluiu); a gestão a vê no andamento.
-    assert 'anotação da equipe' not in html and 'Sueli' not in html
+    # O que foi escrito ao concluir é o recado de fechamento: quem pediu lê
+    # (ciclo do cliente, 28/12/2026). O nome de quem concluiu continua fora da
+    # página pública; a gestão o vê no andamento.
+    assert 'Ao concluir' in html and '(anotação da equipe)' in html and 'Sueli' not in html
     with app_module.app.app_context():
         from app import db
         from facilities.rotas import ocorrencias
@@ -391,7 +392,7 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
         assert el['pedidos_limpeza']['abertos'] == 0
         assert el['pedidos_limpeza']['tempo_medio_min'] is not None
         assert frase_dos_pedidos_de_limpeza(el).startswith(
-            'Pedidos de limpeza pelo QR dos pontos: 1 no mês — 1 concluído(s) pela equipe e '
+            'Pedidos de limpeza pelo QR dos pontos: 1 no mês — 1 concluído pela equipe e '
             '0 em aberto.')
     mes_da_tela = tempo.hoje().strftime('%Y-%m')
     corpo = fabrica.ler(coord, f'/api/v1/relatorios/cliente/{cid}/{mes_da_tela}')['corpo']
@@ -536,12 +537,14 @@ def test_previa_da_etiqueta_segue_a_regra_do_pdf(app_module, posto_com_qr):
 
 @pytest.fixture()
 def local_sem_ninguem(app_module):
-    """O Condomínio Sul sem gestor nem supervisor: só o encarregado (que abre
-    o chamado). A gerente e o supervisor existem, mas cuidam de outro local."""
+    """O Condomínio Sul sem gestor, supervisor nem encarregado: só um técnico,
+    que abre o chamado e não é quem a regra escolhe (rota ou encarregado) —
+    o chamado fica sem responsável. A gerente e o supervisor existem, mas
+    cuidam de outro local."""
     with app_module.app.app_context():
         ids = {
-            'enc': fabrica.pessoa(app_module, 't3602.si.enc@trino.com', 'encarregado',
-                                  nome='Enzo Encarregado', locais=[SUL]),
+            'enc': fabrica.pessoa(app_module, 't3602.si.enc@trino.com', 'tecnico',
+                                  nome='Enzo Técnico', locais=[SUL]),
             'ger': fabrica.pessoa(app_module, 't3602.si.ger@trino.com', 'gerente',
                                   nome='Gerusa Gerente', locais=['Hospital Norte']),
             'sup': fabrica.pessoa(app_module, 't3602.si.sup@trino.com', 'supervisor',
@@ -558,7 +561,8 @@ def _alerta_do_local(c, cid):
 
 def _abrir_chamado(c, cid, titulo='Portão não fecha', categoria='outro'):
     r = fabrica.enviar(c, '/api/v1/chamados/', {'client_id': cid, 'titulo': titulo,
-                                                'prioridade': 'alta', 'categoria': categoria})
+                                                'prioridade': 'alta', 'categoria': categoria,
+                                                'fila': 'manutencao'})
     return int(re.fullmatch(r'/novo/chamados/(\d+)', r['destino']).group(1))
 
 
@@ -614,7 +618,7 @@ def test_chamado_sem_ninguem_avisado_vira_alerta_fixo_ate_alguem_cuidar_do_local
         # Ela foi avisada do que já estava aberto, com o caminho das Demandas.
         n = Notification.query.filter_by(user_id=ger, notification_type='local_sem_aviso').one()
         assert n.link == f'/demandas/?local={sul}' and SUL in n.title
-        assert '1 demanda(s) em aberto' in n.message
+        assert '1 demanda em aberto' in n.message
     # E agora ela enxerga o chamado e passa a receber os próximos avisos.
     gerente = fabrica.entrar(app_module, 't3602.si.ger@trino.com')
     assert gerente.get(f'/api/v1/chamados/{chamado}').status_code == 200
@@ -751,7 +755,7 @@ def test_passagem_sem_modelo_ou_sem_turno_nao_salva_nem_encerra(app_module, pass
                                            turno=sem_turno))
             assert r.status_code == 400 and r.get_json()['error'] == MSG_SEM_TURNO
     # As frases dizem o que falta e a quem pedir (não "falta o configuracao_id").
-    assert 'modelo de passagem' in MSG_SEM_MODELO and 'gestor do local' in MSG_SEM_MODELO
+    assert 'modelo de passagem' in MSG_SEM_MODELO and 'gestão da operação' in MSG_SEM_MODELO
     assert 'Escolha o turno' in MSG_SEM_TURNO
     with app_module.app.app_context():
         assert DiarioTurno.query.count() == 0
@@ -935,7 +939,8 @@ def _chamado_em_atendimento(app_module, ids, categoria, area=None):
         # Um título por chamado: o mesmo título no mesmo local é o mesmo chamado.
         ch, novo = chs.abrir_sem_duplicar(admin, ids['local'],
                                           f'Serviço de {categoria} (área {area or "nenhuma"})',
-                                          categoria=categoria, prioridade='media', area_id=area)
+                                          categoria=categoria, prioridade='media', area_id=area,
+                                          fila='manutencao')
         assert novo
         chs.executar(admin, ch, 'atribuir', {'responsavel_id': str(ids['tec'])})
         chs.executar(db.session.get(User, ids['tec']), ch, 'iniciar', {})

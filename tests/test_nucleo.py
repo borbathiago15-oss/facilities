@@ -203,7 +203,7 @@ def test_o_administrador_cadastra_contrato(app_module, auth_client):
     corpo = fabrica.enviar(auth_client, '/api/v1/admin/contratos', {
         'name': 'Escola Leste — Limpeza', 'cost_center': 'CC-ESC'})
     assert corpo['destino'] == '/novo/admin/contratos'
-    assert fabrica.frases(corpo)[0].startswith('Local Escola Leste — Limpeza cadastrado.')
+    assert fabrica.frases(corpo)[0].startswith('Operação Escola Leste — Limpeza cadastrada.')
     with app_module.app.app_context():
         from app import Client
         c = Client.query.filter_by(name='Escola Leste — Limpeza').one()

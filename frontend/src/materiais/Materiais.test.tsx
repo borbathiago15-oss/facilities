@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,7 +62,7 @@ describe('o catálogo', () => {
     abrir(<Catalogo dados={catalogo({ pode_montar: false, locais: [] })} />);
     expect(screen.queryByText('Cadastrar material')).toBeNull();
     expect(screen.queryByText('Editar')).toBeNull();
-    expect(screen.getByText('Nenhum local na sua carteira.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma operação na sua carteira.')).toBeInTheDocument();
   });
 
   it('cadastrar envia ao mesmo caminho da antiga', async () => {
@@ -77,11 +77,13 @@ describe('o catálogo', () => {
   });
 });
 
+const SEM_ALERTA = { minimo: null, alerta: null, sugerida: '', pedido_aberto: null };
+
 function estoque(extra: Partial<DadosDoEstoque> = {}): DadosDoEstoque {
   return {
     local: { id: 3, nome: 'CD 1' }, materiais: [{ id: 1, nome: 'Detergente', unidade: 'L' }],
-    com_saldo: [{ id: 1, nome: 'Detergente', unidade: 'L', saldo: '8,5', negativo: false },
-      { id: 2, nome: 'Pano', unidade: 'un', saldo: '-3', negativo: true }],
+    com_saldo: [{ id: 1, nome: 'Detergente', unidade: 'L', saldo: '8,5', negativo: false, ...SEM_ALERTA },
+      { id: 2, nome: 'Pano', unidade: 'un', saldo: '-3', negativo: true, ...SEM_ALERTA }],
     movimentos: [{ dia: '02/11', tipo_rotulo: 'Consumo', material: 'Pano', quantidade: '-5 un', valor: '—', pessoa: 'Ana',
       motivo: 'Acabou', autorizou: 'Gestor' }],
     rotas: [{ id: 4, nome: 'Manhã' }], tipos: [['entrada', 'Entrada'], ['saida', 'Saída'], ['ajuste', 'Ajuste de inventário']],
@@ -119,6 +121,76 @@ describe('o estoque do local', () => {
   });
 });
 
+describe('a reposição do estoque', () => {
+  const comAlertas = (extra: Partial<DadosDoEstoque> = {}) => estoque({
+    materiais: [{ id: 1, nome: 'Detergente', unidade: 'L' }, { id: 2, nome: 'Pano', unidade: 'un' },
+      { id: 5, nome: 'Cera', unidade: 'kg' }],
+    com_saldo: [
+      { id: 1, nome: 'Detergente', unidade: 'L', saldo: '3', negativo: false, minimo: '5', alerta: 'Abaixo do mínimo (mínimo 5)', sugerida: '2', pedido_aberto: null },
+      { id: 2, nome: 'Pano', unidade: 'un', saldo: '0', negativo: false, minimo: null, alerta: 'Zerado', sugerida: '',
+        pedido_aberto: { pessoa: 'Ana', quando: '28/12/2026 08:00' } },
+      { id: 5, nome: 'Cera', unidade: 'kg', saldo: '9', negativo: false, minimo: '1', alerta: null, sugerida: '', pedido_aberto: null }],
+    ...extra });
+
+  it('conta no topo o que pede reposição, com o motivo de cada um', () => {
+    abrir(<Estoque dados={comAlertas()} />);
+    expect(screen.getByRole('heading', { name: '2 materiais pedem reposição' })).toBeInTheDocument();
+    const detergente = within(screen.getByTestId('repor-1'));
+    expect(detergente.getByText('Abaixo do mínimo (mínimo 5)')).toHaveClass('text-bg-warning');
+    expect(detergente.getByText('Saldo: 3 L')).toBeInTheDocument();
+    const pano = within(screen.getByTestId('repor-2'));
+    expect(pano.getByText('Zerado')).toHaveClass('text-bg-danger');
+    expect(pano.getByText(/Reposição já pedida por Ana em 28\/12\/2026 08:00/)).toBeInTheDocument();
+    expect(screen.queryByTestId('repor-5')).toBeNull();
+    expect(within(screen.getByTestId('saldo-5')).getByText('mínimo 1 kg')).toBeInTheDocument();
+    // A quantidade sugerida (o que falta para o mínimo) já vem preenchida.
+    expect(document.getElementById('rq1')).toHaveValue('2');
+    expect(document.getElementById('rq2')).toHaveValue('');
+  });
+
+  it('o pedido de reposição leva o material, a quantidade e o recado', async () => {
+    abrir(<Estoque dados={comAlertas()} />, '/materiais/locais/3');
+    const detergente = within(screen.getByTestId('repor-1'));
+    await userEvent.type(detergente.getByLabelText('Recado (opcional)'), 'Urgente');
+    await userEvent.click(detergente.getByRole('button', { name: 'Enviar pedido de reposição' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/materiais/locais/3/reposicao'));
+    const corpo = chamadas.find((c) => c.url.endsWith('/reposicao'))!.init!.body as FormData;
+    expect([corpo.get('material_id'), corpo.get('quantidade'), corpo.get('texto')]).toEqual(['1', '2', 'Urgente']);
+  });
+
+  it('o mínimo: escolher o material traz o que já está definido, e salvar envia', async () => {
+    abrir(<Estoque dados={comAlertas()} />, '/materiais/locais/3');
+    expect(document.getElementById('mnq')).toHaveValue('5');
+    await userEvent.selectOptions(document.getElementById('mnm')!, '5');
+    expect(document.getElementById('mnq')).toHaveValue('1');
+    await userEvent.clear(document.getElementById('mnq')!);
+    await userEvent.type(document.getElementById('mnq')!, '2,5');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar mínimo' }));
+    await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/materiais/locais/3/minimo'));
+    const corpo = chamadas.find((c) => c.url.endsWith('/minimo'))!.init!.body as FormData;
+    expect([corpo.get('material_id'), corpo.get('minimo')]).toEqual(['5', '2,5']);
+  });
+
+  it('quem só vê recebe o alerta, sem os formulários', () => {
+    abrir(<Estoque dados={comAlertas({ pode_montar: false })} />);
+    expect(screen.getByRole('heading', { name: '2 materiais pedem reposição' })).toBeInTheDocument();
+    expect(screen.queryByText('Pedir reposição')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Salvar mínimo' })).toBeNull();
+  });
+
+  it('nada a repor, sem o quadro; a lista longa tem busca', async () => {
+    const { unmount } = abrir(<Estoque dados={estoque()} />);
+    expect(screen.queryByTestId('reposicao')).toBeNull();
+    unmount();
+    const muitos = Array.from({ length: 9 }, (_, n) => ({ id: n + 1, nome: `Item ${n + 1}`, unidade: 'un', saldo: '0',
+      negativo: false, minimo: null, alerta: 'Zerado', sugerida: '', pedido_aberto: null }));
+    abrir(<Estoque dados={estoque({ com_saldo: muitos })} />);
+    await userEvent.type(screen.getByLabelText('Buscar na reposição'), 'item 7');
+    expect(screen.getByTestId('repor-7')).toBeInTheDocument();
+    expect(screen.queryByTestId('repor-1')).toBeNull();
+  });
+});
+
 describe('o consumo do mês e o custo', () => {
   const mes = (extra: Partial<DadosDoConsumoDoMes> = {}): DadosDoConsumoDoMes => ({
     local: { id: 3, nome: 'CD 1' }, mes: '11/2026', anterior: '2026-10', seguinte: '2026-12', total: 'R$ 18,00',
@@ -148,8 +220,8 @@ describe('o consumo do mês e o custo', () => {
   it('o custo: as somas, o aviso e o filtro do período', async () => {
     abrir(<Custo dados={custo()} />, '/materiais/custo');
     expect(screen.getByText('Total de 01/11/2026 a 02/11/2026')).toBeInTheDocument();
-    expect(screen.getByText('1 consumo(s) de material sem preço ficaram fora do total.')).toBeInTheDocument();
-    expect(screen.getByText('Grupo GL · BA · 2 lançamento(s), 1 sem preço')).toBeInTheDocument();
+    expect(screen.getByText('Total parcial: 1 consumo de material sem preço ficou fora da soma.')).toBeInTheDocument();
+    expect(screen.getByText('Grupo GL · BA · 2 lançamentos, 1 sem preço')).toBeInTheDocument();
     expect(screen.getByText('CD 1').closest('a')).toHaveAttribute('href', '/materiais/locais/3');
     await userEvent.clear(document.getElementById('cde')!);
     await userEvent.type(document.getElementById('cde')!, '2026-10-01');
@@ -158,9 +230,15 @@ describe('o consumo do mês e o custo', () => {
   });
 
   it('o custo sem nada no período', () => {
-    abrir(<Custo dados={custo({ clientes: [], estados: [], locais: [], sem_preco: 0, total: 'R$ 0,00' })} />);
-    expect(screen.getAllByText('Nada no período.')).toHaveLength(3);
-    expect(screen.queryByText(/ficaram fora do total/)).toBeNull();
+    abrir(<Custo dados={custo({ clientes: [], estados: [], locais: [], sem_preco: 0, total: 'Sem dados' })} />);
+    expect(screen.getAllByText('Sem dados: nenhum consumo no período.')).toHaveLength(3);
+    expect(screen.queryByText(/fora da soma/)).toBeNull();
+    expect(screen.queryByTestId('custo-de-teste')).toBeNull();
+  });
+
+  it('o custo diz quantas operações de teste ficaram fora', () => {
+    abrir(<Custo dados={custo({ de_teste: 2 })} />);
+    expect(screen.getByTestId('custo-de-teste')).toHaveTextContent('2 operações de teste ficaram fora das somas.');
   });
 });
 
@@ -186,6 +264,22 @@ describe('os pedidos de insumo', () => {
     expect(screen.getAllByRole('button', { name: /Marcar como visto/ })).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: /Marcar como visto/ }));
     await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/materiais/pedidos/8/visto'));
+  });
+
+  it('o pedido aberto diz de onde vem o prazo e quem responde; a lista longa tem busca', async () => {
+    const acompanhamento = {
+      responsavel: { id: null, nome: null, papel: null, regra: null, rotulo: 'Sem gestão ativa', atribuido: false,
+        motivo: 'esta operação não tem gestão ativa para receber o pedido', acao: 'Ligue um gestor.' },
+      previsao: { quando: 'x', texto: 'amanhã às 08:00', tem: true, vencida: false, motivo: null, acao: null },
+      proximo_passo: 'Ligar um gestor à operação.' };
+    const lista = Array.from({ length: 9 }, (_, n) => pedido({ id: n + 1, resumo: `Pedido ${n + 1}`,
+      prazo_origem: n === 0 ? 'Herdado: 48 h — padrão do sistema' : null, acompanhamento: n === 0 ? acompanhamento : null }));
+    abrir(<Pedidos dados={{ pedidos: lista, links: LINKS }} />);
+    expect(screen.getByTestId('prazo-origem-1')).toHaveTextContent('Prazo de resposta: Herdado: 48 h — padrão do sistema');
+    expect(screen.getByTestId('proximo-passo')).toHaveTextContent('Ligar um gestor à operação.');
+    await userEvent.type(screen.getByLabelText('Buscar pedido'), 'pedido 7');
+    expect(screen.getByText('Pedido 7')).toBeInTheDocument();
+    expect(screen.queryByText('Pedido 1')).toBeNull();
   });
 
   it('sem pedido nenhum; a classe do selo', () => {

@@ -204,7 +204,7 @@ def acao_editar_usuario(uid, dados):
         pendente = _o_que_fica_com(u)
         if pendente:
             flash(f'{u.name} era responsável por {pendente}. Nada foi transferido: os avisos '
-                  f'disso passam para a gestão de cada local até ela escolher outro '
+                  f'disso passam para a gestão de cada operação até ela escolher outro '
                   f'responsável.', 'warning')
     return url_for('admin.usuarios')
 
@@ -218,8 +218,9 @@ def _o_que_fica_com(u):
                                 Chamado.status.in_(STATUS_EM_ABERTO)).count()
     n_pl = PlanoPreventivo.query.filter(PlanoPreventivo.responsavel_id == u.id,
                                         PlanoPreventivo.is_active.is_(True)).count()
-    partes = ([f'{n_ch} chamado(s) em aberto'] if n_ch else []) + \
-        ([f'{n_pl} plano(s) preventivo(s)'] if n_pl else [])
+    from facilities.textos import plural
+    partes = ([plural(n_ch, 'chamado em aberto', 'chamados em aberto')] if n_ch else []) + \
+        ([plural(n_pl, 'plano preventivo', 'planos preventivos')] if n_pl else [])
     return ' e '.join(partes)
 
 
@@ -268,7 +269,7 @@ def acao_desligar_codigo(uid, dados):
     return url_for('admin.usuarios'), False
 
 
-# ── Locais (a tabela ``clients``; o endereço /admin/contratos é o de sempre) ─
+# ── Operações (a tabela ``clients``; o endereço /admin/contratos é o de sempre) ─
 
 
 def contexto_contratos():
@@ -331,7 +332,7 @@ def acao_criar_contrato(dados):
     from facilities.cadastros.servico import registrar_local
     c = Client(is_active=True)
     _aplicar_contrato(c, dados)
-    erro = ('Informe o nome do local.' if not c.name
+    erro = ('Informe o nome da operação.' if not c.name
             else _responsavel_invalido(c) or _vincular(c, dados)
             or _centro_de_custo_repetido(c))
     if erro:
@@ -346,7 +347,7 @@ def acao_criar_contrato(dados):
     db.session.flush()
     semear_padrao(c.id, criado_por=current_user.id)
     db.session.commit()
-    flash(f'Local {c.name} cadastrado. Agora cadastre a estrutura dele (setores, '
+    flash(f'Operação {c.name} cadastrada. Agora cadastre a estrutura dela (setores, '
           f'ambientes e pontos) e configure a passagem de turno.', 'success')
     return url_for('admin.contratos')
 
@@ -358,7 +359,7 @@ def acao_editar_contrato(cid, dados):
     centro_antes = c.cost_center
     _aplicar_contrato(c, dados)
     c.is_active = bool(dados.get('is_active'))
-    erro = ('Informe o nome do local.' if not c.name
+    erro = ('Informe o nome da operação.' if not c.name
             else _responsavel_invalido(c) or _vincular(c, dados)
             or _centro_de_custo_repetido(c, antes=centro_antes))
     if erro:
@@ -367,5 +368,5 @@ def acao_editar_contrato(cid, dados):
         return url_for('admin.contratos')
     registrar_local(c, antes, current_user)
     db.session.commit()
-    flash(f'Local {c.name} atualizado.', 'success')
+    flash(f'Operação {c.name} atualizada.', 'success')
     return url_for('admin.contratos')

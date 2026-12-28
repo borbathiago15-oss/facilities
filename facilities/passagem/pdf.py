@@ -12,7 +12,7 @@ multinacional e diretoria:
 
 * a primeira página responde sozinha (o scorecard da competência);
 * nada de enfeite sem dado: cor só para situação, sempre com a palavra junto;
-* número que não existe não vira zero — "sem base" é escrito por extenso.
+* número que não existe não vira zero — "Sem dados" é escrito por extenso.
 
 Não há autorização nem consulta aqui. Entra o dicionário de
 ``diario_analitico.fechamento_mensal`` (o MESMO que alimenta a tela) e sai o
@@ -28,8 +28,9 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (PageBreak, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
-from facilities import tempo
-from facilities.passagem.analitico import rotulo_prioridade
+from facilities import nomes, tempo, textos
+from facilities.passagem.analitico import (parada_dita, pct_ou_sem_dados, rotulo_prioridade,
+                                           textos_do_fechamento)
 
 NAVY = colors.HexColor('#0f172a')
 MARCA = colors.HexColor('#9d202c')
@@ -48,7 +49,7 @@ COR_FAIXA = {'ok': VERDE, 'alerta': AMBAR, 'critico': VERMELHO,
 # A cor nunca carrega o sentido sozinha: impressão em preto e branco e
 # daltonismo são a regra, não a exceção.
 TEXTO_FAIXA = {'ok': '● No alvo', 'alerta': '◐ Atenção',
-               'critico': '○ Crítico', 'neutro': '– Sem base'}
+               'critico': '○ Crítico', 'neutro': '– ' + textos.SEM_DADOS}
 
 # A marca da capa é TEXTO. O logo com nome escrito que veio do Trino
 # Intelligence dizia o nome DELE (foi retirado do projeto), e este documento
@@ -59,8 +60,34 @@ MARCA_DA_CAPA = 'GRUPO TRINO · FACILITIES'
 
 def _plural(n, um, varios):
     """'1 turno' / '3 turnos': o relatório vai para o cliente, e 'turno(s)'
-    é o rascunho de uma frase, não a frase."""
-    return f'{n} {um if n == 1 else varios}'
+    é o rascunho de uma frase, não a frase (a regra única: ``textos.plural``)."""
+    return textos.plural(n, um, varios)
+
+
+def _onde(rel):
+    """Operação · área, sem repetir nome (a regra única: ``nomes.juntar``)."""
+    return nomes.juntar(rel['cliente'], rel.get('area'))
+
+
+def _acompanhamento(acomp):
+    """Responsável, previsão e próximo passo de uma pendência em aberto, em
+    três linhas miúdas — e, sem responsável ou sem prazo, o motivo e o que
+    fazer (nunca um campo em branco)."""
+    if not acomp:
+        return ''
+    quem, prev = acomp['responsavel'], acomp['previsao']
+    if quem['atribuido']:
+        dono = quem['nome'] + (f" ({quem['regra']})" if quem.get('regra') else '')
+    else:
+        dono = f"{quem['rotulo']} — {quem['motivo']}. {quem['acao']}"
+    if prev['tem']:
+        prazo = prev['texto'] + (' (vencida)' if prev['vencida'] else '')
+    else:
+        prazo = f"{prev['texto']} — {prev['motivo']}. {prev['acao']}"
+    return ''.join(
+        f'<br/><font size="7" color="#374151"><b>{rotulo}:</b> {_esc(texto)}</font>'
+        for rotulo, texto in (('Responsável', dono), ('Previsão', prazo),
+                              ('Próximo passo', acomp['proximo_passo'])))
 
 def _esc(texto):
     """Escapa o que entra num ``Paragraph`` — um ``&`` cru derruba o parse."""
@@ -69,9 +96,8 @@ def _esc(texto):
 
 
 def _pct(valor):
-    if valor is None:
-        return '—'
-    return f'{valor:.1f}'.replace('.', ',') + '%'
+    """"93,5%" — ou "Sem dados" quando não há base (nunca um traço)."""
+    return pct_ou_sem_dados(valor)
 
 
 def _estilos():
@@ -172,10 +198,12 @@ def _capa(rel, est, largura, altura):
         # A área entra no cabeçalho: o relatório da Expedição e o do
         # Almoxarifado são documentos diferentes e vão parar na mesma
         # pasta.
-        Paragraph(_esc(rel['cliente'] +
-                       (' · ' + rel['area'] if rel.get('area') else '')),
-                  est['capa_sub']),
+        Paragraph(_esc(_onde(rel)), est['capa_sub']),
         Paragraph(f"Competência {_esc(rel['competencia'])}", est['capa_sub']),
+        # Operação de teste ou de estresse: o documento diz que os números
+        # dela não entram nos indicadores da casa.
+        *([Paragraph(_esc(rel['selo_de_teste']), est['capa_sub'])]
+          if rel.get('selo_de_teste') else []),
         Spacer(1, 10 * mm),
         # No mês em curso o período vai até hoje (ver ``fim_apurado`` em
         # ``fechamento_mensal``): a capa não pode prometer o mês inteiro.
@@ -197,10 +225,11 @@ def _scorecard(rel, est, largura):
     """Bloco 1 — os quatro números que respondem pelo mês."""
     turnos = rel['turnos']
     quebra = ' | '.join(f'{nome}: {qtd}' for nome, qtd in turnos['por_turno'])
-    ader, pend, ocor = rel['aderencia'], rel['pendencias'], rel['ocorrencias']
-    topo = (f"Mais frequente: {ocor['pareto'][0]['tipo']} "
-            f"({ocor['pareto'][0]['qtd']})" if ocor['pareto']
-            else 'Nenhum desvio registrado')
+    ader, pend = rel['aderencia'], rel['pendencias']
+    # As frases são as MESMAS da tela (``analitico.textos_do_fechamento``):
+    # "Sem dados" no lugar do percentual sem base, a contagem no número
+    # certo e o título com o estado real do período.
+    tx = rel.get('textos') or textos_do_fechamento(rel)
 
     # Uma coluna vazia e estreita entre os cartões faz o "gap" sem que o
     # espaço fique dentro da moldura de ninguém.
@@ -209,14 +238,12 @@ def _scorecard(rel, est, largura):
     cartoes = [_cartao(r, v, n, est, col, c) for r, v, n, c in [
         ('Turnos concluídos', str(turnos['total']),
          quebra or 'Nenhum turno encerrado na competência', NAVY),
-        ('Aderência global às rotinas', _pct(ader['pct']),
-         f"{TEXTO_FAIXA[ader['faixa']]} · {ader['cumpridas']} de "
-         f"{ader['exigidas']} atividades · meta {int(ader['meta'])}%",
-         COR_FAIXA[ader['faixa']]),
-        ('Eficácia na resolução de pendências', _pct(pend['pct']),
-         f"{pend['resolvidas']} resolvidas de {pend['abertas']} abertas no mês",
-         COR_FAIXA[pend['faixa']]),
-        ('Ocorrências e desvios', str(ocor['total']), topo, NAVY),
+        ('Aderência global às rotinas', tx['aderencia_valor'],
+         (f"{TEXTO_FAIXA[ader['faixa']]} · " if ader['exigidas'] else '')
+         + tx['aderencia_nota'], COR_FAIXA[ader['faixa']]),
+        ('Eficácia na resolução de pendências', tx['pendencias_valor'],
+         tx['pendencias_nota'], COR_FAIXA[pend['faixa']]),
+        ('Ocorrências e desvios', tx['ocorrencias_valor'], tx['ocorrencias_nota'], NAVY),
     ]]
     celulas, larguras = [], []
     for i, cartao in enumerate(cartoes):
@@ -244,7 +271,7 @@ def _scorecard(rel, est, largura):
             ('BOTTOMPADDING', (coluna, 0), (coluna, 0), 7),
         ]
     faixa.setStyle(TableStyle(estilo_faixa))
-    return _titulo(1, 'Scorecard consolidado do mês',
+    return _titulo(1, tx['scorecard_titulo'],
                    'O que a competência entregou, em quatro números',
                    est) + [faixa]
 
@@ -275,21 +302,21 @@ def _mapa_de_aderencia(rel, est, largura):
     tabela = Table(linhas, colWidths=larguras, repeatRows=1)
     tabela.setStyle(estilo)
     return _titulo(2, 'Mapa de aderência às rotinas obrigatórias',
-                   'Onde a rotina do contrato está sendo cumprida — e onde não',
+                   'Onde a rotina da operação está sendo cumprida — e onde não',
                    est) + [tabela]
 
 
 def _pendencias(rel, est, largura):
     """Bloco 3 — o que um turno deixou para o outro, e o que voltou."""
     pend = rel['pendencias']
-    fluxo = _titulo(3, 'Gestão de pendências da operação',
+    fluxo = _titulo(3, 'Gestão de pendências da equipe',
                     'Rastreabilidade entre turnos: o que foi baixado e o que '
                     'continua parado', est)
 
     cab = [Paragraph('Pendência', est['th']), Paragraph('Prioridade', est['th']),
            Paragraph('Turno de abertura', est['th']),
            Paragraph('Encerrada em', est['th']),
-           Paragraph('Responsável', est['th'])]
+           Paragraph('Resolvida por', est['th'])]
     linhas = [cab]
     for linha in pend['lista_resolvidas']:
         p = linha['p']
@@ -328,7 +355,7 @@ def _pendencias(rel, est, largura):
 
     cab2 = [Paragraph('Pendência', est['th']), Paragraph('Prioridade', est['th']),
             Paragraph('Turno de origem', est['th']),
-            Paragraph('Parada há', est['th_r'])]
+            Paragraph('Parada', est['th_r'])]
     linhas2 = [cab2]
     estilo2 = _estilo_tabela(4)
     for i, linha in enumerate(pend['lista_em_aberto'], start=1):
@@ -344,6 +371,8 @@ def _pendencias(rel, est, largura):
         if (linha.get('ultima_tentativa') or '').strip():
             titulo += (f'<br/><font size="7" color="#4b5563">Última tentativa: '
                        f'{_esc(linha["ultima_tentativa"])}</font>')
+        # Quem resolve, para quando e o que acontece agora.
+        titulo += _acompanhamento(linha.get('acompanhamento'))
         turno = _esc(linha['turno'])
         if linha.get('passagens'):
             turno += (f"<br/><font size='7' color='#6b7280'>passou por "
@@ -352,8 +381,9 @@ def _pendencias(rel, est, largura):
             Paragraph(titulo, est['cel']),
             Paragraph(_esc(rotulo_prioridade(p.prioridade)), est['cel']),
             Paragraph(turno, est['cel']),
-            Paragraph('hoje' if not linha['dias'] else _plural(linha['dias'], 'dia', 'dias'),
-                      est['cel_r']),
+            # "desde hoje" só quando o dia É hoje em Brasília; senão os
+            # dias e a data de abertura (``analitico.parada_dita``).
+            Paragraph(_esc(parada_dita(linha['dias'], linha.get('desde'))), est['cel_r']),
         ])
         if (p.prioridade or '').lower() == 'alta':
             estilo2.add('TEXTCOLOR', (1, i), (1, i), VERMELHO)
@@ -462,9 +492,7 @@ def _bordo(rel, est, largura):
 
 def _moldura(rel):
     """Cabeçalho e rodapé: a página solta na reunião precisa ter dono."""
-    legenda = (f"{rel['cliente']}"
-               f"{(' · ' + rel['area']) if rel.get('area') else ''}"
-               f" · {rel['competencia']}")
+    legenda = nomes.juntar(_onde(rel), rel['competencia'])
 
     def desenhar(canvas, doc):
         canvas.saveState()
@@ -521,9 +549,8 @@ def gerar(rel):
     doc = SimpleDocTemplate(
         buf, pagesize=pagina, leftMargin=15 * mm, rightMargin=15 * mm,
         topMargin=17 * mm, bottomMargin=14 * mm,
-        title=(f"Passagem de Turno {rel['cliente']}"
-               f"{(' ' + rel['area']) if rel.get('area') else ''}"
-               f" — {rel['competencia']}"),
+        title=f"Passagem de Turno {nomes.juntar(rel['cliente'], rel.get('area'), separador=' ')}"
+              f" — {rel['competencia']}",
         author='Grupo Trino', subject='Relatório executivo mensal da Passagem '
                                       'de Turno')
     largura = pagina[0] - 30 * mm

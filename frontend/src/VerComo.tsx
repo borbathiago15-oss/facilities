@@ -43,8 +43,13 @@ export async function trocarDePessoa(url: string, corpo: Record<string, unknown>
 }
 
 /** A faixa do modo, no alto de toda tela: quem está vendo, como quem, se os
- * envios valem, e a saída. */
-export function FaixaVerComo({ modo }: { modo: ModoVerComo }) {
+ * envios valem, e a saída.
+ *
+ * `semAcesso`: a tela aberta foi recusada por falta de acesso (403). A faixa
+ * NÃO some nem fica muda: diz que é a PESSOA VISTA que não tem acesso e o que
+ * fazer — voltar ao início (`inicio`) ou sair do modo. A página de erro do
+ * servidor desenha a mesma faixa (templates/base.html). */
+export function FaixaVerComo({ modo, semAcesso, inicio }: { modo: ModoVerComo; semAcesso?: boolean; inicio?: string }) {
   const [saindo, setSaindo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const faixa = useRef<HTMLDivElement>(null);
@@ -85,11 +90,24 @@ export function FaixaVerComo({ modo }: { modo: ModoVerComo }) {
         {modo.agir
           ? `Os envios valem: o que você enviar fica gravado em nome de ${modo.pessoa}.`
           : 'Só para ver: os envios ficam bloqueados.'}
+        {semAcesso && (
+          <span className="fc-ver-como-sem-acesso" role="status" data-testid="ver-como-sem-acesso">
+            <strong>{modo.pessoa} não tem acesso a esta tela.</strong>{' '}
+            Volte ao início ou saia do Ver como (botão “Voltar ao Administrador”).
+          </span>
+        )}
         {erro && <span role="alert"> {erro}</span>}
       </p>
-      <button className="btn btn-light btn-sm fw-bold" type="button" disabled={saindo} onClick={sair}>
-        <i className="bi bi-box-arrow-left" aria-hidden="true"></i> Voltar ao Administrador
-      </button>
+      <span className="fc-ver-como-acoes">
+        {semAcesso && inicio && (
+          <a className="btn btn-outline-light btn-sm fw-bold" href={inicio}>
+            <i className="bi bi-house" aria-hidden="true"></i> Voltar ao início
+          </a>
+        )}
+        <button className="btn btn-light btn-sm fw-bold" type="button" disabled={saindo} onClick={sair}>
+          <i className="bi bi-box-arrow-left" aria-hidden="true"></i> Voltar ao Administrador
+        </button>
+      </span>
     </div>
   );
 }

@@ -60,7 +60,6 @@ def test_painel_filtra_baixa_pendencia_e_abre_o_turno(servidor, navegador, perfi
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        pg.on('dialog', lambda d: d.accept('Encanador veio e trocou o cano') if d.type == 'prompt' else d.accept())
         entrar(pg, servidor['base'], 'admin@e2e.test')
         cid = _cliente(servidor)
         turno_id = _encerrar_turno(pg, servidor, cid)
@@ -96,6 +95,8 @@ def test_painel_filtra_baixa_pendencia_e_abre_o_turno(servidor, navegador, perfi
         # Marcar resolvida pelo painel (com a nota): a fila fica limpa.
         abrir(pg, servidor['base'] + passagem + f'/?client_id={cid}', 'painel')
         pg.get_by_role('button', name='marcar resolvida').click()
+        pg.get_by_label('O que foi feito para resolver?').fill('Encanador veio e trocou o cano')
+        pg.get_by_test_id('pergunta').get_by_role('button', name='Enviar').click()
         pg.get_by_text('Nenhuma pendência crítica ou vencida. Fila limpa.').wait_for(timeout=15000)
         assert servidor['sql']("SELECT status, resolucao FROM diario_operacional_pendencias") == [
             ('resolvida', 'Encanador veio e trocou o cano')]
@@ -115,7 +116,6 @@ def test_painel_tarefa_para_um_turno_e_pendencia_da_gestao(servidor, navegador, 
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        pg.on('dialog', lambda d: d.accept())
         entrar(pg, servidor['base'], 'admin@e2e.test')
         cid = _cliente(servidor)
         abrir(pg, servidor['base'] + passagem + f'/?client_id={cid}', 'painel')
@@ -148,7 +148,6 @@ def test_configuracao_edita_e_salva_o_modelo(servidor, navegador, perfil, passag
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        pg.on('dialog', lambda d: d.accept('Portaria') if d.type == 'prompt' else d.accept())
         entrar(pg, servidor['base'], 'admin@e2e.test')
         cid = _cliente(servidor)
         abrir(pg, servidor['base'] + passagem + f'/configuracao?client_id={cid}', 'configuracao')
@@ -187,6 +186,8 @@ def test_configuracao_edita_e_salva_o_modelo(servidor, navegador, perfil, passag
 
         # A área nova entra na lista (e no seletor do modelo).
         pg.get_by_role('button', name='Nova área').click()
+        pg.get_by_label('Nome da área (ex.: Limpeza, Portaria, Manutenção predial):').fill('Portaria')
+        pg.get_by_test_id('pergunta').get_by_role('button', name='Enviar').click()
         pg.locator('.ar-item', has_text='Portaria').wait_for(timeout=15000)
         tela_pronta(pg, 'configuracao')
         assert pg.locator('#cfg-area option', has_text='Portaria').count() == 1

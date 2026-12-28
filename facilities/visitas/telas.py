@@ -6,7 +6,7 @@ from flask import (Blueprint, abort, flash, send_file, url_for)
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
-from facilities import recados, tempo
+from facilities import recados, tempo, textos
 from facilities.extensions import db
 from facilities.core.acesso import clientes_visiveis, id_do_caminho, require_client
 from facilities.core.models import Client
@@ -41,15 +41,31 @@ def _local(cid, montar=False, abrir=False):
 
 
 def _gravar(funcao, *args, destino, sucesso):
+    """``sucesso``: a frase, ou uma função que recebe o que foi gravado e
+    devolve ``(frase, categoria)`` — o recado de quem programou a visita diz
+    quem vai ser avisado (ou que não há ninguém)."""
     try:
-        funcao(*args)
+        feito = funcao(*args)
         db.session.commit()
     except RegraDaVisita as erro:
         db.session.rollback()
         flash(erro.mensagem, 'danger')
         return destino
-    flash(sucesso, 'success')
+    flash(*(sucesso(feito) if callable(sucesso) else (sucesso, 'success')))
     return destino
+
+
+def _recado_da_programacao(comeco):
+    """O recado de quem criou ou editou a programação: quem recebe o aviso
+    na data — ou, sem supervisor, o alerta com o motivo e o que fazer (a
+    programação gravada não sai como sucesso mudo)."""
+    def recado(prog):
+        quem = servico.situacao_de_quem_faz(prog.client_id, prog.supervisor_id)
+        if quem['sem_supervisor']:
+            return (f'{comeco} Atenção — {servico.SEM_SUPERVISOR.lower()}: {quem["alerta"]}. '
+                    f'{quem["acao"]}', 'warning')
+        return f'{comeco} Ela abre sozinha na data e avisa {quem["texto"]}.', 'success'
+    return recado
 
 
 # As telas (React, Fase 4b: ``/novo/visitas/locais/<id>`` e
@@ -82,7 +98,7 @@ def acao_criar(cid, dados):
     loc = _local(cid, montar=True)
     return _gravar(servico.salvar_programada, loc, None, dados, current_user,
                    destino=url_for('visitas.local', cid=loc.id),
-                   sucesso='Visita programada. Ela abre sozinha na data e avisa quem faz.')
+                   sucesso=_recado_da_programacao('Visita programada.'))
 
 
 def acao_editar(pid, dados):
@@ -96,7 +112,7 @@ def acao_editar(pid, dados):
               'Programação desativada: não abre mais visitas (o histórico fica).', 'success')
         return destino
     return _gravar(servico.salvar_programada, loc, prog, dados, current_user,
-                   destino=destino, sucesso='Programação atualizada.')
+                   destino=destino, sucesso=_recado_da_programacao('Programação atualizada.'))
 
 
 def acao_abrir_agora(pid):
@@ -131,10 +147,11 @@ def acao_abrir_agora(pid):
               'outra, mude a data da próxima visita na programação.', 'info')
         return destino
     quem = (f'Aviso enviado a: {", ".join(avisados)}.' if avisados else
-            'Ninguém foi avisado: não há supervisor nem gestor ligado a este local.')
+            'Ninguém foi avisado: não há supervisor nem gestor ativo ligado a esta operação. '
+            'Ligue alguém em Pessoas e acessos, ou faça a visita você mesmo pelo botão.')
     flash(f'Visita "{prog.nome}" aberta agora, para fazer até {data}. {quem} '
           'A rotina automática continua igual: na data, ela encontra esta visita já aberta '
-          'e só agenda a seguinte.', 'success')
+          'e só agenda a seguinte.', 'success' if avisados else 'warning')
     return destino
 
 
@@ -188,8 +205,17 @@ def acao_fazer(vid, dados, arquivos):
         flash(erro.mensagem, 'danger')
         return url_for('visitas.ver', vid=v.id)
     if v.chamado_id:
-        flash(f'Visita registrada. {v.n_nao_conformes} item(ns) não conforme(s): o chamado '
-              f'{v.chamado.numero} foi aberto e a gestão avisada.', 'warning')
+        itens = textos.plural(v.n_nao_conformes, 'item não conforme', 'itens não conformes')
+        # Só diz "a gestão foi avisada" quando alguém recebeu o aviso.
+        if getattr(v, 'chamado_avisou', True):
+            aviso = 'foi aberto e a gestão foi avisada.'
+        elif getattr(v, 'chamado_com_quem_abriu', False):
+            aviso = ('foi aberto. Ninguém mais foi avisado: quem cuida desta operação é você — '
+                     'o chamado está na sua fila.')
+        else:
+            aviso = ('foi aberto, mas ninguém da gestão recebeu o aviso: esta operação não tem '
+                     'gestão ativa. Os administradores foram alertados.')
+        flash(f'Visita registrada. {itens}: o chamado {v.chamado.numero} {aviso}', 'warning')
     else:
         flash('Visita registrada. Tudo conforme.', 'success')
     return url_for('visitas.ver', vid=v.id)

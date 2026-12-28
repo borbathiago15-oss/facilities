@@ -2,6 +2,9 @@
 
 * o início (``campo.rotas.contexto_inicio``): o turno de cada local da pessoa;
   todo endereço que ele entrega é o de uma tela nova (``/novo/...``);
+* o "Meu dia" de quem está no posto (``campo/meu_dia.py``): o horário de
+  hoje, o endereço da operação e o supervisor — o que falta vem com o motivo
+  e o que fazer, nunca em branco;
 * o "Meu turno" (``rotas.telas._dados_do_turno``): as tarefas de hoje, os
   checklists e os pontos pelo código do QR — o que a tela guarda para
   trabalhar sem internet;
@@ -12,7 +15,7 @@ from datetime import datetime, time, timedelta
 
 from facilities import tempo
 from tests import fabrica
-from tests.test_rotas_servico import montar_cena
+from tests.test_rotas_servico import SEGUNDA, montar_cena, utc
 
 LOCAL_A, LOCAL_B = fabrica.CONTRATOS_SEMEADOS[0], fabrica.CONTRATOS_SEMEADOS[1]
 
@@ -29,8 +32,12 @@ def test_inicio_traz_o_turno_de_cada_local_da_pessoa(app_module):
     c = fabrica.entrar(app_module, 'campo.ana@trino.com')
     d = c.get('/api/v1/campo/inicio').get_json()
     assert d['turno'] == [{'local': LOCAL_A, 'local_id': a, 'situacao': 'sem_entrada',
-                           'entrada': None, 'chegou_as': None, 'tarefas': 0, 'abertas': 0,
+                           'entrada': None, 'chegou_as': None, 'chegou_dia': None,
+                           'tarefas': 0, 'abertas': 0, 'de_ontem': 0,
                            'url': f'/novo/app/turno?local={a}'}]
+    # O dia (de Brasília) em que os dados saíram: a tela só escreve "hoje"
+    # enquanto este for o dia de hoje.
+    assert d['data'] == tempo.hoje().isoformat() and d['hoje'] == f'{tempo.hoje():%d/%m/%Y}'
     assert d['tem_locais'] is True and d['links']['ler_qr'] == '/novo/app/ler-qr'
     assert d['passagem'] == [{'nome': LOCAL_A,
                               'url': f'/novo/passagem-de-turno/turno?client_id={a}'}]
@@ -54,6 +61,95 @@ def test_sem_local_liberado(app_module):
         fabrica.pessoa(app_module, 'campo.sem@trino.com', papel='encarregado')
     d = fabrica.entrar(app_module, 'campo.sem@trino.com').get('/api/v1/campo/inicio').get_json()
     assert d['tem_locais'] is False and d['turno'] == []
+    # Sem operação liberada não há "Meu dia" a mostrar.
+    assert d['meu_dia'] is None
+
+
+# ── "Meu dia": o horário de hoje, o endereço e o supervisor ───────────────
+
+def test_meu_dia_traz_o_horario_o_endereco_e_o_supervisor(app_module):
+    """Quem está no posto lê, na tela inicial, o horário de hoje, o endereço
+    da operação e quem é o supervisor. O que falta vem com o motivo e o que
+    fazer — nunca em branco."""
+    from facilities.campo import meu_dia
+    cena = _cena(app_module)
+    with app_module.app.app_context():
+        from app import User, db
+        ana, loc = db.session.get(User, cena['ana']), fabrica.local()
+        endereco_antes = loc.endereco
+        try:
+            # Segunda-feira, 10h: a Ana está na rota das 07:00 às 15:00. A
+            # operação está sem endereço e sem supervisor ativo.
+            loc.endereco = ''
+            db.session.commit()
+            d = meu_dia.montar(ana, [loc], agora_utc=utc(SEGUNDA, '10:00'))
+            assert d['data'] == SEGUNDA.isoformat()
+            assert d['tem_escala_hoje'] is True and d['aviso'] is None and d['proximo'] is None
+            [op] = d['operacoes']
+            assert (op['local_id'], op['local']) == (loc.id, 'Shopping Centro')
+            assert [(h['rotulo'], h['turno'], h['inicio'], h['fim'], h['dia'], h['texto'])
+                    for h in op['horarios']] == [
+                ('Limpeza 2º andar — turno 1', '1º Turno', '07:00', '15:00',
+                 SEGUNDA.isoformat(), 'das 07:00 às 15:00')]
+            assert op['endereco'] == {'tem': False, 'texto': 'Endereço não cadastrado',
+                                      'acao': 'peça à gestão'}
+            assert op['supervisor'] == {
+                'tem': False, 'nomes': [], 'texto': 'Sem supervisor nesta operação',
+                'motivo': 'não há supervisor ativo ligado a esta operação',
+                'acao': 'Avise a gestão para ligar um supervisor a esta operação '
+                        '(Pessoas e acessos).'}
+            # Com o endereço no cadastro e um supervisor ligado à operação.
+            loc.endereco = 'Av. Brasil, 100 — Centro'
+            fabrica.pessoa(app_module, 'meudia.sup@trino.com', papel='supervisor',
+                           locais=['Shopping Centro'], nome='Sérgio Supervisor')
+            [op] = meu_dia.montar(ana, [loc], agora_utc=utc(SEGUNDA, '10:00'))['operacoes']
+            assert op['endereco'] == {'tem': True, 'texto': 'Av. Brasil, 100 — Centro',
+                                      'acao': None}
+            assert op['supervisor'] == {'tem': True, 'nomes': ['Sérgio Supervisor'],
+                                        'texto': 'Sérgio Supervisor', 'motivo': None,
+                                        'acao': None}
+            # Sábado: a rota é de segunda a sexta. A tela DIZ que não há escala
+            # hoje e qual é o próximo dia de trabalho — com o endereço e o
+            # supervisor da operação de lá.
+            sabado = SEGUNDA + timedelta(days=5)
+            d = meu_dia.montar(ana, [loc], agora_utc=utc(sabado, '10:00'))
+            assert d['tem_escala_hoje'] is False
+            assert d['proximo']['dia'] == (SEGUNDA + timedelta(days=7)).isoformat()
+            assert d['aviso'] == ('Você não está na escala de hoje. Seu próximo dia de '
+                                  'trabalho: 26/10/2026 (segunda-feira), das 07:00 às 15:00.')
+            [op] = d['operacoes']
+            assert op['horarios'] == [] and op['endereco']['tem'] and op['supervisor']['tem']
+            # A API da tela inicial entrega o mesmo bloco, do dia de hoje.
+            c = fabrica.entrar(app_module, 'ana.rota@trino.com')
+            m = c.get('/api/v1/campo/inicio').get_json()['meu_dia']
+            assert m['data'] == tempo.hoje().isoformat()
+            assert [o['local'] for o in m['operacoes']] == ['Shopping Centro']
+            assert m['operacoes'][0]['endereco']['texto'] == 'Av. Brasil, 100 — Centro'
+            assert m['operacoes'][0]['supervisor']['nomes'] == ['Sérgio Supervisor']
+            assert m['tem_escala_hoje'] is (tempo.hoje().isoweekday() <= 5)
+        finally:
+            db.session.rollback()
+            fabrica.local().endereco = endereco_antes
+            db.session.commit()
+
+
+def test_meu_dia_sem_escala_nenhuma_e_so_para_quem_esta_no_posto(app_module):
+    with app_module.app.app_context():
+        fabrica.pessoa(app_module, 'meudia.novo@trino.com', papel='asg', locais=[LOCAL_B])
+        fabrica.pessoa(app_module, 'meudia.gestor@trino.com', papel='pleno', locais=[LOCAL_B])
+    m = fabrica.entrar(app_module, 'meudia.novo@trino.com') \
+        .get('/api/v1/campo/inicio').get_json()['meu_dia']
+    # Sem escala nenhuma: a tela diz isso e a quem perguntar — e ainda mostra
+    # o endereço e o supervisor da operação da pessoa.
+    assert m['tem_escala_hoje'] is False and m['proximo'] is None
+    assert m['aviso'] == ('Você não está em nenhuma escala nos próximos 14 dias. '
+                          'Fale com o supervisor para saber o seu horário.')
+    assert [o['local'] for o in m['operacoes']] == [LOCAL_B]
+    for bloco in ('endereco', 'supervisor'):
+        assert m['operacoes'][0][bloco]['texto']
+    # A gestão tem as telas dela: sem "Meu dia".
+    d = fabrica.entrar(app_module, 'meudia.gestor@trino.com').get('/api/v1/campo/inicio')
+    assert d.get_json()['meu_dia'] is None
 
 
 # ── "Meu turno" (/api/v1/campo/turno) ─────────────────────────────────────

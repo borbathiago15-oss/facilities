@@ -116,6 +116,30 @@ def app_module():
             pass
 
 
+@pytest.fixture(autouse=True, scope='module')
+def ninguem_sobra_para_o_proximo_arquivo(app_module):
+    """Quem um arquivo de teste criou e deixou ativo sai de cena ao fim do
+    arquivo (28/12/2026).
+
+    O banco é um só por sessão. A pessoa ativa que sobra ligada a uma operação
+    semeada vira, para os arquivos seguintes, "o encarregado da operação"
+    (``facilities/responsavel.py``) e mais um destinatário de aviso: o teste
+    passava ou falhava conforme a ordem dos arquivos. Dentro do arquivo nada
+    muda — só quem nasceu DEPOIS do começo dele é desligado, no fim."""
+    from sqlalchemy import func
+    with app_module.app.app_context():
+        teto = app_module.db.session.query(func.max(app_module.User.id)).scalar() or 0
+    yield
+    with app_module.app.app_context():
+        sobra = app_module.User.query.filter(app_module.User.id > teto,
+                                             app_module.User.is_active.is_(True)).all()
+        for u in sobra:
+            u.is_active = False
+            u.clients = []
+        if sobra:
+            app_module.db.session.commit()
+
+
 @pytest.fixture(autouse=True)
 def clean_transactional_data(app_module):
     """Isola cada teste: apaga o que é lançado (mantém contratos e pessoas)."""
@@ -169,7 +193,8 @@ def clean_transactional_data(app_module):
                       + (PushInscricao, VerComoRegistro)):
             model.query.delete()
         app_module.app.extensions.pop('facilities_push', None)
-        Client.query.update({'contratante_id': None, 'estado_id': None, 'latitude': None,
+        Client.query.update({'contratante_id': None, 'contrato_id': None, 'estado_id': None,
+                             'de_teste': False, 'latitude': None,
                              'longitude': None, 'raio_gps_m': None,
                              'posicao_marcada_em': None, 'posicao_marcada_por': None})
         # A cadeia e o perfil cliente (Fase 2) também apontam para cadastros.

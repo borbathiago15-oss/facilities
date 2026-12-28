@@ -10,11 +10,26 @@
   recebe UM aviso por pessoa e dia. Dentro de galpão o GPS erra de 50 a 200 m:
   a precisão informada pelo celular entra a favor da pessoa (até 500 m).
 * Sem GPS (negado, desligado, sem resposta): aceita e marca "sem GPS".
+
+PRESENÇA (decisão do dono, 27/12/2026) — vale para a CHEGADA pelo QR da
+entrada e para o "Estou no posto", não para a execução do checklist:
+
+* Abrir o link ou o QR nunca registra presença: só o envio explícito.
+* O envio só CONFIRMA com a posição do celular: latitude e longitude reais,
+  dentro do raio da operação (a mesma régua de ``avaliar``).
+* Sem posição (negada, desligada, sem resposta), com posição imprecisa
+  (margem de erro acima de ``PRECISAO_MAX_M``) ou de fora do raio: nada é
+  confirmado. A pessoa lê o motivo e o que fazer (``para_confirmar``).
+* A operação sem posição marcada não tem raio para conferir: a presença é
+  aceita com a posição real do celular e fica marcada "operação sem posição
+  marcada" — nunca "no local".
+* O caminho sem localização que já existia — a gestão libera a chegada —
+  continua, escrito na tela como "sem localização".
 """
 import math
 from datetime import datetime, timedelta
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
 
 RAIO_PADRAO_M = 300
@@ -25,8 +40,15 @@ DENTRO = 'dentro'
 FORA = 'fora'
 SEM_GPS = 'sem_gps'
 SEM_REFERENCIA = 'sem_referencia'
-SITUACOES = {DENTRO: 'No local', FORA: 'Fora do local', SEM_GPS: 'Sem GPS',
-             SEM_REFERENCIA: 'Local sem posição marcada'}
+SITUACOES = {DENTRO: 'No local', FORA: 'Fora do local', SEM_GPS: 'Sem localização',
+             SEM_REFERENCIA: 'Operação sem posição marcada'}
+# Para confirmar presença, a margem de erro que o celular informa não pode
+# passar da folga que a régua já dá a favor da pessoa (``FOLGA_MAX_M``):
+# acima disso a posição é de antena de celular, não do aparelho.
+PRECISAO_MAX_M = FOLGA_MAX_M
+IMPRECISO = 'impreciso'       # só motivo de recusa: nunca é gravado
+# Como a tela escreve a chegada que a gestão liberou sem a leitura do QR.
+SEM_LOCALIZACAO = 'Sem localização'
 
 
 def distancia_m(lat1, lng1, lat2, lng2):
@@ -85,6 +107,47 @@ def gravar(registro, local, bruto):
     return situacao
 
 
+def _distancia(m):
+    return f'{m / 1000:.1f} km'.replace('.', ',') if m >= 1000 else f'{m} m'
+
+
+def para_confirmar(local, bruto, o_que='A presença'):
+    """A posição do celular serve para CONFIRMAR presença?
+
+    → ``(situação, distância, precisão, recusa)``. ``recusa`` é None quando
+    serve (``DENTRO``, ou ``SEM_REFERENCIA`` na operação sem posição marcada);
+    senão é ``{'gps': 'sem_gps' | 'impreciso' | 'fora', 'texto': motivo + o
+    que fazer}`` — pronto para a tela de quem está no posto."""
+    situacao, dist, prec = avaliar(local, bruto)
+    nome = getattr(local, 'name', None) or 'a operação'
+    if situacao == SEM_GPS:
+        negado = isinstance(bruto, dict) and str(bruto.get('erro') or '') == 'negado'
+        if negado:
+            motivo = 'o celular não deixou o aplicativo ver a localização'
+            acao = ('Nas configurações do aparelho, permita a localização para o Trino '
+                    'Facilities e tente de novo.')
+        else:
+            motivo = 'o celular não informou a localização'
+            acao = ('Ligue a localização (GPS) do aparelho, espere alguns segundos e tente '
+                    'de novo.')
+        return situacao, dist, prec, {
+            'gps': SEM_GPS, 'texto': f'{o_que} não foi confirmada: {motivo}. {acao}'}
+    if prec is not None and prec > PRECISAO_MAX_M:
+        return IMPRECISO, dist, prec, {
+            'gps': IMPRECISO,
+            'texto': (f'{o_que} não foi confirmada: a localização do celular veio imprecisa '
+                      f'(margem de erro de {_distancia(prec)}; o limite é '
+                      f'{_distancia(PRECISAO_MAX_M)}). Vá para perto de uma janela ou de uma '
+                      'área aberta, espere alguns segundos e tente de novo.')}
+    if situacao == FORA:
+        return situacao, dist, prec, {
+            'gps': FORA,
+            'texto': (f'{o_que} não foi confirmada: o celular está a {_distancia(dist)} de '
+                      f'{nome}, fora do raio de {_distancia(raio_do_local(local))}. Tente de '
+                      'novo de dentro da operação.')}
+    return situacao, dist, prec, None
+
+
 def texto(situacao, distancia=None):
     if situacao == FORA and distancia is not None:
         return f'Fora do local ({_km(distancia)})'
@@ -127,6 +190,10 @@ def avisar_fora(user, local, onde, agora_utc=None):
     titulo = f'Leitura fora do local: {user.name}'[:150]
     # O dia (local) da leitura vai na mensagem: é a chave do "um por dia",
     # também para a leitura que chega depois, guardada sem sinal.
+    # O "onde" não repete o nome da operação, que já vem antes dele
+    # (``nomes.sem_repetir``); o começo da frase fica como era, porque é a
+    # chave do "um por dia" na consulta abaixo.
+    onde = nomes.sem_repetir(local.name, onde) or onde
     mensagem = f'{tempo.local(agora_utc).strftime("%d/%m")} · {local.name} · {onde}'[:300]
     prefixo = mensagem.split(' · ', 2)[0] + f' · {local.name} · '
     destinos = set()

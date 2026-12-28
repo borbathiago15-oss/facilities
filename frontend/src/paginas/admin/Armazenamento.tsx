@@ -2,7 +2,8 @@
 // ocupam, o que passou do prazo e o arquivamento. Os números e as regras vêm
 // do servidor (facilities/arquivo_fotos/servico.py); aqui só se mostra e envia.
 import { type FormEvent, useState } from 'react';
-import { barras, diasValidos, fotos, porQueNaoComeca, progresso, resumoDoPrazo, tamanho } from './regras';
+import { plural } from '../../textos';
+import { barras, diasValidos, fotos, peso, porQueNaoComeca, progresso, resumoDoPrazo, SEM_TAMANHO, tamanho } from './regras';
 import type { Lote, PainelDoArmazenamento } from './tipos';
 
 type Props = {
@@ -13,6 +14,8 @@ type Props = {
 
 export function Armazenamento({ dados, salvarDias, arquivar }: Props) {
   const d = dados;
+  // Fotos sem tamanho anotado que ainda podem estar no dia a dia.
+  const semNoPrincipal = d.total.fotos > d.arquivadas.fora_do_principal ? d.total.sem_tamanho : 0;
   return (
     <section data-tela-pronta="armazenamento">
       <h1 className="h4 mb-1">Armazenamento de fotos</h1>
@@ -22,17 +25,19 @@ export function Armazenamento({ dados, salvarDias, arquivar }: Props) {
       </p>
 
       <div className="row g-3 mb-4">
-        <Numero titulo="Guardado ao todo" valor={tamanho(d.total.bytes)} detalhe={fotos(d.total.fotos)} />
-        <Numero titulo="No armazenamento do dia a dia" valor={tamanho(d.no_principal_bytes)}
+        <Numero titulo="Guardado ao todo" valor={peso(d.total.bytes, d.total.sem_tamanho)} detalhe={fotos(d.total.fotos)} />
+        <Numero titulo="No armazenamento do dia a dia" valor={peso(d.no_principal_bytes, semNoPrincipal)}
           detalhe="o que ainda ocupa espaço" />
         <Numero titulo="Já no arquivo" valor={tamanho(d.arquivadas.bytes)} detalhe={fotos(d.arquivadas.fotos)} />
-        <Numero titulo={`Com mais de ${d.dias} dias`} valor={tamanho(d.pendentes.bytes)}
+        <Numero titulo={`Com mais de ${d.dias} dias`} valor={peso(d.pendentes.bytes, d.pendentes.sem_tamanho)}
           detalhe={d.pendentes.fotos ? `${fotos(d.pendentes.fotos)} para arquivar` : 'nada para arquivar'} />
       </div>
       {d.total.sem_tamanho > 0 && (
         <p className="small text-muted">
-          {fotos(d.total.sem_tamanho)} (avisos do público e pedidos de material) não têm o tamanho
-          anotado e ficam fora das somas.
+          {plural(d.total.sem_tamanho, 'foto não tem', 'fotos não têm')} o tamanho anotado e
+          {d.total.sem_tamanho === 1 ? ' fica' : ' ficam'} fora das somas: as de avisos do público e de
+          pedidos de material (o sistema não guarda o tamanho delas) e registros antigos sem essa
+          informação. A tabela por mês também não conta as de avisos do público e de pedidos de material.
         </p>
       )}
 
@@ -45,7 +50,7 @@ export function Armazenamento({ dados, salvarDias, arquivar }: Props) {
           <PorMes meses={d.por_mes} />
         </div>
         <div className="col-12 col-lg-5">
-          <Locais locais={d.locais} />
+          <Operacoes operacoes={d.locais} temFotos={d.total.fotos > 0} />
         </div>
       </div>
 
@@ -242,7 +247,7 @@ function PorMes({ meses }: { meses: PainelDoArmazenamento['por_mes'] }) {
                     <div className="progress flex-grow-1" aria-hidden="true">
                       <div className="progress-bar" style={{ width: `${larguras[i]}%` }}></div>
                     </div>
-                    <span className="small text-nowrap">{tamanho(m.bytes)}</span>
+                    <span className="small text-nowrap">{m.fotos && !m.bytes ? SEM_TAMANHO : tamanho(m.bytes)}</span>
                   </div>
                 </td>
               </tr>
@@ -254,17 +259,19 @@ function PorMes({ meses }: { meses: PainelDoArmazenamento['por_mes'] }) {
   );
 }
 
-function Locais({ locais }: { locais: PainelDoArmazenamento['locais'] }) {
+function Operacoes({ operacoes, temFotos }: { operacoes: PainelDoArmazenamento['locais']; temFotos: boolean }) {
   return (
     <div className="card h-100">
       <div className="card-body">
-        <h2 className="h6">Locais com mais fotos</h2>
-        {locais.length === 0 ? (
-          <p className="text-muted mb-0">Ainda não há fotos guardadas.</p>
+        <h2 className="h6">Operações com mais fotos</h2>
+        {operacoes.length === 0 ? (
+          <p className="text-muted mb-0">
+            {temFotos ? 'Nenhuma foto com o tamanho anotado para comparar as operações.' : 'Ainda não há fotos guardadas.'}
+          </p>
         ) : (
           <table className="table table-sm mb-0">
             <tbody>
-              {locais.map((l) => (
+              {operacoes.map((l) => (
                 <tr key={l.local}><td>{l.local}</td><td className="text-end text-nowrap">{tamanho(l.bytes)}</td></tr>
               ))}
             </tbody>

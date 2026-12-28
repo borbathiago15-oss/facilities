@@ -210,6 +210,7 @@ export type DadosDoRelatorio = {
       lista_em_aberto: {
         titulo: string; referencia: string; prioridade: string; descricao: string; anterior: boolean;
         ultima_tentativa: string; turno: string; passagens: number; dias: number;
+        desde?: string | null;
       }[];
     };
     ocorrencias: {

@@ -10,6 +10,13 @@
 * O QR da entrada não pôde ser lido (etiqueta rasgada, celular sem câmera)?
   A gestão LIBERA a chegada da pessoa no dia (``liberar``), marcada
   ``com_camera=False`` e com quem liberou.
+* Presença só com localização (decisão do dono, 27/12/2026): abrir o link do
+  QR não registra nada — só o envio explícito (``registrar``), e só com a
+  posição do celular válida (``gps.para_confirmar``: latitude e longitude
+  reais, dentro do raio da operação). Sem posição, imprecisa ou de fora do
+  raio, a chegada NÃO é registrada: a pessoa lê o motivo e o que fazer. O
+  caminho sem localização é o que já existia — a gestão libera —, e a tela o
+  escreve como "sem localização", nunca como "no local".
 
 O commit é sempre de quem chama.
 """
@@ -32,7 +39,7 @@ def _carteira(user, client_id):
     from facilities.core.acesso import allowed_client_ids_or_none
     permitidos = allowed_client_ids_or_none(user)
     if permitidos is not None and client_id not in permitidos:
-        raise _regra('Este local não está entre os seus.', 403)
+        raise _regra('Esta operação não está entre as suas.', 403)
 
 
 # Quanto antes de o turno começar a chegada já vale para ele (quem chega
@@ -124,31 +131,63 @@ def _gravar(user_id, ponto, dia, chegou_em, com_camera, liberada_por=None):
     return c, True
 
 
+# O que a recusa por falta de localização diz depois do motivo: o caminho
+# que já existe, com o nome que ele tem na tela da gestão.
+SE_NAO_DER = (' Se não der, peça ao seu supervisor para liberar a sua chegada: ela fica '
+              'registrada como "sem localização".')
+SEM_LOCALIZACAO = 'sem_localizacao'       # a marca que o aplicativo lê na recusa
+
+
 def registrar(user, ponto, agora_utc=None, com_camera=True, gps_bruto=None):
-    """A pessoa leu o QR da entrada. → (chegada, nova)
+    """A pessoa confirmou a chegada pelo QR da entrada. → (chegada, nova)
 
     ``agora_utc`` é a hora da leitura (o selo do servidor, quando houver);
     ``gps_bruto``, a posição do celular naquele instante (``rotas.gps``).
+
+    Só registra com a posição válida (``gps.para_confirmar``). Sem ela, a
+    recusa (409, ``motivo='sem_localizacao'``) leva o motivo, o que fazer e,
+    em ``extra['gps']``, qual foi o caso: 'sem_gps', 'impreciso' ou 'fora'.
+    Quem já chegou hoje e lê de novo recebe a mesma chegada: nada novo é
+    registrado, então nada é conferido de novo.
     """
     from facilities.rotas.servico import PERFIS_QUE_EXECUTAM
     agora_utc = agora_utc or datetime.utcnow()
     if ponto is None or not ponto.is_active:
         raise _regra('QR não reconhecido. Leia a etiqueta da entrada de novo.', 404)
     if not ponto.entrada_do_local:
-        raise _regra('Este QR não é o da entrada do local. Leia a etiqueta da entrada '
-                     'para confirmar a chegada.', 409, codigo_app='nao_e_entrada')
+        raise _regra('Este QR não é o da entrada. Leia a etiqueta da entrada para '
+                     'confirmar a chegada.', 409, codigo_app='nao_e_entrada')
     _carteira(user, ponto.client_id)
     if user._effective_role() not in PERFIS_QUE_EXECUTAM:
         raise _regra('Seu perfil não registra chegada.', 403)
     dia = tempo.local(agora_utc).date()
+    ja = no_dia(user.id, ponto.client_id, dia)
+    if ja is not None:
+        return ja, False
+    from facilities.core.models import Client
+    from facilities.rotas import gps
+    local = db.session.get(Client, ponto.client_id)
+    situacao, dist, prec, recusa = gps.para_confirmar(local, gps_bruto, 'A chegada')
+    if recusa:
+        raise _regra(recusa['texto'] + SE_NAO_DER, 409, codigo_app=SEM_LOCALIZACAO,
+                     extra={'gps': recusa['gps']})
     c, nova = _gravar(user.id, ponto, dia, agora_utc, bool(com_camera))
     if nova:
-        from facilities.core.models import Client
-        from facilities.rotas import gps
-        local = db.session.get(Client, ponto.client_id)
-        if gps.gravar(c, local, gps_bruto) == gps.FORA:
-            gps.avisar_fora(user, local, f'chegada ({ponto.nome})', agora_utc)
+        c.gps_situacao, c.gps_distancia_m, c.gps_precisao_m = situacao, dist, prec
     return c, nova
+
+
+def avisar_tentativa_de_fora(user, ponto, agora_utc=None):
+    """A chegada recusada porque o celular estava FORA do raio: quem
+    supervisiona a operação fica sabendo (um aviso por pessoa e dia, a mesma
+    regra de ``gps.avisar_fora``). É chamada por quem recebeu a recusa, depois
+    de desfazer a transação — o aviso não pode sumir junto com ela."""
+    from facilities import nomes
+    from facilities.core.models import Client
+    from facilities.rotas import gps
+    local = db.session.get(Client, ponto.client_id)
+    return gps.avisar_fora(user, local, f'chegada não confirmada ({nomes.onde(ponto)})',
+                           agora_utc)
 
 
 def liberar(gestor, user, local, dia=None, agora_utc=None):
@@ -166,10 +205,10 @@ def liberar(gestor, user, local, dia=None, agora_utc=None):
     try:
         _carteira(user, local.id)
     except Exception:
-        raise _regra('Esta pessoa não trabalha neste local.')
+        raise _regra('Esta pessoa não trabalha nesta operação.')
     ponto = ponto_de_entrada(local.id)
     if ponto is None:
-        raise _regra('Este local não tem ponto de entrada: a chegada não é exigida aqui.', 409)
+        raise _regra('Esta operação não tem ponto de entrada: a chegada não é exigida aqui.', 409)
     dia = dia or tempo.local(agora_utc).date()
     return _gravar(user.id, ponto, dia, agora_utc, False, liberada_por=gestor.id)
 

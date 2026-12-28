@@ -8,9 +8,10 @@
 // As ações vão para as APIs de sempre (/passagem-de-turno/api/areas e
 // /api/configuracoes) e o "Criar modelos" para o formulário de sempre
 // (/passagem-de-turno/modelos-prontos), cujo recado chega pela API.
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { enviarBruto } from '../api';
+import { Confirmacao, PerguntaComTexto } from '../Confirmacao';
 import {
   avisoDeUso, avisoDoModeloSalvo, type LinhaDePergunta, linhaDaPergunta, mover, nModelos, opcoesDoTipo,
   perguntasParaSalvar,
@@ -32,61 +33,96 @@ function Remover({ onClick }: { onClick: () => void }) {
   );
 }
 
+// A pergunta aberta nas áreas (uma por vez), sempre na própria tela.
+type NasAreas = { qual: 'nova' } | { qual: 'renomear' | 'desativar'; id: number } | null;
+
 function Areas({ areas, cliente }: { areas: AreaDoContrato[]; cliente: number }) {
-  const chamarArea = (url: string, metodo: string, corpo: unknown) => {
+  const [aberta, setAberta] = useState<NasAreas>(null);
+  const [erro, setErro] = useState<{ onde: number | 'nova'; texto: string } | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const abrir = (qual: NasAreas) => { setErro(null); setAberta(qual); };
+  const chamarArea = (onde: number | 'nova', url: string, metodo: string, corpo: unknown) => {
+    setErro(null);
+    setOcupado(true);
+    const falhou = (texto: string) => {
+      setErro({ onde, texto });
+      setOcupado(false);
+      // A confirmação fecha (o recado fica embaixo da área); o campo com o
+      // nome continua aberto, com o que foi digitado.
+      setAberta((x) => (x?.qual === 'desativar' ? null : x));
+    };
     enviarBruto(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
       .then((r) => r.json().then((x) => ({ ok: r.ok, x })))
       .then((res) => {
-        if (!res.ok) { window.alert(res.x.error || 'Não foi possível salvar a área.'); return; }
+        if (!res.ok) { falhou(res.x.error || 'Não foi possível salvar a área.'); return; }
         window.location.reload();
-      }).catch(() => window.alert('Falha de rede.'));
+      }).catch(() => falhou('Falha de rede: a área não foi salva. Confira a internet e tente de novo.'));
   };
-  const novaArea = () => {
-    let nome = window.prompt('Nome da área (ex.: Limpeza, Portaria, Manutenção predial):');
-    if (nome === null) return;
-    nome = nome.trim();
-    if (!nome) return;
-    chamarArea('/passagem-de-turno/api/areas', 'POST', { client_id: cliente, nome });
-  };
-  const renomear = (a: AreaDoContrato) => {
-    let nome = window.prompt('Novo nome da área:', a.nome);
-    if (nome === null) return;
-    nome = nome.trim();
-    if (!nome || nome === a.nome) return;
-    chamarArea('/passagem-de-turno/api/areas/' + a.id, 'PUT', { nome });
-  };
-  // Desativar NÃO apaga: a área some dos seletores e continua amparando as
-  // passagens já lançadas por ela.
-  const alternar = (a: AreaDoContrato) => {
-    if (a.ativo && a.modelos &&
-        !window.confirm('A área "' + a.nome + '" ampara ' + nModelos(a.modelos) +
-          '. Desativar esconde a área de quem lança; o que ' +
-          'já foi lançado continua no histórico. Continuar?')) {
+  const erroDe = (onde: number | 'nova') => (erro && erro.onde === onde ? erro.texto : null);
+  const novaArea = (nome: string) => chamarArea('nova', '/passagem-de-turno/api/areas', 'POST', { client_id: cliente, nome });
+  const renomear = (a: AreaDoContrato, nome: string) => {
+    if (nome === a.nome) {
+      setErro({ onde: a.id, texto: 'Este já é o nome da área. Escreva o novo nome ou toque em Cancelar.' });
       return;
     }
-    chamarArea('/passagem-de-turno/api/areas/' + a.id, 'PUT', { ativo: !a.ativo });
+    chamarArea(a.id, '/passagem-de-turno/api/areas/' + a.id, 'PUT', { nome });
+  };
+  const gravarSituacao = (a: AreaDoContrato) =>
+    chamarArea(a.id, '/passagem-de-turno/api/areas/' + a.id, 'PUT', { ativo: !a.ativo });
+  // Desativar NÃO apaga: a área some dos seletores e continua amparando as
+  // passagens já lançadas por ela. Com modelos, pergunta antes.
+  const alternar = (a: AreaDoContrato) => {
+    if (a.ativo && a.modelos) { abrir({ qual: 'desativar', id: a.id }); return; }
+    setAberta(null);
+    gravarSituacao(a);
   };
   return (
     <div className="card shadow-sm border-0 mb-3" id="cfg-areas-card">
       <div className="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
         <span>Áreas deste contrato</span>
-        <button className="btn btn-sm btn-outline-primary" type="button" data-acao="novaArea" onClick={novaArea}>
+        <button className="btn btn-sm btn-outline-primary" type="button" data-acao="novaArea"
+          disabled={ocupado || aberta?.qual === 'nova'} onClick={() => abrir({ qual: 'nova' })}>
           <i className="bi bi-plus"></i> Nova área</button>
       </div>
       <div className="card-body">
+        {aberta?.qual === 'nova' && (
+          <PerguntaComTexto pergunta="Nome da área (ex.: Limpeza, Portaria, Manutenção predial):"
+            falta="Escreva o nome da área." ocupado={ocupado} erro={erroDe('nova')}
+            aoEnviar={novaArea} aoCancelar={() => abrir(null)} />
+        )}
         <div className="ar-lista" id="cfg-areas">
-          {areas.length ? areas.map((a) => (
-            <div className={'ar-item' + (a.ativo ? '' : ' off')} key={a.id}>
-              <span className="ar-nome">{a.nome}</span>
-              <span className="ar-meta">{nModelos(a.modelos)}</span>
-              <span className="ar-acoes">
-                <button type="button" className="btn btn-sm btn-link p-0" data-acao="renomearArea"
-                  onClick={() => renomear(a)}>renomear</button>
-                <button type="button" className="btn btn-sm btn-link p-0" data-acao="alternarArea"
-                  onClick={() => alternar(a)}>{a.ativo ? 'desativar' : 'reativar'}</button>
-              </span>
-            </div>
-          )) : <div className="text-muted small">Nenhuma área cadastrada. Sem área, o contrato tem uma passagem só.</div>}
+          {areas.length ? areas.map((a) => {
+            const renomeando = aberta?.qual === 'renomear' && aberta.id === a.id;
+            const desativando = aberta?.qual === 'desativar' && aberta.id === a.id;
+            return (
+              <Fragment key={a.id}>
+                <div className={'ar-item' + (a.ativo ? '' : ' off')}>
+                  <span className="ar-nome">{a.nome}</span>
+                  <span className="ar-meta">{nModelos(a.modelos)}</span>
+                  <span className="ar-acoes">
+                    <button type="button" className="btn btn-sm btn-link p-0" data-acao="renomearArea"
+                      disabled={ocupado || renomeando} onClick={() => abrir({ qual: 'renomear', id: a.id })}>renomear</button>
+                    <button type="button" className="btn btn-sm btn-link p-0" data-acao="alternarArea"
+                      disabled={ocupado || desativando} onClick={() => alternar(a)}>{a.ativo ? 'desativar' : 'reativar'}</button>
+                  </span>
+                </div>
+                {renomeando && (
+                  <PerguntaComTexto pergunta="Novo nome da área:" inicial={a.nome} falta="Escreva o nome da área."
+                    ocupado={ocupado} erro={erroDe(a.id)} aoEnviar={(nome) => renomear(a, nome)}
+                    aoCancelar={() => abrir(null)} />
+                )}
+                {desativando && (
+                  <Confirmacao sim="Sim, desativar" ocupado={ocupado}
+                    pergunta={'A área "' + a.nome + '" ampara ' + nModelos(a.modelos) +
+                      '. Desativar esconde a área de quem lança; o que já foi lançado continua no histórico. Continuar?'}
+                    aoConfirmar={() => gravarSituacao(a)} aoCancelar={() => abrir(null)} />
+                )}
+                {!renomeando && erroDe(a.id) && (
+                  <div className="alert alert-danger small py-1 px-2 mb-0" role="alert">{erroDe(a.id)}</div>
+                )}
+              </Fragment>
+            );
+          }) : <div className="text-muted small">Nenhuma área cadastrada. Sem área, o contrato tem uma passagem só.</div>}
         </div>
         <div className="small text-muted mt-2">
           Cada área tem o seu modelo de passagem. O encarregado é do contrato e
@@ -102,17 +138,19 @@ function Areas({ areas, cliente }: { areas: AreaDoContrato[]; cliente: number })
  * o de sempre (ele redireciona); a tela se refaz e mostra o recado dele. */
 function Prontos({ dados }: { dados: DadosDaConfiguracao }) {
   const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
   const enviar = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
+    setErro(null);
     setOcupado(true);
+    const falhou = (texto: string) => { setErro(texto); setOcupado(false); };
     enviarBruto(dados.links.modelos_prontos, { method: 'POST', body: new FormData(ev.currentTarget), redirect: 'manual' })
       .then((r) => {
         if (r.type === 'opaqueredirect' || r.ok) { window.location.reload(); return; }
         return r.json().catch(() => ({})).then((x: { error?: string }) => {
-          setOcupado(false);
-          window.alert(x.error || 'Não foi possível criar os modelos. Recarregue a página e tente de novo.');
+          falhou(x.error || 'Não foi possível criar os modelos. Recarregue a página e tente de novo.');
         });
-      }, () => { setOcupado(false); window.alert('Falha de rede.'); });
+      }, () => falhou('Falha de rede: os modelos não foram criados. Confira a internet e tente de novo.'));
   };
   return (
     <details className="card shadow-sm border-0 mb-3" id="cfg-prontos" open={!dados.configs.length}>
@@ -128,6 +166,7 @@ function Prontos({ dados }: { dados: DadosDaConfiguracao }) {
           ))}
         </div>
         <button className="btn btn-outline-primary btn-sm" type="submit" disabled={ocupado}>Criar modelos</button>
+        {erro && <div className="alert alert-danger small mt-2 mb-0" role="alert">{erro}</div>}
       </form>
     </details>
   );
@@ -156,8 +195,13 @@ function Editor({ dados }: { dados: DadosDaConfiguracao }) {
   const [f, setF] = useState(() => formulario(inicial, ''));
   const mudar = <K extends keyof typeof f>(campo: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [campo]: v }));
 
-  const abrirModelo = (m: Modelo) => { setEditando(m); setF(formulario(m, f.area)); };
+  // O que impediu de salvar aparece junto do botão; o que foi digitado fica.
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+
+  const abrirModelo = (m: Modelo) => { setEditando(m); setF(formulario(m, f.area)); setErro(null); };
   const novoModelo = () => {
+    setErro(null);
     setEditando(null);
     setF(formulario(null, f.area));
     setTimeout(() => nomeRef.current?.focus(), 0);
@@ -171,10 +215,10 @@ function Editor({ dados }: { dados: DadosDaConfiguracao }) {
 
   const salvar = () => {
     const nome = f.nome.trim();
-    if (!nome) { window.alert('Informe o nome do modelo.'); return; }
+    if (!nome) { setErro('Informe o nome do modelo.'); return; }
     const turnos = f.turnos.map((v) => ({ nome: v.nome.trim() })).filter((x) => x.nome);
-    const { perguntas, erro } = perguntasParaSalvar(f.perguntas);
-    if (erro) { window.alert(erro); return; }
+    const { perguntas, erro: nasPerguntas } = perguntasParaSalvar(f.perguntas);
+    if (nasPerguntas) { setErro(nasPerguntas); return; }
     const ocorrencias = f.ocorrencias.map((v) => ({ nome: v.nome.trim() })).filter((x) => x.nome);
     const corpo = {
       client_id: cliente, nome,
@@ -184,12 +228,15 @@ function Editor({ dados }: { dados: DadosDaConfiguracao }) {
       turnos, perguntas, tipos_ocorrencia: ocorrencias,
     };
     const url = editando ? '/passagem-de-turno/api/configuracoes/' + editando.id : '/passagem-de-turno/api/configuracoes';
+    setErro(null);
+    setSalvando(true);
+    const falhou = (texto: string) => { setErro(texto); setSalvando(false); };
     enviarBruto(url, {
       method: editando ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
     }).then((r) => r.json().then((x) => ({ ok: r.ok, x }), () => ({ ok: false, x: {} as { error?: string; id?: number; nome?: string } })))
       .then((res) => {
         if (!res.ok) {
-          window.alert(res.x.error || 'O modelo não foi salvo. Recarregue a página e tente de novo.');
+          falhou(res.x.error || 'O modelo não foi salvo. Recarregue a página e tente de novo.');
           return;
         }
         // A tela recarrega no topo: o recado fica para a próxima página.
@@ -197,7 +244,7 @@ function Editor({ dados }: { dados: DadosDaConfiguracao }) {
           sessionStorage.setItem('fc-aviso', JSON.stringify({ texto: avisoDoModeloSalvo(res.x.nome || nome), tipo: 'success' }));
         } catch { /* sem sessionStorage (aba privada): salva sem o recado */ }
         window.location.assign(dados.links.aqui + '?client_id=' + cliente + '&editar=' + res.x.id);
-      }, () => window.alert('Sem conexão: o modelo não foi salvo. Tente de novo quando o sinal voltar.'));
+      }, () => falhou('Sem conexão: o modelo não foi salvo. Tente de novo quando o sinal voltar.'));
   };
 
   return (
@@ -358,10 +405,12 @@ function Editor({ dados }: { dados: DadosDaConfiguracao }) {
           </div>
         </div>
 
+        {erro && <div className="alert alert-danger mt-3 mb-0" role="alert" data-testid="cfg-erro">{erro}</div>}
         <div className="mt-3 d-flex justify-content-between align-items-center">
           <span className="cf-aviso" id="cfg-editando">
             {editando ? 'Editando: ' + (editando.nome || '') : 'Novo modelo — ainda não salvo.'}</span>
-          <button className="btn btn-primary px-4" type="button" data-acao="saveConfig" onClick={salvar}>Salvar modelo</button>
+          <button className="btn btn-primary px-4" type="button" data-acao="saveConfig" disabled={salvando}
+            onClick={salvar}>Salvar modelo</button>
         </div>
       </div>
     </div>

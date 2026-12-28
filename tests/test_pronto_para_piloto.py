@@ -37,7 +37,7 @@ def test_item_nao_conforme_abre_um_chamado_com_as_fotos(app_module, cena):
         # Bloco do técnico (22/10/2026): UM chamado por execução, ligado a ela.
         ch = Chamado.query.filter_by(origem=ORIGEM_EXECUCAO, origem_id=ex.id).one()
         assert {nc.chamado_id for nc in ncs} == {ch.id}
-        assert ch.titulo == 'Porta do banheiro · 2 item(ns) com problema'
+        assert ch.titulo == 'Porta do banheiro: 2 itens com problema'
         assert 'Papel higiênico reposto?' in ch.descricao and 'Mictórios' in ch.descricao
         anexos = ChamadoAnexo.query.filter_by(chamado_id=ch.id).all()
         assert len(anexos) == 1 and anexos[0].momento == 'antes'

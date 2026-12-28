@@ -3,7 +3,8 @@
 * sem login, o QR abre o formulário; enviar cria a ocorrência sem dado
   pessoal e leva ao acompanhamento;
 * vai para quem está na rota do ponto agora (e o supervisor); sem ninguém
-  escalado, para supervisor e coordenador;
+  na rota, o dono é o encarregado da operação (regra única do responsável,
+  27/12/2026), e o supervisor e o coordenador acompanham, avisados;
 * prazo: o do cliente; sem configuração, o SLA padrão da categoria (teste
   de estresse, 27/12/2026 — antes ficava sem prazo);
 * a equipe atende e resolve; quem é de fora não mexe;
@@ -15,6 +16,7 @@ import pytest
 
 from facilities import tempo
 from tests import fabrica
+from tests.test_chamados import so_resolvem
 from tests.test_rotas_servico import _png
 
 
@@ -30,6 +32,10 @@ def cena(app_module):
         ids['coord'] = fabrica.pessoa(app_module, 'coord.qr@trino.com', 'pleno',
                                       locais=['Shopping Centro'])
         db.session.commit()
+        # A encarregada da operação é só a Ana: quem resolve o aviso sem
+        # ninguém na rota é o encarregado mais antigo da operação, e o banco
+        # é um só por rodada (sobra de outro arquivo mudaria o dono).
+        so_resolvem(ids['local'], ids['ana'])
     return ids
 
 
@@ -67,10 +73,16 @@ def test_publico_abre_sem_login_e_acompanha(app_module, cena):
 
 
 def test_sem_escalado_avisa_supervisor_e_coordenador(app_module, cena):
+    from facilities.rotas.models import OcorrenciaPublica
     _enviar(app_module, cena['qr'])
+    # A supervisão segue avisada (acompanha); o DONO do aviso é quem resolve:
+    # sem ninguém na rota, a encarregada da operação — que também é avisada
+    # (regra única do responsável, 27/12/2026, ``facilities.responsavel``).
     assert _avisos(app_module, cena['sup']) == ['Checar aviso: Local sujo']
     assert _avisos(app_module, cena['coord']) == ['Checar aviso: Local sujo']
-    assert _avisos(app_module, cena['ana']) == []
+    assert _avisos(app_module, cena['ana']) == ['Checar aviso: Local sujo']
+    with app_module.app.app_context():
+        assert OcorrenciaPublica.query.one().responsavel_id == cena['ana']
 
 
 def test_com_rota_agora_avisa_quem_esta_nela_e_o_supervisor(app_module, cena):

@@ -73,7 +73,7 @@ def test_eu_traz_pessoa_menu_e_csrf(app_module):
     assert d['nome'] == 'Bruna Lima' and d['primeiro_nome'] == 'Bruna'
     assert d['papel'] == 'supervisor' and d['cliente'] is False and d['csrf']
     rotulos = [i['rotulo'] for g in d['menu'] for i in g['itens']]
-    assert 'Rotina dos locais' in rotulos and 'Pessoas e acessos' not in rotulos
+    assert 'Rotina das operações' in rotulos and 'Pessoas e acessos' not in rotulos
     assert '@' not in r.get_data(as_text=True)           # nenhum e-mail sai daqui
     # O menu, item por item (o que este perfil vê, na ordem da tela) — e cada
     # um leva à tela nova.
@@ -82,7 +82,7 @@ def test_eu_traz_pessoa_menu_e_csrf(app_module):
         ('/novo/', 'Início'), ('/novo/painel', 'Painel'), ('/novo/relatorios/', 'Relatórios'),
         ('/novo/demandas/', 'Demandas'), ('/novo/cobrancas/', 'Cobranças do cliente'),
         ('/novo/chamados/', 'Chamados'), ('/novo/passagem-de-turno/', 'Passagem de turno'),
-        ('/novo/rotas/', 'Rotina dos locais'), ('/novo/materiais/', 'Materiais e estoque'),
+        ('/novo/rotas/', 'Rotina das operações'), ('/novo/materiais/', 'Materiais e estoque'),
         ('/novo/app', 'Aplicativo de campo')]
     # O mesmo menu das páginas que ficaram no servidor (a tela antiga do
     # Início agora só redireciona; a de erro ainda desenha o ``_menu.html``).
@@ -134,3 +134,81 @@ def test_envio_sem_csrf_e_recusado(app_module, auth_client):
         assert r.status_code == 400 and r.is_json and 'Recarregue' in r.get_json()['error']
     finally:
         app_module.app.config['WTF_CSRF_ENABLED'] = False
+
+
+# ── "Ver como": a faixa não some na tela sem acesso (27/12/2026) ───────────
+
+PAGINA = {'Accept': 'text/html'}
+
+
+def test_faixa_do_ver_como_fica_na_pagina_de_erro_e_diz_quem_nao_tem_acesso(app_module,
+                                                                           auth_client, compilado):
+    """A página de erro é do servidor (Jinja), e a faixa do modo só existia no
+    React: na tela a que a pessoa vista não tem acesso, a faixa sumia. Agora
+    ela fica, diz que a PESSOA não tem acesso e traz a saída."""
+    with app_module.app.app_context():
+        sup = fabrica.pessoa(app_module, 'vc.faixa.sup@trino.com', 'supervisor',
+                             nome='Sílvia Supervisora', locais=['Shopping Centro'])
+        outra = fabrica.local('Hospital Norte').id
+    # A equipe de uma operação que não é dela: a tela recusa com a página 403.
+    tela_do_admin = f'/novo/equipes/locais/{outra}'
+    # Fora do modo, a página de erro não tem faixa — nem para a própria
+    # supervisora, quando abre uma tela que não é dela.
+    dela = fabrica.entrar(app_module, 'vc.faixa.sup@trino.com')
+    r = dela.get(tela_do_admin, headers=PAGINA)
+    html = r.get_data(as_text=True)
+    assert r.status_code == 403 and 'data-faixa-ver-como' not in html
+    assert 'fc-em-ver-como' not in html and 'js/ver-como.js' not in html
+    r = auth_client.get('/pagina-que-nao-existe', headers=PAGINA)
+    assert r.status_code == 404 and 'data-faixa-ver-como' not in r.get_data(as_text=True)
+
+    fabrica.enviar(auth_client, f'/api/v1/admin/usuarios/{sup}/ver-como')
+    try:
+        r = auth_client.get(tela_do_admin, headers=PAGINA)
+        html = r.get_data(as_text=True)
+        assert r.status_code == 403
+        # A faixa, com o mesmo desenho da das telas novas (a mesma classe).
+        assert '<div class="fc-ver-como" role="region" aria-label="Modo Ver como"' in html
+        assert 'fc-em-ver-como' in html
+        faixa = re.search(r'<div class="fc-ver-como".*?</div>', html, re.S).group(0)
+        texto = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', faixa)).strip()
+        assert ('você (Administrador) está vendo o sistema como Sílvia Supervisora (Supervisor)'
+                in texto)
+        assert 'Só para ver: os envios ficam bloqueados.' in texto
+        # O motivo e a ação, dentro da faixa.
+        assert 'Sílvia Supervisora não tem acesso a esta tela.' in texto
+        assert 'Volte ao início ou saia do Ver como' in texto
+        assert 'Voltar ao início' in texto and 'Voltar ao Administrador' in texto
+        assert 'data-sair-do-ver-como="/api/v1/ver-como/sair"' in faixa
+        # O botão funciona sem script embutido (a CSP não muda): um arquivo do site.
+        assert '<script src="/static/js/ver-como.js"></script>' in html
+        assert re.findall(r'<script\b[^>]*>([^<]+)</script>', html) == []
+        assert "script-src 'self'" in r.headers['Content-Security-Policy']
+        # Erro que não é falta de acesso: a faixa fica, sem o aviso de acesso.
+        r = auth_client.get('/pagina-que-nao-existe', headers=PAGINA)
+        html = r.get_data(as_text=True)
+        assert r.status_code == 404 and 'data-faixa-ver-como' in html
+        assert 'não tem acesso a esta tela' not in html
+        assert 'Voltar ao Administrador' in html
+    finally:
+        saida = fabrica.enviar(auth_client, '/api/v1/ver-como/sair')
+    assert saida['destino'] == '/novo/admin/usuarios'
+    # De volta ao administrador, a página de erro volta a não ter faixa.
+    r = auth_client.get('/pagina-que-nao-existe', headers=PAGINA)
+    assert r.status_code == 404 and 'data-faixa-ver-como' not in r.get_data(as_text=True)
+
+
+def test_faixa_do_ver_como_diz_quando_os_envios_valem(app_module, auth_client, compilado):
+    with app_module.app.app_context():
+        asg = fabrica.pessoa(app_module, 'vc.faixa.asg@trino.com', 'encarregado',
+                             nome='Ana ASG', locais=['Shopping Centro'])
+        outra = fabrica.local('Hospital Norte').id
+    fabrica.enviar(auth_client, f'/api/v1/admin/usuarios/{asg}/ver-como', {'agir': '1'})
+    try:
+        r = auth_client.get(f'/novo/equipes/locais/{outra}', headers=PAGINA)
+        html = r.get_data(as_text=True)
+        assert r.status_code == 403
+        assert 'Os envios valem: o que você enviar fica gravado em nome de Ana ASG.' in html
+        assert 'Ana ASG não tem acesso a esta tela.' in html
+    finally:
+        fabrica.enviar(auth_client, '/api/v1/ver-como/sair')

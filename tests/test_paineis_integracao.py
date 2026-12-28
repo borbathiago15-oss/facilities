@@ -118,10 +118,12 @@ def test_painel_por_perfil(app_module, cena):
     coord = fabrica.entrar(app_module, 'coord.pn@trino.com')
     d = fabrica.ler(coord, '/api/v1/painel')
     assert d['linhas'] == [linha]
-    # A gestão vê agrupado por cliente, com a nota média de cada um.
-    assert d['grupos'] == [{'cliente': 'Grupo GL', 'media': '—', 'linhas': [linha]}]
-    assert d['indicadores'] == ['Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes',
-                                'Chamados no prazo']
+    # A gestão vê agrupado por cliente, com a nota média de cada um — sem
+    # nota nenhuma a média é "Sem dados" (não zero, não traço).
+    assert d['grupos'] == [{'cliente': 'Grupo GL', 'media': 'Sem dados', 'linhas': [linha]}]
+    assert d['resumo']['media'] == 'Sem dados'
+    assert d['indicadores'] == ['Aderência à rota', 'Avisos pelo QR no prazo',
+                                'Visitas conformes', 'Chamados no prazo']
     sup = fabrica.entrar(app_module, 'sup.pn@trino.com')
     r = sup.get('/api/v1/painel')
     d = r.get_json()
@@ -147,6 +149,183 @@ def test_painel_por_perfil(app_module, cena):
         return [i['url'] for g in fabrica.ler(c, '/api/v1/eu')['menu'] for i in g['itens']]
     assert ('Painel', '/novo/painel') in atalhos(coord) and '/novo/painel' in menu(coord)
     assert 'Painel' not in [nome for nome, _ in atalhos(enc)] and '/novo/painel' not in menu(enc)
+
+
+# ── Teste de persona (27/12/2026): o que o painel soma e compara ──────────
+
+def test_operacao_de_teste_fica_fora_do_painel_e_a_tela_diz_quantas(app_module, cena,
+                                                                  auth_client):
+    """A operação de teste ou de estresse não entra na nota média, nas faixas
+    nem na tendência (``facilities.de_teste``); o painel e o cumprimento do
+    SLA dizem quantas ficaram de fora, e a lista dos relatórios põe o selo."""
+    from app import db
+    from facilities import de_teste
+    c = auth_client
+    antes = fabrica.ler(c, '/api/v1/painel')
+    assert antes['de_teste_fora'] == 0
+    assert 'Hospital Norte' in [x['local'] for x in antes['linhas']]
+    with app_module.app.app_context():
+        fabrica.local('Hospital Norte').de_teste = True
+        db.session.commit()
+    d = fabrica.ler(c, '/api/v1/painel')
+    assert d['de_teste_fora'] == 1
+    assert 'Hospital Norte' not in str(d)
+    assert len(d['linhas']) == len(antes['linhas']) - 1
+    # O que era "Sem dados" da operação de teste sai também da contagem.
+    assert d['resumo']['sem_dado'] == antes['resumo']['sem_dado'] - 1
+    sla = fabrica.ler(c, '/api/v1/relatorios/sla')
+    assert sla['de_teste_fora'] == 1
+    # A operação de teste continua com o relatório dela, marcado com o selo.
+    selos = {x['nome']: x['de_teste'] for x in fabrica.ler(c, '/api/v1/relatorios/')['locais']}
+    assert selos['Hospital Norte'] == de_teste.ROTULO == 'Teste — fora dos indicadores'
+    assert selos['Shopping Centro'] is None
+    rel = fabrica.ler(c, f"/api/v1/relatorios/cliente/{cena['hosp']}/"
+                         f"{tempo.hoje().strftime('%Y-%m')}")
+    assert rel['corpo']['de_teste'] == de_teste.ROTULO
+
+
+def test_chamado_sem_prazo_e_aviso_sem_prazo_ficam_fora_da_conta():
+    """Sem prazo não há o que cumprir: não conta como "no prazo" nem como
+    atrasado (ausência não é acerto nem zero)."""
+    from datetime import datetime
+    from facilities.paineis import servico
+    agora = datetime(2026, 12, 20, 12)
+    antes, depois = agora - timedelta(hours=2), agora + timedelta(hours=2)
+    assert servico.chamado_na_conta(None, antes) is None
+    assert servico.chamado_na_conta(depois, None) is None
+    assert servico.chamado_na_conta(depois, antes) is True
+    assert servico.chamado_na_conta(antes, depois) is False
+    assert servico._pct(0, 0) is None and servico._pct(0, 2) == 0.0
+
+
+def test_periodo_do_painel_e_recusado_quando_nao_da_para_ler(app_module):
+    """Data errada, período invertido ou grande demais: recusa com o motivo
+    (``tempo.DataInvalida``) — nunca os últimos 30 dias no lugar."""
+    from datetime import date
+    from facilities.paineis import servico
+    with app_module.app.app_context():
+        hoje = tempo.hoje()
+        # Sem nada, o padrão da tela; com as duas datas, as duas.
+        assert servico.ler_periodo({}) == (hoje - timedelta(days=29), hoje)
+        assert servico.ler_periodo({'de': '2026-09-01', 'ate': '2026-09-30'}) == (
+            date(2026, 9, 1), date(2026, 9, 30))
+        for args, maximo in (({'de': 'xpto'}, None), ({'ate': '31/09/2026'}, None),
+                             ({'de': '2026-09-30', 'ate': '2026-09-01'}, None),
+                             ({'de': '2025-01-01', 'ate': '2026-09-30'}, 366)):
+            with pytest.raises(tempo.DataInvalida):
+                servico.ler_periodo(args, maximo_dias=maximo)
+
+
+def test_tendencia_so_compara_quando_os_dois_periodos_tem_numero(app_module, cena):
+    """A tendência do painel: o valor do período, o do período anterior (do
+    mesmo tamanho) e a série. Sem dado é ``None`` ("Sem dados" na tela) —
+    nunca zero; a variação só existe com número nos dois períodos."""
+    from datetime import date
+    from facilities.paineis import servico
+    # A variação: só com os dois; zero de verdade é "igual", não ausência.
+    assert servico.variacao(80.0, None) == {'variacao': None, 'sentido': None}
+    assert servico.variacao(None, 80.0) == {'variacao': None, 'sentido': None}
+    assert servico.variacao(0.0, 0.0) == {'variacao': 0.0, 'sentido': servico.IGUAL}
+    assert servico.variacao(82.5, 80.0) == {'variacao': 2.5, 'sentido': servico.SOBE}
+    assert servico.variacao(0.0, 50.0) == {'variacao': -50.0, 'sentido': servico.DESCE}
+    # O período anterior tem o mesmo tamanho e encosta no começo deste.
+    assert servico.periodo_anterior(date(2026, 9, 1), date(2026, 9, 30)) == (
+        date(2026, 8, 2), date(2026, 8, 31))
+    # Os pedaços cobrem o período inteiro, sem sobra e sem buraco.
+    assert servico.baldes(date(2026, 9, 1), date(2026, 9, 3)) == [
+        (date(2026, 9, d), date(2026, 9, d)) for d in (1, 2, 3)]
+    semanas = servico.baldes(date(2026, 9, 1), date(2026, 9, 30))
+    assert semanas[0] == (date(2026, 9, 1), date(2026, 9, 7))
+    assert semanas[-1] == (date(2026, 9, 29), date(2026, 9, 30)) and len(semanas) == 5
+    meses = servico.baldes(date(2026, 1, 15), date(2026, 6, 10))
+    assert meses[0] == (date(2026, 1, 15), date(2026, 1, 31))
+    assert meses[-1] == (date(2026, 6, 1), date(2026, 6, 10)) and len(meses) == 6
+    with app_module.app.app_context():
+        hoje, ontem = tempo.hoje(), date.fromisoformat(cena['ontem'])
+        loc = fabrica.local()
+        # 1. Com dado só neste período (ontem: rota 1 de 2, chamados 1 de 2;
+        #    fechado, a nota é 50): o anterior não tem número — sem variação.
+        t = servico.tendencia([loc], ontem, ontem)
+        assert t['passo'] == servico.PASSO_DIA
+        assert t['anterior'] == {'de': ontem - timedelta(days=1), 'ate': ontem - timedelta(days=1)}
+        nota = t['itens']['nota']
+        assert (nota['atual'], nota['anterior']) == (50.0, None)
+        assert (nota['variacao'], nota['sentido']) == (None, None)
+        assert nota['serie'] == [{'de': ontem, 'ate': ontem, 'valor': 50.0}]
+        assert t['itens']['aderencia']['atual'] == 50.0
+        # Sem aviso pelo QR nem visita: None, nunca 0.
+        assert t['itens']['ocorrencias']['atual'] is None
+        assert t['itens']['visitas']['serie'] == [{'de': ontem, 'ate': ontem, 'valor': None}]
+        # 2. Sem dado nenhum (a operação sem movimento): tudo None.
+        vazia = servico.tendencia([fabrica.local(CONTRATOS_SEMEADOS[1])], ontem, ontem)
+        assert all(i['atual'] is None and i['anterior'] is None and i['variacao'] is None
+                   and i['sentido'] is None and [x['valor'] for x in i['serie']] == [None]
+                   for i in vazia['itens'].values())
+        # Sem operação na carteira também (e sem conta nenhuma no banco).
+        sem_carteira = servico.tendencia([], ontem, ontem)
+        assert {i['atual'] for i in sem_carteira['itens'].values()} == {None}
+        # 3. Com número nos dois períodos: hoje (nada venceu nem fechou) não
+        #    tem número; ontem, o período anterior, tem — ainda sem variação.
+        #    Já o dia de ontem contra ele mesmo, deslocado: os dois com número.
+        de_hoje = servico.tendencia([loc], hoje, hoje)
+        assert de_hoje['itens']['aderencia']['anterior'] == 50.0
+        assert de_hoje['itens']['aderencia']['atual'] is None
+        assert de_hoje['itens']['aderencia']['variacao'] is None
+        dois_dias = servico.tendencia([loc], ontem - timedelta(days=1), ontem)
+        # Dia que ainda não chegou não entra na série; os que chegaram, sim.
+        assert [x['de'] for x in dois_dias['itens']['nota']['serie']] == [
+            ontem - timedelta(days=1), ontem]
+        futuro = servico.tendencia([loc], hoje, hoje + timedelta(days=3))
+        assert [x['de'] for x in futuro['itens']['nota']['serie']] == [hoje]
+
+
+def test_atrasado_agora_diz_quem_resolve_a_previsao_e_o_proximo_passo(app_module, cena,
+                                                                    auth_client):
+    """Todo atraso do painel mostra o responsável (quem está na rota ou o
+    encarregado — ``facilities.responsavel``), a previsão e o próximo passo.
+    Sem ninguém para resolver, a tela diz "Não atribuído", o motivo e o que
+    fazer; a gestão acompanha, não é "a responsável"."""
+    from datetime import datetime
+    from app import User, db
+    from facilities.chamados import servico as chs
+    with app_module.app.app_context():
+        admin = User.query.filter_by(email='admin@grupotrino.com.br').one()
+        # O Hospital Norte não tem rota nem encarregado: o chamado aberto à
+        # mão espera na fila que quem abre escolhe.
+        for cid, fila in ((cena['local'], None), (cena['hosp'], 'manutencao')):
+            chs.abrir(admin, cid, 'Vazamento', fila=fila).prazo = \
+                datetime.utcnow() - timedelta(hours=2)
+        db.session.commit()
+        enc = db.session.get(User, cena['enc']).name
+    linhas = {x['local']: x for x in fabrica.ler(auth_client, '/api/v1/painel')['linhas']}
+    # Passou do prazo de cada item: a previsão diz isso e onde ver.
+    previsao = {'quando': None, 'texto': 'Sem previsão', 'tem': False, 'vencida': False,
+                'motivo': 'estes itens já passaram do prazo de cada um',
+                'acao': 'Abra a lista para ver o prazo e o responsável de cada item.'}
+    sc = linhas['Shopping Centro']
+    assert (sc['atrasadas'], sc['atraso']['texto']) == (1, '1 chamado')
+    assert sc['atraso']['acompanhamento'] == {
+        'responsavel': {'id': cena['enc'], 'nome': enc, 'papel': 'encarregado',
+                        'regra': 'encarregado da operação',
+                        'rotulo': f'{enc} (encarregado da operação)', 'atribuido': True,
+                        'motivo': None, 'acao': None, 'acompanha': None},
+        'previsao': previsao,
+        'proximo_passo': 'Abrir os itens atrasados e cobrar o andamento de cada um.'}
+    hn = linhas['Hospital Norte']
+    assert hn['atrasadas'] == 1
+    sem_dono = hn['atraso']['acompanhamento']
+    acao = ('Escale alguém na rota (Rotina das operações) ou ligue um encarregado à operação '
+            '(Pessoas e acessos).')
+    assert sem_dono['responsavel'] == {
+        'id': None, 'nome': None, 'papel': None, 'regra': None, 'rotulo': 'Não atribuído',
+        'atribuido': False,
+        'motivo': 'não há ninguém escalado na rota desta operação hoje nem encarregado ativo '
+                  'ligado a ela',
+        'acao': acao, 'acompanha': None}
+    assert sem_dono['previsao'] == previsao
+    assert sem_dono['proximo_passo'] == 'Atribuir um responsável: ' + acao
+    # Nada atrasado: nada a acompanhar.
+    assert linhas['Condomínio Sul']['atraso'] is None
 
 
 # ── A API ─────────────────────────────────────────────────────────────────
@@ -290,7 +469,7 @@ def test_tela_de_chaves_so_do_administrador(app_module, cena, auth_client):
     r = auth_client.get('/api/v1/admin/integracao/')
     assert chave not in r.get_data(as_text=True)
     assert [(c['nome'], c['prefixo'], c['locais'], c['ativa']) for c in r.get_json()['chaves']] == [
-        ('Intelligence', f"fac_{chave.split('_')[1]}_…", 'todos os locais', True)]
+        ('Intelligence', f"fac_{chave.split('_')[1]}_…", 'todas as operações', True)]
     assert auth_client.get('/novo/admin/integracao/').status_code == 200
     # Quem não é o administrador: nem a tela, nem a lista, nem criar.
     coord = fabrica.entrar(app_module, 'coord.pn@trino.com')

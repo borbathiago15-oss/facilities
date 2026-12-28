@@ -6,9 +6,28 @@
 // As fotos são reduzidas no aparelho ao escolher (static/js/foto-leve.js,
 // carregado pela casca): a foto ainda sendo reduzida segura o envio e o refaz
 // quando termina. A pergunta condicional mostra o mesmo "Responda só se...".
+import { diaRelativo, hojeEmBrasilia } from '../../datas';
+import { plural } from '../../textos';
 import { Destino } from '../CascaCampo';
+import { faixaAceitavel, linha } from '../turno/regras';
 import { useEnvioDoCampo } from './comum';
 import type { DadosDaVisita, DadosDasVisitas, ItemDaVisita } from './tipos';
+
+/** Até quando a visita espera: "até hoje", "até ontem", "até amanhã" — pela
+ *  regra única (`datas.ts`), com o dia que o servidor manda — ou a data. */
+export function ateQuando(v: { ate: string; ate_dia?: string | null }): string {
+  return 'até ' + ((v.ate_dia && diaRelativo(v.ate_dia)) || v.ate);
+}
+
+/** O selo da visita — "Hoje" (vence hoje) ou "Atrasada" (venceu) — pelo
+ *  relógio de quem lê, em Brasília: a cópia guardada ontem não diz "Hoje" da
+ *  visita que venceu ontem. Sem o dia (resposta antiga), o selo do servidor. */
+export function seloDaVisita(v: { ate_dia?: string | null; selo: 'atrasada' | 'hoje' | null },
+                             agora: Date = new Date()): 'atrasada' | 'hoje' | null {
+  if (!v.ate_dia) return v.selo;
+  const hoje = hojeEmBrasilia(agora);
+  return v.ate_dia < hoje ? 'atrasada' : v.ate_dia === hoje ? 'hoje' : null;
+}
 
 export function ListaDeVisitas({ dados }: { dados: DadosDasVisitas }) {
   return (
@@ -16,16 +35,19 @@ export function ListaDeVisitas({ dados }: { dados: DadosDasVisitas }) {
       <h1 className="fc-titulo">Visitas de supervisão</h1>
       <p className="fc-sub">As visitas programadas que estão esperando você. Toque para fazer o checklist.</p>
       <div className="fc-cartao">
-        {dados.visitas.length ? dados.visitas.map((v) => (
-          <Destino className="fc-app-item" href={v.url} key={v.id}>
-            <div className="d-flex align-items-center gap-2">
-              <span className="fw-semibold">{v.nome}</span>
-              {v.selo === 'atrasada' && <span className="badge fc-sit fc-sit-atrasada">Atrasada</span>}
-              {v.selo === 'hoje' && <span className="badge fc-sit fc-sit-no_horario">Hoje</span>}
-            </div>
-            <span className="small text-muted">{v.local} · até {v.ate}</span>
-          </Destino>
-        )) : <div className="fc-vazio">Nenhuma visita esperando você.</div>}
+        {dados.visitas.length ? dados.visitas.map((v) => {
+          const selo = seloDaVisita(v);
+          return (
+            <Destino className="fc-app-item" href={v.url} key={v.id}>
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <span className="fw-semibold text-break">{v.nome}</span>
+                {selo === 'atrasada' && <span className="badge fc-sit fc-sit-atrasada">Atrasada</span>}
+                {selo === 'hoje' && <span className="badge fc-sit fc-sit-no_horario">Hoje</span>}
+              </div>
+              <span className="small text-muted text-break">{linha(v.local, ateQuando(v))}</span>
+            </Destino>
+          );
+        }) : <div className="fc-vazio">Nenhuma visita esperando você.</div>}
       </div>
     </div>
   );
@@ -47,10 +69,11 @@ function Condicao({ it }: { it: ItemDaVisita }) {
   return <div className="form-text mt-0 mb-1">Responda só se "{it.mostrar_se.texto}" for "{it.mostrar_se.valor}".</div>;
 }
 
-/** O "Aceitável: de X até Y" do item de número (o texto da antiga). */
+/** O "Aceitável: de X até Y" do item de número — só com o que o item tem
+ *  ("a partir de X", "até Y"): a mesma frase do checklist da rota
+ *  (`faixaAceitavel`). */
 export function aceitavel(it: ItemDaVisita): string | null {
-  if (it.minimo === null && it.maximo === null) return null;
-  return `Aceitável: ${it.minimo !== null ? `de ${it.minimo}` : ''}${it.maximo !== null ? ` até ${it.maximo}` : ''}`;
+  return faixaAceitavel(it.minimo, it.maximo);
 }
 
 function Pergunta({ it }: { it: ItemDaVisita }) {
@@ -101,16 +124,16 @@ export function Visita({ dados }: { dados: DadosDaVisita }) {
   return (
     <div data-tela-pronta="campo-visita">
       {aviso}
-      <h1 className="fc-titulo">{v.nome}</h1>
-      <p className="fc-sub">{v.local} · {v.situacao_rotulo}{v.status === 'prevista' && ` · até ${v.ate}`}</p>
+      <h1 className="fc-titulo text-break">{v.nome}</h1>
+      <p className="fc-sub text-break">{linha(v.local, v.situacao_rotulo, v.status === 'prevista' && v.ate && `até ${v.ate}`)}</p>
       {v.status === 'feita' ? (
         <>
           <div className="fc-cartao mb-3">
-            <p className="mb-1"><b>Feita por</b> {v.quem_fez} · {v.feita_em}</p>
+            <p className="mb-1 text-break"><b>Feita por</b> {linha(v.quem_fez, v.feita_em)}</p>
             {v.chamado
-              ? <p className="mb-1"><b>Não conforme:</b> {v.n_nao_conformes} item(ns) · chamado <Destino href={v.chamado.url}>{v.chamado.numero}</Destino> ({v.chamado.status_rotulo})</p>
+              ? <p className="mb-1 text-break"><b>Não conforme:</b> {plural(v.n_nao_conformes, 'item', 'itens')}. Chamado <Destino href={v.chamado.url}>{v.chamado.numero}</Destino> ({v.chamado.status_rotulo}).</p>
               : <p className="mb-1 text-success">Tudo conforme.</p>}
-            {v.observacao && <p className="mb-0"><b>Observação:</b> {v.observacao}</p>}
+            {v.observacao && <p className="mb-0 text-break"><b>Observação:</b> {v.observacao}</p>}
           </div>
           {dados.fotos.length > 0 && (
             <div className="fc-cartao mb-3">
@@ -128,12 +151,13 @@ export function Visita({ dados }: { dados: DadosDaVisita }) {
           <div className="fc-cartao">
             <h2 className="h6 fw-bold">Respostas</h2>
             {dados.respostas.map((r) => (
-              <div className="border-top py-2" key={r.codigo}><div className="small text-muted">{r.texto}</div><div className="fw-semibold">{r.valor}</div></div>
+              // A resposta em palavras ("Não conforme", "Sem resposta"), não o código gravado.
+              <div className="border-top py-2" key={r.codigo}><div className="small text-muted text-break">{r.texto}</div><div className="fw-semibold text-break">{r.valor_rotulo ?? r.valor}</div></div>
             ))}
           </div>
         </>
       ) : !dados.pode_fazer ? (
-        <div className="alert alert-info">Esta visita é de {v.supervisor || 'um supervisor do local'}.</div>
+        <div className="alert alert-info">Esta visita é de {v.supervisor || 'outro supervisor desta operação'}.</div>
       ) : (
         <form method="post" encType="multipart/form-data" onSubmit={registrar}>
           {dados.exige_foto_antes && <div className="fc-cartao mb-2"><CampoFoto nome="f_antes" rotulo="Foto de antes" obrigatoria /></div>}
@@ -152,7 +176,7 @@ export function Visita({ dados }: { dados: DadosDaVisita }) {
             <textarea className="form-control" id="obs" name="observacao" rows={3} maxLength={2000}></textarea>
           </div>
           <button className="btn btn-primary btn-lg w-100 fc-app-acao" type="submit" disabled={ocupado}><i className="bi bi-check-circle" aria-hidden="true"></i> Registrar a visita</button>
-          <p className="small text-muted mt-2">O que estiver não conforme abre um chamado para a gestão do local. Esta tela precisa de sinal.</p>
+          <p className="small text-muted mt-2">O que estiver não conforme abre um chamado para a gestão da operação. Esta tela precisa de sinal.</p>
         </form>
       )}
     </div>

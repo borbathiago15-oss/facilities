@@ -69,7 +69,6 @@ def test_sem_sinal_guarda_e_sobe_uma_vez(servidor, navegador, perfil, passagem):
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        pg.on('dialog', lambda d: d.accept())
         entrar(pg, servidor['base'], 'ana@e2e.test')
         abrir(pg, servidor['base'] + passagem + '/turno', 'passagem')
         pg.wait_for_load_state('networkidle')
@@ -98,7 +97,6 @@ def test_celular_compartilhado_nao_mistura_os_envios(servidor, navegador, perfil
     b, ctx = abrir_contexto(navegador, perfil)
     try:
         pg = ctx.new_page()
-        pg.on('dialog', lambda d: d.accept())
         entrar(pg, servidor['base'], 'ana@e2e.test')
         abrir(pg, servidor['base'] + passagem + '/turno', 'passagem')
         pg.wait_for_load_state('networkidle')
@@ -112,6 +110,10 @@ def test_celular_compartilhado_nao_mistura_os_envios(servidor, navegador, perfil
         pg.goto(servidor['base'] + '/novo/app')
         pg.locator('.fc-app-pessoa').click()
         pg.get_by_role('button', name='Sair / trocar de pessoa').click()
+        # Com envio guardado, a pergunta aparece na própria tela.
+        pergunta = pg.get_by_role('alertdialog', name='Confirmação')
+        assert '1 envio guardado neste aparelho' in pergunta.inner_text()
+        pergunta.get_by_role('button', name='Sair mesmo assim').click()
         pg.wait_for_url('**/login**')
         ctx.unroute('**/passagem-de-turno/api/turnos')
         entrar(pg, servidor['base'], 'mariana@e2e.test')

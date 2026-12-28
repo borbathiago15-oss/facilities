@@ -19,8 +19,8 @@ def test_ana_usa_material_e_avisa_o_que_falta(servidor, navegador, perfil, campo
         pg.wait_for_selector('text=Consumo registrado: 1,5 L de Detergente neutro')
         tela_pronta(pg, 'campo-materiais')
         pg.get_by_label('O que precisa').fill('saco de lixo 100 L')
-        pg.get_by_role('button', name='Avisar o gestor').click()
-        pg.wait_for_selector('text=Pedido enviado ao gestor do contrato')
+        pg.get_by_role('button', name='Avisar a gestão').click()
+        pg.wait_for_selector('text=Pedido enviado à gestão da operação')
         assert servidor['sql']("SELECT quantidade FROM movimentos_estoque "
                                "WHERE tipo='consumo'") == [(-1.5,)]
         assert servidor['sql']("SELECT texto, status FROM pedidos_insumo") == \

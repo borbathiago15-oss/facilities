@@ -27,6 +27,27 @@ PASTA_BUILD = os.path.join('static', 'app')    # saída do ``npm run build``
 ENTRADA = 'src/main.tsx'
 
 
+def estado_do_mes(primeiro, hoje=None):
+    """O estado REAL do mês de uma tela mensal (a conferência da equipe, o
+    consumo de materiais): só é "encerrado" o mês que acabou. O mês corrente
+    é "em aberto — parcial até dd/mm/aaaa", e o que ainda não começou diz
+    isso (teste de persona, 27/12/2026: o mês em curso lido como fechado).
+    ``primeiro``: o dia 1º do mês da tela. → ``{'estado', 'rotulo', 'texto'}``
+    (``estado``: ``'fechado'`` | ``'aberto'`` | ``'futuro'``)."""
+    from facilities import tempo
+    hoje = hoje or tempo.hoje()
+    este = hoje.replace(day=1)
+    if primeiro < este:
+        return {'estado': 'fechado', 'rotulo': 'Mês encerrado',
+                'texto': 'Mês encerrado: os números são do mês inteiro.'}
+    if primeiro > este:
+        return {'estado': 'futuro', 'rotulo': 'Mês ainda não começou',
+                'texto': 'Este mês ainda não começou: não há o que conferir por enquanto.'}
+    ate = hoje.strftime('%d/%m/%Y')
+    return {'estado': 'aberto', 'rotulo': f'Mês em aberto — parcial até {ate}',
+            'texto': f'Mês em aberto: os números são parciais, até hoje ({ate}), e ainda mudam.'}
+
+
 def _manifesto():
     """O manifesto do Vite: qual arquivo (com hash) é a entrada de hoje."""
     caminho = os.path.join(current_app.root_path, PASTA_BUILD, '.vite', 'manifest.json')

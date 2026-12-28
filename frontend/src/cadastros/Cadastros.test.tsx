@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Estados } from './Cadastros';
+import { Estados, Trilha } from './Cadastros';
 import { Centro, Rota as RotaSimples } from './Centros';
 import { DesenhoDoQr, Etiquetas } from './Etiquetas';
 import { Local } from './Local';
@@ -79,9 +79,13 @@ function local(extra: Partial<DadosDoLocal> = {}): DadosDoLocal {
 describe('as etiquetas de QR do local (teste 360-2)', () => {
   function etiquetas(extra: Partial<DadosDasEtiquetas> = {}): DadosDasEtiquetas {
     return {
-      local: { id: 1, nome: 'CD 1' }, cliente: 'Grupo GL', so_alguns: false,
-      etiquetas: [{ id: 4, nome: 'Pia', ambiente: 'Copa', setor: 'Administrativo', codigo: 'abc123def456', numero: 7,
-        entrada: false, link_publico: 'https://facilities.exemplo/q/abc123def456', qr: ['101', '010', '111'] }],
+      local: { id: 1, nome: 'CD 1' }, cliente: 'Grupo GL', contrato: 'Armazenagem', so_alguns: false,
+      textos: { linhas: [{ rotulo: 'Cliente:', valor: 'Grupo GL' }, { rotulo: 'Contrato:', valor: 'Armazenagem' },
+        { rotulo: 'Operação:', valor: 'CD 1' }],
+      faixa_da_entrada: 'ENTRADA DO LOCAL — leia ao chegar',
+      rodape: 'Viu um problema aqui? Aponte a câmera do celular para o QR.' },
+      etiquetas: [{ id: 4, nome: 'Pia', ambiente: 'Copa', setor: 'Administrativo', onde: 'Administrativo · Copa',
+        codigo: 'abc123def456', numero: 7, entrada: false, link_publico: 'https://facilities.exemplo/q/abc123def456', qr: ['101', '010', '111'] }],
       links: { abrir: '/cadastros/locais/1/etiquetas.pdf', baixar: '/cadastros/locais/1/etiquetas.pdf?baixar=1',
         todas: '/novo/cadastros/locais/1/etiquetas', local: '/novo/cadastros/locais/1' },
       ...extra,
@@ -95,7 +99,10 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
     expect(previa).toHaveTextContent('Administrativo · Copa');
     // De quem é e onde fica, por extenso — como no PDF (teste de estresse).
     expect(previa).toHaveTextContent('Cliente: Grupo GL');
-    expect(previa).toHaveTextContent('Local: CD 1');
+    expect(previa).toHaveTextContent('Contrato: Armazenagem');
+    expect(previa).toHaveTextContent('Operação: CD 1');
+    expect(previa).toHaveTextContent('Viu um problema aqui? Aponte a câmera do celular para o QR.');
+    expect(previa).not.toHaveTextContent('ENTRADA DO LOCAL');
     expect(previa).toHaveTextContent('abc123def456');
     expect(screen.getByRole('img', { name: 'QR de Pia' })).toBeInTheDocument();
     // Baixar (o caminho que funciona em todo aparelho) e abrir em outra aba.
@@ -106,12 +113,12 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
     expect(screen.getByText(/O arquivo para imprimir \(1 etiqueta\)/)).toBeInTheDocument();
     // O link público do ponto, à vista e com o "Abrir link".
     expect(screen.getByTestId('url-publica-qr')).toHaveTextContent('https://facilities.exemplo/q/abc123def456');
-    expect(screen.queryByRole('link', { name: 'Ver todas as etiquetas do local' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Ver todas as etiquetas da operação' })).toBeNull();
   });
 
   it('de um ponto só, oferece a folha inteira; sem ponto ativo, diz o que fazer', () => {
     const { unmount } = abrir(<Etiquetas dados={etiquetas({ so_alguns: true })} />);
-    expect(screen.getByRole('link', { name: 'Ver todas as etiquetas do local' })).toHaveAttribute('href', '/cadastros/locais/1/etiquetas');
+    expect(screen.getByRole('link', { name: 'Ver todas as etiquetas da operação' })).toHaveAttribute('href', '/cadastros/locais/1/etiquetas');
     unmount();
     abrir(<Etiquetas dados={etiquetas({ etiquetas: [] })} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Não há ponto ativo para imprimir.');
@@ -129,6 +136,15 @@ describe('as etiquetas de QR do local (teste 360-2)', () => {
 });
 
 describe('a estrutura do local', () => {
+  it('o cabeçalho diz o cliente e o contrato; o contrato com o nome do cliente não se repete', () => {
+    const base = local().local;
+    const { unmount } = abrir(<Local dados={local({ local: { ...base, contrato: 'Armazenagem' } })} />);
+    expect(screen.getByText('Cliente Grupo GL · Contrato Armazenagem · Bahia · subcentro GL-01')).toBeInTheDocument();
+    unmount();
+    abrir(<Local dados={local({ local: { ...base, contrato: 'grupo gl' } })} />);
+    expect(screen.getByText('Cliente Grupo GL · Bahia · subcentro GL-01')).toBeInTheDocument();
+  });
+
   it('esconde os desativados como a antiga, e a diretoria não vê as ações', () => {
     const { unmount } = abrir(<Local dados={local()} />);
     expect(screen.getByText('Pia')).toBeInTheDocument();
@@ -200,6 +216,38 @@ function equipe(): DadosDaEquipe {
     links: { concluir: '/rotas/locais/9' },
   };
 }
+
+describe('a busca das listas longas', () => {
+  it('na equipe do passo 4, a partir de oito pessoas', async () => {
+    const d = equipe();
+    d.equipe = Array.from({ length: 9 }, (_, n) => ({
+      id: n + 1, nome: n === 4 ? 'Ana Lúcia' : `Pessoa ${n + 1}`, perfil: 'ASG', locais: [9], locais_nomes: ['CD 9'],
+      todos_os_locais: false, pode_alterar: false }));
+    abrir(<Equipe dados={d} />);
+    await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'ana lucia');
+    expect(screen.getByTestId('busca-equipe-achados')).toHaveTextContent('1 de 9 pessoas');
+    expect(screen.getByText('Ana Lúcia')).toBeInTheDocument();
+    expect(screen.queryByText('Pessoa 1')).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Buscar pessoa'));
+    await userEvent.type(screen.getByLabelText('Buscar pessoa'), 'zzz');
+    expect(screen.getByTestId('busca-sem-resultado')).toBeInTheDocument();
+  });
+
+  it('no histórico: por quem fez ou pelo que mudou', async () => {
+    abrir(<Trilha dados={{ local: null, entidade: null, entidades: [],
+      eventos: Array.from({ length: 8 }, (_, n) => ({
+        id: n + 1, entidade: 'Ponto', acao: 'alterou', entidade_id: n + 1, quando: '27/12 10:00',
+        autor: n === 2 ? 'Sueli' : 'Gerente', com_antes: true,
+        mudancas: [['Nome', 'Pia', n === 5 ? 'Bebedouro' : 'Copa']] as [string, string, string][] })) }} />);
+    const campo = screen.getByLabelText('Buscar no histórico');
+    await userEvent.type(campo, 'sueli');
+    expect(screen.getByTestId('busca-trilha-achados')).toHaveTextContent('1 de 8 alterações');
+    await userEvent.clear(campo);
+    await userEvent.type(campo, 'bebedouro');
+    expect(screen.getByTestId('busca-trilha-achados')).toHaveTextContent('1 de 8 alterações');
+    expect(screen.queryByText(/200 alterações mais recentes/)).not.toBeInTheDocument();
+  });
+});
 
 describe('o convite', () => {
   it('cada função mostra os seus campos; o local do passo já vem marcado', async () => {
@@ -294,19 +342,19 @@ describe('o convite', () => {
   });
 
   it('quem já trabalha aqui: mostra os locais da pessoa e deixa a gestão mudar', async () => {
-    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Locais de Rui atualizados: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
+    resposta.corpo = { recados: [{ tipo: 'success', texto: 'Operações de Rui atualizadas: CD 10, CD 9.' }], destino: '/novo/novo-contrato/9/equipe' };
     const d = equipe();
     d.equipe = [
       { id: 7, nome: 'Rui', perfil: 'Encarregado', locais: [9], locais_nomes: ['CD 9'], todos_os_locais: false, pode_alterar: true },
       { id: 8, nome: 'Gil', perfil: 'Gerente', locais: [9, 10], locais_nomes: ['CD 10', 'CD 9'], todos_os_locais: false, pode_alterar: false }];
     abrir(<Equipe dados={d} />);
-    expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
-    expect(screen.getByText('Locais: CD 10, CD 9')).toBeInTheDocument();
+    expect(screen.getByText('Operações: CD 9')).toBeInTheDocument();
+    expect(screen.getByText('Operações: CD 10, CD 9')).toBeInTheDocument();
     // Só de quem a gestão pode alterar.
-    expect(screen.getByText('Alterar os locais de Rui')).toBeInTheDocument();
-    expect(screen.queryByText('Alterar os locais de Gil')).toBeNull();
+    expect(screen.getByText('Alterar as operações de Rui')).toBeInTheDocument();
+    expect(screen.queryByText('Alterar as operações de Gil')).toBeNull();
     await userEvent.click(document.getElementById('eq7loc10')!);
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar os locais' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar as operações' }));
     await waitFor(() => expect(chamadas).toHaveLength(1));
     expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/7/locais');
     expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10']);
@@ -320,11 +368,11 @@ describe('o convite', () => {
     abrir(<Equipe dados={d} />);
     expect(screen.getByText('Paula do Cliente')).toBeInTheDocument();
     // Teste de estresse 2: é o contato do cliente; sem local marcado, de todos.
-    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Contato do cliente Grupo GL: entra só no portal do cliente. É o contato de todos os locais do cliente.');
+    expect(screen.getByTestId('conta-do-portal')).toHaveTextContent('Contato do cliente Grupo GL: entra só no portal do cliente. É o contato de todas as operações do cliente.');
     // Não é "Locais: nenhum", nem ganha o "Alterar os locais".
     expect(screen.queryByText('Locais: nenhum')).toBeNull();
-    expect(screen.queryByText('Alterar os locais de Paula do Cliente')).toBeNull();
-    expect(screen.getByText('Locais: CD 9')).toBeInTheDocument();
+    expect(screen.queryByText('Alterar as operações de Paula do Cliente')).toBeNull();
+    expect(screen.getByText('Operações: CD 9')).toBeInTheDocument();
   });
 
   it('lista só os locais do cliente do local; os de outros clientes ficam à parte, por cliente (teste de estresse)', async () => {
@@ -335,8 +383,8 @@ describe('o convite', () => {
     d.equipe = [
       { id: 7, nome: 'Rui', perfil: 'Supervisor', locais: [9, 31], locais_nomes: ['CD 9', 'NA Loja 2'], todos_os_locais: false, pode_alterar: true }];
     abrir(<Equipe dados={d} />);
-    expect(screen.getByText(/As listas daqui mostram só as pessoas e os locais deste cliente/)).toBeInTheDocument();
-    expect(screen.getByText('Locais do cliente GL que a pessoa vai ver (marque um ou vários)')).toBeInTheDocument();
+    expect(screen.getByText(/As listas daqui mostram só as pessoas e as operações deste cliente/)).toBeInTheDocument();
+    expect(screen.getByText('Operações do cliente GL que a pessoa vai ver (marque uma ou várias)')).toBeInTheDocument();
     // No convite: os locais do cliente à vista; os do outro cliente recolhidos, com o nome do cliente.
     const doConvite = screen.getByTestId('locoutros');
     expect(doConvite).not.toHaveAttribute('open');
@@ -350,7 +398,7 @@ describe('o convite', () => {
     expect(screen.getByTestId('eq7locoutros')).toHaveAttribute('open');
     expect(document.getElementById('eq7loc31')).toBeChecked();
     await userEvent.click(document.getElementById('eq7loc10')!);
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar os locais' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar as operações' }));
     await waitFor(() => expect(chamadas).toHaveLength(1));
     expect((chamadas[0].init!.body as FormData).getAll('locais')).toEqual(['9', '10', '31']);
   });
@@ -363,7 +411,7 @@ describe('o convite', () => {
   it('inclui no local quem já tem acesso, pelo e-mail', async () => {
     abrir(<Equipe dados={equipe()} />);
     await userEvent.type(screen.getByLabelText('E-mail com que a pessoa entra'), 'rui@x.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Incluir neste local' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Incluir nesta operação' }));
     await waitFor(() => expect(chamadas).toHaveLength(1));
     expect(chamadas[0].url).toBe('/api/v1/cadastros/novo-contrato/9/equipe/incluir');
     expect((chamadas[0].init!.body as FormData).get('email')).toBe('rui@x.com');
@@ -393,7 +441,7 @@ describe('o convite', () => {
 
 describe('quem configura a passagem (R10)', () => {
   it('a gestão autoriza e retira, pessoa a pessoa, pelo mesmo caminho da tela antiga', async () => {
-    resposta = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Eva agora pode configurar a passagem de turno dos locais dele.' }], destino: '/novo/convites' } };
+    resposta = { status: 200, corpo: { recados: [{ tipo: 'success', texto: 'Eva agora pode configurar a passagem de turno das operações em que trabalha.' }], destino: '/novo/convites' } };
     abrir(<Convites dados={{ convites: [], encarregados: [
       { id: 7, nome: 'Eva', locais: 'CD 9', autorizado: false },
       { id: 8, nome: 'Rui', locais: 'CD 9, CD 10', autorizado: true },
@@ -408,7 +456,7 @@ describe('quem configura a passagem (R10)', () => {
 
   it('sem encarregado nos locais, diz isso', () => {
     abrir(<Convites dados={{ convites: [], encarregados: [] }} />);
-    expect(screen.getByText('Nenhum encarregado nos seus locais ainda.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhum encarregado nas suas operações ainda.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retirar a autorização' })).not.toBeInTheDocument();
   });
 });

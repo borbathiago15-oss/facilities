@@ -39,7 +39,7 @@ def test_o_formulario_cria_area_e_modelo(app_module, auth_client):
     tela = ler(auth_client, f'/api/v1/passagem/configuracao?client_id={cid}')
     assert tela['recados'] == [{
         'tipo': 'success',
-        'texto': 'Modelo(s) criado(s): ' + ', '.join(
+        'texto': 'Modelos criados: ' + ', '.join(
             MODELOS[k]['nome'] for k in ('limpeza', 'portaria'))
                  + '. Ajuste o que precisar.'}]
     assert {a['nome'] for a in tela['areas']} == {'Limpeza e conservação',

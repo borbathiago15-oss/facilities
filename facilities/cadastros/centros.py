@@ -213,7 +213,7 @@ def criar_areas(local, texto, autor):
     existentes = {p.nome.lower() for p in areas(local)}
     repetidas = [n for n in nomes if n.lower() in existentes]
     if repetidas:
-        raise CadastroInvalido('Já existe neste centro de custo: ' + ', '.join(repetidas) +
+        raise CadastroInvalido('Já existe nesta operação: ' + ', '.join(repetidas) +
                                '. Use outro nome (ex.: Banheiro 01 — 2º andar).')
     setor = _setor_padrao(local, autor)
     db.session.flush()
@@ -293,7 +293,7 @@ def trocar_checklist(local, ponto, modelo_id, autor=None):
     from facilities.rotas import servico as rotas
     from facilities.rotas.models import ChecklistModelo, RotaItem
     if ponto.client_id != local.id:
-        raise CadastroInvalido('Esta área não é deste centro de custo.')
+        raise CadastroInvalido('Esta área não é desta operação.')
     # (Id que não cabe na coluna não vai ao banco: é "não existe".)
     bruto = str(modelo_id or '').strip()
     m = (db.session.get(ChecklistModelo, int(bruto))
@@ -308,12 +308,12 @@ def trocar_checklist(local, ponto, modelo_id, autor=None):
         if copia is None:
             if ChecklistModelo.query.filter_by(client_id=local.id, origem_id=m.id).first():
                 raise CadastroInvalido(
-                    f'A cópia de "{m.nome}" deste centro de custo foi desativada. Reative-a '
+                    f'A cópia de "{m.nome}" desta operação foi desativada. Reative-a '
                     'em Rotas › Checklists, ou escolha outro modelo.')
             copia = rotas.copiar_da_biblioteca(m, local.id, autor)
         m = copia
     if m is None or m.client_id != local.id or not m.is_active or m.versao_atual is None:
-        raise CadastroInvalido('Escolha um checklist publicado deste centro de custo ou um '
+        raise CadastroInvalido('Escolha um checklist publicado desta operação ou um '
                                'modelo da biblioteca.')
     anterior = ponto.checklist_id
     ponto.checklist_id = m.id
@@ -509,7 +509,7 @@ def acertar_linha(item, autor):
     destino = checklist_sugerido(local, ponto.nome, autor, *_onde_da_area(ponto))
     if destino is None:
         raise CadastroInvalido(
-            f'"{ponto.nome}": a cópia do checklist de "{_curto(x["pede"])}" deste local está '
+            f'"{ponto.nome}": a cópia do checklist de "{_curto(x["pede"])}" desta operação está '
             'desativada (ou o modelo não está publicado na biblioteca). Reative-a em Rotas › '
             'Checklists, ou escolha outro checklist em "Alterar".')
     if RotaItem.query.filter(RotaItem.rota_id == rota.id, RotaItem.ponto_id == ponto.id,

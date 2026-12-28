@@ -241,10 +241,12 @@ def test_pela_tela_a_rota_de_hoje_aparece_no_turno_da_auxiliar(app_module, auth_
     recados = frases(enviar(auth_client, f'/api/v1/rotas/{rid}/escalas',
                             {'user_id': rota_nova['lia'], 'dias_semana': list('1234567'),
                              'data_inicio': tempo.hoje().isoformat()}))
-    assert recados[0] == 'Lia Auxiliar escalado(a) nesta rota.'
+    assert recados[0] == 'Lia Auxiliar entrou na escala desta rota.'
     assert not any(f.startswith('Hoje não há tarefa') for f in recados)
     agenda = ler(auth_client, f'/api/v1/rotas/{rid}')['agenda']
-    assert agenda == {'texto': 'Hoje: 1 tarefa na agenda para Lia Auxiliar — 00:00.',
+    # (A hora da madrugada sai com a data na frente — ``tempo.hora_com_data``.)
+    assert agenda == {'texto': 'Hoje: 1 tarefa na agenda para Lia Auxiliar — '
+                               f'{tempo.hoje().strftime("%d/%m/%Y")} 00:00.',
                       'tem_hoje': True}
     lia = fabrica.entrar(app_module, 'lia.360@trino.com')
     turno = ler(lia, '/api/v1/campo/turno')['dados']
@@ -474,7 +476,7 @@ def test_tarefa_para_um_turno_sem_modelo_diz_o_que_falta(app_module, auth_client
         'turno': '', 'titulo': 'Conferir a câmara', 'forma_resposta': 'sim_nao'})
     assert r.status_code == 400
     erro = r.get_json()['error']
-    assert erro.startswith('Este contrato ainda não tem um modelo de passagem.')
+    assert erro.startswith('Esta operação ainda não tem um modelo de passagem.')
     assert 'Sem o modelo não dá para atribuir tarefa a um turno' in erro
     assert 'cadastrar o modelo de passagem' in erro
     with app_module.app.app_context():
@@ -504,7 +506,7 @@ def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado
     c, cid = montado['c'], montado['cid']
     j = enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {
         'areas': 'Banheiro 01, Banheiro 02; Copa\tRecepção\nVestiário'})
-    assert frases(j) == ['5 área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.']
+    assert frases(j) == ['5 áreas cadastradas, cada uma com o seu QR e o seu checklist.']
     areas = _areas(app_module, cid)
     assert set(areas) == {'Banheiro 01', 'Banheiro 02', 'Copa', 'Recepção', 'Vestiário'}
     # Cada uma com o SEU checklist — o que só acontece com o nome separado.
@@ -514,7 +516,7 @@ def test_areas_em_lote_numa_linha_so_viram_uma_area_por_nome(app_module, montado
     # O nome repetido continua recusando o lote inteiro, também separado por vírgula.
     j = enviar(c, f'/api/v1/cadastros/centros/{cid}/areas', {'areas': 'Doca 1, copa'},
                status=400)
-    assert j['error'].startswith('Já existe neste centro de custo: copa.')
+    assert j['error'].startswith('Já existe nesta operação: copa.')
     assert 'Doca 1' not in _areas(app_module, cid)
 
 
@@ -555,8 +557,9 @@ def test_abrir_chamado_oferece_as_areas_com_qr_do_local(app_module, montado):  #
     # O chamado aberto com a área do QR: o nome dela vai para "Onde?", na
     # frente do que a pessoa escreveu; a coluna da área da Passagem fica vazia.
     def abrir(titulo, **campos):
+        # Operação sem rota nem encarregado: quem abre escolhe a fila.
         j = enviar(c, '/api/v1/chamados/', {'client_id': str(cid), 'titulo': titulo,
-                                            'prioridade': 'media', **campos},
+                                            'prioridade': 'media', 'fila': 'manutencao', **campos},
                    content_type='multipart/form-data')
         assert frases(j)[0].startswith('Chamado OS-'), j
         with app_module.app.app_context():
@@ -592,7 +595,7 @@ def test_area_com_qr_de_outro_local_nao_entra_no_chamado(app_module, montado):  
         j = enviar(c, '/api/v1/chamados/', {'client_id': str(cid), 'titulo': 'Área de fora',
                                             'prioridade': 'media', 'area_id': area},
                    status=400, content_type='multipart/form-data')
-        assert j['error'] == 'A área escolhida não é deste contrato.', (area, j)
+        assert j['error'] == 'A área escolhida não é desta operação.', (area, j)
     with app_module.app.app_context():
         assert Chamado.query.filter_by(client_id=cid, titulo='Área de fora').count() == 0
 

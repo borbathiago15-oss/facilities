@@ -32,10 +32,10 @@ afterEach(() => vi.restoreAllMocks());
 function dados(extra: Partial<DadosDaIntegracao> = {}): DadosDaIntegracao {
   return {
     chaves: [
-      { id: 1, nome: 'Produção', prefixo: 'fac_1a2b3c4d_…', locais: 'todos os locais', criada_em: '01/10/2026', ultimo_uso_em: '02/11/2026 08:00', ativa: true },
+      { id: 1, nome: 'Produção', prefixo: 'fac_1a2b3c4d_…', locais: 'todas as operações', criada_em: '01/10/2026', ultimo_uso_em: '02/11/2026 08:00', ativa: true },
       { id: 2, nome: 'Teste', prefixo: 'fac_9f9f9f9f_…', locais: 'CD 1, CD 2', criada_em: '02/09/2026', ultimo_uso_em: null, ativa: false }],
     acessos: [{ id: 7, em: '02/11/2026 08:00', chave: 'chave inválida', rota: 'locais', parametros: '', status: 401, itens: '' }],
-    locais: [{ id: 3, nome: 'CD 1' }, { id: 4, nome: 'CD 2' }], ...extra };
+    locais: [{ id: 3, nome: 'CD 1', ativa: true }, { id: 4, nome: 'CD 2', ativa: true }], ...extra };
 }
 
 function abrirPagina() {
@@ -54,18 +54,69 @@ describe('as chaves da integração', () => {
   it('mostra a lista como a antiga, sem o texto de chave nenhuma', () => {
     render(<MemoryRouter><Integracao dados={dados()} nova={null} aoCriar={() => {}} /></MemoryRouter>);
     expect(screen.getByText('fac_1a2b3c4d_…')).toBeInTheDocument();
-    expect(screen.getByText('todos os locais · criada 01/10/2026 · último uso 02/11/2026 08:00')).toBeInTheDocument();
-    expect(screen.getByText('CD 1, CD 2 · criada 02/09/2026')).toBeInTheDocument();
+    // Cada informação no seu pedaço, com o rótulo dela (sem " · " solto).
+    expect(screen.getByText('Lê: todas as operações')).toBeInTheDocument();
+    expect(screen.getByText('Criada em 01/10/2026')).toBeInTheDocument();
+    expect(screen.getByText('Último uso: 02/11/2026 08:00')).toBeInTheDocument();
+    expect(screen.getByText('Lê: CD 1, CD 2')).toBeInTheDocument();
+    expect(screen.getByText('Criada em 02/09/2026')).toBeInTheDocument();
+    // A chave que nunca foi usada diz isso (não fica sem a informação).
+    expect(screen.getByText('Ainda não foi usada')).toBeInTheDocument();
     expect(screen.getByText('revogada')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Revogar' })).toHaveLength(1);
-    expect(screen.getByText('chave inválida')).toBeInTheDocument();
+    // O acesso recusado: sem parâmetro, e sem itens para contar — "Sem
+    // dados", que não é zero. No celular cada dado leva o rótulo dele.
+    const acesso = screen.getByText('chave inválida').closest('tr')!;
+    expect([...acesso.querySelectorAll('td')].map((td) => [td.dataset.rot, td.textContent])).toEqual([
+      ['Quando', '02/11/2026 08:00'], ['Chave', 'chave inválida'], ['Rota', 'locais'],
+      ['Parâmetros', 'nenhum'], ['Resposta', '401'], ['Itens', 'Sem dados']]);
+    expect(acesso.closest('table')).toHaveClass('tab-cartao');
     expect(screen.queryByText(/Copie agora/)).toBeNull();
+    // Lista curta: sem campo de busca.
+    expect(screen.queryByRole('search')).toBeNull();
   });
 
-  it('vazia', () => {
-    render(<MemoryRouter><Integracao dados={dados({ chaves: [], acessos: [] })} nova={null} aoCriar={() => {}} /></MemoryRouter>);
-    expect(screen.getByText('Nenhuma chave ainda.')).toBeInTheDocument();
-    expect(screen.getByText('Nenhum acesso ainda.')).toBeInTheDocument();
+  it('a leitura que voltou vazia mostra zero; a operação desativada é marcada', () => {
+    render(<MemoryRouter><Integracao nova={null} aoCriar={() => {}} dados={dados({
+      acessos: [{ id: 8, em: '02/11/2026 09:00', chave: 'Produção', rota: 'chamados', parametros: 'desde=2026-11-01', status: 200, itens: 0 }],
+      locais: [{ id: 3, nome: 'CD 1', ativa: true }, { id: 4, nome: 'CD 2', ativa: false }] })} /></MemoryRouter>);
+    const acesso = screen.getByText('chamados').closest('tr')!;
+    expect(acesso.querySelector('[data-rot="Itens"]')).toHaveTextContent(/^0$/);
+    expect(acesso.querySelector('[data-rot="Parâmetros"]')).toHaveTextContent('desde=2026-11-01');
+    expect(screen.getByLabelText(/CD 2/).closest('label')).toHaveTextContent('CD 2(desativada)');
+    expect(screen.getByLabelText(/CD 1/).closest('label')).toHaveTextContent(/^CD 1$/);
+  });
+
+  it('vazia: diz por quê e o que fazer', () => {
+    render(<MemoryRouter><Integracao dados={dados({ chaves: [], acessos: [], locais: [] })} nova={null} aoCriar={() => {}} /></MemoryRouter>);
+    expect(screen.getByText('Nenhuma chave criada ainda. Sem chave, nenhum sistema externo lê os dados. Use "Criar chave" abaixo para liberar a leitura ao Trino Intelligence.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhum acesso ainda: nenhum sistema usou uma chave. Os acessos aparecem aqui assim que o Trino Intelligence fizer a primeira leitura.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma operação cadastrada ainda. Cadastre em Cadastros antes de criar uma chave por operação.')).toBeInTheDocument();
+  });
+
+  it('lista longa tem busca: nos acessos e nas operações da chave', async () => {
+    const acessos = Array.from({ length: 9 }, (_, i) => ({
+      id: i + 1, em: `0${i + 1}/11/2026 08:00`, chave: i === 4 ? 'Homologação' : 'Produção',
+      rota: i === 4 ? 'rotas' : 'chamados', parametros: '', status: 200, itens: i }));
+    const locais = Array.from({ length: 9 }, (_, i) => ({ id: i + 1, nome: i === 2 ? 'Armazém Sul' : `CD ${i + 1}`, ativa: true }));
+    render(<MemoryRouter><Integracao dados={dados({ acessos, locais })} nova={null} aoCriar={() => {}} /></MemoryRouter>);
+    expect(screen.getByTestId('busca-acesso-achados')).toHaveTextContent('9 acessos');
+    await userEvent.type(screen.getByLabelText('Buscar acesso'), 'homologacao');
+    expect(screen.getByTestId('busca-acesso-achados')).toHaveTextContent('1 de 9 acessos');
+    expect(screen.getAllByRole('row')).toHaveLength(2);          // o cabeçalho e o achado
+    expect(screen.getByText('Homologação')).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Buscar acesso'));
+    await userEvent.type(screen.getByLabelText('Buscar acesso'), 'xpto');
+    expect(screen.getByTestId('busca-sem-resultado')).toHaveTextContent('Nada encontrado com “xpto”. Confira a grafia ou busque por outro dado: chave, rota, parâmetro ou resposta.');
+    // As operações: a que a busca esconde continua no formulário, marcada.
+    await userEvent.click(screen.getByText('Criar chave', { selector: 'summary' }));
+    await userEvent.click(screen.getByLabelText(/CD 1/));
+    await userEvent.type(screen.getByLabelText('Buscar operação'), 'armazem');
+    expect(screen.getByTestId('busca-operacao-achados')).toHaveTextContent('1 de 9 operações');
+    expect(screen.getByLabelText(/Armazém Sul/).closest('label')).not.toHaveClass('d-none');
+    const escondida = document.querySelector<HTMLInputElement>('input[name="client_id"][value="1"]')!;
+    expect(escondida.closest('label')).toHaveClass('d-none');
+    expect(escondida.checked).toBe(true);
   });
 
   it('a chave nova aparece uma vez, só na memória da tela, e some ao sair', async () => {
@@ -78,7 +129,7 @@ describe('as chaves da integração', () => {
     await screen.findByText('Produção');
     await userEvent.click(screen.getByText('Criar chave', { selector: 'summary' }));
     await userEvent.type(screen.getByLabelText('Nome'), 'Nova');
-    await userEvent.click(screen.getByLabelText(/Todos os locais/));
+    await userEvent.click(screen.getByLabelText(/Todas as operações/));
     await userEvent.click(screen.getByRole('button', { name: 'Criar chave' }));
     expect(await screen.findByText(SEGREDO)).toBeInTheDocument();
     expect(screen.getByText('Chave "Nova" criada. Copie agora: ela não aparece de novo.')).toBeInTheDocument();

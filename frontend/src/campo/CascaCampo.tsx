@@ -4,7 +4,7 @@
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { Eu } from '../api';
-import { horaDaCopia, useCopiaEmUso } from '../copia';
+import { copiaDeOutroDia, quandoDaCopia, useCopiaEmUso } from '../copia';
 import { useComSinal } from '../sinal';
 import { Presenca } from './Presenca';
 
@@ -17,11 +17,11 @@ export function Destino({ href, ...resto }: { href: string } & Omit<ComponentPro
   return <a href={href} {...resto} />;
 }
 
-/** O endereço da Passagem a partir do aplicativo: leva o LOCAL que está
- * aberto no app (``/app/turno?local=5``) como o contrato da passagem. Sem
- * isto a passagem abria no primeiro local da lista, e não no que a pessoa
- * estava usando (teste 360-3). Sem local no endereço, o servidor escolhe o
- * local da chegada de hoje. */
+/** O endereço da Passagem a partir do aplicativo: leva a OPERAÇÃO que está
+ * aberta no app (``/app/turno?local=5``) como a operação da passagem. Sem
+ * isto a passagem abria na primeira da lista, e não na que a pessoa estava
+ * usando (teste 360-3). Sem ela no endereço, o servidor escolhe a operação
+ * da chegada de hoje. */
 export function passagemDoLocal(href: string, busca: string): string {
   const local = new URLSearchParams(busca).get('local') || '';
   if (!/^\d+$/.test(local) || /[?&]client_id=/.test(href)) return href;
@@ -49,7 +49,9 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
 
   return (
     <>
-      <header className="fc-app-topo">
+      {/* ``flex-wrap``: no celular estreito (360 px) a marca, o "Sem sinal" e
+          o nome da pessoa quebram de linha em vez de sair da tela. */}
+      <header className="fc-app-topo flex-wrap">
         <Link className="fc-marca" to="/app">
           <img src="/static/pwa/icone-192.png" alt="" />
           <span>Facilities <small>Campo</small></span>
@@ -57,8 +59,8 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
         {!comSinal && (
           <span className="fc-app-rede" role="status"><i className="bi bi-wifi-off" aria-hidden="true"></i> Sem sinal</span>
         )}
-        <div className="dropdown ms-auto">
-          <button className="fc-app-pessoa dropdown-toggle" type="button" aria-expanded={menu}
+        <div className="dropdown ms-auto mw-100">
+          <button className="fc-app-pessoa dropdown-toggle mw-100 text-truncate" type="button" aria-expanded={menu}
             onClick={() => setMenu(!menu)}>
             <i className="bi bi-person-circle" aria-hidden="true"></i> {eu.primeiro_nome}
           </button>
@@ -86,8 +88,11 @@ export function CascaCampo({ eu, links, children }: { eu: Eu; links: Links | nul
       <main className="fc-conteudo" id="conteudo">
         {copia !== null && (
           <div className="alert alert-warning py-2 small" role="status" data-testid="aviso-de-copia">
-            Sem sinal: esta é a cópia guardada neste aparelho às {horaDaCopia(copia)}. O que você
-            fizer fica guardado no aparelho e sobe sozinho quando o sinal voltar.
+            Sem sinal: esta é a cópia guardada neste aparelho {quandoDaCopia(copia)}.
+            {/* A cópia de outro dia NÃO é a de hoje: a tela diz, para ninguém
+                fazer a rota de ontem achando que é a de hoje. */}
+            {copiaDeOutroDia(copia) && <b data-testid="copia-de-outro-dia"> Estes dados não são de hoje: com sinal, a tela se atualiza.</b>}
+            {' '}O que você fizer fica guardado no aparelho e sobe sozinho quando o sinal voltar.
           </div>
         )}
         {children}

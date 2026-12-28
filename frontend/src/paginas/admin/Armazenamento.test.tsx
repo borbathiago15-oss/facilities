@@ -51,6 +51,23 @@ describe('contas da tela', () => {
 });
 
 describe('Armazenamento de fotos', () => {
+  it('tamanho desconhecido não é "0 KB": diz que não foi anotado', () => {
+    montar({ total: { fotos: 3, bytes: 0, sem_tamanho: 3 }, no_principal_bytes: 0,
+      pendentes: { fotos: 2, bytes: 0, sem_tamanho: 2 }, locais: [],
+      por_mes: [{ mes: '11/2026', fotos: 2, bytes: 0 }] });
+    expect(screen.getAllByText('tamanho não anotado', { selector: '.fs-4' })).toHaveLength(3);
+    expect(document.getElementById('arquivo-dias-ajuda')).toHaveTextContent('2 fotos (tamanho não anotado)');
+    expect(screen.getByRole('table')).toHaveTextContent('tamanho não anotado');
+    expect(screen.getByText('Nenhuma foto com o tamanho anotado para comparar as operações.')).toBeInTheDocument();
+    expect(screen.getByText(/3 fotos não têm o tamanho anotado e ficam fora das somas: as de avisos do público e de pedidos de material .* registros antigos/)).toBeInTheDocument();
+  });
+
+  it('parte sem tamanho: as somas são "pelo menos"', () => {
+    montar({ total: { fotos: 10, bytes: 5 * 1024 * 1024, sem_tamanho: 1 } });
+    expect(screen.getAllByText('pelo menos 5,0 MB', { selector: '.fs-4' })).toHaveLength(2);
+    expect(screen.getByText(/1 foto não tem o tamanho anotado e fica fora das somas/)).toBeInTheDocument();
+  });
+
   it('mostra os números e pede confirmação antes de arquivar', async () => {
     const { arquivar } = montar();
     expect(screen.getAllByText('5,0 MB', { selector: '.fs-4' })).toHaveLength(2);

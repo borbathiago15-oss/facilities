@@ -7,8 +7,9 @@
 // leitor de PDF no navegador e no aplicativo instalado, nada aparecia — e a
 // pessoa não tinha como conferir a etiqueta antes de imprimir.
 import { useLocation, useParams } from 'react-router';
+import { juntar } from '../nomes';
 import { CodigoDoQr, Ir, Migalhas, Pagina, RecadosDoEnvio, tresDigitos } from './comum';
-import type { DadosDasEtiquetas, EtiquetaDoQr } from './tipos';
+import type { DadosDasEtiquetas, EtiquetaDoQr, TextosDaEtiqueta } from './tipos';
 
 /** O QR desenhado na tela a partir das casas que o servidor mandou (linhas
  *  de '0' e '1'): um retângulo por sequência de casas escuras, com a margem
@@ -39,26 +40,25 @@ export function DesenhoDoQr({ casas, nome }: { casas: string[]; nome: string }) 
   );
 }
 
-function Etiqueta({ e, local, cliente }: { e: EtiquetaDoQr; local: string; cliente: string | null }) {
+function Etiqueta({ e, textos, cliente }: { e: EtiquetaDoQr; textos: TextosDaEtiqueta; cliente: string | null }) {
   return (
     <article className="border rounded-3 bg-white p-3" style={{ maxWidth: 420 }} data-testid="etiqueta-previa"
       aria-label={`Etiqueta de ${e.nome}`}>
       <div className="d-flex justify-content-between small fw-bold border-bottom pb-1 mb-2">
         <span>Trino Facilities</span><span className="text-muted">{cliente || ''}</span>
       </div>
-      {e.entrada && <div className="badge text-bg-dark w-100 mb-2">Entrada — leia ao chegar</div>}
+      {e.entrada && <div className="badge text-bg-dark w-100 mb-2 text-wrap">{textos.faixa_da_entrada}</div>}
       <div className="d-flex gap-3 align-items-center">
         <DesenhoDoQr casas={e.qr} nome={e.nome} />
         <div>
           {e.numero != null && <div className="fw-bold" style={{ color: '#9d202c' }}>QR {tresDigitos(e.numero)}</div>}
           <div className="fw-bold fs-5 lh-sm">{e.nome}</div>
-          <div className="small text-muted">{e.setor} · {e.ambiente}</div>
+          {e.onde && <div className="small text-muted">{e.onde}</div>}
           {/* De quem é e onde fica, por extenso — como sai no PDF (teste de estresse). */}
-          {cliente && <div className="small"><strong>Cliente:</strong> {cliente}</div>}
-          <div className="small"><strong>Local:</strong> {local}</div>
+          {textos.linhas.map((l) => <div className="small" key={l.rotulo}><strong>{l.rotulo}</strong> {l.valor}</div>)}
         </div>
       </div>
-      <div className="small text-muted mt-2">Aponte a câmera do celular para o QR.</div>
+      <div className="small text-muted mt-2">{textos.rodape}</div>
       <div className="mt-1"><CodigoDoQr codigo={e.codigo} link={e.link_publico} nome={e.nome} /></div>
     </article>
   );
@@ -70,7 +70,7 @@ export function Etiquetas({ dados: d }: { dados: DadosDasEtiquetas }) {
     <div data-tela-pronta="etiquetas">
       <Migalhas itens={[['Cadastros', '/novo/cadastros/'], [d.local.nome, d.links.local], ['Etiquetas de QR', null]]} />
       <RecadosDoEnvio />
-      <h1 className="fc-titulo">Etiquetas de QR · {d.local.nome}</h1>
+      <h1 className="fc-titulo">{juntar('Etiquetas de QR', d.local.nome)}</h1>
       <p className="fc-sub">Confira aqui o que vai impresso e baixe o arquivo para imprimir. A folha sai em A4, 8 etiquetas por página. O QR de cada etiqueta leva à página pública do ponto: quem está no local avisa um problema, pede limpeza ou faz um elogio, sem senha.</p>
 
       {n ? (
@@ -82,7 +82,7 @@ export function Etiquetas({ dados: d }: { dados: DadosDasEtiquetas }) {
                 <i className="bi bi-download" aria-hidden="true"></i> Baixar o PDF</a>
               <a className="btn btn-outline-primary fw-bold" href={d.links.abrir} target="_blank" rel="noopener" data-testid="abrir-pdf">
                 <i className="bi bi-box-arrow-up-right" aria-hidden="true"></i> Abrir o PDF em outra aba</a>
-              {d.so_alguns && <Ir className="btn btn-outline-secondary" href={d.links.todas}>Ver todas as etiquetas do local</Ir>}
+              {d.so_alguns && <Ir className="btn btn-outline-secondary" href={d.links.todas}>Ver todas as etiquetas da operação</Ir>}
             </div>
             <p className="small text-muted mt-2 mb-0"><strong>Baixar</strong> salva o arquivo no aparelho (procure em "Downloads" ou "Arquivos") — é o caminho que funciona em todo celular e no aplicativo instalado. <strong>Abrir</strong> mostra o PDF em outra aba, quando o navegador tem leitor de PDF. Se nada acontecer ao tocar em "Abrir", use "Baixar".</p>
           </section>
@@ -90,16 +90,16 @@ export function Etiquetas({ dados: d }: { dados: DadosDasEtiquetas }) {
           <section aria-labelledby="tit-previa">
             <h2 className="h6 fw-bold" id="tit-previa"><i className="bi bi-eye" aria-hidden="true"></i> Prévia</h2>
             <div className="d-flex flex-wrap gap-3">
-              {d.etiquetas.map((e) => <Etiqueta e={e} local={d.local.nome} cliente={d.cliente} key={e.id} />)}
+              {d.etiquetas.map((e) => <Etiqueta e={e} textos={d.textos} cliente={d.cliente} key={e.id} />)}
             </div>
           </section>
         </>
       ) : (
         <div className="alert alert-warning" role="alert">
           {d.so_alguns
-            ? 'Este ponto não está ativo (ou não é deste local): não há etiqueta para imprimir.'
-            : 'Não há ponto ativo para imprimir. Cadastre os pontos nos ambientes do local.'}
-          {' '}<Ir href={d.links.local}>Abrir a estrutura do local</Ir>
+            ? 'Este ponto não está ativo (ou não é desta operação): não há etiqueta para imprimir.'
+            : 'Não há ponto ativo para imprimir. Cadastre os pontos nos ambientes da operação.'}
+          {' '}<Ir href={d.links.local}>Abrir a estrutura da operação</Ir>
         </div>
       )}
     </div>

@@ -18,8 +18,8 @@ from facilities.core.anexos import (ANEXO_ASSINATURA, ANEXO_MAX, ANEXO_TIPOS,
                                     foto_leve, imagem_aceitavel, storage)
 from facilities.chamados import servico
 from facilities.chamados.models import (
-    CATEGORIAS, ORDEM_DA_PRIORIDADE, PRIORIDADES, RESOLVIDO, STATUS, STATUS_CONTA_PRAZO,
-    STATUS_EM_ABERTO,
+    CATEGORIAS, FILA_DA_CATEGORIA, FILAS, ORDEM_DA_PRIORIDADE, PRIORIDADES, RESOLVIDO, STATUS,
+    STATUS_CONTA_PRAZO, STATUS_EM_ABERTO,
     STATUS_ENCERRADOS, Chamado, ChamadoAnexo)
 
 bp = Blueprint('chamados', __name__, url_prefix='/chamados')
@@ -28,6 +28,10 @@ MODULO = 'chamados'
 VISOES = {
     'abertos': 'Em aberto',
     'atrasados': 'Atrasados',
+    # Teste 360 (27/12/2026): o chamado em aberto sem ninguém que possa
+    # atender (nunca atribuído, ou no nome de quem foi desativado ou perdeu a
+    # operação) tem a aba dele — e o contador no topo.
+    'sem_responsavel': 'Sem responsável',
     'meus': 'Comigo',
     'confirmar': 'Aguardando confirmação',
     'todos': 'Todos',
@@ -96,7 +100,7 @@ def contexto_index(args):
                               db.selectinload(Chamado.responsavel))
     if ids is not None:
         q = q.filter(Chamado.client_id.in_(ids or [-1]))
-    if visao in ('abertos', 'atrasados'):
+    if visao in ('abertos', 'atrasados', 'sem_responsavel'):
         q = q.filter(Chamado.status.in_(STATUS_EM_ABERTO))
         if visao == 'atrasados':
             # O mesmo critério de ``Chamado.atrasado`` (e do cartão do topo),
@@ -123,11 +127,18 @@ def contexto_index(args):
         chamados = q.order_by(Chamado.aberto_em.desc(), Chamado.id.desc()).all()
     else:
         chamados = q.order_by(*_ordem_de_urgencia(agora)).all()
+        if visao == 'sem_responsavel':
+            # A mesma régua do contador do topo e do selo da lista
+            # (``servico.sem_responsavel``): sem responsável que possa atender.
+            chamados = [ch for ch in chamados if servico.sem_responsavel(ch)]
+    # Os números do topo SOMAM operações: sem o filtro de uma operação, as de
+    # teste e de estresse ficam fora deles (``facilities.de_teste``). Com o
+    # filtro, é a tela da própria operação: nada sai.
     return dict(chamados=chamados, cortada=cortada, por_pagina=POR_PAGINA,
                 contratos=contratos, client_id=cid, visao=visao, visoes=VISOES,
                 prioridade=prioridade, categoria=categoria,
                 prioridades=PRIORIDADES, categorias=CATEGORIAS,
-                numeros=servico.indicadores(ids), agora=agora,
+                numeros=servico.indicadores(ids, so_reais=not cid), agora=agora,
                 pode_abrir=current_user.can_access(MODULO))
 
 
@@ -141,6 +152,7 @@ def _areas_por_contrato(contratos):
     A área com QR vai como ``ponto:<id>``; o nome que já está na lista da
     Passagem não se repete.
     """
+    from facilities import nomes
     from facilities.cadastros.models import PontoInspecao
     from facilities.passagem.models import DiarioArea
     ids = [c.id for c in contratos]
@@ -153,9 +165,35 @@ def _areas_por_contrato(contratos):
                                          PontoInspecao.is_active.is_(True))
               .order_by(PontoInspecao.nome, PontoInspecao.id).all()):
         lista = saida.setdefault(p.client_id, [])
-        if p.nome.strip().lower() not in {x['nome'].strip().lower() for x in lista}:
+        # "O mesmo nome" não liga para maiúscula, acento nem espaço a mais.
+        if not any(nomes.mesmo_nome(p.nome, x['nome']) for x in lista):
             lista.append({'id': f'ponto:{p.id}', 'nome': p.nome})
     return saida
+
+
+def _ponto_do_pedido(cid, area_id):
+    """A área com QR escolhida no formulário (``ponto:<id>``), se for desta
+    operação e estiver ativa — é por ela que a regra do responsável começa."""
+    from facilities.cadastros.models import PontoInspecao
+    bruto = str(area_id or '')
+    if not bruto.startswith('ponto:') or not bruto[len('ponto:'):].isdigit():
+        return None
+    pid = int(bruto[len('ponto:'):])
+    ponto = db.session.get(PontoInspecao, pid) if 0 < pid <= ID_MAXIMO else None
+    if ponto is None or ponto.client_id != cid or not ponto.is_active:
+        return None
+    return ponto
+
+
+def _previsto(cid, area_id=None):
+    """O que acontece se a pessoa abrir um chamado nesta operação AGORA — a
+    tela mostra antes de salvar: quem recebe o aviso, quem será o responsável
+    automático (ou que não haverá, e a fila passa a ser obrigatória) e a
+    régua de prazo que vale, com a origem."""
+    pessoas, autor_cuida = servico.quem_sera_avisado(cid, current_user)
+    quem = servico.responsavel_automatico(cid, ponto=_ponto_do_pedido(cid, area_id))
+    return dict(client_id=cid, pessoas=pessoas, autor_cuida=autor_cuida,
+                responsavel=quem, regua=servico.regua_para_a_tela(cid))
 
 
 def contexto_novo(args):
@@ -167,13 +205,11 @@ def contexto_novo(args):
     # já vai com a tela; ao trocar de contrato, a tela pede a do outro.
     escolhido = contratos[0].id if len(contratos) == 1 else (
         cid if cid in {c.id for c in contratos} else None)
-    avisados = None
-    if escolhido is not None:
-        pessoas, autor_cuida = servico.quem_sera_avisado(escolhido, current_user)
-        avisados = dict(client_id=escolhido, pessoas=pessoas, autor_cuida=autor_cuida)
+    avisados = _previsto(escolhido) if escolhido is not None else None
     return dict(contratos=contratos, areas=_areas_por_contrato(contratos),
                 client_id=cid, avisados=avisados,
-                prioridades=PRIORIDADES, categorias=CATEGORIAS)
+                prioridades=PRIORIDADES, categorias=CATEGORIAS,
+                filas=FILAS, fila_da_categoria=FILA_DA_CATEGORIA)
 
 
 def acao_criar(f, arquivos):
@@ -188,7 +224,7 @@ def acao_criar(f, arquivos):
             descricao=f.get('descricao'), local=f.get('local'),
             categoria=f.get('categoria') or 'outro',
             prioridade=f.get('prioridade') or 'media',
-            area_id=f.get('area_id') or None)
+            area_id=f.get('area_id') or None, fila=f.get('fila') or None)
     except servico.RecusaChamado as ex:
         db.session.rollback()               # apaga também as fotos já subidas
         flash(ex.mensagem, 'danger')
@@ -200,33 +236,80 @@ def acao_criar(f, arquivos):
         _descartar(subidos)
     erro = _mensagem_dos_anexos(lidos, subidos) if criado else None
     db.session.commit()
+    resto, categoria = _recado_da_abertura(ch, criado)
     if erro:
-        flash(f'Chamado {ch.numero} aberto, mas {erro}', 'warning')
-    elif not criado:
-        # O mesmo envio chegando de novo: o primeiro já avisou (ou não).
-        flash(f'Chamado {ch.numero} aberto.', 'success')
-    elif getattr(ch, 'avisados_na_abertura', None):
-        flash(f'Chamado {ch.numero} aberto. Os gestores do contrato foram avisados.', 'success')
-    elif getattr(ch, 'autor_cuida_do_local', False):
-        # Quem abriu é a gestão (ou a supervisão) do local e não há mais
-        # ninguém para avisar: não é chamado perdido.
-        flash(f'Chamado {ch.numero} aberto. Ninguém mais foi avisado: você é a única pessoa '
-              f'da gestão ou da supervisão ligada a este local.', 'success')
+        flash(f'Chamado {ch.numero} aberto, mas {erro} {resto}'.strip(), 'warning')
     else:
-        # D3: a tela não promete o que não aconteceu. O chamado fica salvo.
-        alerta = (' O administrador recebeu um aviso de que este chamado ficou sem destinatário.'
-                  if getattr(ch, 'administradores_alertados', None) else '')
-        flash(f'Chamado {ch.numero} aberto, mas ninguém foi avisado: nenhum gestor está '
-              f'ligado a este local para ser avisado. Avise a gestão por telefone ou '
-              f'mensagem e peça ao administrador para ligar um gestor ao local.{alerta}',
-              'warning')
+        flash(f'Chamado {ch.numero} aberto. {resto}'.strip(), categoria)
     return url_for('chamados.ver', chamado_id=ch.id)
 
 
+def _recado_da_abertura(ch, criado):
+    """O que a tela diz depois de "Chamado OS-… aberto." → ``(texto, tom)``.
+
+    Diz a VERDADE sobre o responsável (teste 360, 27/12/2026): quem ficou
+    com o chamado e por qual regra — ou, em destaque, que ele NÃO foi
+    atribuído, em que fila está, por quê e quem foi avisado para atribuir.
+    E não promete aviso que não saiu (D3)."""
+    from facilities.core.models import User
+    quem = getattr(ch, 'atribuicao', None)
+    if not criado or quem is None:
+        # O mesmo envio chegando de novo: o primeiro já avisou (ou não). A
+        # tela só repete com quem o chamado está.
+        if servico.sem_responsavel(ch):
+            return (f'ATENÇÃO: {servico.alerta_sem_dono(ch).lower()} — está na fila '
+                    f'{ch.fila_rotulo}. '
+                    'Atribua a alguém da equipe.', 'warning')
+        return f'Responsável: {ch.responsavel.name}.', 'success'
+    avisados = set(getattr(ch, 'avisados_na_abertura', None) or ())
+    autor_cuida = bool(getattr(ch, 'autor_cuida_do_local', False))
+    alerta = (' O administrador recebeu um aviso de que este chamado ficou sem destinatário.'
+              if getattr(ch, 'administradores_alertados', None) else '')
+    if quem.atribuido:
+        if quem.user_id == current_user.id:
+            texto = f'Responsável: você ({quem.regra}), por atribuição automática.'
+        else:
+            texto = (f'Responsável: {quem.nome} ({quem.regra}), por atribuição automática'
+                     + (', que já recebeu o aviso.' if quem.user_id in avisados else '.'))
+        outros = avisados - {quem.user_id}
+        if outros:
+            texto += ' A gestão da operação foi avisada.'
+        elif not autor_cuida:
+            # D3: o chamado tem responsável, mas ninguém da gestão ficou
+            # sabendo dele — a tela diz isso em tom de atenção, não de "tudo
+            # certo" (como já dizia antes de o chamado nascer com responsável).
+            if alerta:
+                alerta = (' O administrador recebeu um aviso para ligar um gestor ou um '
+                          'supervisor à operação.')
+            texto += (' Ninguém da gestão foi avisado: não há gestor nem supervisor ligado a '
+                      f'esta operação.{alerta}')
+            return texto, 'warning'
+        return texto, 'success'
+    texto = (f'ATENÇÃO: {servico.alerta_sem_dono(ch).lower()} — está na fila {ch.fila_rotulo}. '
+             f'Motivo: {quem.motivo}.')
+    if avisados:
+        nomes_ = sorted(u.name for u in User.query.filter(User.id.in_(avisados)))
+        texto += (' A gestão da operação foi avisada para atribuir: '
+                  + ', '.join(nomes_[:5]) + ('…' if len(nomes_) > 5 else '') + '.')
+    elif autor_cuida:
+        # Quem abriu é a gestão (ou a supervisão) da operação e não há mais
+        # ninguém para avisar: não é chamado perdido — mas é ele quem atribui.
+        texto += (' Ninguém mais foi avisado: você é a única pessoa da gestão ou da supervisão '
+                  'ligada a esta operação. Atribua o chamado a alguém da equipe.')
+    else:
+        # D3: a tela não promete o que não aconteceu. O chamado fica salvo.
+        texto += (' E ninguém foi avisado: nenhum gestor está ligado a esta operação. Avise a '
+                  'gestão por telefone ou mensagem e peça ao administrador para ligar um gestor '
+                  f'à operação.{alerta}')
+    return texto, 'warning'
+
+
 def contexto_avisados(args):
-    """Quem será avisado se a pessoa abrir um chamado no local escolhido
-    (teste 360, 26/12/2026): a tela mostra ANTES de salvar. A mesma porta do
-    formulário: quem abre chamado, e só nos locais dela."""
+    """Quem será avisado — e quem será o responsável automático — se a
+    pessoa abrir um chamado na operação escolhida (teste 360, 26/12/2026): a
+    tela mostra ANTES de salvar. A mesma porta do formulário: quem abre
+    chamado, e só nas operações dela. ``area_id``: a área com QR escolhida
+    (``ponto:<id>``), que entra na regra do responsável."""
     if not current_user.can_access(MODULO):
         abort(403)
     from facilities.core.models import Client
@@ -236,8 +319,7 @@ def contexto_avisados(args):
     if (contrato is None or not contrato.is_active or contrato.is_deleted
             or not servico._na_carteira(current_user, cid)):
         abort(404)
-    pessoas, autor_cuida = servico.quem_sera_avisado(cid, current_user)
-    return dict(client_id=cid, pessoas=pessoas, autor_cuida=autor_cuida)
+    return _previsto(cid, args.get('area_id'))
 
 
 def contexto_ver(chamado_id):

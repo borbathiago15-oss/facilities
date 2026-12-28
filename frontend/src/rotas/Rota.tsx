@@ -2,6 +2,7 @@
 // turno (Fase 3b; a tela antiga era templates/rotas/rota.html com
 // _campos_item.html e _campos_rota.html).
 import { useState } from 'react';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
 import { API, CamposRota, nomesDosDias } from './comum';
 import type { DadosDaRota, ItemDaRota } from './tipos';
@@ -28,6 +29,8 @@ function PontosEChecklist({ dados }: { dados: DadosDaRota }) {
   const [marcados, setMarcados] = useState<number[]>([]);
   const [escolha, setEscolha] = useState<string>(auto);
   const modelo = escolha === auto ? null : dados.modelos.find((m) => String(m.id) === escolha) ?? null;
+  const pontos = useBusca(dados.pontos, (p) => [p.setor, p.ambiente, p.nome]);
+  const pontosAchados = new Set(pontos.achados.map((p) => p.id));
   const escolhidos = dados.pontos.filter((p) => marcados.includes(p.id));
   const linhas = escolhidos.map((p) => ({ p, ...checklistDoPonto(p, modelo) }));
   const alertas = linhas.filter((x) => x.alerta);
@@ -35,9 +38,16 @@ function PontosEChecklist({ dados }: { dados: DadosDaRota }) {
     <>
       <fieldset className="col-12">
         <legend className="form-label small fw-semibold mb-1">Pontos (com QR) — marque um ou vários: todos recebem os mesmos horários</legend>
+        {/* (Enter na busca não envia o formulário em volta.) */}
+        <div onKeyDown={(ev) => { if (ev.key === 'Enter') ev.preventDefault(); }}>
+          <CampoBusca id="busca-ponto" rotulo="Buscar ponto" dica="Setor, ambiente ou ponto" busca={pontos.busca} aoMudar={pontos.setBusca}
+            achados={pontos.achados.length} total={dados.pontos.length} um="ponto" varios="pontos" />
+        </div>
+        {dados.pontos.length > 0 && pontos.achados.length === 0 && <SemResultado busca={pontos.busca} dica="setor, ambiente ou ponto" />}
         <div className="fc-pontos-lote">
           {dados.pontos.map((p) => (
-            <label className="fc-ponto-opcao" key={p.id}>
+            // O marcado continua à vista (e vai no envio) mesmo fora da busca.
+            <label className="fc-ponto-opcao" key={p.id} hidden={!pontosAchados.has(p.id) && !marcados.includes(p.id)}>
               <input className="form-check-input" type="checkbox" name="ponto_id" value={p.id} checked={marcados.includes(p.id)}
                 onChange={(ev) => setMarcados((atuais) => (ev.target.checked ? [...atuais, p.id] : atuais.filter((x) => x !== p.id)))} />{' '}
               <span>{p.ambiente} · {p.nome}<small>{p.setor}</small></span>
@@ -100,6 +110,16 @@ function CamposItem({ item, dados }: { item: ItemDaRota | null; dados: DadosDaRo
   );
 }
 
+/** O que a linha diz sobre HOJE. A frase vem pronta do servidor (a régua do
+ * agendador): "hoje: 07:00, 09:00" só quando a agenda gera tarefa hoje; fora
+ * do dia da rota, no feriado, com a rota desativada ou a área excluída, "não
+ * roda hoje (o motivo) · próxima: …". Sem a frase (resposta antiga), as horas
+ * de hoje ou "não roda hoje" — nunca "hoje: nenhum". */
+function deHoje(it: ItemDaRota): string {
+  if (it.hoje_texto) return it.hoje_texto;
+  return it.hoje.length ? `hoje: ${it.hoje.join(', ')}` : 'não roda hoje';
+}
+
 /** A linha de resumo de uma atividade, como a tela antiga escreve. */
 function resumo(it: ItemDaRota, dias: DadosDaRota['dias']): string {
   const partes: string[] = [];
@@ -111,7 +131,7 @@ function resumo(it: ItemDaRota, dias: DadosDaRota['dias']): string {
   if (it.tempo_previsto_min) partes.push(`· ${it.tempo_previsto_min} min previstos`);
   if (it.dias_semana) partes.push(`· só ${nomesDosDias(it.dias_semana, dias)}`);
   for (const [d, hs] of it.horarios_por_dia) partes.push(`· ${d}: ${hs}`);
-  partes.push(`· hoje: ${it.hoje.length ? it.hoje.join(', ') : 'nenhum'}`);
+  partes.push(`· ${deHoje(it)}`);
   return partes.join(' ');
 }
 
@@ -123,6 +143,8 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
   // Teste de estresse 4: as linhas com checklist LEGADO, diferente do que o
   // ponto pede. A conta vem do servidor; sem ela (resposta antiga), das linhas.
   const divergentes = dados.divergentes ?? dados.itens.filter((it) => it.ativo && it.divergencia).length;
+  const atividades = useBusca(dados.itens, (it) => [it.ponto, it.modelo, it.horarios]);
+  const atividadesAchadas = new Set(atividades.achados.map((it) => it.id));
   return (
     <div data-tela-pronta="rotas-rota">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], [r.local.nome, `/novo/rotas/locais/${r.local.id}`], [r.nome, null]]} />
@@ -153,12 +175,17 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
               </button>)}
           </div>
         )}
+        <CampoBusca id="busca-atividade" rotulo="Buscar atividade" dica="Ponto, checklist ou horário" busca={atividades.busca} aoMudar={atividades.setBusca}
+          achados={atividades.achados.length} total={dados.itens.length} um="atividade" varios="atividades" />
+        {dados.itens.length > 0 && atividades.achados.length === 0 && <SemResultado busca={atividades.busca} dica="ponto, checklist ou horário" limpar={() => atividades.setBusca('')} />}
         {dados.itens.length ? dados.itens.map((it) => (
-          <div className={`border-top py-2${it.ativo ? '' : ' text-muted'}`} key={it.id} data-atividade={it.id}>
+          // Escondida, e não retirada: o que foi mexido em "Alterar" continua lá.
+          <div className={`border-top py-2${it.ativo ? '' : ' text-muted'}`} key={it.id} data-atividade={it.id} hidden={!atividadesAchadas.has(it.id)}>
             <div className="d-flex flex-wrap gap-2 align-items-center">
               <span className="fw-semibold">{it.ponto}</span>
               <span className="small">{it.modelo}</span>
               {!it.ativo && <span className="badge text-bg-secondary">fora da rota</span>}
+              {it.ativo && it.area_ativa === false && <span className="badge text-bg-secondary" data-testid={`area-excluida-${it.id}`}>área excluída: não gera tarefa</span>}
               {it.ativo && it.divergencia && <span className="badge text-bg-warning" data-testid={`divergente-${it.id}`}>Checklist antigo, divergente</span>}
             </div>
             {it.ativo && it.divergencia && (
@@ -187,7 +214,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
           </div>
         )) : <p className="small text-muted">Nenhuma atividade ainda.</p>}
         {pode && (!dados.pontos.length || !dados.modelos.length ? (
-          <div className="alert alert-warning small mt-2">Para incluir atividades, o local precisa de {!dados.pontos.length && <Ir href={dados.links.estrutura}>pontos com QR</Ir>}{!dados.pontos.length && !dados.modelos.length && ' e de '}{!dados.modelos.length && <Ir href={`/novo/rotas/locais/${r.local.id}`}>checklist publicado</Ir>}.</div>
+          <div className="alert alert-warning small mt-2">Para incluir atividades, a operação precisa de {!dados.pontos.length && <Ir href={dados.links.estrutura}>pontos com QR</Ir>}{!dados.pontos.length && !dados.modelos.length && ' e de '}{!dados.modelos.length && <Ir href={`/novo/rotas/locais/${r.local.id}`}>checklist publicado</Ir>}.</div>
         ) : (
           <details className="mt-2" open={!dados.itens.length}><summary className="fw-semibold">+ Incluir pontos na rota</summary>
             {/* (A chave: depois de incluir, os pontos marcados voltam a zero.) */}
@@ -211,8 +238,13 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
               </form>
             )}
           </div>
-        )) : <p className="small text-muted">Ninguém escalado: as tarefas aparecem para todo o pessoal do local.</p>}
-        {pode && (
+        )) : <p className="small text-muted">Ninguém escalado: as tarefas aparecem para todo o pessoal da operação.</p>}
+        {/* Sem ninguém para escalar, a tela diz por quê e o que fazer — no
+            lugar de um seletor vazio que só deixa escolher "Escolha". */}
+        {pode && dados.sem_quem_escalar && (
+          <div className="alert alert-warning small mt-2 mb-0" role="alert" data-testid="sem-quem-escalar">{dados.sem_quem_escalar}</div>
+        )}
+        {pode && !dados.sem_quem_escalar && (
           <details className="mt-2"><summary className="fw-semibold">+ Escalar pessoa</summary>
             <form method="post" className="mt-2" onSubmit={submeter(`${base}/escalas`)}>
               <div className="row g-2">

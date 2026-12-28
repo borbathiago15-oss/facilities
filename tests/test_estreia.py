@@ -41,7 +41,7 @@ NAO_E_TELA = {
     'cadastros.etiquetas', 'cadastros.etiqueta_do_ponto', 'montagem.logo',
     'chamados.baixar_anexo',
     'diario_operacional.baixar_anexo', 'materiais.foto', 'visitas.foto',
-    'portal.documento', 'portal.foto_chamado', 'portal.foto_checklist', 'portal.foto_visita',
+    'portal.documento', 'portal.foto_aviso', 'portal.foto_chamado', 'portal.foto_checklist', 'portal.foto_visita',
     'portal.relatorio_arquivo', 'relatorios.baixar', 'relatorios.baixar_sla', 'rotas.documento', 'rotas.foto',
     'rotas.referencia', 'publico.foto_da_ocorrencia',
     # Dados (JSON) das telas e da integração.

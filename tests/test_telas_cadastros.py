@@ -55,6 +55,17 @@ def _recusa(texto, destino):
     return {'recados': [{'tipo': 'danger', 'texto': texto}], 'destino': destino, 'error': texto}
 
 
+def _contrato_e_teste(app_module, cid):
+    """O que cada operação leva às telas desde Cliente › Contrato › Operação
+    (27/12/2026): o contrato dela (nenhum, na operação sem cliente) e a marca
+    de teste — aqui, operação real, dentro dos indicadores."""
+    with app_module.app.app_context():
+        from app import Client, db
+        k = db.session.get(Client, cid).contrato
+        return {'contrato': k.nome if k else None, 'contrato_id': k.id if k else None,
+                'de_teste': False, 'de_teste_marcada': False, 'selo_de_teste': None}
+
+
 @pytest.fixture()
 def cena(app_module):
     """A estrutura de A (empresa, cliente, local com setor, ambiente,
@@ -319,9 +330,17 @@ def test_cadastros_do_grupo_trazem_os_dados_da_tela(app_module, cena, auth_clien
     # O administrador vê todos os locais ativos, uma vez cada.
     assert sorted(x['id'] for x in d['locais']) == sorted(ativos)
     [a] = [x for x in d['locais'] if x['id'] == cena['local']]
-    assert a == {'id': cena['local'], 'nome': LOCAL_A, 'cliente': 'Grupo GL', 'estado': 'BA'}
+    do_contrato = _contrato_e_teste(app_module, cena['local'])
+    # O contrato único do cliente tem o nome dele (a tela não escreve os dois).
+    assert do_contrato['contrato'] == 'Grupo GL' and do_contrato['contrato_id']
+    assert a == {'id': cena['local'], 'nome': LOCAL_A, 'cliente': 'Grupo GL', 'estado': 'BA',
+                 **do_contrato}
     [b] = [x for x in d['locais'] if x['nome'] == LOCAL_B]
-    assert (b['cliente'], b['estado']) == (None, None)
+    # A operação sem cliente não tem contrato.
+    assert (b['cliente'], b['estado'], b['contrato'], b['contrato_id']) == (None, None, None, None)
+    # A conta da tela: só os ativos e reais (a empresa desativada não entra
+    # em "1 ativa"; ``n_empresas`` continua o total cadastrado).
+    assert (d['n_empresas_ativas'], d['n_clientes_ativos']) == (2, 1)
     assert d['links'] == {'locais_admin': '/novo/admin/contratos'}
 
     d = fabrica.ler(c, f'{API}/empresas')
@@ -332,6 +351,7 @@ def test_cadastros_do_grupo_trazem_os_dados_da_tela(app_module, cena, auth_clien
 
     d = fabrica.ler(c, f'{API}/clientes')
     [gl] = d['clientes']
+    sla, contratos, operacoes = gl.pop('sla'), gl.pop('contratos'), gl.pop('locais')
     assert gl == {'id': cena['cliente'], 'nome': 'Grupo GL', 'centro_custo': 'GL',
                   'empresa_id': cena['empresa'], 'gerente_id': cena['gerente_id'],
                   'gerente': 'Gerente Cadastros', 'ativo': True,
@@ -339,7 +359,30 @@ def test_cadastros_do_grupo_trazem_os_dados_da_tela(app_module, cena, auth_clien
                   'regua': {}, 'prazos': {},
                   # Teste 360-2: a foto de conclusão por tipo ou por área.
                   'foto_conclusao': {'tipos': [], 'areas': []}, 'areas': [],
-                  'locais': [{'id': cena['local'], 'nome': LOCAL_A, 'estado': 'BA'}]}
+                  # Cliente real: dentro dos indicadores.
+                  'de_teste_marcada': False, 'de_teste': False, 'selo_de_teste': None}
+    # Cliente › Contrato › Operação: a operação do cliente, dentro do contrato
+    # único dele; "pessoas" é o MESMO número da tela de Equipes.
+    with app_module.app.app_context():
+        from facilities.equipes.servico import contar_pessoas
+        na_equipe = contar_pessoas([cena['local']]).get(cena['local'], 0)
+    operacao = {'id': cena['local'], 'nome': LOCAL_A, 'estado': 'BA', 'ativo': True,
+                **do_contrato, 'pessoas': na_equipe,
+                'links': {'equipe': f"/novo/equipes/locais/{cena['local']}",
+                          'estrutura': f"/novo/cadastros/locais/{cena['local']}"}}
+    assert operacoes == [operacao]
+    assert contratos == [{'id': do_contrato['contrato_id'], 'nome': 'Grupo GL', 'ativo': True,
+                          'unico': True, 'operacoes': [operacao]}]
+    # Os prazos: nada definido para o cliente, tudo herdado — e a tela recebe
+    # o que VALE e de onde vem, em vez do campo mudo.
+    assert [x['dica'] for x in sla['chamados']] == [
+        'Herdado: 4 h — padrão do sistema', 'Herdado: 24 h (1 dia) — padrão do sistema',
+        'Herdado: 72 h (3 dias) — padrão do sistema',
+        'Herdado: 168 h (7 dias) — padrão do sistema']
+    assert sla['pedido']['dica'] == 'Herdado: 48 h (2 dias) — padrão do sistema'
+    assert all(x['explicito'] is None for x in sla['avisos'] + sla['chamados'] + [sla['pedido']])
+    # O formulário do cliente novo mostra os mesmos padrões.
+    assert d['sla_padrao'] == sla
     # A régua dos chamados: "Alta (padrão 24 h)"…
     assert d['prioridades'] == [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'],
                                 ['baixa', 'Baixa']]
@@ -379,7 +422,7 @@ def test_estrutura_do_local_traz_os_dados_da_tela(app_module, cena, auth_client)
         d = fabrica.ler(c, f'{API}/locais/{a}{q}')
         assert d['com_inativos'] == (q != '') and d['pode_alterar']
         assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente': 'Grupo GL', 'estado': 'Bahia',
-                              'subcentro': cc}
+                              'subcentro': cc, **_contrato_e_teste(app_module, a)}
         [s] = [x for x in d['setores'] if x['nome'] == 'Administrativo']
         [amb] = s['ambientes']
         assert (s['id'], s['ativo']) == (cena['setor'], True)
@@ -449,9 +492,12 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
     with app_module.app.app_context():
         from app import Client, db
         cc = db.session.get(Client, a).cost_center or ''
+    do_contrato = _contrato_e_teste(app_module, a)
     d = fabrica.ler(c, f'{API}/centros/clientes')
-    assert d == {'clientes': [{'id': cena['cliente'], 'nome': 'Grupo GL', 'centros': [
-        {'id': a, 'nome': LOCAL_A, 'centro_custo': cc}]}], 'pode_criar': True}
+    assert d == {'clientes': [{'id': cena['cliente'], 'nome': 'Grupo GL', 'selo_de_teste': None,
+                               'centros': [{'id': a, 'nome': LOCAL_A, 'centro_custo': cc,
+                                            **do_contrato}]}],
+                 'pode_criar': True}
 
     d = fabrica.ler(c, f"{API}/centros/clientes/{cena['cliente']}")
     # "3 área(s) · 1 rota(s)".
@@ -460,9 +506,13 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
     estados = d.pop('estados')
     assert len(estados) == 27 and {'id': cena['estado'], 'nome': 'Bahia'} in estados
     assert [e['nome'] for e in estados][:3] == ['Acre', 'Alagoas', 'Amapá']
-    assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'},
+    # O campo "Contrato" da operação nova: os contratos ativos do cliente e o
+    # que vem escolhido (o único).
+    unico = {'id': do_contrato['contrato_id'], 'nome': 'Grupo GL', 'unico': True}
+    assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL', 'selo_de_teste': None},
                  'centros': [{'id': a, 'nome': LOCAL_A, 'centro_custo': cc, 'areas': 3,
-                              'rotas': 1}]}
+                              'rotas': 1, **do_contrato}],
+                 'contratos': [unico], 'contrato_padrao_id': unico['id']}
 
     for aba in ('areas', 'rotas'):
         d = fabrica.ler(c, f'{API}/centros/{a}?aba={aba}')
@@ -471,7 +521,7 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
         assert d['raio'] == 300
         assert d['local'] == {'id': a, 'nome': LOCAL_A, 'centro_custo': cc,
                               'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'},
-                              'marcada': False, 'marcada_em': None}
+                              'marcada': False, 'marcada_em': None, **do_contrato}
         # "1. Áreas (3)": cada uma com o número do QR ("QR 001"…), na ordem
         # em que foram cadastradas.
         assert [(p['numero'], p['nome'], p['entrada']) for p in d['areas']] == [
@@ -535,9 +585,24 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     [loc] = cli['locais']
     # "3 QR · N pessoa(s), 1 com convite pendente" — a convidada é UMA das N
     # pessoas (a conta dela nasce com o convite), não uma a mais (estresse 3).
-    assert loc == {'id': a, 'nome': LOCAL_A, 'andamento': {
+    do_contrato = _contrato_e_teste(app_module, a)
+    andamento = loc.pop('andamento')
+    assert loc == {'id': a, 'nome': LOCAL_A, **do_contrato}
+    # A implantação: o que falta para concluir (a mesma lista da recusa). A
+    # cena tem gerente no cliente e o gerente ligado à operação; falta escalar
+    # alguém numa rota ativa.
+    pendencias, implantacao = andamento.pop('pendencias'), andamento.pop('implantacao')
+    assert [(p['chave'], p['falta']) for p in pendencias] == [
+        ('escala', 'Ninguém está escalado numa rota ativa desta operação.')]
+    assert implantacao == {'completa': False, 'concluida_em': None}
+    # "pessoas" (contas e convites da operação) continua; "pessoas_na_equipe"
+    # é o número da tela de Equipes (a fonte única da contagem).
+    with app_module.app.app_context():
+        from facilities.equipes.servico import contar_pessoas
+        na_equipe = contar_pessoas([a]).get(a, 0)
+    assert andamento == {
         'pontos': 3, 'entrada': False, 'rotas': 1, 'equipe': len(equipe), 'convites': 1,
-        'contatos': 0, 'pessoas': len(equipe)}}
+        'contatos': 0, 'pessoas': len(equipe), 'pessoas_na_equipe': na_equipe}
     assert d['passos'] == {'atual': 1, 'local': None, 'cliente': None}
     assert d['pode_criar'] is True
     assert d['empresas'] == [{'id': cena['empresa'], 'nome': 'Trino Serviços'}]
@@ -546,8 +611,11 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     # Os 27 estados (teste de estresse) — antes só os ativados.
     estados = d.pop('estados')
     assert len(estados) == 27 and {'id': cena['estado'], 'nome': 'Bahia'} in estados
+    # O campo "Contrato" da operação nova: os contratos ativos do cliente; o
+    # único vem escolhido.
+    unico = {'id': do_contrato['contrato_id'], 'nome': 'Grupo GL', 'unico': True}
     assert d == {'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL', 'logo': None},
-                 'pode_logo': True,
+                 'pode_logo': True, 'contratos': [unico], 'contrato_padrao_id': unico['id'],
                  'passos': {'atual': 2, 'local': None,
                             'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'}}}
 
@@ -566,7 +634,7 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
                           'etiquetas': f'/cadastros/locais/{a}/etiquetas.pdf',
                           'etiquetas_previa': f'/novo/cadastros/locais/{a}/etiquetas',
                           'rotas': f'/novo/rotas/locais/{a}'}
-    assert d['local'] == {'id': a, 'nome': LOCAL_A}
+    assert d['local'] == {'id': a, 'nome': LOCAL_A, **do_contrato}
     assert d['passos'] == {'atual': 3, 'local': {'id': a, 'nome': LOCAL_A},
                            'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'}}
 
@@ -598,7 +666,13 @@ def test_novo_contrato_traz_os_dados_da_tela(app_module, cena):
     assert d['outros_locais'] == []
     assert d['clientes'] == [{'id': cena['cliente'], 'nome': 'Grupo GL'}]
     assert d['local'] == {'id': a, 'nome': LOCAL_A, 'cliente_id': cena['cliente'],
-                          'cliente': 'Grupo GL'}
+                          'cliente': 'Grupo GL', **do_contrato}
+    # O que falta para concluir, com o caminho de cada item (o botão leva às
+    # rotas desta operação).
+    assert d['pendencias'] == [{
+        'chave': 'escala', 'falta': 'Ninguém está escalado numa rota ativa desta operação.',
+        'acao': 'Crie a rota e escale quem faz, nas rotas desta operação.',
+        'link': f'/novo/centros/{a}?aba=rotas', 'rotulo_do_link': 'Abrir as rotas desta operação'}]
     assert d['passos']['atual'] == 4
     assert d['links'] == {'concluir': f'/novo/rotas/locais/{a}'}
 
@@ -651,7 +725,7 @@ def test_empresas_clientes_e_estados_gravam_e_recusam(app_module, cena, auth_cli
             'prazo_sujo': '30', 'prazo_pedido_insumo_horas': '12', 'mostrar_nome_executor': '1',
             'gerente_id': str(cena['gerente_id'])}
     j = fabrica.enviar(c, f'{API}/clientes', {**form, 'nome': 'Cliente Novo'})
-    assert j == _ok('Cliente Cliente Novo cadastrado. Agora ligue os locais dele em Locais.',
+    assert j == _ok('Cliente Cliente Novo cadastrado. Agora ligue as operações dele em Operações.',
                     '/novo/cadastros/clientes')
     with app_module.app.app_context():
         y = Contratante.query.filter_by(nome='Cliente Novo').one()
@@ -689,7 +763,7 @@ def test_empresas_clientes_e_estados_gravam_e_recusam(app_module, cena, auth_cli
     j = fabrica.enviar(c, f'{API}/estados/{mg}/ativo', {'ativo': '0'})
     assert j == _ok('Minas Gerais desativado.', '/novo/cadastros/estados')
     j = fabrica.enviar(c, f"{API}/estados/{cena['estado']}/ativo", {'ativo': '0'}, status=400)
-    assert j == _recusa('Bahia tem 1 local(is) ativo(s). Mude o estado deles antes de '
+    assert j == _recusa('Bahia tem 1 operação ativa. Mude o estado delas antes de '
                         'desativar.', '/novo/cadastros/estados')
     with app_module.app.app_context():
         assert not db.session.get(Estado, mg).is_active and db.session.get(Estado, cena['estado']).is_active
@@ -781,19 +855,19 @@ def test_cadastro_simplificado_grava_e_recusa(app_module, cena):
         assert (loc.contratante_id, loc.estado_id, loc.cost_center, loc.responsible_user_id,
                 loc.is_active) == (ct, cena['estado'], 'X', cena['gerente_id'], True)
         c2 = loc.id
-    assert j == _ok(f'Centro de custo "{nome}" criado. Agora cadastre as áreas.',
+    assert j == _ok(f'Operação "{nome}" criada. Agora cadastre as áreas.',
                     f'/novo/centros/{c2}')
     j = fabrica.enviar(c, f'{api}/clientes/{ct}/centros', {**form, 'name': nome}, status=400)
-    assert j['error'].startswith(f'Já existe um local chamado "{nome}".')
+    assert j['error'].startswith(f'Já existe uma operação chamada "{nome}".')
     assert j == _recusa(j['error'], f'/novo/clientes/{ct}')
     with app_module.app.app_context():
         assert Client.query.filter_by(name=nome).count() == 1
     # As áreas (e a recusa do nome repetido, tudo ou nada).
     j = fabrica.enviar(c, f'{api}/{c2}/areas', {'areas': 'Banheiro 01\nRecepção'})
-    assert j == _ok('2 área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.',
+    assert j == _ok('2 áreas cadastradas, cada uma com o seu QR e o seu checklist.',
                     f'/novo/centros/{c2}')
     j = fabrica.enviar(c, f'{api}/{c2}/areas', {'areas': 'Vestiário\nbanheiro 01'}, status=400)
-    assert j == _recusa('Já existe neste centro de custo: banheiro 01. Use outro nome (ex.: '
+    assert j == _recusa('Já existe nesta operação: banheiro 01. Use outro nome (ex.: '
                         'Banheiro 01 — 2º andar).', f'/novo/centros/{c2}')
     with app_module.app.app_context():
         assert [(p.nome, p.checklist.nome if p.checklist else None)
@@ -805,13 +879,13 @@ def test_cadastro_simplificado_grava_e_recusa(app_module, cena):
     # Trocar o checklist: a recusa com um checklist que não é do centro.
     j = fabrica.enviar(c, f'{api}/{c2}/areas/{p2}/checklist', {'checklist_id': '999999'},
                        status=400)
-    assert j == _recusa('Escolha um checklist publicado deste centro de custo ou um modelo '
+    assert j == _recusa('Escolha um checklist publicado desta operação ou um modelo '
                         'da biblioteca.',
                         f'/novo/centros/{c2}')
     # A área de outro centro (a de A) também não troca por aqui.
     j = fabrica.enviar(c, f"{api}/{c2}/areas/{cena['area']}/checklist",
                        {'checklist_id': str(checklist)}, status=400)
-    assert j == _recusa('Esta área não é deste centro de custo.', f'/novo/centros/{c2}')
+    assert j == _recusa('Esta área não é desta operação.', f'/novo/centros/{c2}')
     with app_module.app.app_context():
         assert db.session.get(PontoInspecao, p2).checklist_id == checklist
     # A posição do GPS: a recusa do raio e o recado de sucesso.
@@ -879,8 +953,8 @@ def test_cadastro_simplificado_grava_e_recusa(app_module, cena):
     j = fabrica.enviar(c, f'{api}/{c2}/rotas/{r2}/escala',
                        {'user_id': str(cena['gerente_id']), 'data_inicio': '2026-11-01'},
                        status=400)
-    assert j == _recusa('Escolha uma pessoa ativa deste local (encarregado, ASG, técnico ou '
-                        'supervisor).', volta)
+    assert j == _recusa('Escolha uma pessoa ativa desta operação (encarregado, ASG, técnico '
+                        'ou supervisor).', volta)
     # A rota de outro centro (a de A): 404.
     fabrica.enviar(c, f"{api}/{c2}/rotas/{cena['rota']}/escala", esc, status=404)
     with app_module.app.app_context():
@@ -905,7 +979,7 @@ def test_novo_contrato_grava_e_recusa(app_module, cena):
         assert y.gerente_id == cena['gerente_id'] and y.logo_key.endswith('.png')
         k2, logo = y.id, y.logo_key
     volta = f'/novo/novo-contrato/cliente/{k2}/local'
-    assert j == _ok(f'Cliente Cli Novo {sufixo} cadastrado. Agora o primeiro local dele.', volta)
+    assert j == _ok(f'Cliente Cli Novo {sufixo} cadastrado. Agora a primeira operação dele.', volta)
     # A logo aparece no passo seguinte e abre (o arquivo continua no servidor).
     d = fabrica.ler(c, f'{api}/cliente/{k2}/local')
     assert d['cliente']['logo'] == f'/cadastros/clientes/{k2}/logo.png'
@@ -930,17 +1004,17 @@ def test_novo_contrato_grava_e_recusa(app_module, cena):
         assert (loc.contratante_id, loc.estado_id, loc.responsible_user_id) == (
             k2, cena['estado'], cena['gerente_id'])
         l2 = loc.id
-    assert j == _ok(f'Local L Novo {sufixo} cadastrado. Agora a estrutura: onde ficam os QR.',
+    assert j == _ok(f'Operação L Novo {sufixo} cadastrada. Agora a estrutura: onde ficam os QR.',
                     f'/novo/novo-contrato/{l2}/estrutura')
     j = fabrica.enviar(c, f'{api}/cliente/{k2}/local', {'name': f'L Sem {sufixo}'}, status=400)
-    assert j == _recusa('Escolha o estado do local.', volta)
+    assert j == _recusa('Escolha o estado da operação.', volta)
     with app_module.app.app_context():
         assert Client.query.filter_by(name=f'L Sem {sufixo}').count() == 0
     # Passo 3: a estrutura rápida, com a entrada.
     est = {'setor_nome': 'Administrativo', 'ambiente_nome': 'Recepção', 'pontos': 'Porta\nBalcão',
            'entrada': '1'}
     j = fabrica.enviar(c, f'{api}/{l2}/estrutura', est)
-    assert j == _ok('Recepção: 2 ponto(s) com QR cadastrado(s).',
+    assert j == _ok('Recepção: 2 pontos com QR cadastrados.',
                     f'/novo/novo-contrato/{l2}/estrutura')
     j = fabrica.enviar(c, f'{api}/{l2}/estrutura', est, status=400)
     assert j == _recusa('Já existe "Recepção" aqui.', f'/novo/novo-contrato/{l2}/estrutura')

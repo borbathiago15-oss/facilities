@@ -5,14 +5,16 @@
 {% block manifesto %}{{ url_for('campo.manifesto') }}{% endblock %}
 {% block corpo_classe %}fc-app{% endblock %}
 {% block topo %}
-<header class="fc-app-topo">
+{# ``flex-wrap``: no celular estreito (360 px) a marca, o "Sem sinal" e o nome
+   quebram de linha em vez de sair da tela — como na moldura em React. #}
+<header class="fc-app-topo flex-wrap">
   <a class="fc-marca" href="{{ url_nova('campo.inicio') }}">
     <img src="{{ url_for('static', filename='pwa/icone-192.png') }}" alt="">
     <span>Facilities <small>Campo</small></span>
   </a>
   <span class="fc-app-rede" id="fc-app-rede" role="status" hidden><i class="bi bi-wifi-off"></i> Sem sinal</span>
-  <div class="dropdown ms-auto">
-    <button class="fc-app-pessoa dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+  <div class="dropdown ms-auto mw-100">
+    <button class="fc-app-pessoa dropdown-toggle mw-100 text-truncate" type="button" data-bs-toggle="dropdown" aria-expanded="false">
       <i class="bi bi-person-circle"></i> {{ current_user.name.split(' ')[0] }}
     </button>
     <ul class="dropdown-menu dropdown-menu-end">

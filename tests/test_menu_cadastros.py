@@ -28,8 +28,8 @@ def _grupo(menu, titulo):
 
 def test_administrador_ve_todos_os_cadastros_em_ordem(app_module):
     _c, menu = _menu(app_module, 'menu.master@trino.com', 'master')
-    ordem = ['Empresas do grupo', 'Clientes', 'Estados em uso', 'Locais',
-             'Estrutura e QR dos locais', 'Biblioteca de checklists']
+    ordem = ['Empresas do grupo', 'Clientes', 'Estados em uso', 'Operações',
+             'Estrutura e QR das operações', 'Biblioteca de checklists']
     rotulos = _rotulos(menu)
     posicoes = [rotulos.index(t) for t in ordem]
     assert posicoes == sorted(posicoes)
@@ -41,8 +41,8 @@ def test_administrador_ve_todos_os_cadastros_em_ordem(app_module):
     assert [t for t in do_grupo if t in ordem] == ordem
     assert {i['rotulo']: i['url'] for i in cadastros['itens'] if i['rotulo'] in ordem} == {
         'Empresas do grupo': '/novo/cadastros/empresas', 'Clientes': '/novo/cadastros/clientes',
-        'Estados em uso': '/novo/cadastros/estados', 'Locais': '/novo/admin/contratos',
-        'Estrutura e QR dos locais': '/novo/cadastros/', 'Biblioteca de checklists':
+        'Estados em uso': '/novo/cadastros/estados', 'Operações': '/novo/admin/contratos',
+        'Estrutura e QR das operações': '/novo/cadastros/', 'Biblioteca de checklists':
         '/novo/rotas/biblioteca'}
     assert [i['url'] for i in _grupo(menu, 'Configuração')['itens']] == ['/novo/admin/integracao/']
 
@@ -73,13 +73,13 @@ def test_administracao_do_sistema_so_do_administrador(app_module):
 def test_coordenacao_ve_so_o_que_pode_abrir(app_module):
     c, menu = _menu(app_module, 'menu.pleno@trino.com', 'pleno')
     rotulos = _rotulos(menu)
-    assert 'Estrutura e QR dos locais' in rotulos and 'Biblioteca de checklists' in rotulos
+    assert 'Estrutura e QR das operações' in rotulos and 'Biblioteca de checklists' in rotulos
     for so_admin in ('Empresas do grupo', 'Pessoas e acessos', 'Integração'):
         assert so_admin not in rotulos
     cadastros = _grupo(menu, 'Cadastros')['itens']
     assert [i['rotulo'] for i in cadastros] == [
-        'Áreas e rotas dos clientes', 'Novo contrato', 'Convites',
-        'Estrutura e QR dos locais', 'Biblioteca de checklists']
+        'Áreas e rotas dos clientes', 'Nova operação', 'Convites',
+        'Estrutura e QR das operações', 'Biblioteca de checklists']
     # Cada cadastro que ela vê abre a tela (a porta da página é a mesma regra)…
     for i in cadastros:
         assert i['url'].startswith('/novo/'), i

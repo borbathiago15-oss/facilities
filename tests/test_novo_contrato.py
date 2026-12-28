@@ -59,7 +59,7 @@ def _cliente_e_local(app_module, base, c=None):
     j = fabrica.enviar(c, f'{API}/novo-contrato/cliente', {
         'nome': 'Trino Frio Teste', 'centro_custo': 'TF', 'empresa_id': str(base['empresa']),
         'logo': (io.BytesIO(_png()), 'logo.png')}, content_type='multipart/form-data')
-    assert fabrica.frases(j) == ['Cliente Trino Frio Teste cadastrado. Agora o primeiro local dele.']
+    assert fabrica.frases(j) == ['Cliente Trino Frio Teste cadastrado. Agora a primeira operação dele.']
     ctid = int(re.fullmatch(r'/novo/novo-contrato/cliente/(\d+)/local', j['destino']).group(1))
     j = fabrica.enviar(c, f'{API}/novo-contrato/cliente/{ctid}/local', {
         'name': f'Trino Frio — Armazém Teste {sufixo}', 'estado_id': str(base['ba']),
@@ -89,11 +89,11 @@ def test_gerente_monta_cliente_local_estrutura_e_etiqueta(app_module, base):
     j = fabrica.enviar(c, f'{API}/novo-contrato/{cid}/estrutura', {
         'setor_nome': 'Administrativo', 'ambiente_nome': 'Recepção',
         'pontos': 'Porta principal\nBalcão', 'entrada': '1'})
-    assert fabrica.frases(j) == ['Recepção: 2 ponto(s) com QR cadastrado(s).']
+    assert fabrica.frases(j) == ['Recepção: 2 pontos com QR cadastrados.']
     assert j['destino'] == f'/novo/novo-contrato/{cid}/estrutura'
     j = fabrica.enviar(c, f'{API}/novo-contrato/{cid}/estrutura', {
         'setor_nome': 'administrativo', 'ambiente_nome': 'Banheiro masculino'})
-    assert fabrica.frases(j) == ['Banheiro masculino: 1 ponto(s) com QR cadastrado(s).']
+    assert fabrica.frases(j) == ['Banheiro masculino: 1 ponto com QR cadastrado.']
     with app_module.app.app_context():
         pontos = PontoInspecao.query.filter_by(client_id=cid).order_by(PontoInspecao.id).all()
         assert [p.nome for p in pontos] == ['Porta principal', 'Balcão', 'Banheiro masculino']
@@ -311,7 +311,7 @@ def test_convite_segue_a_hierarquia_e_a_carteira(app_module, base):
     with app_module.app.app_context():
         fora = Client.query.filter(Client.id != cid).first().id
     r, j = _convidar(c, cid, locais=[str(cid), str(fora)])
-    assert r.status_code == 400 and 'não está entre os seus' in j['error']
+    assert r.status_code == 400 and 'não está entre as suas' in j['error']
     # O superior precisa ser o coordenador ou alguém da equipe dele.
     r, j = _convidar(c, cid, superior_id=str(base['gerente']))
     assert r.status_code == 400 and 'alguém da sua equipe' in j['error']

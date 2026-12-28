@@ -19,7 +19,7 @@ from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
 from facilities.extensions import db
-from facilities.core.acesso import allowed_client_ids_or_none, require_client
+from facilities.core.acesso import allowed_client_ids_or_none, id_do_caminho, require_client
 from facilities.portal import servico
 from facilities.portal.models import ABERTA, FECHADA, RESPONDIDA, STATUS, Cobranca
 from facilities.portal.servico import RegraDaCobranca
@@ -153,6 +153,23 @@ def _imagem(storage_key, mime):
     return send_file(io.BytesIO(dados), mimetype=mime)
 
 
+@bp.get('/fotos/aviso/<int:oid>')
+@login_required
+def foto_aviso(oid):
+    """A foto que veio com o aviso pelo QR, para o cliente daquela operação —
+    a mesma porta da foto do chamado. A equipe continua na rota dela
+    (``publico.foto_da_ocorrencia``)."""
+    from facilities.rotas.models import OcorrenciaPublica
+    _so_cliente()
+    o = db.session.get(OcorrenciaPublica, id_do_caminho(oid))
+    if o is None:
+        abort(404)
+    _local(o.client_id)
+    if not o.foto_key:
+        abort(404)
+    return _imagem(o.foto_key, o.foto_mime or 'image/jpeg')
+
+
 @bp.get('/fotos/chamado/<int:anexo_id>')
 @login_required
 def foto_chamado(anexo_id):
@@ -257,7 +274,15 @@ def acao_abrir_cobranca(dados):
         db.session.commit()
     except RegraDaCobranca as erro:
         return _recusa(erro, url_for('portal.cobrancas'))
-    flash(f'Cobrança {cob.numero} enviada à coordenação do contrato.', 'success')
+    if getattr(cob, 'sem_destinatario', False):
+        # Ninguém da equipe está ligado à operação para receber: a tela não
+        # diz "enviada à coordenação" (não foi). Os administradores foram
+        # alertados (``servico.alertar_administradores``).
+        flash(f'Cobrança {cob.numero} registrada. Ainda não há uma pessoa da equipe ligada a '
+              'esta operação para responder: a administração da Trino foi avisada e vai '
+              'acionar a equipe responsável.', 'warning')
+    else:
+        flash(f'Cobrança {cob.numero} enviada à coordenação da operação.', 'success')
     return url_for('portal.cobranca', cobid=cob.id)
 
 
@@ -282,16 +307,22 @@ def acao_na_cobranca(cobid, acao, dados):
     cob = _cobranca_do_cliente(cobid)
     destino = url_for('portal.cobranca', cobid=cob.id)
     passos = {'confirmar': (servico.confirmar, 'Obrigado! Cobrança encerrada.'),
-              'reabrir': (servico.reabrir, 'Cobrança reaberta. A coordenação foi avisada.')}
+              'reabrir': (servico.reabrir, 'Cobrança reaberta. A coordenação da operação foi '
+                                           'avisada.')}
     if acao not in passos:
         abort(404)
     fazer, ok = passos[acao]
     try:
-        fazer(current_user, cob, dados)
+        cob = fazer(current_user, cob, dados)
         db.session.commit()
     except RegraDaCobranca as erro:
         return _recusa(erro, destino)
-    flash(ok, 'success')
+    if acao == 'reabrir' and getattr(cob, 'sem_destinatario', False):
+        flash('Cobrança reaberta e registrada. Ainda não há uma pessoa da equipe ligada a '
+              'esta operação para responder: a administração da Trino foi avisada e vai '
+              'acionar a equipe responsável.', 'warning')
+    else:
+        flash(ok, 'success')
     return destino
 
 
@@ -316,8 +347,11 @@ def contexto_lista(args):
     if status in STATUS:
         q = q.filter(Cobranca.status == status)
     itens = q.order_by(Cobranca.status != ABERTA, Cobranca.prazo).limit(300).all()
-    return dict(aba='cobrancas', itens=itens, status=status, rotulos=STATUS,
-                agora=datetime.utcnow())
+    return dict(aba='cobrancas', itens=itens, status=status if status in STATUS else '',
+                rotulos=STATUS, agora=datetime.utcnow(),
+                # A lista vazia diz por quê (filtro, carteira, portal desligado…).
+                vazio=(None if itens else servico.lista_vazia_da_equipe(
+                    status if status in STATUS else '', STATUS, ids)))
 
 
 def _cobranca_interna(cobid):

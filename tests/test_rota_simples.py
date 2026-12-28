@@ -122,7 +122,8 @@ def test_modelos_prontos_de_limpeza(app_module, auth_client):
     from facilities.rotas.servico import conferir_respostas, itens_da_versao
     corpo = enviar(auth_client, f'{API}/biblioteca/modelos-prontos')
     from facilities.rotas.biblioteca_pronta import ROTAS
-    assert frases(corpo)[0].startswith(f'{len(MODELOS) + len(ROTAS)} modelo(s) instalado(s): ')
+    assert len(MODELOS) + len(ROTAS) == 8
+    assert frases(corpo)[0].startswith('8 modelos instalados: ')
     assert corpo['destino'] == '/novo/rotas/biblioteca'
     corpo = enviar(auth_client, f'{API}/biblioteca/modelos-prontos')
     assert frases(corpo) == ['Os modelos prontos já estavam na biblioteca.']

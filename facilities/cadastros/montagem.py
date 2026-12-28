@@ -1,4 +1,9 @@
-"""Assistente "Novo contrato": cliente → local → estrutura → equipe.
+"""Assistente "Nova operação": cliente → contrato e operação → estrutura → equipe.
+
+Na tela, a hierarquia é Cliente › Contrato › Operação (27/12/2026): o
+assistente cadastra o cliente (que já nasce com o contrato único), a operação
+dentro de um contrato dele, a estrutura com os QR e a equipe. Os nomes
+internos (``local``, ``Client``) continuam os herdados.
 
 Decisões do dono (22/10/2026):
 
@@ -29,8 +34,9 @@ from facilities import tempo
 from facilities.core import senhas
 from facilities.extensions import db
 from facilities.core.models import PERFIS, Client, Notification, User
-from facilities.cadastros.models import Contratante, Convite, Empresa, Estado
-from facilities.cadastros.servico import (CadastroInvalido,
+from facilities.cadastros.models import CadastroEvento, Contratante, Convite, Empresa, Estado
+from facilities.textos import plural
+from facilities.cadastros.servico import (CadastroInvalido, acertar_contrato,
                                           conferir_centro_de_custo_do_local, registrar,
                                           registrar_local, salvar_contratante, foto)
 
@@ -175,20 +181,20 @@ def logo_de(contratante):
 
 def criar_local(contratante, dados, autor):
     if not pode_montar(autor):
-        raise CadastroInvalido('O local é cadastrado pela gestão.')
+        raise CadastroInvalido('A operação é cadastrada pela gestão.')
     _cliente_permitido(autor, contratante.id)
     nome = (dados.get('name') or '').strip()[:120]
     if not nome:
-        raise CadastroInvalido('Informe o nome do local.')
+        raise CadastroInvalido('Informe o nome da operação.')
     repetido = Client.query.filter(db.func.lower(Client.name) == nome.lower(),
                                    Client.is_deleted.is_(False)).first()
     if repetido is not None:
-        raise CadastroInvalido(f'Já existe um local chamado "{repetido.name}". Use um nome que '
-                               'diferencie (ex.: a cidade ou o número do armazém).')
+        raise CadastroInvalido(f'Já existe uma operação chamada "{repetido.name}". Use um nome '
+                               'que diferencie (ex.: a cidade ou o número do armazém).')
     eid = str(dados.get('estado_id') or '').strip()
     estado = db.session.get(Estado, int(eid)) if eid.isdigit() else None
     if estado is None:
-        raise CadastroInvalido('Escolha o estado do local.')
+        raise CadastroInvalido('Escolha o estado da operação.')
     usar_estado(estado, autor)
     centro_custo = (dados.get('cost_center') or '').strip()[:50] or None
     # Teste de estresse: o centro de custo repetido entrava sem aviso.
@@ -199,6 +205,17 @@ def criar_local(contratante, dados, autor):
     if _papel(autor) in ('gerente', 'pleno'):
         local.responsible_user_id = autor.id
     db.session.add(local)
+    # Cliente › Contrato › Operação: o contrato escolhido (ou um novo), ou o
+    # contrato único do cliente.
+    # (O id que não cabe na coluna é contrato que não existe: recusa com a
+    # frase, não erro do banco — ``servico._id``.)
+    from facilities.cadastros.servico import _id
+    acertar_contrato(local, _id(dados, 'contrato_id'), autor,
+                     nome_novo=dados.get('contrato_novo'))
+    # Operação de teste (fora dos indicadores): só quando o formulário manda.
+    if 'de_teste' in dados:
+        from facilities.cadastros.servico import _sim
+        local.de_teste = _sim(dados.get('de_teste'))
     db.session.flush()
     if _papel(autor) == 'pleno':
         # O coordenador passa a ver o local que montou (a carteira dele).
@@ -270,12 +287,148 @@ def andamento(local):
             continue
         fora_da_lista.add(('conta', c.usuario_id) if c.usuario_id
                           else ('email', (c.email or '').strip().lower()))
+    from facilities.equipes.servico import contar_pessoas
     from facilities.rotas.models import Rota
-    rotas = Rota.query.filter_by(client_id=local.id).count()
+    # Só as rotas ATIVAS (a mesma conta de ``centros.resumo_do_centro``): a
+    # desativada não é rota "da operação" para quem lê o número.
+    rotas = Rota.query.filter_by(client_id=local.id, is_active=True).count()
+    faltas = pendencias_da_implantacao(local)
+    concluida = implantacao_concluida_em(local)
     return {'pontos': pontos, 'entrada': ponto_de_entrada(local.id) is not None,
             'rotas': rotas, 'equipe': len(ligados) + len(do_portal),
             'contatos': len(do_portal), 'convites': len(pendentes | fora_da_lista),
-            'pessoas': len(na_lista) + len(fora_da_lista)}
+            'pessoas': len(na_lista) + len(fora_da_lista),
+            # "Pessoas na equipe" pela FONTE ÚNICA (a mesma da tela de Equipes:
+            # ``equipes.servico.contar_pessoas``). ``pessoas``, acima, são as
+            # CONTAS e os convites do cadastro de acesso — outra coisa, que a
+            # tela chama de "com acesso".
+            'pessoas_na_equipe': contar_pessoas([local.id]).get(local.id, 0),
+            # O que falta para a implantação poder ser concluída (lista vazia =
+            # completa) e, se já foi concluída, quando.
+            'pendencias': faltas,
+            'implantacao': {'completa': not faltas,
+                            'concluida_em': tempo.fmt(concluida) if concluida else None}}
+
+
+# ── A implantação só conclui COMPLETA (teste de persona, 27/12/2026) ──────
+#
+# O assistente deixava "concluir" a operação sem gerente no cliente, sem
+# nenhum gestor ligado a ela e sem ninguém escalado — e a operação entrava no
+# dia a dia sem dono: aviso sem quem receber, rota sem quem fazer. A régua,
+# uma só (``pendencias_da_implantacao``), para a TELA (que lista o que falta,
+# com o caminho de cada item) e para o SERVIDOR (``concluir_implantacao``
+# recusa com a mesma lista). Editar e continuar a montagem não é bloqueado:
+# só concluir.
+#
+# Sem coluna nova: "concluída" é o evento ``implantada`` na trilha da
+# operação; "completa" é sempre a conta de agora (se o gerente sair depois, a
+# tela volta a dizer o que falta).
+PERFIS_DE_GESTOR_DA_OPERACAO = ('gerente', 'pleno', 'supervisor')
+ACAO_IMPLANTADA = 'implantada'
+
+
+def gerente_do_cliente_da(local):
+    """O gerente responsável pelo cliente da operação, se vale: perfil
+    Gerente, ativo e não excluído. Senão ``None``."""
+    cliente = local.contratante
+    g = cliente.gerente if cliente is not None else None
+    if g is None or g.role != 'gerente' or not g.is_active or g.is_deleted:
+        return None
+    return g
+
+
+def gestores_da_operacao(local):
+    """Os gestores (coordenador, supervisor ou gerente) ATIVOS LIGADOS à
+    operação: os que têm a operação marcada para eles e o "gestor responsável"
+    do cadastro dela. O gerente do cliente, sozinho, não basta — ele responde
+    pelo cliente inteiro (é a pendência "gerente"); aqui é quem cuida DESTA
+    operação. Só leitura."""
+    return (User.query.filter(User.role.in_(PERFIS_DE_GESTOR_DA_OPERACAO),
+                              User.is_active.is_(True), User.is_deleted.is_(False),
+                              db.or_(User.clients.any(Client.id == local.id),
+                                     User.id == local.responsible_user_id))
+            .order_by(User.name, User.id).all())
+
+
+def escalados_da_operacao(local, hoje=None):
+    """Quem está escalado numa rota ATIVA da operação, pela escala em vigor
+    (a mesma leitura da tela de Equipes): rota desativada, escala encerrada e
+    pessoa inativa ou excluída não contam. Só leitura."""
+    from facilities.rotas.models import Rota, RotaEscala
+    hoje = hoje or tempo.hoje()
+    escalas = (db.session.query(RotaEscala).join(Rota, Rota.id == RotaEscala.rota_id)
+               .filter(Rota.client_id == local.id, Rota.is_active.is_(True),
+                       RotaEscala.is_active.is_(True),
+                       db.or_(RotaEscala.data_fim.is_(None), RotaEscala.data_fim >= hoje)).all())
+    return [e.pessoa for e in escalas
+            if e.pessoa is not None and e.pessoa.is_active and not e.pessoa.is_deleted]
+
+
+def pendencias_da_implantacao(local):
+    """O QUE FALTA para a implantação da operação poder ser concluída →
+    ``[{'chave', 'falta', 'acao'}]``, na ordem de resolver; lista vazia =
+    completa. As três exigências (decisão do dono):
+
+    * ``gerente`` — o cliente tem gerente responsável (ativo);
+    * ``gestor`` — há ao menos um gestor ligado à operação
+      (``gestores_da_operacao``);
+    * ``escala`` — há alguém escalado numa rota ativa dela
+      (``escalados_da_operacao``).
+
+    É a ÚNICA régua: a tela mostra esta lista e ``concluir_implantacao``
+    recusa com ela."""
+    faltas = []
+    cliente = local.contratante
+    if cliente is None:
+        faltas.append({'chave': 'gerente',
+                       'falta': 'A operação não está ligada a um cliente, então não tem '
+                                'gerente responsável.',
+                       'acao': 'Ligue a operação a um cliente em Cadastros › Operações.'})
+    elif gerente_do_cliente_da(local) is None:
+        faltas.append({'chave': 'gerente',
+                       'falta': f'O cliente {cliente.nome} está sem gerente responsável ativo.',
+                       'acao': 'Escolha o gerente responsável em Cadastros › Clientes '
+                               '(quem altera é o administrador).'})
+    if not gestores_da_operacao(local):
+        faltas.append({'chave': 'gestor',
+                       'falta': 'Nenhum gestor (coordenador, supervisor ou gerente) está '
+                                'ligado a esta operação.',
+                       'acao': 'No passo "Equipe", convide um gestor ou inclua quem já tem '
+                               'acesso, marcando esta operação.'})
+    if not escalados_da_operacao(local):
+        faltas.append({'chave': 'escala',
+                       'falta': 'Ninguém está escalado numa rota ativa desta operação.',
+                       'acao': 'Crie a rota e escale quem faz, nas rotas desta operação.'})
+    return faltas
+
+
+def recusa_da_implantacao(local, faltas):
+    """A frase da recusa: a MESMA lista que a tela mostra."""
+    itens = ' '.join(f'({n}) {f["falta"]} {f["acao"]}' for n, f in enumerate(faltas, start=1))
+    quantos = 'falta 1 item' if len(faltas) == 1 else f'faltam {len(faltas)} itens'
+    return (f'A implantação de {local.name} ainda não pode ser concluída: {quantos}. '
+            f'{itens}')
+
+
+def implantacao_concluida_em(local):
+    """Quando a implantação foi concluída pela última vez (UTC), ou None."""
+    ev = (CadastroEvento.query.filter_by(entidade='local', entidade_id=local.id,
+                                         acao=ACAO_IMPLANTADA)
+          .order_by(CadastroEvento.criado_em.desc(), CadastroEvento.id.desc()).first())
+    return ev.criado_em if ev is not None else None
+
+
+def concluir_implantacao(local, autor):
+    """Conclui a implantação da operação — só COMPLETA. Com pendência,
+    recusa com a lista (``recusa_da_implantacao``). Concluída, fica o evento
+    na trilha da operação. O commit é de quem chama."""
+    if not pode_montar(autor):
+        raise CadastroInvalido('A implantação é concluída pela gestão.')
+    faltas = pendencias_da_implantacao(local)
+    if faltas:
+        raise CadastroInvalido(recusa_da_implantacao(local, faltas))
+    registrar('local', local, ACAO_IMPLANTADA, foto(local), autor, client_id=local.id)
+    return local
 
 
 def numeros_dos_pontos(local_id):
@@ -403,7 +556,7 @@ def criar_convite(autor, dados, agora=None):
     conta = User.por_email(email)
     if conta is not None and (conta.is_deleted or not conta.convite_pendente):
         raise CadastroInvalido('Já existe uma pessoa com este e-mail no sistema. Se ela precisa '
-                               'deste local, use "Incluir quem já tem acesso", logo abaixo '
+                               'desta operação, use "Incluir quem já tem acesso", logo abaixo '
                                '(ou peça ao administrador, em Pessoas).')
     telefone = _telefone(dados.get('telefone'))
 
@@ -412,7 +565,7 @@ def criar_convite(autor, dados, agora=None):
     brutos = getlist('locais') if getlist else (dados.get('locais') or [])
     locais = sorted({int(x) for x in brutos if str(x).isdigit()})
     if any(cid not in permitidos for cid in locais):
-        raise CadastroInvalido('Um dos locais escolhidos não está entre os seus.')
+        raise CadastroInvalido('Uma das operações escolhidas não está entre as suas.')
 
     cliente_id = None
     superior_id = None
@@ -435,7 +588,7 @@ def criar_convite(autor, dados, agora=None):
     else:
         # O gerente vê os locais pelos clientes dele: local no convite é opcional.
         if not locais and role != 'gerente':
-            raise CadastroInvalido('Escolha ao menos um local para a pessoa.')
+            raise CadastroInvalido('Escolha ao menos uma operação para a pessoa.')
         # Teste de estresse 4: o superior é conferido PELO PERFIL, pela mesma
         # tabela de Pessoas e acessos (``hierarquia.SUPERIORES_POR_PERFIL``).
         from facilities.core.hierarquia import perfis_de_superior, recusa_do_superior
@@ -697,7 +850,7 @@ def encarregados_autorizaveis(autor):
 def autorizar_passagem(autor, pessoa, autorizar):
     """Concede (``autorizar=True``) ou retira a permissão. → a frase da tela."""
     if not pode_autorizar_passagem(autor, pessoa):
-        raise CadastroInvalido('Você só autoriza encarregados ativos dos seus locais.')
+        raise CadastroInvalido('Você só autoriza encarregados ativos das suas operações.')
     atuais = [p for p in pessoa.permissions if p != PERMISSAO_PASSAGEM]
     if autorizar:
         atuais.append(PERMISSAO_PASSAGEM)
@@ -712,9 +865,10 @@ def autorizar_passagem(autor, pessoa, autorizar):
                else 'Você não configura mais a passagem de turno'),
         message=(f'{autor.name} {"autorizou" if autorizar else "retirou a autorização de"} '
                  f'configurar o modelo da passagem (perguntas, turnos, áreas e tipos de '
-                 f'ocorrência) dos seus locais.'),
+                 f'ocorrência) das suas operações.'),
         link='/passagem-de-turno/turno'))
-    return (f'{pessoa.name} agora pode configurar a passagem de turno dos locais dele.'
+    return (f'{pessoa.name} agora pode configurar a passagem de turno das operações '
+            'em que trabalha.'
             if autorizar else f'{pessoa.name} não configura mais a passagem de turno.')
 
 
@@ -785,11 +939,12 @@ def pode_alterar_locais(autor, pessoa):
 
 
 def _avisar_locais(autor, pessoa):
-    nomes = ', '.join(sorted(c.name for c in pessoa.clients)) or 'nenhum local'
+    nomes = ', '.join(sorted(c.name for c in pessoa.clients)) or 'nenhuma operação'
     db.session.add(Notification(
         user_id=pessoa.id, notification_type='permissao',
-        title='Os seus locais mudaram',
-        message=f'{autor.name} alterou os locais que você vê e de que recebe aviso: {nomes}.',
+        title='As suas operações mudaram',
+        message=(f'{autor.name} alterou as operações que você vê e das quais recebe aviso: '
+                 f'{nomes}.'),
         link='/'))
 
 
@@ -798,29 +953,29 @@ def alterar_locais(autor, pessoa, ids):
     os ``ids`` escolhidos ficam, os outros locais do autor saem, e os que a
     pessoa tem fora da carteira dele não mudam. → a frase da tela."""
     if not pode_alterar_locais(autor, pessoa):
-        raise CadastroInvalido('Você só altera os locais de quem você pode convidar: '
+        raise CadastroInvalido('Você só altera as operações de quem você pode convidar: '
                                + (', '.join(PERFIS[p] for p in perfis_que_convida(autor)
                                             if p not in PERFIS_SEM_LOCAL) or 'ninguém') + '.')
     permitidos = {c.id: c for c in _locais_permitidos(autor)}
     escolhidos = sorted({int(x) for x in ids if str(x).isdigit()})
     if any(cid not in permitidos for cid in escolhidos):
-        raise CadastroInvalido('Um dos locais escolhidos não está entre os seus.')
+        raise CadastroInvalido('Uma das operações escolhidas não está entre as suas.')
     de_fora = [c for c in pessoa.clients if c.id not in permitidos]
     novos = de_fora + [permitidos[cid] for cid in escolhidos]
     # A mesma exigência do convite: quem trabalha por local marcado fica com
     # ao menos um (o gerente vê pelos clientes dele; o "todos os locais"
     # também não depende da marca).
     if not novos and pessoa.role != 'gerente' and not pessoa.all_clients:
-        raise CadastroInvalido(f'{pessoa.name} precisa ficar com ao menos um local. Para tirar '
-                               'o acesso de quem saiu, peça ao administrador para desativar '
-                               'a pessoa.')
+        raise CadastroInvalido(f'{pessoa.name} precisa ficar com ao menos uma operação. Para '
+                               'tirar o acesso de quem saiu, peça ao administrador para '
+                               'desativar a pessoa.')
     antes = {c.id for c in pessoa.clients}
     if antes == {c.id for c in novos}:
-        return f'Os locais de {pessoa.name} já eram estes.'
+        return f'As operações de {pessoa.name} já eram estas.'
     pessoa.clients = novos
     _avisar_locais(autor, pessoa)
-    nomes = ', '.join(sorted(c.name for c in novos)) or 'nenhum local'
-    return f'Locais de {pessoa.name} atualizados: {nomes}.'
+    nomes = ', '.join(sorted(c.name for c in novos)) or 'nenhuma operação'
+    return f'Operações de {pessoa.name} atualizadas: {nomes}.'
 
 
 def incluir_no_local(autor, email, local):
@@ -830,7 +985,7 @@ def incluir_no_local(autor, email, local):
     if not _email_valido(email):
         raise CadastroInvalido('Informe o e-mail com que a pessoa entra no sistema.')
     if local.id not in {c.id for c in _locais_permitidos(autor)}:
-        raise CadastroInvalido('Este local não está entre os seus.')
+        raise CadastroInvalido('Esta operação não está entre as suas.')
     pessoa = User.por_email(email)
     if pessoa is None or pessoa.is_deleted:
         raise CadastroInvalido('Não há ninguém com este e-mail no sistema. Para quem ainda não '
@@ -839,14 +994,14 @@ def incluir_no_local(autor, email, local):
         raise CadastroInvalido(f'{pessoa.name} está com o acesso desativado. Peça ao '
                                'administrador para reativar.')
     if not pode_alterar_locais(autor, pessoa):
-        raise CadastroInvalido(f'{pessoa.name} é {PERFIS.get(pessoa.role, pessoa.role)}: os '
-                               'locais deste perfil são alterados pelo administrador, em '
+        raise CadastroInvalido(f'{pessoa.name} é {PERFIS.get(pessoa.role, pessoa.role)}: as '
+                               'operações deste perfil são alteradas pelo administrador, em '
                                'Pessoas.')
     if local in pessoa.clients:
-        return f'{pessoa.name} já tinha este local.'
+        return f'{pessoa.name} já tinha esta operação.'
     pessoa.clients = list(pessoa.clients) + [local]
     _avisar_locais(autor, pessoa)
-    return (f'{pessoa.name} agora também vê {local.name} e recebe os avisos deste local. '
+    return (f'{pessoa.name} agora também vê {local.name} e recebe os avisos desta operação. '
             'Não precisa de convite: ela continua entrando com a senha dela.')
 
 

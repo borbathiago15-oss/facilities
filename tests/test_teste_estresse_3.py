@@ -196,8 +196,11 @@ def test_mudar_a_rota_de_madrugada_refaz_o_turno_em_curso(app_module, cena):
         # A tela da rota diz qual é o turno em curso.
         agenda = rotas.agenda_de_hoje(r, _as(DIA, '00:30'))
         assert agenda['em_curso'] == ['23:00', '03:00']
+        # No texto, a hora da madrugada e a de outro dia saem com o dia escrito
+        # (``tempo.hora_com_data``): "03:00" sozinho não diz de que dia é.
         assert agenda['texto'].startswith(
-            'Turno em curso, que começou ontem: 2 tarefas na agenda — 23:00, 03:00. Hoje: ')
+            'Turno em curso, que começou ontem: 2 tarefas na agenda — '
+            f'{ontem.strftime("%d/%m/%Y")} 23:00, {DIA.strftime("%d/%m/%Y")} 03:00. Hoje: ')
 
 
 def test_horarios_do_noturno_saem_na_ordem_do_turno(app_module, dois_clientes):
@@ -765,7 +768,11 @@ def test_portal_do_cliente_usa_a_mesma_conta_so_com_o_que_e_dele(app_module, atr
         2, '1 chamado e 1 cobrança do cliente')
     assert (linhas[d['a2']]['atrasados'], linhas[d['a2']]['atrasados_texto']) == (0, '')
     texto = json.dumps(inicio, ensure_ascii=False)
-    assert 'parada' not in texto and 'aviso pelo QR' not in texto
+    assert 'parada' not in texto
+    # O atraso do portal não conta o aviso pelo QR (o prazo dele é interno). O
+    # "Sem dados" da nota cita o aviso só como um dos movimentos que a nota
+    # mede (os avisos pelo QR da operação já são do cliente, na aba dele).
+    assert all('aviso' not in x['atrasados_texto'] for x in inicio['linhas'])
     with app_module.app.app_context():
         conta = atrasos.para(User.por_email(d['email_do_cliente']), [d['a1'], d['a2'], d['b1']])
         # O recorte do perfil cliente é o mesmo do portal — e a conta do
@@ -943,8 +950,8 @@ def test_relatorio_do_mes_fechado_e_o_congelado_antes_nao_mudam(app_module, roti
 # ── 7. SLA dos avisos pelo QR: a conta dos avisos antigos fecha ───────────
 
 SANEAR = '/api/v1/demandas/avisos-antigos'
-PARCELAS = ('no_prazo', 'fora_do_prazo', 'estourados', 'em_aberto_no_prazo', 'sem_prazo',
-            'legado')
+PARCELAS = ('no_prazo', 'fora_do_prazo', 'estourados', 'em_aberto_no_prazo', 'nao_realizados',
+            'sem_prazo', 'legado')
 
 
 def _aviso_antigo(ponto_id, dias, tipo='sujo'):
@@ -995,10 +1002,11 @@ def test_sla_fecha_a_conta_com_os_avisos_antigos(app_module, qr_do_sla):
     j = ler(c, f'/api/v1/relatorios/sla{busca}')
     alfa = {x['cliente_id']: x for x in j['clientes']}[d['alfa']]
     total = alfa['total']
-    assert [total[k] for k in PARCELAS] == [1, 1, 1, 1, 1, 2] and total['recebidos'] == 7
+    assert [total[k] for k in PARCELAS] == [1, 1, 1, 1, 0, 1, 2] and total['recebidos'] == 7
     assert total['fechamento'] == (
-        '7 recebido(s) = 1 resolvido(s) no prazo + 1 resolvido(s) fora do prazo + '
-        '1 estourado(s) em aberto + 1 em aberto no prazo + 1 sem prazo + 2 legado(s)')
+        '7 recebidos = 1 resolvido no prazo + 1 resolvido fora do prazo + '
+        '1 estourado em aberto + 1 em aberto no prazo + 0 não serão realizados + '
+        '1 sem prazo + 2 legados')
     # O cumprimento não muda com o legado: 1 no prazo sobre 3 com resultado.
     assert (total['medidos'], total['pct'], total['fora_do_cumprimento']) == (3, '33,3%', 4)
     assert total['sem_prazo_em_aberto'] == 1
@@ -1010,7 +1018,7 @@ def test_sla_fecha_a_conta_com_os_avisos_antigos(app_module, qr_do_sla):
         assert conta['recebidos'] == sum(conta[k] for k in PARCELAS), conta
         assert conta['fora_do_cumprimento'] == conta['recebidos'] - conta['medidos']
     sujo = next(x for x in alfa['categorias'] if x['tipo'] == 'sujo')
-    assert [sujo[k] for k in PARCELAS] == [1, 1, 1, 0, 1, 2]
+    assert [sujo[k] for k in PARCELAS] == [1, 1, 1, 0, 0, 1, 2]
     # Quem pode sanear recebe o caminho para dar prazo ao que ficou sem.
     assert j['links']['sanear'] == '/novo/demandas/?tipo=publico'
     # A planilha traz a coluna do legado, e as parcelas dela também somam.
@@ -1020,11 +1028,11 @@ def test_sla_fecha_a_conta_com_os_avisos_antigos(app_module, qr_do_sla):
     linhas = [list(x) for x in load_workbook(io.BytesIO(r.data))['Cumprimento do SLA']
               .iter_rows(values_only=True)]
     cab = linhas[0]
-    assert cab[4:11] == ['Recebidos', 'Resolvidos no prazo', 'Resolvidos fora do prazo',
-                         'Estourados em aberto', 'Em aberto no prazo', 'Sem prazo',
-                         'Legado (encerrado sem atendimento)']
+    assert cab[4:12] == ['Recebidos', 'Resolvidos no prazo', 'Resolvidos fora do prazo',
+                         'Estourados em aberto', 'Em aberto no prazo', 'Não serão realizados',
+                         'Sem prazo', 'Legado (encerrado sem atendimento)']
     com_numero = [x for x in linhas[1:] if isinstance(x[4], int)]
-    assert com_numero and all(x[4] == sum(x[5:11]) for x in com_numero)
+    assert com_numero and all(x[4] == sum(x[5:12]) for x in com_numero)
 
 
 def test_legado_nunca_conta_como_estourado(app_module, qr_do_sla):
@@ -1045,7 +1053,7 @@ def test_legado_nunca_conta_como_estourado(app_module, qr_do_sla):
     conta = sla._fechar(conta)
     assert (conta['recebidos'], conta['legado'], conta['estourados'], conta['medidos']) == (
         2, 1, 1, 1)
-    assert sla.fechamento(conta).startswith('2 recebido(s) = 0 resolvido(s) no prazo + ')
+    assert sla.fechamento(conta).startswith('2 recebidos = 0 resolvidos no prazo + ')
     with app_module.app.app_context():
         # Um legado com prazo vencido (um aviso com prazo, marcado à mão).
         oid = _avisar_pelo_qr(d['pontos']['a2'], 'sujo', agora - timedelta(days=2))

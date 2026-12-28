@@ -251,7 +251,7 @@ def test_rota_so_usa_checklist_e_ponto_do_proprio_local(app_module, cena):
         rota = db.session.get(Rota, cena['rota'])
         lib = s.criar_modelo(None, {'nome': 'Da biblioteca'}, None)
         s.publicar(lib, s.normalizar_itens([{'texto': 'X'}]), {}, None)
-        with pytest.raises(s.RegraDaRota, match='checklist deste local'):
+        with pytest.raises(s.RegraDaRota, match='checklist desta operação'):
             s.salvar_item(rota, None, {'ponto_id': cena['ponto'], 'modelo_id': lib.id,
                                        'horarios': '09:00'})
         outro = fabrica.local('Hospital Norte')
@@ -259,7 +259,7 @@ def test_rota_so_usa_checklist_e_ponto_do_proprio_local(app_module, cena):
         st = cad.salvar_setor(outro, None, {'nome': 'S'}, None)
         am = cad.salvar_ambiente(outro, None, {'nome': 'A', 'setor_id': st.id}, None)
         pt = cad.salvar_ponto(outro, None, {'nome': 'P', 'ambiente_id': am.id}, None)
-        with pytest.raises(s.RegraDaRota, match='ponto ativo deste local'):
+        with pytest.raises(s.RegraDaRota, match='ponto ativo desta operação'):
             s.salvar_item(rota, None, {'ponto_id': pt.id, 'modelo_id': cena['modelo'],
                                        'horarios': '09:00'})
 
@@ -341,7 +341,7 @@ def test_nao_conformidade_e_registrada_e_vira_chamado(app_module, cena):
         ch = db.session.get(Chamado, cid)
         # O chamado já nasceu na execução (um por execução, com os 2 itens).
         assert ch.origem == 'execucao' and ch.origem_id == ex.id
-        assert 'Porta do banheiro' in ch.titulo and '2 item(ns)' in ch.titulo
+        assert ch.titulo == 'Porta do banheiro: 2 itens com problema'
         assert s.abrir_chamado_da_nc(nc, db.session.get(User, cena['ana'])) == cid
 
 
@@ -492,5 +492,5 @@ def test_fora_da_carteira_nao_executa(app_module, cena):
         s.gerar(SEGUNDA)
         fora = fabrica.pessoa(app_module, 'fora.rota@trino.com', 'encarregado',
                               locais=['Hospital Norte'])
-        with pytest.raises(s.RegraDaRota, match='não está entre os seus'):
+        with pytest.raises(s.RegraDaRota, match='Esta operação não está entre as suas.'):
             _executar(fora, _tarefas()[0], utc(SEGUNDA, '09:00'))

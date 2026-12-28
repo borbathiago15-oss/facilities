@@ -23,11 +23,14 @@ from facilities import tempo
 from tests import fabrica
 from tests.conftest import CONTRATOS_SEMEADOS
 from tests.fabrica import enviar, ler
+from tests.test_chamados import so_resolvem
 from tests.test_isolamento_varredura import _png
 
 LOCAL_A, LOCAL_B = CONTRATOS_SEMEADOS[0], CONTRATOS_SEMEADOS[1]
 SEGREDO = 'CHAMADO-SECRETO-A'
 PONTO = 'Banheiro masculino 2º andar · Porta do banheiro'      # o da ``fabrica.estrutura``
+# A operação A como a tela escreve: com o cliente da ``fabrica.estrutura`` na frente.
+OPERACAO_A = f'Grupo GL · {LOCAL_A}'
 
 
 def _envio(c, url, **kw):
@@ -49,7 +52,11 @@ def _foto(nome='f.png'):
 def cena(app_module, auth_client):
     """Em A: um checklist publicado, um plano preventivo com a ordem aberta,
     um técnico, um material com estoque e um chamado com foto, atribuído,
-    com comentário e material lançado. Em B: um chamado."""
+    com comentário e material lançado. Em B: um chamado.
+
+    Quem resolve no posto (``facilities.responsavel``): em A, a Encarregada
+    Quatro — é a responsável automática do chamado que nasce lá; em B,
+    ninguém — o chamado de B espera na fila "Gestão", não atribuído."""
     from app import Client, User, db
     from facilities.chamados import servico as chs
     from facilities.chamados.models import Chamado
@@ -64,6 +71,8 @@ def cena(app_module, auth_client):
                              nome='Técnico Quatro')
         enc = fabrica.pessoa(app_module, 'ch4a.enc@trino.com', 'encarregado', locais=[LOCAL_A],
                              nome='Encarregada Quatro')
+        so_resolvem(a, enc)
+        so_resolvem(b)
         admin = User.query.filter_by(email='admin@grupotrino.com.br').one()
         loc = db.session.get(Client, a)
         m = s.criar_modelo(a, {'nome': f'Checklist {SEGREDO}'}, None)
@@ -83,7 +92,7 @@ def cena(app_module, auth_client):
                                        descricao='Pinga sem parar', local='Copa',
                                        categoria='hidraulica', prioridade='alta')
         db.session.commit()
-        chb, _ = chs.abrir_sem_duplicar(admin, b, 'Chamado de B', prioridade='baixa')
+        chb, _ = chs.abrir_sem_duplicar(admin, b, 'Chamado de B', prioridade='baixa', fila='gestao')
         db.session.commit()
         ids.update(modelo=m.id, plano=plano.id, tec=tec, enc=enc, material=material.id,
                    chamado=ch.id, chamado_b=chb.id, local_b=b,
@@ -278,11 +287,34 @@ def test_os_enderecos_antigos_so_levam_a_tela_nova(app_module, cena, auth_client
 # ── Os dados que as telas recebem ─────────────────────────────────────────
 
 def _locais_ativos(app_module):
-    """Os locais que o administrador escolhe (todos os ativos), por nome."""
+    """As operações que o administrador escolhe (todas as ativas), por nome:
+    o nome e, em ``rotulo``, com o cliente e o contrato na frente."""
     from app import Client
+    from facilities import nomes
     with app_module.app.app_context():
-        return [{'id': x.id, 'nome': x.name} for x in Client.query.filter(
-            Client.is_active.is_(True), Client.is_deleted.is_(False)).order_by(Client.name)]
+        return [{'id': x.id, 'nome': x.name, 'rotulo': nomes.hierarquia(x)}
+                for x in Client.query.filter(
+                    Client.is_active.is_(True), Client.is_deleted.is_(False)).order_by(Client.name)]
+
+
+# O responsável que a tela mostra (``facilities.responsavel``): o atribuído
+# que resolve no posto, e o alerta do chamado que espera na fila.
+ATRIBUIDO_AO_TECNICO = {
+    'nome': 'Técnico Quatro', 'papel': 'atribuido', 'regra': None, 'rotulo': 'Técnico Quatro',
+    'atribuido': True, 'motivo': None, 'acao': None, 'acompanha': None}
+ATRIBUA = ('Atribua o chamado a alguém da equipe. Para o próximo já nascer com responsável: '
+           'escale alguém na rota (Rotina das operações) ou ligue um encarregado à operação '
+           '(Pessoas e acessos).')
+NAO_ATRIBUIDO = {
+    'id': None, 'nome': None, 'papel': None, 'regra': None, 'rotulo': 'Não atribuído',
+    'atribuido': False, 'motivo': 'ninguém foi atribuído a este chamado', 'acao': ATRIBUA,
+    'acompanha': None}
+
+
+def _previsao(prazo_utc, texto):
+    """A previsão de um item com prazo, como a tela recebe."""
+    return {'quando': prazo_utc.isoformat(), 'texto': texto, 'tem': True, 'vencida': False,
+            'motivo': None, 'acao': None}
 
 
 def _tecnicos(app_module, cid):
@@ -302,15 +334,17 @@ def test_a_lista_traz_os_dados(app_module, cena, auth_client):
     # "Comigo": a ordem preventiva, que saiu do plano que o administrador
     # cadastrou. Visão que não existe: a "Em aberto".
     buscas = (
-        # (busca, visão, os chamados, em aberto no topo)
-        ('', 'abertos', [a, prev, b], 3),
-        ('?visao=todos', 'todos', [b, a, prev], 3),
-        (f"?client_id={cena['local']}&visao=meus", 'meus', [prev], 2),
-        ('?visao=atrasados', 'atrasados', [], 3),
-        ('?prioridade=alta&categoria=hidraulica', 'abertos', [a], 3),
-        ('?visao=xpto', 'abertos', [a, prev, b], 3),
+        # (busca, visão, os chamados, em aberto no topo, sem responsável no topo)
+        ('', 'abertos', [a, prev, b], 3, 1),
+        ('?visao=todos', 'todos', [b, a, prev], 3, 1),
+        (f"?client_id={cena['local']}&visao=meus", 'meus', [prev], 2, 0),
+        ('?visao=atrasados', 'atrasados', [], 3, 1),
+        # Só o chamado de B espera na fila, sem ninguém que possa atender.
+        ('?visao=sem_responsavel', 'sem_responsavel', [b], 3, 1),
+        ('?prioridade=alta&categoria=hidraulica', 'abertos', [a], 3, 1),
+        ('?visao=xpto', 'abertos', [a, prev, b], 3, 1),
     )
-    for busca, visao, ids, em_aberto in buscas:
+    for busca, visao, ids, em_aberto, sem_dono in buscas:
         d = ler(c, '/api/v1/chamados/' + busca)
         assert [ch['id'] for ch in d['chamados']] == ids, busca
         assert d['visao'] == visao and d['cortada'] is False and d['pode_abrir'] is True, busca
@@ -321,9 +355,15 @@ def test_a_lista_traz_os_dados(app_module, cena, auth_client):
         avisos_qr, fora_do_prazo = (d['numeros'].pop(k) for k in ('avisos_qr',
                                                                   'avisos_qr_atrasados'))
         assert 0 <= fora_do_prazo <= avisos_qr, busca
-        assert d['numeros'] == {'em_aberto': em_aberto, 'atrasados': 0, 'aguardando_confirmacao': 0,
-                                'dias': 30, 'pct_no_prazo': '—', 'tempo_medio': '—'}, busca
+        # Sem nenhum chamado resolvido, a % e o tempo médio não têm base:
+        # "Sem dados" (ausência não é zero), e a tela diz de onde sai a conta.
+        assert d['numeros'] == {
+            'em_aberto': em_aberto, 'atrasados': 0, 'aguardando_confirmacao': 0, 'dias': 30,
+            'pct_no_prazo': 'Sem dados', 'tempo_medio': 'Sem dados', 'sem_responsavel': sem_dono,
+            'base_no_prazo': 'nenhum chamado resolvido com prazo no período',
+            'de_teste': None}, busca
         assert d['visoes'] == [['abertos', 'Em aberto'], ['atrasados', 'Atrasados'],
+                               ['sem_responsavel', 'Sem responsável'],
                                ['meus', 'Comigo'], ['confirmar', 'Aguardando confirmação'],
                                ['todos', 'Todos']]
         assert d['contratos'] == _locais_ativos(app_module)
@@ -332,9 +372,13 @@ def test_a_lista_traz_os_dados(app_module, cena, auth_client):
     d = ler(c, '/api/v1/chamados/?prioridade=alta&categoria=hidraulica')
     assert (d['prioridade'], d['categoria'], d['client_id']) == ('alta', 'hidraulica', None)
     assert ler(c, f"/api/v1/chamados/?client_id={cena['local']}&visao=meus")['client_id'] == cena['local']
-    # A linha de cada chamado: o contrato, a área, o lugar, a categoria, o
-    # responsável e o selo do prazo.
+    # A linha de cada chamado: a operação (com o cliente na frente), a área,
+    # o lugar, a categoria, a fila, o selo do prazo e o acompanhamento —
+    # responsável, previsão e próximo passo, os três sempre.
     por_id = {ch['id']: ch for ch in ler(c, '/api/v1/chamados/?visao=todos')['chamados']}
+    with app_module.app.app_context():
+        prazo_a = db.session.get(Chamado, a).prazo
+        prazo_b = db.session.get(Chamado, b).prazo
     assert por_id[a] == {
         'id': a, 'numero': f'OS-{a:05d}', 'titulo': f'Vazamento {SEGREDO}',
         'prioridade': 'alta', 'prioridade_rotulo': 'Alta', 'status': 'aberto',
@@ -342,21 +386,40 @@ def test_a_lista_traz_os_dados(app_module, cena, auth_client):
         # Prioridade alta: 24 h da abertura (aberto há instantes).
         'prazo_selo': {'tipo': 'vence', 'perto': False, 'texto': 'vence em 23h'},
         'contrato': LOCAL_A, 'area': None, 'local': 'Copa', 'categoria_rotulo': 'Hidráulica',
-        'responsavel': 'Técnico Quatro'}
-    with app_module.app.app_context():
-        prazo_b = tempo.fmt(db.session.get(Chamado, b).prazo, '%d/%m %H:%M')
+        'responsavel': 'Técnico Quatro',
+        'operacao': OPERACAO_A, 'onde': 'Copa', 'linha': f'{OPERACAO_A} · Copa · Hidráulica',
+        'fila': 'manutencao', 'fila_rotulo': 'Manutenção', 'sem_responsavel': False,
+        'responsavel_inativo': None, 'de_teste': None,
+        'acompanhamento': {
+            'responsavel': {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO},
+            'previsao': _previsao(prazo_a, 'amanhã às ' + tempo.fmt(prazo_a, '%H:%M')),
+            'proximo_passo': 'Aguardando Técnico Quatro iniciar o atendimento.'}}
+    # O chamado de B não tem quem resolva: espera na fila, com o alerta "Não
+    # atribuído", o motivo e o que fazer — e o próximo passo é atribuir.
     assert por_id[b] == {
         'id': b, 'numero': f'OS-{b:05d}', 'titulo': 'Chamado de B',
         'prioridade': 'baixa', 'prioridade_rotulo': 'Baixa', 'status': 'aberto',
         'status_rotulo': 'Aberto', 'atrasado': False,
-        'prazo_selo': {'tipo': 'vence', 'perto': False, 'texto': f'vence {prazo_b}'},
+        'prazo_selo': {'tipo': 'vence', 'perto': False,
+                       'texto': 'vence ' + tempo.fmt(prazo_b, '%d/%m %H:%M')},
         'contrato': LOCAL_B, 'area': None, 'local': '', 'categoria_rotulo': 'Outro',
-        'responsavel': None}
+        'responsavel': None,
+        'operacao': LOCAL_B, 'onde': '', 'linha': f'{LOCAL_B} · Outro',
+        'fila': 'gestao', 'fila_rotulo': 'Gestão e administração', 'sem_responsavel': True,
+        'responsavel_inativo': None, 'de_teste': None,
+        'acompanhamento': {
+            'responsavel': NAO_ATRIBUIDO,
+            'previsao': _previsao(prazo_b, tempo.fmt(prazo_b, '%d/%m/%Y às %H:%M')),
+            'proximo_passo': 'Atribuir um responsável: ' + ATRIBUA}}
     x = por_id[prev]
     assert (x['titulo'], x['contrato'], x['local'], x['categoria_rotulo'], x['responsavel'],
             x['prioridade_rotulo'], x['atrasado']) == (
         f'Preventiva: Plano {SEGREDO}', LOCAL_A, PONTO, 'Equipamento', 'Técnico Quatro',
         'Média', False)
+    assert (x['linha'], x['fila_rotulo'], x['sem_responsavel']) == (
+        f'{OPERACAO_A} · {PONTO} · Equipamento', 'Manutenção', False)
+    assert x['acompanhamento']['responsavel'] == {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO}
+    assert x['acompanhamento']['previsao']['texto'] == 'hoje às 23:59'
 
 
 def _prazo(app_module, cid, **campos):
@@ -420,7 +483,8 @@ def test_o_selo_do_prazo_e_os_numeros(app_module, cena, auth_client):
         'vence logo': ({'tipo': 'vence', 'perto': True, 'texto': 'vence em menos de 1h'}, False),
         'vence longe': ({'tipo': 'vence', 'perto': False,
                          'texto': 'vence ' + tempo.fmt(longe, '%d/%m %H:%M')}, False),
-        'sem prazo': (None, False),
+        # Em aberto e sem prazo: o selo diz "sem prazo" (antes não aparecia nada).
+        'sem prazo': ({'tipo': 'sem_prazo', 'perto': False, 'texto': 'sem prazo'}, False),
         'resolvido': ({'tipo': 'ok', 'perto': False,
                        'texto': 'resolvido ' + tempo.fmt(resolvido_em, '%d/%m %H:%M')}, False),
         'fechado': (None, False),
@@ -436,6 +500,17 @@ def test_o_selo_do_prazo_e_os_numeros(app_module, cena, auth_client):
         assert por_id[ids[nome]]['atrasado'] is atrasado, nome
     assert re.match(r'vence \d\d/\d\d \d\d:\d\d$', por_id[ids['vence longe']]['prazo_selo']['texto'])
     assert re.match(r'resolvido \d\d/\d\d \d\d:\d\d$', por_id[ids['resolvido']]['prazo_selo']['texto'])
+    # Sem prazo, a previsão não fica muda: "Sem previsão", com o motivo e o
+    # que fazer — na lista e no detalhe, que escreve "Sem prazo".
+    sem_prazo = {'quando': None, 'texto': 'Sem previsão', 'tem': False, 'vencida': False,
+                 'motivo': chs.MOTIVO_SEM_PRAZO, 'acao': chs.ACAO_SEM_PRAZO}
+    assert por_id[ids['sem prazo']]['acompanhamento']['previsao'] == sem_prazo
+    detalhe = ler(c, f"/api/v1/chamados/{ids['sem prazo']}")['chamado']
+    assert detalhe['prazo'] == 'Sem prazo' and detalhe['acompanhamento']['previsao'] == sem_prazo
+    assert 'Mude a prioridade do chamado' in sem_prazo['acao']
+    # Vencida é a régua do chamado: em "Aguardando" o relógio está parado.
+    assert por_id[ids['atrasado 2h']]['acompanhamento']['previsao']['vencida'] is True
+    assert por_id[ids['aguardando vencido']]['acompanhamento']['previsao']['vencida'] is False
     # A aba "Atrasados" lista os quatro atrasados — e nenhum "Aguardando".
     atrasados = ler(c, '/api/v1/chamados/?visao=atrasados')['chamados']
     assert {ch['id'] for ch in atrasados} == {ids[n] for n in casos if n.startswith('atrasado')}
@@ -445,11 +520,27 @@ def test_o_selo_do_prazo_e_os_numeros(app_module, cena, auth_client):
     assert n['pct_no_prazo'] == '50,0%' and n['tempo_medio'] == '28h'
     assert n['atrasados'] == 4 and n['aguardando_confirmacao'] == 1
     from facilities.telas.chamados import numeros_escritos
+    # O "% no prazo" mede só o resolvido que TINHA prazo, e a tela diz a base.
+    assert n['base_no_prazo'] == '2 chamados resolvidos com prazo' and n['de_teste'] is None
     base = {'em_aberto': 1, 'atrasados': 1, 'aguardando_confirmacao': 0, 'dias': 30}
+    sem_base = {'sem_responsavel': 0, 'de_teste': None,
+                'base_no_prazo': 'nenhum chamado resolvido com prazo no período'}
     assert numeros_escritos({**base, 'pct_no_prazo': 66.7, 'horas_medias': 0.5}) == {
-        **base, 'pct_no_prazo': '66,7%', 'tempo_medio': 'menos de 1h'}
-    assert numeros_escritos({**base, 'pct_no_prazo': None, 'horas_medias': None})['tempo_medio'] == '—'
+        **base, **sem_base, 'pct_no_prazo': '66,7%', 'tempo_medio': 'menos de 1h'}
+    # Sem base, "Sem dados" — nunca "—" (faltou dado ou a tela falhou?) nem 0%.
+    assert numeros_escritos({**base, 'pct_no_prazo': None, 'horas_medias': None}) == {
+        **base, **sem_base, 'pct_no_prazo': 'Sem dados', 'tempo_medio': 'Sem dados'}
     assert numeros_escritos({**base, 'pct_no_prazo': 100.0, 'horas_medias': 61.0})['tempo_medio'] == '2,5 dias'
+    # O que ficou fora da conta: o resolvido sem prazo e os de operação de teste.
+    fora = numeros_escritos({**base, 'pct_no_prazo': 50.0, 'horas_medias': 3.0, 'sem_responsavel': 2,
+                             'resolvidos_com_prazo': 1, 'resolvidos_sem_prazo': 1,
+                             'de_teste_em_aberto': 2})
+    assert fora['sem_responsavel'] == 2
+    assert fora['base_no_prazo'] == ('1 chamado resolvido com prazo; 1 resolvido sem prazo fica '
+                                     'fora da conta')
+    assert fora['de_teste'] == ('2 chamados em aberto de operações de teste não entram nestes '
+                                'números (aparecem na lista com o selo "Teste — fora dos '
+                                'indicadores").')
 
 
 def test_abrir_traz_os_dados(app_module, cena, auth_client):
@@ -478,7 +569,37 @@ def test_abrir_traz_os_dados(app_module, cena, auth_client):
     assert [k for k, _ in d['categorias']] == [
         'eletrica', 'hidraulica', 'ar_condicionado', 'civil', 'marcenaria', 'limpeza',
         'seguranca', 'equipamento', 'outro']
+    # As filas de atendimento (obrigatória quando a operação não tem quem
+    # receba o chamado sozinho) e a que cada categoria sugere.
+    assert d['filas'] == [['manutencao', 'Manutenção'], ['limpeza', 'Limpeza e conservação'],
+                          ['seguranca', 'Segurança e portaria'],
+                          ['gestao', 'Gestão e administração']]
+    assert (d['fila_da_categoria']['hidraulica'], d['fila_da_categoria']['limpeza'],
+            d['fila_da_categoria']['outro']) == ('manutencao', 'limpeza', 'gestao')
+    # Antes de salvar, na operação que veio escolhida: quem será o
+    # responsável automático (a encarregada da operação), quem recebe o aviso
+    # e a régua de prazo que vale, com a origem.
+    previsto = d['avisados']
+    assert previsto['client_id'] == cena['local'] and previsto['pessoas'] == []
+    assert previsto['responsavel'] == {
+        'id': cena['enc'], 'nome': 'Encarregada Quatro', 'papel': 'encarregado',
+        'regra': 'encarregado da operação',
+        'rotulo': 'Encarregada Quatro (encarregado da operação)', 'atribuido': True,
+        'motivo': None, 'acao': None, 'acompanha': None, 'e_voce': False}
+    assert previsto['regua']['texto'] == (
+        'Prazo para resolver: urgente 4 h · alta 24 h · média 3 dias · baixa 7 dias. '
+        'Origem: padrão do sistema.')
+    assert previsto['regua']['do_cliente'] is False
     assert ler(c, '/api/v1/chamados/novo')['client_id'] is None
+    assert ler(c, '/api/v1/chamados/novo')['avisados'] is None
+    # Em B não há ninguém na rota nem encarregado: a tela diz "Não atribuído"
+    # com o motivo e o que fazer — é aí que a fila passa a ser obrigatória.
+    b = ler(c, f"/api/v1/chamados/avisados?client_id={cena['local_b']}")['responsavel']
+    assert (b['atribuido'], b['rotulo'], b['id']) == (False, 'Não atribuído', None)
+    assert b['motivo'] == ('não há ninguém escalado na rota desta operação hoje nem encarregado '
+                           'ativo ligado a ela')
+    assert b['acao'] == ('Escale alguém na rota (Rotina das operações) ou ligue um encarregado '
+                         'à operação (Pessoas e acessos).')
 
 
 def test_o_chamado_traz_os_dados(app_module, cena, auth_client):
@@ -501,18 +622,34 @@ def test_o_chamado_traz_os_dados(app_module, cena, auth_client):
     assert re.match(r'\d\d/\d\d/\d{4} \d\d:\d\d$', ch['aberto_em'])
     assert re.match(r'\d\d/\d\d/\d{4} \d\d:\d\d$', ch['prazo'])
     assert ch['descricao'] == 'Pinga sem parar' and ch['origem'] == 'manual'
+    # A operação com o cliente na frente, a fila e o acompanhamento:
+    # responsável (o técnico atribuído), previsão e próximo passo.
+    assert (ch['operacao'], ch['onde'], ch['fila_rotulo']) == (OPERACAO_A, 'Copa', 'Manutenção')
+    assert (ch['sem_responsavel'], ch['responsavel_inativo'], ch['de_teste']) == (False, None, None)
+    assert ch['acompanhamento'] == {
+        'responsavel': {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO},
+        'previsao': _previsao(no_banco.prazo, 'amanhã às ' + tempo.fmt(no_banco.prazo, '%H:%M')),
+        'proximo_passo': 'Aguardando Técnico Quatro iniciar o atendimento.'}
     assert (ch['pausa'], ch['solucao'], ch['motivo_espera'], ch['visita']) == (None, '', '', None)
     # O que o administrador pode fazer num chamado aberto e já atribuído.
     assert set(d['acoes']) == {'comentar', 'atribuir', 'prioridade', 'cancelar', 'iniciar'}
     assert [(t['id'], t['nome']) for t in d['tecnicos']] == _tecnicos(app_module, cena['local'])
     assert {'id': cena['tec'], 'nome': 'Técnico Quatro',
             'perfil': 'Técnico de manutenção'} in d['tecnicos']
+    # Quem resolve no posto também recebe chamado: a encarregada da operação.
+    assert {'id': cena['enc'], 'nome': 'Encarregada Quatro', 'perfil': 'Encarregado'} in d['tecnicos']
+    assert d['sem_tecnicos'] is None
     assert d['prioridades'] == [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'],
                                 ['baixa', 'Baixa']]
     # O histórico: quem fez, o que fez e o texto.
     assert [(e['tipo'], e['autor'], e['rotulo'], e['texto']) for e in d['eventos']] == [
         ('aberto', 'Encarregada Quatro', 'abriu o chamado', 'Prioridade alta.'),
-        ('atribuido', 'Administrador', 'atribuiu', 'Responsável: Técnico Quatro'),
+        # Nasceu com a encarregada da operação (a regra do responsável); o
+        # administrador passou ao técnico.
+        ('atribuido_auto', 'Sistema', 'escolheu o responsável',
+         'Atribuído automaticamente a Encarregada Quatro (encarregado da operação).'),
+        ('atribuido', 'Administrador', 'atribuiu',
+         'Responsável: Técnico Quatro (antes: Encarregada Quatro)'),
         ('comentario', 'Administrador', 'comentou', 'Vou olhar')]
     assert all(re.match(r'\d\d/\d\d/\d{4} \d\d:\d\d$', e['quando']) for e in d['eventos'])
     # A foto: a miniatura e o arquivo continuam servidos pelo servidor.
@@ -533,7 +670,52 @@ def test_o_chamado_traz_os_dados(app_module, cena, auth_client):
     assert d['chamado']['titulo'] == f'Preventiva: Plano {SEGREDO}'
     assert d['chamado']['responsavel'] == 'Técnico Quatro' and d['chamado']['local'] == PONTO
     assert [(e['tipo'], e['autor'], e['texto']) for e in d['eventos']] == [
-        ('aberto', 'Sistema', 'Aberto pelo plano preventivo.')]
+        ('aberto', 'Sistema', 'Aberto pelo plano preventivo.'),
+        ('atribuido_auto', 'Sistema',
+         'Atribuído a Técnico Quatro, responsável do plano preventivo.')]
+
+
+def test_chamado_nao_atribuido_e_sem_ninguem_para_receber(app_module, cena, auth_client):
+    """O chamado de B espera na fila: o detalhe traz o alerta "Não atribuído"
+    (a fila, o motivo e o que fazer) e a trilha diz por quê. Sem ninguém
+    ligado à operação para receber, a troca de responsável fica bloqueada com
+    a explicação — a mesma frase da recusa do servidor, que não grava nada."""
+    from facilities.chamados import servico as chs
+    c = auth_client
+    b = cena['chamado_b']
+    d = ler(c, f'/api/v1/chamados/{b}')
+    ch = d['chamado']
+    assert (ch['sem_responsavel'], ch['responsavel'], ch['responsavel_id']) == (True, None, None)
+    assert (ch['fila'], ch['fila_rotulo']) == ('gestao', 'Gestão e administração')
+    assert ch['acompanhamento']['responsavel'] == NAO_ATRIBUIDO
+    assert ch['acompanhamento']['proximo_passo'] == 'Atribuir um responsável: ' + ATRIBUA
+    assert [(e['tipo'], e['autor'], e['rotulo'], e['texto']) for e in d['eventos']] == [
+        ('aberto', 'Administrador', 'abriu o chamado', 'Prioridade baixa.'),
+        ('sem_responsavel', 'Sistema', 'não achou responsável',
+         'Chamado não atribuído: ficou na fila Gestão e administração. Motivo: não há ninguém '
+         'escalado na rota desta operação hoje nem encarregado ativo ligado a ela.')]
+    # A ação existe para o administrador, mas não há a quem atribuir.
+    assert 'atribuir' in d['acoes'] and d['tecnicos'] == []
+    assert d['sem_tecnicos'] == chs.MSG_NINGUEM_PARA_ATRIBUIR
+    assert 'Ligue alguém à operação em Pessoas e acessos' in d['sem_tecnicos']
+    antes = _retrato(app_module, b)
+    for dados in ({'acao': 'atribuir', 'responsavel_id': str(cena['tec'])}, {'acao': 'atribuir'}):
+        r, j = _envio(c, f'/api/v1/chamados/{b}/acao', data=dados)
+        assert r.status_code == 400 and j['error'] == chs.MSG_NINGUEM_PARA_ATRIBUIR, dados
+    assert _retrato(app_module, b) == antes
+    # Com alguém ligado à operação, a lista aparece e a atribuição vale.
+    with app_module.app.app_context():
+        tec_b = fabrica.pessoa(app_module, 'ch4a.tecb@trino.com', 'tecnico', locais=[LOCAL_B],
+                               nome='Técnica de B')
+    d = ler(c, f'/api/v1/chamados/{b}')
+    assert d['sem_tecnicos'] is None
+    assert d['tecnicos'] == [{'id': tec_b, 'nome': 'Técnica de B', 'perfil': 'Técnico de manutenção'}]
+    r, j = _envio(c, f'/api/v1/chamados/{b}/acao', data={'acao': 'atribuir', 'responsavel_id': str(tec_b)})
+    assert r.status_code == 200
+    assert _recados(j) == [('success', 'Chamado atribuído a Técnica de B, que já recebeu o aviso.')]
+    ch = ler(c, f'/api/v1/chamados/{b}')['chamado']
+    assert (ch['sem_responsavel'], ch['responsavel']) == (False, 'Técnica de B')
+    assert ch['acompanhamento']['responsavel']['atribuido'] is True
 
 
 def test_o_tempo_parado_e_a_solucao(app_module, cena, auth_client):
@@ -578,24 +760,43 @@ def test_as_demandas_trazem_os_dados(app_module, cena, auth_client):
         assert d['locais'] == _locais_ativos(app_module)
         for i in d['itens']:
             assert re.match(r'\d\d/\d\d \d\d:\d\d$', i['prazo']), (busca, i)
-    # Cada linha: o tipo, a situação, o número, o título, o local, o estado e
-    # o responsável.
+    # Cada linha: o tipo, a situação, o número, o título, a operação (com o
+    # cliente na frente), o estado, o responsável e a fila; o chamado em
+    # aberto sem ninguém que possa atender vem marcado.
     d = ler(c, '/api/v1/demandas/')
-    linhas = [{k: v for k, v in i.items() if k != 'prazo'} for i in d['itens']]
+    linhas = [{k: v for k, v in i.items() if k not in ('prazo', 'acompanhamento')}
+              for i in d['itens']]
+    # O histórico é do pedido do QR público (teste 360-2) e o "pedido por",
+    # do pedido de insumo; aqui, vazios.
+    comum = {'estado': 'Aberto', 'historico': [], 'pedido_por': None, 'de_teste': None,
+             # Nada urgente nem preventiva vencida neste cenário.
+             'urgente': False, 'vencida': None}
     assert linhas == [
         {'tipo': 'preventiva', 'tipo_rotulo': 'Preventiva', 'situacao': 'hoje',
          'situacao_rotulo': 'Vence hoje', 'numero': f'OS-{prev:05d}',
-         'titulo': f'Preventiva: Plano {SEGREDO}', 'local': LOCAL_A, 'estado': 'Aberto',
-         # O histórico é do pedido do QR público (teste 360-2); aqui, vazio.
-         'responsavel': 'Técnico Quatro', 'link': link[prev], 'historico': []},
+         'titulo': f'Preventiva: Plano {SEGREDO}', 'local': LOCAL_A, 'operacao': OPERACAO_A,
+         'responsavel': 'Técnico Quatro', 'sem_responsavel': False,
+         'fila_rotulo': 'Manutenção', 'link': link[prev], **comum},
         {'tipo': 'chamado', 'tipo_rotulo': 'Chamado', 'situacao': 'no_prazo',
          'situacao_rotulo': 'No prazo', 'numero': f'OS-{a:05d}',
-         'titulo': f'Vazamento {SEGREDO}', 'local': LOCAL_A, 'estado': 'Aberto',
-         'responsavel': 'Técnico Quatro', 'link': link[a], 'historico': []},
+         'titulo': f'Vazamento {SEGREDO}', 'local': LOCAL_A, 'operacao': OPERACAO_A,
+         'responsavel': 'Técnico Quatro', 'sem_responsavel': False,
+         'fila_rotulo': 'Manutenção', 'link': link[a], **comum},
         {'tipo': 'chamado', 'tipo_rotulo': 'Chamado', 'situacao': 'no_prazo',
          'situacao_rotulo': 'No prazo', 'numero': f'OS-{b:05d}', 'titulo': 'Chamado de B',
-         'local': LOCAL_B, 'estado': 'Aberto', 'responsavel': '', 'link': link[b],
-         'historico': []}]
+         'local': LOCAL_B, 'operacao': LOCAL_B, 'responsavel': '', 'sem_responsavel': True,
+         'fila_rotulo': 'Gestão e administração', 'link': link[b], **comum}]
+    # Responsável, previsão e próximo passo — os três, em toda demanda. A de B
+    # não tem responsável: o alerta, com o motivo e o que fazer.
+    for i in d['itens']:
+        assert set(i['acompanhamento']) == {'responsavel', 'previsao', 'proximo_passo'}, i
+        assert i['acompanhamento']['previsao']['tem'] is True and i['acompanhamento']['proximo_passo']
+    assert [i['acompanhamento']['responsavel'] for i in d['itens']] == [
+        {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO}, {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO},
+        NAO_ATRIBUIDO]
+    assert d['itens'][0]['acompanhamento']['previsao']['texto'] == 'hoje às 23:59'
+    assert d['itens'][2]['acompanhamento']['proximo_passo'] == 'Atribuir um responsável: ' + ATRIBUA
+    assert d['fora_por_teste'] is None
     assert d['itens'][0]['prazo'] == tempo.hoje().strftime('%d/%m') + ' 23:59'
     assert (d['local'], d['tipo'], d['situacao']) == (None, '', '')
     assert [k for k, _ in d['tipos']] == ['chamado', 'preventiva', 'publico', 'visita', 'insumo',
@@ -625,7 +826,7 @@ def test_a_preventiva_traz_os_dados(app_module, cena, auth_client):
     a = cena['local']
     d = ler(c, f'/api/v1/preventiva/locais/{a}')
     hoje = tempo.hoje()
-    assert d['local'] == {'id': a, 'nome': LOCAL_A}
+    assert d['local'] == {'id': a, 'nome': LOCAL_A, 'rotulo': OPERACAO_A, 'de_teste': None}
     # O plano: a ordem de hoje já abriu, e o próximo vencimento andou um
     # intervalo (15 dias).
     assert d['planos'] == [{
@@ -638,7 +839,13 @@ def test_a_preventiva_traz_os_dados(app_module, cena, auth_client):
         'proxima_em_iso': (hoje + timedelta(days=15)).isoformat(),
         'prioridade': 'media', 'prioridade_rotulo': 'Média',
         'responsavel_id': cena['tec'], 'responsavel': 'Técnico Quatro',
-        'ciclos': [{'vencimento': hoje.strftime('%d/%m/%Y'),
+        # Quem recebe a próxima ordem: o responsável do plano, que está ativo.
+        'responsavel_inativo': False, 'proxima_vencida': False,
+        'quem_recebe': {'id': cena['tec'], **ATRIBUIDO_AO_TECNICO},
+        'ciclos': [{'vencimento': hoje.strftime('%d/%m/%Y'), 'quando': 'Vence hoje',
+                    'vencido': False,
+                    # Só a ordem vencida e não feita traz o atraso e o acompanhamento.
+                    'atraso': None, 'acompanhamento': None,
                     'chamado': {'url': f"/novo/chamados/{cena['preventiva']}",
                                 'numero': f"OS-{cena['preventiva']:05d}",
                                 'status_rotulo': 'Aberto'}}],
@@ -654,7 +861,9 @@ def test_a_preventiva_traz_os_dados(app_module, cena, auth_client):
     assert d['modelos'] == [{'id': cena['modelo'], 'nome': f'Checklist {SEGREDO}', 'ativo': True}]
     assert d['equipamentos'] == [{'id': cena['equipamento'], 'nome': 'Secador de mãos', 'ativo': True}]
     assert [(t['id'], t['nome']) for t in d['tecnicos']] == _tecnicos(app_module, a)
-    assert {'id': cena['tec'], 'nome': 'Técnico Quatro'} in d['tecnicos']
+    assert {'id': cena['tec'], 'nome': 'Técnico Quatro',
+            'perfil': 'Técnico de manutenção'} in d['tecnicos']
+    assert d['sem_tecnicos'] is None
     assert d['prioridades'] == [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'],
                                 ['baixa', 'Baixa']]
     assert d['hoje'] == hoje.isoformat() and d['pode_montar'] is True
@@ -691,20 +900,27 @@ def test_abrir_chamado(app_module, cena):
     n = int(j['destino'].rsplit('/', 1)[1])
     assert n not in (cena['chamado'], cena['chamado_b'], cena['preventiva'])
     assert j['destino'] == f'/novo/chamados/{n}'
+    # A tela diz com quem o chamado ficou e por qual regra: sem ninguém na
+    # rota hoje, a encarregada da operação — que aqui é quem abriu.
+    eu = 'Responsável: você (encarregado da operação), por atribuição automática.'
     assert _recados(j) == [
-        ('success', f'Chamado OS-{n:05d} aberto. Os gestores do contrato foram avisados.')]
+        ('success', f'Chamado OS-{n:05d} aberto. {eu} A gestão da operação foi avisada.')]
     aberto = _retrato(app_module, n)
     assert aberto == {
-        'status': 'aberto', 'prioridade': 'urgente', 'responsavel': None, 'solucao': None,
+        'status': 'aberto', 'prioridade': 'urgente', 'responsavel': cena['enc'], 'solucao': None,
         'motivo_espera': None, 'categoria': 'eletrica', 'local': 'Hall', 'descricao': 'Lâmpada',
-        'area': None, 'eventos': [('aberto', 'Prioridade urgente.')],
+        'area': None,
+        'eventos': [('aberto', 'Prioridade urgente.'),
+                    ('atribuido_auto', 'Atribuído automaticamente a Encarregada Quatro '
+                                       '(encarregado da operação).')],
         'anexos': [('antes', 'image/png'), ('antes', 'image/png')],
         'prazo_desde_abertura': 4 * 3600}                    # urgente: 4 h
     # O formulário enviado duas vezes (duplo toque): o mesmo chamado, sem
-    # gravar as fotos de novo.
+    # gravar as fotos de novo — a tela só repete com quem ele está.
     r, j = _envio(c, '/api/v1/chamados/', data=form(), content_type='multipart/form-data')
     assert r.status_code == 200 and j['destino'] == f'/novo/chamados/{n}'
-    assert _recados(j) == [('success', f'Chamado OS-{n:05d} aberto.')]
+    assert _recados(j) == [
+        ('success', f'Chamado OS-{n:05d} aberto. Responsável: Encarregada Quatro.')]
     assert _retrato(app_module, n) == aberto
     with app_module.app.app_context():
         assert Chamado.query.filter_by(titulo='Lâmpada queimada').count() == 1
@@ -714,16 +930,17 @@ def test_abrir_chamado(app_module, cena):
     n = int(j['destino'].rsplit('/', 1)[1])
     assert r.status_code == 200 and j['destino'] == f'/novo/chamados/{n}'
     assert _recados(j) == [('warning', f'Chamado OS-{n:05d} aberto, mas arquivo recusado (formato, '
-                                       'tamanho ou conteúdo não confere): x.png.')]
+                                       'tamanho ou conteúdo não confere): x.png. '
+                                       f'{eu} A gestão da operação foi avisada.')]
     ruim = _retrato(app_module, n)
     assert (ruim['status'], ruim['anexos'], ruim['prioridade']) == ('aberto', [], 'media')
-    # A recusa: sem título, e em contrato que não é da carteira (em JSON).
+    # A recusa: sem título, e em operação que não é da carteira (em JSON).
     with app_module.app.app_context():
         quantos = Chamado.query.count()
     for dados, frase in (
             ({'client_id': str(a), 'titulo': ''}, 'Diga em uma linha qual é o problema.'),
             ({'client_id': str(cena['local_b']), 'titulo': 'Fora'},
-             'Este contrato não está entre os seus contratos.')):
+             'Esta operação não está entre as suas operações.')):
         r, j = _envio(c, '/api/v1/chamados/', json=dados)
         assert r.status_code == 400 and j['error'] == frase
         assert _recados(j) == [('danger', frase)]
@@ -803,12 +1020,17 @@ def test_o_ciclo_do_chamado(app_module, cena, auth_client):
         # Reaberto: prazo novo pela régua (urgente, 4 h), contado da reabertura.
         'prazo_desde_abertura': b['prazo_desde_abertura']}
     assert 4 * 3600 <= b['prazo_desde_abertura'] < 4 * 3600 + 120
+    # Nasceu com a encarregada da operação (a responsável automática); a
+    # trilha guarda de quem o chamado saiu quando passou ao técnico.
     assert [t for t, _ in eventos] == [
-        'aberto', 'atribuido', 'prioridade', 'iniciado', 'aguardando', 'retomado', 'comentario',
-        'resolvido', 'reaberto', 'resolvido', 'fechado']
-    textos = dict((t, x) for t, x in eventos if t in ('atribuido', 'prioridade', 'comentario'))
-    assert textos == {'atribuido': 'Responsável: Técnico Quatro',
-                      'prioridade': 'Prioridade urgente — Piorou', 'comentario': 'Chegou a peça'}
+        'aberto', 'atribuido_auto', 'atribuido', 'prioridade', 'iniciado', 'aguardando',
+        'retomado', 'comentario', 'resolvido', 'reaberto', 'resolvido', 'fechado']
+    textos = dict((t, x) for t, x in eventos
+                  if t in ('atribuido_auto', 'atribuido', 'prioridade', 'comentario'))
+    assert textos == {
+        'atribuido_auto': 'Atribuído automaticamente a Encarregada Quatro (encarregado da operação).',
+        'atribuido': 'Responsável: Técnico Quatro (antes: Encarregada Quatro)',
+        'prioridade': 'Prioridade urgente — Piorou', 'comentario': 'Chegou a peça'}
     assert [x for t, x in eventos if t == 'resolvido'] == ['Troquei o reparo', 'Apertei de novo']
     assert [x for t, x in eventos if t == 'aguardando'] == [
         'Peça encomendada — o prazo fica parado enquanto espera.']
@@ -827,7 +1049,10 @@ def test_o_ciclo_do_chamado(app_module, cena, auth_client):
         ('warning', 'Os arquivos não foram guardados: o chamado está encerrado.')]
     cancelado = _retrato(app_module, y)
     assert cancelado['status'] == 'cancelado' and cancelado['anexos'] == []
-    assert cancelado['eventos'] == [('aberto', 'Prioridade média.'), ('cancelado', 'Duplicado')]
+    assert cancelado['eventos'] == [
+        ('aberto', 'Prioridade média.'),
+        ('atribuido_auto', 'Atribuído automaticamente a Encarregada Quatro (encarregado da operação).'),
+        ('cancelado', 'Duplicado')]
 
 
 def test_a_acao_aceita_corpo_json(app_module, cena, auth_client):
@@ -930,7 +1155,7 @@ def test_cadastrar_e_editar_o_plano_preventivo(app_module, cena, auth_client):
     for ruim, frase in (({**form, 'nome': 'X', 'intervalo_dias': '0'}, 'Intervalo em dias: de 1 a 730.'),
                         ({**form, 'nome': ''}, 'Dê um nome ao plano (ex.: Limpeza do filtro do ar).'),
                         ({**form, 'nome': 'Y', 'ponto_id': '999999'},
-                         'Escolha um ponto ativo deste local (onde o técnico lê o QR).')):
+                         'Escolha um ponto ativo desta operação (onde o técnico lê o QR).')):
         r, j = _envio(c, f'/api/v1/preventiva/locais/{a}', json=ruim)
         assert r.status_code == 400 and j['error'] == frase, ruim
         assert _recados(j) == [('danger', frase)] and j['destino'] == f'/novo/preventiva/locais/{a}'
@@ -1027,7 +1252,7 @@ def test_editar_plano_com_ponto_checklist_e_equipamento_desativados(app_module, 
     for corpo in ({'data': {**form, 'nome': 'Outro'}}, {'json': {**form, 'nome': 'Outro'}}):
         r, j = _envio(c, f'/api/v1/preventiva/locais/{a}', **corpo)
         assert r.status_code == 400
-        assert j['error'] == 'Escolha um ponto ativo deste local (onde o técnico lê o QR).'
+        assert j['error'] == 'Escolha um ponto ativo desta operação (onde o técnico lê o QR).'
     with app_module.app.app_context():
         assert not PlanoPreventivo.query.filter_by(nome='Outro').count()
 
@@ -1062,7 +1287,7 @@ def test_quem_e_de_outro_local_nao_ve_nem_altera_a(app_module, cena):
         assert r.status_code in (403, 404) and r.is_json, url
     r, j = _envio(c, '/api/v1/chamados/', data={'client_id': str(a), 'titulo': 'Invasão'})
     assert r.status_code == 400 and 'Invasão' not in str(j.get('recados'))
-    assert j['error'] == 'Este contrato não está entre os seus contratos.'
+    assert j['error'] == 'Esta operação não está entre as suas operações.'
     assert _retrato(app_module, ch) == antes
     with app_module.app.app_context():
         assert not Chamado.query.filter_by(titulo='Invasão').count()

@@ -18,7 +18,7 @@ export function PaginaInicioCampo({ eu }: { eu: Eu }) {
           <button className="btn btn-primary" type="button" onClick={() => q.refetch()}>Tentar de novo</button>
         </div>
       )}
-      {q.data && <InicioCampo eu={eu} dados={q.data} />}
+      {q.data && <div data-tela-pronta="inicio-campo"><InicioCampo eu={eu} dados={q.data} /></div>}
     </CascaCampo>
   );
 }

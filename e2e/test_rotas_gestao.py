@@ -36,7 +36,7 @@ def test_checklist_rota_atividade_e_escala(servidor, navegador, perfil, rotas):
         abrir(pg, base + rotas + '/rotas/', 'rotas-inicio')
         _sem_rolagem(pg, 'o início')
         pg.locator('.fc-local', has_text='GL Armazém 1').get_by_role('link', name='Rotas e checklists').click()
-        pg.wait_for_selector('text=Checklists deste local')
+        pg.wait_for_selector('text=Checklists desta operação')
         _pronta(pg, 'rotas-local')
         assert pg.url.startswith(base + rotas + f'/rotas/locais/{cid}')
         # O checklist novo: cria, escreve a pergunta e publica.
@@ -74,7 +74,7 @@ def test_checklist_rota_atividade_e_escala(servidor, navegador, perfil, rotas):
         pg.locator('summary', has_text='+ Escalar pessoa').click()
         pg.select_option('#epes', label='Ana Souza — Encarregado')
         pg.get_by_role('button', name='Escalar', exact=True).click()
-        pg.wait_for_selector('text=Ana Souza escalado(a) nesta rota.')
+        pg.wait_for_selector('text=Ana Souza entrou na escala desta rota.')
         _pronta(pg, 'rotas-rota')
         assert servidor['sql']("SELECT COUNT(*) FROM rota_escalas e JOIN rotas r ON r.id = e.rota_id "
                                "WHERE r.nome = 'Rota do e2e' AND e.is_active") == [(1,)]
@@ -98,7 +98,7 @@ def test_biblioteca_rota_pronta_e_planilha(servidor, navegador, perfil, rotas):
         entrar(pg, base, 'admin@e2e.test')
         abrir(pg, base + rotas + '/rotas/biblioteca', 'rotas-biblioteca')
         pg.get_by_role('button', name='Instalar na biblioteca').click()
-        pg.wait_for_selector('text=modelo(s) instalado(s)')
+        pg.wait_for_selector('text=modelos instalados')
         _pronta(pg, 'rotas-biblioteca')
         _sem_rolagem(pg, 'a biblioteca')
         # Aplicar uma rota pronta no local 2: escolhe, vê a prévia, cria.
@@ -109,7 +109,7 @@ def test_biblioteca_rota_pronta_e_planilha(servidor, navegador, perfil, rotas):
         pg.wait_for_selector('text=A rota que será criada')
         _pronta(pg, 'rotas-aplicar')
         _sem_rolagem(pg, 'aplicar a rota pronta')
-        pg.get_by_role('button', name='Criar a rota neste local').click()
+        pg.get_by_role('button', name='Criar a rota nesta operação').click()
         pg.wait_for_selector('text=Falta a escala: quem faz esta rota.')
         _pronta(pg, 'rotas-rota')
         assert '/rotas/' in pg.url and pg.url.startswith(base + rotas + '/rotas/')
@@ -120,8 +120,8 @@ def test_biblioteca_rota_pronta_e_planilha(servidor, navegador, perfil, rotas):
         pg.get_by_role('button', name='Ver a prévia').click()
         pg.wait_for_selector('text=Responsável: ROSA')
         _sem_rolagem(pg, 'a prévia da planilha')
-        pg.get_by_role('button', name='Criar blocos, checklists e rotas neste local').click()
-        pg.wait_for_selector('text=Plano importado: 8 rota(s)')
+        pg.get_by_role('button', name='Criar blocos, checklists e rotas nesta operação').click()
+        pg.wait_for_selector('text=Plano importado: 8 rotas')
         _pronta(pg, 'rotas-local')
         assert servidor['sql']('SELECT COUNT(*) FROM rotas WHERE client_id = ?', cid)[0][0] >= 8
     finally:
@@ -143,7 +143,7 @@ def test_feriados_do_local(servidor, navegador, perfil, rotas):
         pg.wait_for_selector('text=Independência da Bahia (02/07/2030) cadastrado.')
         _pronta(pg, 'rotas-feriados')
         linha = pg.locator('.fc-cartao.p-0 > div', has_text='Independência da Bahia')
-        assert 'deste local' in linha.inner_text()
+        assert 'desta operação' in linha.inner_text()
         _sem_rolagem(pg, 'os feriados')
         linha.get_by_role('button', name='Remover').click()
         pg.wait_for_selector('text=Feriado removido.')
@@ -187,8 +187,8 @@ def test_rotas_ao_vivo_por_cliente_local_e_turno(servidor, navegador, perfil, ro
         _pronta(pg, 'rotas-ao-vivo')
         pg.get_by_role('heading', name='Rotas ao vivo', exact=True).wait_for()
         assert 'atualiza sozinha a cada 1 min' in pg.get_by_test_id('atualizado').inner_text()
-        # No menu, a tela é do item "Rotina dos locais".
-        assert pg.locator('.fc-lat-item.ativo').all_inner_texts() == ['Rotina dos locais']
+        # No menu, a tela é do item "Rotina das operações".
+        assert pg.locator('.fc-lat-item.ativo').all_inner_texts() == ['Rotina das operações']
         # Todos os locais da carteira: cada um debaixo do cliente dele.
         do_gl = pg.get_by_test_id(f'cliente-{gl}')
         assert 'Grupo GL' in do_gl.get_by_role('heading', level=2).inner_text()
@@ -221,7 +221,7 @@ def test_rotas_ao_vivo_por_cliente_local_e_turno(servidor, navegador, perfil, ro
         pg.get_by_test_id(f'local-{a1}').wait_for()
         assert pg.get_by_test_id(f'local-{a2}').count() == 0
         assert pg.locator('#rv-local option').all_inner_texts() == [
-            'Todos os locais deste cliente', 'GL Armazém 1']
+            'Todas as operações deste cliente', 'GL Armazém 1']
         # Um local só, e o turno dele.
         _filtro(pg, '#rv-local', str(a1))
         pg.wait_for_url(f'**/rotas/ao-vivo?cliente={gl}&local={a1}')
@@ -230,10 +230,10 @@ def test_rotas_ao_vivo_por_cliente_local_e_turno(servidor, navegador, perfil, ro
         pg.get_by_test_id(f'turno-{a1}-1º Turno').wait_for()
         _sem_rolagem(pg, 'as rotas ao vivo filtradas')
         # O detalhe é a tela do dia do local, que traz o caminho de volta.
-        pg.get_by_role('link', name='Ver o dia deste local, parada por parada').click()
+        pg.get_by_role('link', name='Ver o dia desta operação, parada por parada').click()
         pg.wait_for_url(f'**/rotas/locais/{a1}/dia')
         _pronta(pg, 'rotas-dia')
-        assert pg.get_by_role('link', name='Rotas ao vivo deste local').get_attribute('href').endswith(
+        assert pg.get_by_role('link', name='Rotas ao vivo desta operação').get_attribute('href').endswith(
             f'/rotas/ao-vivo?local={a1}')
     finally:
         b.close()

@@ -32,6 +32,8 @@ function Corrigir({ dados, fechar }: { dados: DadosDaLeitura; fechar: () => void
   const [obs, setObs] = useState(t.observacao);
   const [motivo, setMotivo] = useState('');
   const [ocupado, setOcupado] = useState(false);
+  // O que impediu a correção aparece na janela; o que foi digitado fica.
+  const [erro, setErro] = useState<string | null>(null);
   const caixa = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -46,16 +48,18 @@ function Corrigir({ dados, fechar }: { dados: DadosDaLeitura; fechar: () => void
   }, [fechar]);
 
   const enviar = () => {
-    if (!motivo.trim()) { window.alert('Diga em uma linha o que estava errado.'); return; }
+    if (!motivo.trim()) { setErro('Diga em uma linha o que estava errado.'); return; }
+    setErro(null);
     setOcupado(true);
+    const falhou = (texto: string) => { setErro(texto); setOcupado(false); };
     enviarBruto(dados.links.corrigir, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data_turno: data, turno, observacao: obs, motivo }),
     }).then((r) => r.json().then((x) => ({ ok: r.ok, x })))
       .then((res) => {
-        if (!res.ok) { window.alert(res.x.error || 'Não foi possível corrigir.'); setOcupado(false); return; }
+        if (!res.ok) { falhou(res.x.error || 'Não foi possível corrigir.'); return; }
         window.location.reload();
-      }).catch(() => { window.alert('Falha de rede.'); setOcupado(false); });
+      }).catch(() => falhou('Falha de rede: a correção não foi registrada. Confira a internet e tente de novo.'));
   };
 
   return (
@@ -99,6 +103,7 @@ function Corrigir({ dados, fechar }: { dados: DadosDaLeitura; fechar: () => void
                   Obrigatório. É o que permite a alguém entender a troca meses depois.
                 </div>
               </div>
+              {erro && <div className="alert alert-danger small mt-2 mb-0" role="alert">{erro}</div>}
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-light" onClick={fechar}>Cancelar</button>

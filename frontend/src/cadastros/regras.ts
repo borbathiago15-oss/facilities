@@ -1,5 +1,5 @@
 // As regras de tela dos Cadastros que não dependem do servidor: os passos do
-// assistente, o "Continuar" de cada local, o rótulo da situação do convite e
+// assistente, o "Continuar" de cada operação, o rótulo da situação do convite e
 // os campos que cada função mostra (static/js/novo-contrato.js).
 import type { Andamento, Passos } from './tipos';
 
@@ -12,7 +12,7 @@ export function etapas(p: Passos): Etapa[] {
   const cli = p.cliente;
   const lista: [number, string, string | null][] = [
     [1, 'Cliente', '/novo/novo-contrato'],
-    [2, 'Local', cli && !loc ? `/novo/novo-contrato/cliente/${cli.id}/local` : null],
+    [2, 'Operação', cli && !loc ? `/novo/novo-contrato/cliente/${cli.id}/local` : null],
     [3, 'Estrutura e QR', loc ? `/novo/novo-contrato/${loc.id}/estrutura` : null],
     [4, 'Equipe', loc ? `/novo/novo-contrato/${loc.id}/equipe` : null],
   ];

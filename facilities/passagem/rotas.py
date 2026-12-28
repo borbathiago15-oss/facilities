@@ -20,7 +20,7 @@ from flask import Blueprint, abort, jsonify, make_response, request, session
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 
-from facilities import tempo
+from facilities import nomes, tempo, textos
 from facilities.extensions import db
 from facilities.passagem import analitico
 from facilities.core.acesso import module_required, permissao_requerida
@@ -123,18 +123,28 @@ def _contrato_da_tela(clients, pedido):
 # O que a recusa diz quando falta o modelo ou o turno (teste 360-2). A tela
 # já bloqueia os botões com o mesmo recado; isto é para o envio que chegar
 # assim mesmo (a fila do aparelho, uma tela antiga aberta).
-MSG_SEM_MODELO = ('Este local ainda não tem um modelo de passagem para esta área. Sem o modelo '
-                  'não dá para salvar nem encerrar: peça ao gestor do local ou ao '
+MSG_SEM_MODELO = ('Esta operação ainda não tem um modelo de passagem para esta área. Sem o modelo '
+                  'não dá para salvar nem encerrar: peça à gestão da operação ou ao '
                   'administrador para cadastrar o modelo de passagem.')
 MSG_SEM_TURNO = ('Escolha o turno antes de salvar ou encerrar a passagem. Se a lista de turnos '
-                 'está vazia, peça ao gestor do local para cadastrar os turnos no modelo.')
+                 'está vazia, peça à gestão da operação para cadastrar os turnos no modelo.')
+# O modelo que veio no envio não é desta operação (ou foi desativado depois
+# que a tela abriu): o motivo e o que fazer, na língua da tela.
+MSG_DATA_DO_TURNO = ('A data do turno não é uma data válida. Escolha o dia no calendário '
+                     '(dia, mês e ano) e tente de novo.')
+MSG_MODELO_DE_FORA = ('Este modelo de passagem não é desta operação ou foi desativado. '
+                      'Recarregue a tela e escolha de novo.')
+MSG_SEM_MODELO_PARA_TAREFA = (
+    'Esta operação ainda não tem um modelo de passagem. Sem o modelo não dá para atribuir '
+    'tarefa a um turno: peça à gestão da operação ou ao administrador para cadastrar o '
+    'modelo de passagem.')
 # Quantos rascunhos da pessoa a tela recebe para restaurar (os mais recentes).
 RASCUNHOS_NA_TELA = 10
 
 
 # O que falta, na língua de quem está no posto (a mensagem dizia "falta o
 # client_id" — teste de estresse, 27/12/2026).
-_O_QUE_FALTA = {'client_id': 'o local', 'configuracao_id': 'o modelo de passagem'}
+_O_QUE_FALTA = {'client_id': 'a operação', 'configuracao_id': 'o modelo de passagem'}
 
 
 def _id_do_corpo(data, campo):
@@ -306,15 +316,31 @@ def _turno_payload(t):
     }
 
 
+def turno_dito(nome, inicio_de_frase=False):
+    """O nome do turno dentro de uma frase, SEM artigo: "turno Manhã",
+    "turno Noite", "1º Turno".
+
+    O nome é o que a gestão cadastrou — e "o Manhã", "do Tarde", "Manhã
+    encerrado" saíam com o artigo e a concordância errados. Com a palavra
+    "turno" na frente a frase fecha com qualquer nome; quando o nome já a
+    traz ("1º Turno", "Turno A") ela não é repetida."""
+    nome = (nome or '').strip()
+    if not nome:
+        return 'Turno' if inicio_de_frase else 'turno'
+    if 'turno' in nomes.chave(nome).split():
+        return nome
+    return ('Turno ' if inicio_de_frase else 'turno ') + nome
+
+
+_ROTULO_DA_DATA = {'de': 'A data inicial', 'ate': 'A data final'}
+
+
 def _data_arg(nome):
-    """``?de=2026-09-01`` → ``date``. Texto inválido vira None, não erro 500."""
-    bruto = (request.args.get(nome) or '').strip()
-    if not bruto:
-        return None
-    try:
-        return date.fromisoformat(bruto[:10])
-    except ValueError:
-        return None
+    """``?de=2026-09-01`` → ``date``. Sem o campo, None (vale o padrão do
+    período). Preenchido e inválido NÃO vira "os últimos 7 dias" em
+    silêncio: é recusado com o motivo e o que fazer (``tempo.DataInvalida``
+    → 400), para ninguém ler o painel de um período achando que é outro."""
+    return tempo.ler_dia(request.args.get(nome), _ROTULO_DA_DATA.get(nome, 'A data'))
 
 
 def contexto_painel():
@@ -340,8 +366,12 @@ def contexto_painel():
     dados = None
     turnos = []
     if client_id:
-        dados = analitico.painel(client_id, periodo=periodo,
-                                 de=_data_arg('de'), ate=_data_arg('ate'),
+        # As datas só valem no período personalizado — e é só nele que são
+        # conferidas: inválida ou invertida, a tela recebe o motivo (400).
+        de = ate = None
+        if periodo == 'custom':
+            de, ate = tempo.exigir_periodo(_data_arg('de'), _data_arg('ate'))
+        dados = analitico.painel(client_id, periodo=periodo, de=de, ate=ate,
                                  turno=turno, area_id=area_id)
         # Os últimos turnos lançados continuam na tela: o Encarregado abre o
         # dashboard para conferir se a passagem dele entrou.
@@ -442,16 +472,20 @@ def contexto_configuracao(client_id_pedido):
 
     # As áreas do contrato, com quantos modelos cada uma ampara — é o que diz
     # se desativar uma delas deixa passagem órfã.
-    areas, usos_de_area = [], {}
+    # ``modelos`` é o total (ativos e inativos — o histórico de todos depende
+    # da área); ``modelos_ativos`` é o que a tela CONTA: modelo desativado
+    # não entra no "N modelos" de quem lança.
+    areas, usos_de_area, ativos_de_area = [], {}, {}
     if client_id:
         areas = analitico.areas_do_contrato(client_id, apenas_ativas=False)
         if areas:
             from sqlalchemy import func as _f
-            usos_de_area = dict(
-                DiarioConfiguracao.query
-                .with_entities(DiarioConfiguracao.area_id, _f.count())
-                .filter(DiarioConfiguracao.area_id.in_([a.id for a in areas]))
-                .group_by(DiarioConfiguracao.area_id).all())
+            da_area = (DiarioConfiguracao.query
+                       .with_entities(DiarioConfiguracao.area_id, _f.count())
+                       .filter(DiarioConfiguracao.area_id.in_([a.id for a in areas])))
+            usos_de_area = dict(da_area.group_by(DiarioConfiguracao.area_id).all())
+            ativos_de_area = dict(da_area.filter(DiarioConfiguracao.ativo.is_(True))
+                                  .group_by(DiarioConfiguracao.area_id).all())
 
     editar = request.args.get('editar', type=int)
     return dict(modelos_prontos=_modelos_prontos(),
@@ -459,7 +493,8 @@ def contexto_configuracao(client_id_pedido):
                 configs=[_config_payload(c) for c in configs],
                 areas=[{'id': a.id, 'nome': a.nome,
                         'ativo': bool(a.ativo),
-                        'modelos': usos_de_area.get(a.id, 0)}
+                        'modelos': usos_de_area.get(a.id, 0),
+                        'modelos_ativos': ativos_de_area.get(a.id, 0)}
                        for a in areas],
                 usos=usos, editar=editar)
 
@@ -475,6 +510,16 @@ def _area_do_contrato(client_id, area_id):
         return None
     a = DiarioArea.query.get(int(area_id))
     return a.id if (a is not None and a.client_id == int(client_id)) else None
+
+
+def nome_da_area_do_modelo(cfg):
+    """O nome da área (ativa) do modelo de passagem; '' quando ele não tem
+    área ou a área foi desativada (a mesma régua da tela: área desativada
+    vale como "sem área")."""
+    if cfg is None or not cfg.area_id:
+        return ''
+    a = db.session.get(DiarioArea, cfg.area_id)
+    return a.nome if (a is not None and a.ativo) else ''
 
 
 def _modelos_prontos():
@@ -501,10 +546,10 @@ def usar_modelos_prontos():
     criados = modelos_prontos.semear(client_id, servicos, criado_por=current_user.id)
     db.session.commit()
     if criados:
-        flash('Modelo(s) criado(s): ' + ', '.join(criados) + '. Ajuste o que precisar.',
-              'success')
+        flash(textos.palavra(len(criados), 'Modelo criado', 'Modelos criados') + ': '
+              + ', '.join(criados) + '. Ajuste o que precisar.', 'success')
     else:
-        flash('Esses modelos já existiam neste contrato — nada foi duplicado.', 'info')
+        flash('Esses modelos já existiam nesta operação — nada foi duplicado.', 'info')
     return redirect(destino)
 
 @bp.post('/api/modelo-padrao')
@@ -533,8 +578,8 @@ def criar_modelo_padrao():
                                     + '. Ajuste o que precisar em Configurar.'})
     if DiarioConfiguracao.query.filter_by(client_id=client_id, ativo=True).first() is not None:
         return jsonify({'ok': True, 'criados': [],
-                        'mensagem': 'Este local já tem modelo de passagem.'})
-    return jsonify({'error': 'O modelo padrão já existe neste local, mas está desativado. '
+                        'mensagem': 'Esta operação já tem modelo de passagem.'})
+    return jsonify({'error': 'O modelo padrão já existe nesta operação, mas está desativado. '
                              'Reative o modelo (e a área dele) em Configurar.'}), 409
 
 
@@ -563,7 +608,7 @@ def criar_area():
           .filter(DiarioArea.client_id == int(client_id),
                   db.func.lower(DiarioArea.nome) == nome.lower()).first())
     if ja is not None:
-        return jsonify({'error': f'Este contrato já tem a área "{ja.nome}".'}), 409
+        return jsonify({'error': f'Esta operação já tem a área "{ja.nome}".'}), 409
     a = DiarioArea(client_id=int(client_id), nome=nome,
                    ativo=bool(data.get('ativo', True)),
                    created_by=current_user.id)
@@ -596,7 +641,7 @@ def atualizar_area(area_id):
                       DiarioArea.id != a.id,
                       db.func.lower(DiarioArea.nome) == nome.lower()).first())
         if ja is not None:
-            return jsonify({'error': f'Este contrato já tem a área '
+            return jsonify({'error': f'Esta operação já tem a área '
                                      f'"{ja.nome}".'}), 409
         a.nome = nome
     if 'ativo' in data:
@@ -641,7 +686,7 @@ def criar_configuracao():
         created_by=current_user.id,
     )
     if not cfg.nome:
-        return jsonify({'error': 'Informe o nome da configuração.'}), 400
+        return jsonify({'error': 'Informe o nome do modelo.'}), 400
     db.session.add(cfg)
     db.session.commit()
     return jsonify(_config_payload(cfg)), 201
@@ -991,11 +1036,11 @@ def salvar_turno():
         return jsonify({'error': MSG_SEM_MODELO}), 400
     cfg = DiarioConfiguracao.query.get_or_404(_id_do_corpo(data, 'configuracao_id'))
     if cfg.client_id != client_id or not cfg.ativo:
-        return jsonify({'error': 'Configuração inválida para este cliente.'}), 400
+        return jsonify({'error': MSG_MODELO_DE_FORA}), 400
     try:
         data_turno = date.fromisoformat(data.get('data_turno'))
     except Exception:
-        return jsonify({'error': 'Data do turno inválida.'}), 400
+        return jsonify({'error': MSG_DATA_DO_TURNO}), 400
     turno_nome = (data.get('turno') or '').strip()
     if not turno_nome:
         return jsonify({'error': MSG_SEM_TURNO}), 400
@@ -1053,8 +1098,9 @@ def salvar_turno():
         # Encerrada não se sobrescreve. Quem lançou errado CORRIGE, com
         # motivo e rastro, em /api/turnos/<id>/corrigir — ver o bloco
         # "Corrigir a passagem já encerrada".
-        return jsonify({'error': f'A passagem de {cfg.nome} — {turno_nome} de '
-                                 f'{data_turno.strftime("%d/%m/%Y")} já foi '
+        onde = nomes.juntar(cfg.nome, turno_dito(turno_nome))
+        return jsonify({'error': f'A passagem {onde}, de '
+                                 f'{data_turno.strftime("%d/%m/%Y")}, já foi '
                                  f'encerrada. Se foi você que a lançou, abra-a '
                                  f'e use "Corrigir".'}), 409
     if t is not None and t.created_by != current_user.id:
@@ -1156,7 +1202,7 @@ def salvar_turno():
             # (Baixa/Média/Alta). Quem recebe o aviso abre a passagem e
             # procura a palavra que leu — e "crítica" não está escrita lá.
             _avisar(_time_do_piso(client_id, cfg.id, exceto=current_user.id),
-                    f'{t.turno} de {t.data_turno.strftime("%d/%m")} encerrado com '
+                    f'{turno_dito(t.turno, True)} de {t.data_turno.strftime("%d/%m")} encerrado com '
                     f'{altas} pendência{"s" if altas > 1 else ""} de prioridade alta',
                     'Abra a passagem para ver o que ficou para o seu turno.',
                     _link_do_turno(client_id), client_id)
@@ -1391,7 +1437,7 @@ def contexto_ver_turno(turno_id):
 @module_required(MODULO)
 def criar_pendencia_gestor():
     if not current_user.e_gestao():
-        return jsonify({'error': 'Somente gestor pode criar pendência para a operação.'}), 403
+        return jsonify({'error': 'Só a gestão pode deixar pendência para a equipe.'}), 403
     data = request.get_json(silent=True) or {}
     client_id = _id_do_corpo(data, 'client_id')
     _client_allowed(client_id)
@@ -1408,15 +1454,20 @@ def criar_pendencia_gestor():
         except (TypeError, ValueError):
             responsavel = None
         if responsavel is None or not _ve_o_contrato(responsavel, client_id):
-            return jsonify({'error': 'O responsável escolhido não trabalha neste '
-                                     'contrato (ou não está mais ativo). Escolha '
-                                     'alguém do contrato.'}), 400
-    prazo = None
-    if data.get('due_date'):
-        try:
-            prazo = date.fromisoformat(str(data['due_date'])[:10])
-        except ValueError:
-            return jsonify({'error': 'Prazo inválido.'}), 400
+            # Sem ninguém disponível na operação, a recusa é a MESMA frase que
+            # a tela mostra no lugar do seletor: o motivo e o que fazer.
+            if not pessoas_para_pendencia(client_id):
+                return jsonify({'error': MSG_SEM_QUEM_ASSUMA}), 400
+            return jsonify({'error': 'O responsável escolhido não trabalha nesta '
+                                     'operação (ou não está mais ativo). Escolha '
+                                     'alguém da operação.'}), 400
+    # O prazo é um dia. Preenchido e inválido é recusado com o motivo
+    # (``tempo.DataInvalida`` → 400); prazo que já passou também: a pendência
+    # nasceria vencida sem ninguém ter combinado isso.
+    prazo = tempo.ler_dia(str(data.get('due_date') or '')[:10], 'O prazo')
+    if prazo is not None and prazo < tempo.hoje():
+        return jsonify({'error': f'O prazo ({prazo.strftime("%d/%m/%Y")}) já passou. '
+                                 'Escolha hoje ou uma data à frente.'}), 400
     p = DiarioPendencia(client_id=client_id, titulo=titulo,
                         descricao=(data.get('descricao') or '').strip(),
                         prioridade=data.get('prioridade') or 'media',
@@ -1427,10 +1478,55 @@ def criar_pendencia_gestor():
         # O responsável já foi conferido acima: ativo e com o contrato.
         destino = ([p.assigned_to] if p.assigned_to and p.assigned_to != current_user.id
                    else _time_do_piso(client_id, exceto=current_user.id))
-        _avisar(destino, 'Pendência crítica', p.titulo, _link_do_turno(client_id),
-                client_id)
+        # "Prioridade alta", e não "crítica": é a palavra do formulário.
+        _avisar(destino, 'Pendência de prioridade alta', p.titulo,
+                _link_do_turno(client_id), client_id)
     db.session.commit()
-    return jsonify({'id': p.id, 'status': p.status}), 201
+    # O que a tela diz depois de salvar: quem resolve e para quando — ou, sem
+    # responsável ou sem prazo, o motivo e o que fazer (nunca campo vazio).
+    acomp = analitico.acompanhamentos_das_pendencias([p]).get(p.id)
+    return jsonify({'id': p.id, 'status': p.status, 'acompanhamento': acomp,
+                    'mensagem': mensagem_da_pendencia(acomp)}), 201
+
+
+# Atribuir responsável sem ninguém disponível: a ação fica bloqueada na tela
+# com esta frase (no lugar de um seletor vazio), e o servidor recusa com ela.
+MSG_SEM_QUEM_ASSUMA = (
+    'Não dá para escolher um responsável: não há ninguém da equipe (encarregado, técnico, '
+    'ASG ou supervisor) ativo e ligado a esta operação. Ligue alguém à operação em Pessoas '
+    'e acessos e tente de novo — ou salve a pendência sem responsável, e ela aparece para '
+    'o próximo turno.')
+
+
+def pessoas_para_pendencia(client_id):
+    """Quem pode ser o responsável por uma pendência desta operação: o
+    pessoal de piso ativo e ligado a ela (a mesma lista de quem recebe os
+    avisos da Passagem) → ``[{'id', 'nome', 'perfil'}]``, por nome."""
+    from facilities.core.models import User
+    ids = _time_do_piso(client_id)
+    if not ids:
+        return []
+    pessoas = User.query.filter(User.id.in_(ids)).all()
+    return [{'id': u.id, 'nome': u.name or u.email,
+             'perfil': getattr(u, 'perfil_rotulo', None) or ''}
+            for u in sorted(pessoas, key=lambda u: nomes.chave(u.name or u.email or ''))]
+
+
+def mensagem_da_pendencia(acomp):
+    """"Pendência registrada." + quem resolve e para quando — dito por
+    extenso também quando falta um dos dois."""
+    if not acomp:
+        return 'Pendência registrada.'
+    quem, prev = acomp['responsavel'], acomp['previsao']
+    if quem['atribuido']:
+        frase_quem = f'Responsável: {quem["nome"]}' + (f' ({quem["regra"]})' if quem.get('regra') else '') + '.'
+    else:
+        frase_quem = f'Sem responsável: {quem["motivo"]}. {quem["acao"]}'
+    if prev['tem']:
+        frase_prazo = f'Prazo: {prev["texto"]}.'
+    else:
+        frase_prazo = f'Sem prazo: {prev["motivo"]}. {prev["acao"]}'
+    return f'Pendência registrada. {frase_quem} {frase_prazo}'
 
 
 @bp.get('/relatorio-mensal')
@@ -1463,7 +1559,9 @@ def _pdf_do_relatorio_mensal():
     c = contexto_relatorio_mensal()
     rel, cliente, mes, ano = c['rel'], c['cliente'], c['mes'], c['ano']
     nome_da_area = rel['area']
-    rotulo = cliente.name + (f' {nome_da_area}' if nome_da_area else '')
+    # Operação + área pela regra única de nomes: a área que repete o nome da
+    # operação não sai duas vezes no nome do arquivo.
+    rotulo = nomes.juntar(cliente.name, nome_da_area, separador=' ')
     limpo = ''.join(ch if ch.isalnum() else '-' for ch in rotulo)
     # "CD Eletro - PB" virava "CD-Eletro---PB": cada espaço e o traço do
     # meio davam um hífen. Hífens seguidos viram um só — o nome do arquivo
@@ -1486,7 +1584,7 @@ def contexto_relatorio_mensal():
 
     client_id = request.args.get('client_id', type=int)
     if not client_id:
-        abort(400, 'Escolha o local.')
+        abort(400, 'Escolha a operação.')
     require_client(client_id)
     cliente = Client.query.get_or_404(client_id)
 
@@ -1525,6 +1623,10 @@ def contexto_relatorio_mensal():
                                       area_id=area_id)
     rel['cliente'] = cliente.name
     rel['area'] = nome_da_area
+    # A operação de teste/estresse continua tendo o relatório DELA — com o
+    # selo de que está fora dos indicadores (``facilities/de_teste.py``).
+    from facilities import de_teste
+    rel['selo_de_teste'] = de_teste.ROTULO if de_teste.e_de_teste(cliente) else None
     rel['emitido_em'] = tempo.agora()
     rel['emitido_por'] = current_user.name
 
@@ -1805,28 +1907,24 @@ def criar_tarefa_turno():
         DiarioTarefaTurno, FORMAS_DE_RESPOSTA, RESPOSTA_SIM_NAO)
 
     if not _gestor_do_contrato():
-        return jsonify({'error': 'Só a gestão do contrato atribui tarefa a '
+        return jsonify({'error': 'Só a gestão da operação atribui tarefa a '
                                  'turno.'}), 403
 
     data = request.get_json(silent=True) or {}
     try:
         client_id = int(data.get('client_id'))
     except (TypeError, ValueError):
-        return jsonify({'error': 'Contrato inválido.'}), 400
+        return jsonify({'error': 'Escolha a operação.'}), 400
     _client_allowed(client_id)
 
     # Contrato sem modelo de passagem: a tela manda o campo vazio. A resposta
     # diz o que falta e quem resolve — a mesma conversa do bloqueio da
     # passagem —, e não "falta o configuracao_id" (teste 360-3).
     if not str(data.get('configuracao_id') or '').strip():
-        return jsonify({'error': 'Este contrato ainda não tem um modelo de '
-                                 'passagem. Sem o modelo não dá para atribuir '
-                                 'tarefa a um turno: peça ao gestor do local '
-                                 'ou ao administrador para cadastrar o modelo '
-                                 'de passagem.'}), 400
+        return jsonify({'error': MSG_SEM_MODELO_PARA_TAREFA}), 400
     cfg = DiarioConfiguracao.query.get_or_404(_id_do_corpo(data, 'configuracao_id'))
     if cfg.client_id != client_id or not cfg.ativo:
-        return jsonify({'error': 'Área inválida para este contrato.'}), 400
+        return jsonify({'error': MSG_MODELO_DE_FORA}), 400
 
     titulo = (data.get('titulo') or '').strip()
     if not titulo:
@@ -1834,10 +1932,11 @@ def criar_tarefa_turno():
     turno_nome = (data.get('turno') or '').strip()
     if not turno_nome:
         return jsonify({'error': 'Informe o turno.'}), 400
-    try:
-        dia = date.fromisoformat(str(data.get('data_turno'))[:10])
-    except ValueError:
-        return jsonify({'error': 'Data do turno inválida.'}), 400
+    # A data vem do calendário da tela. Vazia ou inválida é recusada com o
+    # motivo e o que fazer (``tempo.DataInvalida`` → 400).
+    dia = tempo.ler_dia(str(data.get('data_turno') or '')[:10], 'A data do turno')
+    if dia is None:
+        return jsonify({'error': 'Informe a data do turno: escolha o dia no calendário.'}), 400
 
     # Tarefa para uma passagem já ENCERRADA não tem quem a responda: a tela
     # do turno não volta a abrir para ela, e a tarefa ficaria "pendente" para
@@ -1862,11 +1961,32 @@ def criar_tarefa_turno():
         descricao=(data.get('descricao') or '').strip() or None,
         forma_resposta=forma, criada_por=current_user.id)
     db.session.add(t)
-    _avisar(_time_do_piso(client_id, cfg.id, exceto=current_user.id),
-            f'Tarefa para o {turno_nome} de {dia.strftime("%d/%m")}',
+    destino = _time_do_piso(client_id, cfg.id, exceto=current_user.id)
+    _avisar(destino,
+            f'Tarefa para o {turno_dito(turno_nome)} de {dia.strftime("%d/%m")}',
             t.titulo, _link_do_turno(client_id), client_id)
     db.session.commit()
-    return jsonify({'ok': True, 'id': t.id}), 201
+    return jsonify({'ok': True, 'id': t.id, 'avisados': len(destino),
+                    'mensagem': mensagem_da_tarefa(turno_nome, dia, len(destino))}), 201
+
+
+def mensagem_da_tarefa(turno_nome, dia, avisados, hoje=None):
+    """O que a tela diz depois de atribuir a tarefa: para qual turno e dia,
+    e QUANTAS pessoas foram avisadas — sem prometer aviso que não saiu."""
+    hoje = hoje or tempo.hoje()
+    frase = (f'Tarefa enviada para o {turno_dito(turno_nome)} de '
+             f'{tempo.dia_relativo(dia, hoje)}. ')
+    if avisados:
+        frase += textos.plural(avisados, 'pessoa da equipe foi avisada',
+                               'pessoas da equipe foram avisadas') + '.'
+    else:
+        frase += ('Ninguém foi avisado: não há equipe ativa ligada a esta operação para '
+                  'receber o aviso. Avise o turno por telefone ou mensagem — a tarefa '
+                  'aparece na tela de quem lançar essa passagem.')
+    if dia < hoje:
+        frase += (' Atenção: esse dia já passou — a tarefa só será vista se a passagem '
+                  'desse turno ainda for lançada.')
+    return frase
 
 
 def _tarefas_do_turno(client_id, configuracao_id, dia, turno_nome):
@@ -1897,20 +2017,57 @@ def listar_tarefas_turno():
     if not client_id:
         return jsonify({'tarefas': []})
     _client_allowed(client_id)
-    try:
-        dia = date.fromisoformat((request.args.get('data_turno') or '')[:10])
-    except ValueError:
+    # Sem a data, nada a listar (a tela ainda não escolheu o dia). Data
+    # preenchida e inválida é recusada com o motivo (``tempo.DataInvalida`` →
+    # 400) — antes virava "nenhuma tarefa", e a tarefa da gestão sumia.
+    dia = tempo.ler_dia((request.args.get('data_turno') or '')[:10], 'A data do turno')
+    if dia is None:
         return jsonify({'tarefas': []})
 
     lista = _tarefas_do_turno(client_id,
                               request.args.get('configuracao_id', type=int),
                               dia, (request.args.get('turno') or '').strip())
+    acomp = _acompanhamento_das_tarefas(client_id, lista)
     return jsonify({'tarefas': [
         {'id': t.id, 'titulo': t.titulo, 'descricao': t.descricao or '',
          'forma_resposta': t.forma_resposta,
          'forma_rotulo': FORMAS_DE_RESPOSTA.get(t.forma_resposta, ''),
-         'status': t.status, 'resposta': t.resposta or ''}
+         'status': t.status, 'resposta': t.resposta or '',
+         # Só a tarefa ainda por responder é cobrança: quem resolve, até
+         # quando e o que acontece agora.
+         'acompanhamento': acomp.get(t.id)}
         for t in lista]})
+
+
+PROXIMO_PASSO_DA_TAREFA = ('Responder nesta passagem: "Fiz" ou "Não deu — vira pendência". '
+                           'Sem resposta no encerramento, ela vira pendência de prioridade alta.')
+
+
+def _acompanhamento_das_tarefas(client_id, tarefas):
+    """``{tarefa_id: acompanhamento}`` das tarefas da gestão ainda por
+    responder: responsável (a regra de ``facilities/responsavel.py`` — quem
+    está na rota ou o encarregado), previsão (até o fim do dia do turno) e
+    próximo passo. Uma conta de responsável para a lista inteira."""
+    from datetime import time
+
+    from facilities import responsavel
+    from facilities.passagem.models import TAREFA_TURNO_PENDENTE
+    pendentes = [t for t in tarefas if t.status == TAREFA_TURNO_PENDENTE]
+    if not pendentes:
+        return {}
+    agora = datetime.utcnow()
+    hoje = tempo.local(agora).date()
+    base = responsavel.acompanhamento(None, client_id, None, PROXIMO_PASSO_DA_TAREFA,
+                                      agora_utc=agora)
+    saida = {}
+    for t in pendentes:
+        prazo = tempo.para_utc(t.data_turno, time(23, 59, 59))
+        previsao = responsavel.previsao(prazo, agora)
+        previsao['texto'] = ('até o encerramento do ' + turno_dito(t.turno) + ' de '
+                             + tempo.dia_relativo(t.data_turno, hoje))
+        saida[t.id] = {'responsavel': dict(base['responsavel']), 'previsao': previsao,
+                       'proximo_passo': base['proximo_passo']}
+    return saida
 
 
 @bp.post('/api/tarefas-turno/<int:tarefa_id>/responder')
@@ -1950,7 +2107,7 @@ def responder_tarefa_turno(tarefa_id):
             client_id=t.client_id, titulo=t.titulo[:200],
             turno_id=passagem.id if passagem is not None else None,
             descricao=f'Tarefa da gestão que não pôde ser feita no '
-                      f'{t.turno} de {t.data_turno.strftime("%d/%m/%Y")}.\n\n'
+                      f'{turno_dito(t.turno)} de {t.data_turno.strftime("%d/%m/%Y")}.\n\n'
                       f'{texto}',
             prioridade='alta', created_by=current_user.id)
         db.session.add(p)
@@ -1978,7 +2135,7 @@ def responder_tarefa_turno(tarefa_id):
         # Fecha o laço: quem pediu fica sabendo sem precisar abrir a tela.
         _avisar([t.criada_por],
                 ('Tarefa virou pendência: ' if virou else 'Tarefa feita: ') + t.titulo,
-                f'{t.turno} de {t.data_turno.strftime("%d/%m")} — {texto[:200]}',
+                f'{turno_dito(t.turno, True)} de {t.data_turno.strftime("%d/%m")} — {texto[:200]}',
                 f'/passagem-de-turno/?client_id={t.client_id}', t.client_id)
     db.session.commit()
     return jsonify({'ok': True, 'id': t.id, 'status': t.status,
@@ -2036,7 +2193,7 @@ def _tarefas_no_encerramento(t):
     for x in tarefas:
         if x.status != TAREFA_TURNO_PENDENTE:
             continue
-        descricao = (f'A gestão pediu esta tarefa para o {t.turno} de '
+        descricao = (f'A gestão pediu esta tarefa para o {turno_dito(t.turno)} de '
                      f'{dia_longo}, e o turno foi encerrado sem resposta — '
                      f'nem "fiz", nem "não deu". O pedido continua de pé.')
         if (x.descricao or '').strip():
@@ -2057,7 +2214,7 @@ def _tarefas_no_encerramento(t):
             # O mesmo canal da resposta da tarefa ("Tarefa feita: …"): quem
             # pediu fecha o laço sem precisar abrir a tela.
             _avisar([x.criada_por], f'Tarefa não respondida: {x.titulo}',
-                    f'{t.turno} de {dia_curto} encerrado sem resposta — virou '
+                    f'{turno_dito(t.turno, True)} de {dia_curto} encerrado sem resposta — virou '
                     f'pendência de prioridade alta.',
                     f'/passagem-de-turno/?client_id={t.client_id}', t.client_id)
     db.session.flush()
@@ -2249,7 +2406,7 @@ def corrigir_turno(turno_id):
         try:
             nova_data = date.fromisoformat(str(data['data_turno'])[:10])
         except ValueError:
-            return jsonify({'error': 'Data do turno inválida.'}), 400
+            return jsonify({'error': MSG_DATA_DO_TURNO}), 400
     if (data.get('turno') or '').strip():
         novo_turno = data['turno'].strip()
 
@@ -2265,7 +2422,7 @@ def corrigir_turno(turno_id):
                           DiarioTurno.turno == novo_turno,
                           DiarioTurno.id != t.id).first())
         if choque is not None:
-            return jsonify({'error': f'Já existe passagem de {novo_turno} em '
+            return jsonify({'error': f'Já existe passagem do {turno_dito(novo_turno)} em '
                                      f'{nova_data.strftime("%d/%m/%Y")} neste '
                                      f'modelo.'}), 409
         if nova_data != t.data_turno:
@@ -2324,7 +2481,7 @@ def corrigir_turno(turno_id):
         # A chave única recusou: outra passagem desta chave entrou entre a
         # conferência acima e o commit. Nada desta correção foi gravado.
         db.session.rollback()
-        return jsonify({'error': f'Já existe passagem de {novo_turno} em '
+        return jsonify({'error': f'Já existe passagem do {turno_dito(novo_turno)} em '
                                  f'{nova_data.strftime("%d/%m/%Y")} neste '
                                  f'modelo.'}), 409
     return jsonify({'ok': True, 'id': t.id, 'campos': campos})
@@ -2366,8 +2523,8 @@ def anexar_no_turno(turno_id):
 
     t = _turno_autorizado(turno_id)
     if t.created_by != current_user.id and not current_user.sees_client_data():
-        return jsonify({'error': 'Só quem lançou esta passagem, ou a gestão do '
-                                 'contrato, pode anexar fotos e arquivos a ela.'}), 403
+        return jsonify({'error': 'Só quem lançou esta passagem, ou a gestão da '
+                                 'operação, pode anexar fotos e arquivos a ela.'}), 403
     arquivos = [f for f in request.files.getlist('arquivo') if f and f.filename]
     if not arquivos:
         return jsonify({'error': 'Escolha ao menos um arquivo.'}), 400
@@ -2402,9 +2559,15 @@ def anexar_no_turno(turno_id):
                 continue
         else:
             chave = f'diario/anexos/t{t.id}_{uuid.uuid4().hex}.{ext}'
+        from facilities.core.anexos import (ARQUIVO_VAZIO, ArquivoVazio, exigir_conteudo,
+                                            foto_leve, imagem_aceitavel)
         dados = f.read()
-        if not dados:
-            recusar(nome, 'O arquivo está vazio')
+        # O arquivo de 0 KB não é guardado nem vira linha de anexo: a regra e
+        # a frase são as da casa (``core.anexos.exigir_conteudo``).
+        try:
+            exigir_conteudo(dados)
+        except ArquivoVazio:
+            recusar(nome, ARQUIVO_VAZIO.rstrip('.'))
             continue
         if len(dados) > ACAO_ANEXO_MAX:
             recusar(nome, f'O arquivo excede {ACAO_ANEXO_MAX // (1024 * 1024)} MB')
@@ -2413,14 +2576,18 @@ def anexar_no_turno(turno_id):
         if assinaturas and not any(dados.startswith(a) for a in assinaturas):
             recusar(nome, f'O conteúdo do arquivo não é um {ext.upper()} de verdade')
             continue
-        from facilities.core.anexos import foto_leve, imagem_aceitavel
         if not imagem_aceitavel(dados, ext):
             recusar(nome, 'A imagem não abre ou é grande demais (mais de 50 megapixels)')
             continue
         dados = foto_leve(dados, ext)
 
         try:
-            _storage.save(chave, dados, content_type=ACAO_ANEXO_TIPOS[ext])
+            # Conferido de novo NA HORA de guardar: a redução da foto mexe
+            # nos bytes, e nada vazio vai para o armazenamento.
+            _storage.save(chave, exigir_conteudo(dados), content_type=ACAO_ANEXO_TIPOS[ext])
+        except ArquivoVazio:
+            recusar(nome, ARQUIVO_VAZIO.rstrip('.'))
+            continue
         except Exception:
             flask_app.logger.exception(
                 'falha ao gravar anexo do turno %s', t.id)
@@ -2546,8 +2713,8 @@ def abrir_chamado(ocorrencia_id):
                                  'desatualizada: recarregue a página.'}), 404
     permitidos = allowed_client_ids_or_none()
     if permitidos is not None and o.client_id not in permitidos:
-        return jsonify({'error': 'Esta ocorrência é de um contrato que não está '
-                                 'entre os seus contratos.'}), 403
+        return jsonify({'error': 'Esta ocorrência é de uma operação que não está '
+                                 'entre as suas operações.'}), 403
     if not current_user.can_access('chamados'):
         return jsonify({'error': 'Seu perfil não abre chamado.'}), 403
     try:
@@ -2556,8 +2723,80 @@ def abrir_chamado(ocorrencia_id):
         db.session.rollback()
         return jsonify({'error': ex.mensagem}), ex.status
     db.session.commit()
+    mensagem, tom = recado_do_chamado(ch, criado)
     return jsonify({'ok': True, 'id': ch.id, 'numero': ch.numero, 'criado': criado,
-                    'url': f'/chamados/{ch.id}'}), (201 if criado else 200)
+                    'url': f'/chamados/{ch.id}',
+                    # O que o painel diz ANTES de levar ao chamado: com quem ele
+                    # ficou e quem foi avisado — sem prometer aviso que não saiu.
+                    'mensagem': mensagem, 'tom': tom,
+                    'sem_responsavel': bool(getattr(ch, 'sem_responsavel', False)),
+                    'fila': getattr(ch, 'fila_rotulo', None),
+                    'acompanhamento': acompanhamento_do_chamado(ch)}), (201 if criado else 200)
+
+
+def recado_do_chamado(ch, criado):
+    """O que a Passagem diz depois de abrir o chamado de uma ocorrência →
+    ``(texto, tom)``.
+
+    Lê o que o serviço dos chamados deixou no chamado (``atribuicao``,
+    ``avisados_na_abertura``, ``autor_cuida_do_local``,
+    ``administradores_alertados``) e o estado dele (``sem_responsavel``,
+    ``fila_rotulo``): diz com quem ficou, ou que NÃO foi atribuído e em que
+    fila está; e só afirma que a gestão foi avisada quando o aviso saiu."""
+    if not criado:
+        texto = f'Esta ocorrência já tinha o chamado {ch.numero} ({ch.status_rotulo}).'
+        if getattr(ch, 'sem_responsavel', False):
+            return (texto + f' ATENÇÃO: ele não está atribuído — está na fila '
+                    f'{ch.fila_rotulo or "de atendimento"}. Atribua a alguém da equipe.',
+                    'warning')
+        return texto, 'success'
+    quem = getattr(ch, 'atribuicao', None)
+    avisados = set(getattr(ch, 'avisados_na_abertura', None) or ())
+    autor_cuida = bool(getattr(ch, 'autor_cuida_do_local', False))
+    alerta = (' O administrador recebeu um aviso de que este chamado ficou sem destinatário.'
+              if getattr(ch, 'administradores_alertados', None) else '')
+    texto = f'Chamado {ch.numero} aberto.'
+    if not getattr(ch, 'sem_responsavel', False) and ch.responsavel is not None:
+        regra = getattr(quem, 'regra', None)
+        texto += f' Responsável: {ch.responsavel.name}' + (f' ({regra})' if regra else '') + '.'
+        if avisados - {ch.responsavel_id}:
+            texto += ' A gestão da operação foi avisada.'
+        elif not autor_cuida:
+            # O mesmo tom do recado dos chamados (``chamados.rotas``): há
+            # responsável, mas a gestão não ficou sabendo — é um alerta.
+            texto += (' Ninguém da gestão foi avisado: não há gestor nem supervisor ligado '
+                      f'a esta operação.{alerta}')
+            return texto, 'warning'
+        return texto, 'success'
+    texto += (f' ATENÇÃO: ele não foi atribuído — está na fila '
+              f'{getattr(ch, "fila_rotulo", None) or "de atendimento"}.')
+    motivo = getattr(quem, 'motivo', None)
+    if motivo:
+        texto += f' Motivo: {motivo}.'
+    if avisados:
+        texto += ' A gestão da operação foi avisada para atribuir.'
+    elif autor_cuida:
+        texto += (' Ninguém mais foi avisado: você é a única pessoa da gestão ou da '
+                  'supervisão ligada a esta operação. Atribua o chamado a alguém da equipe.')
+    else:
+        texto += (' Ninguém foi avisado: nenhum gestor nem supervisor está ligado a esta '
+                  'operação. Avise a gestão por telefone ou mensagem e peça ao administrador '
+                  f'para ligar um gestor à operação.{alerta}')
+    return texto, 'warning'
+
+
+def acompanhamento_do_chamado(ch, agora=None):
+    """Responsável + previsão + próximo passo do chamado que nasceu de uma
+    ocorrência (a regra de ``facilities/responsavel.py``). Chamado que já
+    saiu da fila (resolvido, fechado, cancelado) não é cobrança: None."""
+    from facilities import responsavel
+    if ch is None or not getattr(ch, 'em_aberto', False):
+        return None
+    espera = (getattr(ch, 'motivo_espera', None) or '').strip()
+    passo = (f'Aguardando: {espera}' if espera
+             else f'Acompanhar o chamado {ch.numero} ({ch.status_rotulo.lower()}).')
+    return responsavel.acompanhamento(ch.responsavel, ch.client_id, ch.prazo, passo,
+                                      agora_utc=agora)
 
 
 def _turno_do_lancamento(p, data):
@@ -2579,11 +2818,11 @@ def _turno_do_lancamento(p, data):
         t = DiarioTurno.query.get(int(turno_id))
         return t.id if (t is not None and t.client_id == p.client_id) else None
     nome = (data.get('turno') or '').strip()
-    try:
-        dia = date.fromisoformat(data.get('data_turno') or '')
-    except (TypeError, ValueError):
-        return None
-    if not nome:
+    # Sem a data não há passagem a ligar (e está certo assim). Data preenchida
+    # e inválida é recusada com o motivo (``tempo.DataInvalida`` → 400): não
+    # vira, em silêncio, uma ação sem turno.
+    dia = tempo.ler_dia(str(data.get('data_turno') or '')[:10], 'A data do turno')
+    if dia is None or not nome:
         return None
     q = DiarioTurno.query.filter_by(client_id=p.client_id, data_turno=dia, turno=nome)
     # Com duas áreas no contrato, o "1º Turno de hoje" existe duas vezes — um

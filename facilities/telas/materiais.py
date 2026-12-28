@@ -4,7 +4,9 @@ As telas, nos mesmos endereços das antigas, abaixo de ``/novo``:
 
 * ``/novo/materiais/`` (o catálogo e o estoque por local);
 * ``/novo/materiais/locais/<id>`` (o saldo, a entrada/saída/ajuste, o
-  consumo e os últimos lançamentos) e ``/novo/materiais/locais/<id>/mes``;
+  consumo, os últimos lançamentos e a reposição: o que está zerado ou abaixo
+  do mínimo, o mínimo por material e o pedido de reposição) e
+  ``/novo/materiais/locais/<id>/mes``;
 * ``/novo/materiais/custo?de=&ate=`` (o custo operacional por cliente,
   estado e local) e ``/novo/materiais/pedidos`` (os pedidos de insumo).
 
@@ -26,7 +28,7 @@ from flask_login import login_required
 from facilities.materiais import servico
 from facilities.materiais import telas as mtt
 from facilities.materiais.models import fmt_qtd
-from facilities.telas import _casca, api, bp
+from facilities.telas import _casca, api, bp, estado_do_mes
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
 
 
@@ -85,6 +87,20 @@ def api_materiais_local(cid):
     c = mtt.contexto_local(cid)
     loc, saldos = c['local'], c['saldos']
 
+    def material_com_saldo(m):
+        nivel = c['niveis'].get(m.id) or {}
+        aberto = c['pedidos_abertos'].get(m.id) if nivel.get('alerta') else None
+        return {'id': m.id, 'nome': m.nome, 'unidade': m.unidade,
+                'saldo': fmt_qtd(saldos[m.id]), 'negativo': saldos[m.id] < 0,
+                # A reposição: o mínimo definido, o alerta ("Zerado" ou
+                # "Abaixo do mínimo…"), a quantidade sugerida para o pedido e
+                # o pedido que já está em aberto.
+                'minimo': fmt_qtd(nivel['minimo']) if nivel.get('minimo') is not None else None,
+                'alerta': nivel.get('alerta'),
+                'sugerida': fmt_qtd(nivel.get('sugerida')),
+                'pedido_aberto': ({'pessoa': aberto.pessoa.name, 'quando': _hora(aberto.criado_em)}
+                                  if aberto else None)}
+
     def movimento(mv):
         return {'dia': mv.data.strftime('%d/%m'), 'tipo_rotulo': mv.tipo_rotulo,
                 'material': mv.material.nome,
@@ -95,9 +111,7 @@ def api_materiais_local(cid):
     return _sem_cache({
         'local': {'id': loc.id, 'nome': loc.name},
         'materiais': [{'id': m.id, 'nome': m.nome, 'unidade': m.unidade} for m in c['materiais']],
-        'com_saldo': [{'id': m.id, 'nome': m.nome, 'unidade': m.unidade,
-                       'saldo': fmt_qtd(saldos[m.id]), 'negativo': saldos[m.id] < 0}
-                      for m in c['com_saldo']],
+        'com_saldo': [material_com_saldo(m) for m in c['com_saldo']],
         'movimentos': [movimento(mv) for mv in c['movimentos']],
         'rotas': [{'id': r.id, 'nome': r.nome} for r in c['rotas']],
         'tipos': [[k, v] for k, v in c['tipos'].items() if k != 'consumo'],
@@ -115,7 +129,12 @@ def api_materiais_mes(cid):
         'local': {'id': loc.id, 'nome': loc.name},
         'mes': c['primeiro'].strftime('%m/%Y'),
         'anterior': c['anterior'], 'seguinte': c['seguinte'],
-        'total': _reais(c['total']),
+        # O estado real do mês: encerrado, em aberto (parcial) ou futuro.
+        'estado': estado_do_mes(c['primeiro'], c['hoje']),
+        # O total diz quando é parcial (lançamento sem preço fica fora) e
+        # "Sem dados" quando não houve consumo — nunca um "R$ 0,00" mudo.
+        'total': servico.total_com_ressalva(c['total'], c['lancamentos_sem_preco'],
+                                            c['lancamentos']),
         'sem_preco': [x['material'].nome for x in c['sem_preco']],
         'linhas': [{'material': x['material'].nome,
                     'quantidade': f"{fmt_qtd(x['quantidade'])} {x['material'].unidade}",
@@ -131,16 +150,26 @@ def api_materiais_mes(cid):
 def api_materiais_custo():
     c = mtt.contexto_custo(request.args)
     de, ate, r = c['de'], c['ate'], c['r']
+
+    def somas(campo, valores, sem):
+        return [[k, servico.total_com_ressalva(
+            v, sem[k], sum(x['consumos'] for x in r['locais'] if x[campo] == k))]
+            for k, v in valores.items()]
     return _sem_cache({
         'de': de.isoformat(), 'ate': ate.isoformat(),
         'de_br': de.strftime('%d/%m/%Y'), 'ate_br': ate.strftime('%d/%m/%Y'),
-        'total': _reais(r['total']), 'sem_preco': r['sem_preco'],
-        'clientes': [[k, _reais(v)] for k, v in r['clientes'].items()],
-        'estados': [[k, _reais(v)] for k, v in r['estados'].items()],
+        'total': servico.total_com_ressalva(r['total'], r['sem_preco'], r['consumos']),
+        'sem_preco': r['sem_preco'],
+        # Operações de teste que tiveram consumo e ficaram fora das somas.
+        'de_teste': r['de_teste'],
+        'clientes': somas('cliente', r['clientes'], r['sem_preco_por_cliente']),
+        'estados': somas('estado', r['estados'], r['sem_preco_por_estado']),
         'locais': [{'url': nova(url_for('materiais.local', cid=x['local'].id)),
                     'nome': x['local'].name, 'cliente': x['cliente'], 'estado': x['estado'],
                     'consumos': x['consumos'], 'sem_preco': x['sem_preco'],
-                    'valor': _reais(x['valor'])} for x in r['locais']],
+                    'valor': servico.total_com_ressalva(x['valor'], x['sem_preco'],
+                                                        x['consumos'])}
+                   for x in r['locais']],
         'links': _links(),
     })
 
@@ -167,6 +196,11 @@ def api_materiais_pedidos():
             'visto_em': _hora(p.visto_em) if p.quem_viu else None,
             'foto': url_for('materiais.foto', pid=p.id) if p.foto_key else None,
             'pode_marcar': aberto and bool(gestor_de[p.client_id]),
+            # De onde veio o prazo (do cliente, ou o padrão do sistema) e,
+            # no pedido em aberto, quem responde, a previsão e o próximo passo.
+            'prazo_origem': (servico.origem_do_prazo(p) or {}).get('texto') if aberto else None,
+            'acompanhamento': (servico.acompanhamento_do_pedido(p, agora, c['gestao_de'][p.client_id])
+                               if aberto else None),
         }
     return _sem_cache({'pedidos': [pedido(p) for p in c['pedidos']], 'links': _links()})
 
@@ -189,6 +223,18 @@ def api_materiais_editar(mid):
 @login_required
 def api_materiais_movimento(cid):
     return _feito(mtt.acao_movimento(cid, _dados()))
+
+
+@api.post('/materiais/locais/<int:cid>/minimo')
+@login_required
+def api_materiais_minimo(cid):
+    return _feito(mtt.acao_minimo(cid, _dados()))
+
+
+@api.post('/materiais/locais/<int:cid>/reposicao')
+@login_required
+def api_materiais_reposicao(cid):
+    return _feito(mtt.acao_reposicao(cid, _dados()))
 
 
 @api.post('/materiais/pedidos/<int:pid>/visto')

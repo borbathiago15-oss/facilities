@@ -10,6 +10,10 @@
 // armazenamento do aparelho nem no console. Sair da tela (ou qualquer
 // navegação, como o "Salvar") a esquece.
 import { useState } from 'react';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
+import { Confirmacao } from '../Confirmacao';
+import { plural } from '../textos';
+import { CaixaDeTeste, CampoContrato, SeloDeTeste } from '../cadastros/operacao';
 import { Ir, RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
 import { aQuemResponde, podeSerSuperior } from '../cadastros/regras';
 import { Recados } from '../passagem/Recados';
@@ -60,8 +64,8 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
       <div className="col-md-6 d-flex align-items-end">
         <div className="form-check">
           <input className="form-check-input" type="checkbox" name="all_clients" value="1" id={`todos${sfx}`} defaultChecked={!!u && u.todos_os_locais} />
-          <label className="form-check-label small" htmlFor={`todos${sfx}`}>Todos os locais (inclusive os futuros)</label>
-          <div className="form-text">Supervisor, encarregado, ASG e técnico: só os locais da gestão acima na cadeia. A diretoria vê sempre todos.</div>
+          <label className="form-check-label small" htmlFor={`todos${sfx}`}>Todas as operações (inclusive as futuras)</label>
+          <div className="form-text">Supervisor, encarregado, ASG e técnico: só as operações da gestão acima na cadeia. A diretoria vê sempre todos.</div>
         </div>
       </div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`sup${sfx}`}>Superior direto</label>
@@ -71,20 +75,20 @@ function CamposDaPessoa({ dados, u }: { dados: DadosDasPessoas; u: Pessoa | null
             <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>
           ))}
         </select>
-        <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado e Técnico › ASG. Quem está acima vê os locais de quem está abaixo.{responde && <> <span data-testid={`responde-a-${sfx}`}>{responde}</span></>}</div></div>
+        <div className="form-text">Gerente › Coordenador › Supervisor › Encarregado e Técnico › ASG. Quem está acima vê as operações de quem está abaixo.{responde && <> <span data-testid={`responde-a-${sfx}`}>{responde}</span></>}</div></div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`cli${sfx}`}>Cliente (só para o perfil Cliente)</label>
         <select className="form-select" id={`cli${sfx}`} name="cliente_id" defaultValue={u && u.cliente_id !== null ? String(u.cliente_id) : ''}>
           <option value="">—</option>
           {dados.clientes.map((k) => <option value={k.id} key={k.id}>{k.nome}</option>)}
         </select></div>
-      <div className="col-12"><span className="form-label small fw-semibold d-block">Locais vinculados (marque um ou vários)</span>
-        <div className="form-text mt-0 mb-1">A pessoa vê e recebe os avisos (chamados, por exemplo) dos locais marcados. Dá para mudar a qualquer momento: abra a pessoa na lista, marque ou desmarque e salve.</div>
+      <div className="col-12"><span className="form-label small fw-semibold d-block">Operações vinculadas (marque uma ou várias)</span>
+        <div className="form-text mt-0 mb-1">A pessoa vê e recebe os avisos (chamados, por exemplo) das operações marcadas. Dá para mudar a qualquer momento: abra a pessoa na lista, marque ou desmarque e salve.</div>
         <div className="d-flex flex-wrap gap-2">
           {dados.locais.length ? dados.locais.map((c) => (
             <label className={`border rounded px-2 py-1 small${c.ativo ? '' : ' text-muted'}`} key={c.id}>
               <input type="checkbox" name="clients" value={c.id} defaultChecked={!!u && u.locais.includes(c.id)} /> {c.nome}{!c.ativo && ' (inativo)'}
             </label>
-          )) : <span className="small text-muted">Cadastre os locais primeiro.</span>}
+          )) : <span className="small text-muted">Cadastre as operações primeiro.</span>}
         </div></div>
       <div className="col-12"><span className="form-label small fw-semibold d-block">Permissões extras</span>
         {dados.permissoes.map(([chave, rotulo]) => (
@@ -125,8 +129,9 @@ function RecadoDaSenha({ senha }: { senha: SenhaNova }) {
 /** "Ver como": o administrador vê o sistema como a pessoa, sem senha
  * temporária. Dois jeitos: só ver (os envios ficam bloqueados) e ver e testar
  * envios (o que for enviado fica em nome dela — por isso pergunta antes). */
-function VerComo({ u, ocupado, aoEntrar }: {
-  u: Pessoa; ocupado: boolean; aoEntrar: (u: Pessoa, agir: boolean) => void;
+function VerComo({ u, ocupado, perguntando, aoPerguntar, aoCancelar, aoEntrar }: {
+  u: Pessoa; ocupado: boolean; perguntando: boolean; aoPerguntar: () => void; aoCancelar: () => void;
+  aoEntrar: (u: Pessoa, agir: boolean) => void;
 }) {
   return (
     <div className="mt-2 mb-2">
@@ -137,12 +142,17 @@ function VerComo({ u, ocupado, aoEntrar }: {
         </button>
         {/* O cliente é somente leitura: não existe "testar envios" em nome dele. */}
         {!u.ver_como_so_ver && (
-          <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
-            aria-label={`Ver como ${u.nome} e testar envios`} onClick={() => aoEntrar(u, true)}>
+          <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado || perguntando}
+            aria-label={`Ver como ${u.nome} e testar envios`} onClick={aoPerguntar}>
             <i className="bi bi-eye" aria-hidden="true"></i> Ver como e testar envios
           </button>
         )}
       </div>
+      {perguntando && (
+        <Confirmacao sim="Sim, ver e testar envios" ocupado={ocupado}
+          pergunta={<>Ver como {u.nome} e testar envios? Nesse modo, o que você enviar (abrir chamado, concluir tarefa, passar o turno) fica gravado em nome de {u.nome}. Para só olhar as telas, use "Ver como (só ver)".</>}
+          aoConfirmar={() => aoEntrar(u, true)} aoCancelar={aoCancelar} />
+      )}
       <p className="small text-muted mt-1 mb-0">
         {u.ver_como_so_ver
           ? <>Abre o portal do cliente como {u.nome} vê, <strong>somente para ver</strong>: nada é enviado em nome do cliente, e a senha e a segunda etapa da conta não mudam.</>
@@ -189,6 +199,10 @@ export function Pessoas({ dados, senha, aoGerar }: {
   const ir = useIr();
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  // A pergunta aberta (uma por vez), na própria tela e junto do botão: gerar
+  // a senha de alguém, ou "ver como e testar envios".
+  const [pergunta, setPergunta] = useState<
+    { de: 'senha'; id: number; form: HTMLFormElement } | { de: 'agir'; id: number } | null>(null);
   // Cadastrar e "Gerar senha temporária": a resposta traz a senha, que fica
   // nesta tela; a recusa volta à tela com o recado, como a antiga.
   const comSenha = (url: string, form: HTMLFormElement, depois?: () => void) => {
@@ -197,6 +211,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
     setErro(null);
     enviar(url, new FormData(form)).then(({ ok, dados: r }) => {
       setGerando(false);
+      setPergunta(null);
       const s = (r as { senha?: SenhaNova }).senha;
       if (ok && s) {
         if (depois) depois();
@@ -226,20 +241,20 @@ export function Pessoas({ dados, senha, aoGerar }: {
   const achadas = dados.pessoas.filter((u) => achaPessoa(u, busca)).length;
   const verComo = (u: Pessoa, agir: boolean) => {
     if (entrando) return;
-    if (agir && !window.confirm(`Ver como ${u.nome} e testar envios?\n\nNesse modo, o que você enviar (abrir chamado, concluir tarefa, passar o turno) fica gravado em nome de ${u.nome}. Para só olhar as telas, use "Ver como (só ver)".`)) return;
     setEntrando(true);
     setErro(null);
     trocarDePessoa(`${API}/usuarios/${u.id}/ver-como`, agir ? { agir: '1' } : {}).then((falha) => {
       if (!falha) return;
       setEntrando(false);
+      setPergunta(null);
       setErro(falha);
       window.scrollTo(0, 0);
     });
   };
+  // O envio do formulário só abre a pergunta; quem gera é o "Sim".
   const gerar = (u: Pessoa) => (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
-    if (!window.confirm(`Gerar uma senha temporária nova para ${u.nome}? A atual deixa de valer.`)) return;
-    comSenha(`${API}/usuarios/${u.id}/nova-senha`, ev.currentTarget);
+    setPergunta({ de: 'senha', id: u.id, form: ev.currentTarget });
   };
   return (
     <div data-tela-pronta="pessoas">
@@ -247,7 +262,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       {senha && <RecadoDaSenha senha={senha} />}
       <h1 className="fc-titulo">Pessoas</h1>
-      <p className="fc-sub">Quem entra no sistema, com que perfil, abaixo de quem e em quais locais. Ninguém é apagado: desative quem saiu, e o histórico continua com o nome certo. Para conferir o que uma pessoa da equipe vê, abra a pessoa e use "Ver como" — não precisa de senha temporária.</p>
+      <p className="fc-sub">Quem entra no sistema, com que perfil, abaixo de quem e em quais operações. Ninguém é apagado: desative quem saiu, e o histórico continua com o nome certo. Para conferir o que uma pessoa da equipe vê, abra a pessoa e use "Ver como" — não precisa de senha temporária.</p>
 
       <details className="fc-cartao mb-3">
         <summary className="fw-bold">Cadastrar pessoa</summary>
@@ -262,13 +277,13 @@ export function Pessoas({ dados, senha, aoGerar }: {
         <div className="d-flex flex-wrap gap-2 align-items-center mb-2" role="search">
           <label className="form-label small fw-semibold mb-0" htmlFor="busca-pessoas">Buscar pessoa</label>
           <input className="form-control w-auto flex-grow-1" type="search" id="busca-pessoas" value={busca}
-            onChange={(ev) => setBusca(ev.target.value)} placeholder="Nome, e-mail, perfil ou local" maxLength={100} autoComplete="off" />
+            onChange={(ev) => setBusca(ev.target.value)} placeholder="Nome, e-mail, perfil ou operação" maxLength={100} autoComplete="off" />
           <span className="small text-muted" role="status" data-testid="pessoas-achadas">
             {busca.trim() ? `${achadas} de ${dados.pessoas.length} pessoa(s)` : `${dados.pessoas.length} pessoa(s)`}</span>
         </div>
       )}
       <div className="fc-cartao p-0">
-        {dados.pessoas.length > 0 && achadas === 0 && <div className="fc-vazio" data-testid="pessoas-sem-resultado">Nenhuma pessoa com “{busca.trim()}”. Confira a grafia ou busque por outro dado: nome, e-mail, perfil ou local.</div>}
+        {dados.pessoas.length > 0 && achadas === 0 && <div className="fc-vazio" data-testid="pessoas-sem-resultado">Nenhuma pessoa com “{busca.trim()}”. Confira a grafia ou busque por outro dado: nome, e-mail, perfil ou operação.</div>}
         {dados.pessoas.length ? dados.pessoas.map((u) => (
           <details className="border-bottom px-3 py-2" key={u.id} hidden={!achaPessoa(u, busca)} data-testid={`pessoa-${u.id}`}>
             <summary className="d-flex flex-wrap gap-2 align-items-center">
@@ -283,7 +298,7 @@ export function Pessoas({ dados, senha, aoGerar }: {
             {u.cadeia.length > 0 && (
               <p className="small text-muted mt-2 mb-0">Cadeia: {u.cadeia.map((p) => `${p.nome} (${p.perfil}) › `).join('')}{u.nome}</p>
             )}
-            <p className="small text-muted mt-2 mb-0">Locais vinculados: {u.locais_nomes.length ? u.locais_nomes.join(', ') : 'nenhum marcado'}{u.todos_os_locais && ' (e a caixa "Todos os locais" está marcada)'}</p>
+            <p className="small text-muted mt-2 mb-0">Operações vinculadas: {u.locais_nomes.length ? u.locais_nomes.join(', ') : 'nenhuma marcada'}{u.todos_os_locais && ' (e a caixa "Todas as operações" está marcada)'}</p>
             <form method="post" className="mt-3" onSubmit={submeter(`${API}/usuarios/${u.id}`)} autoComplete="off">
               <CamposDaPessoa dados={dados} u={u} />
               <div className="form-check mt-2"><input className="form-check-input" type="checkbox" name="is_active" value="1" id={`ativo${u.id}`} defaultChecked={u.ativo} />
@@ -296,6 +311,11 @@ export function Pessoas({ dados, senha, aoGerar }: {
               <form method="post" className="mt-2 mb-2" onSubmit={gerar(u)} autoComplete="off">
                 <SuaSenha id={`senhaNova${u.id}`} />
                 <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={gerando}><i className="bi bi-key"></i> Gerar senha temporária</button>
+                {pergunta?.de === 'senha' && pergunta.id === u.id && (
+                  <Confirmacao pergunta={`Gerar uma senha temporária nova para ${u.nome}? A atual deixa de valer.`}
+                    sim="Sim, gerar a senha" ocupado={gerando} aoCancelar={() => setPergunta(null)}
+                    aoConfirmar={() => comSenha(`${API}/usuarios/${u.id}/nova-senha`, pergunta.form)} />
+                )}
               </form>
             )}
             {u.segunda_etapa && (
@@ -304,7 +324,11 @@ export function Pessoas({ dados, senha, aoGerar }: {
                 <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}><i className="bi bi-shield-x"></i> Desligar a segunda etapa (perdeu o celular)</button>
               </form>
             )}
-            {u.pode_ver_como && <VerComo u={u} ocupado={entrando} aoEntrar={verComo} />}
+            {u.pode_ver_como && (
+              <VerComo u={u} ocupado={entrando} aoEntrar={verComo}
+                perguntando={pergunta?.de === 'agir' && pergunta.id === u.id}
+                aoPerguntar={() => setPergunta({ de: 'agir', id: u.id })} aoCancelar={() => setPergunta(null)} />
+            )}
           </details>
         )) : <div className="fc-vazio">Nenhuma pessoa cadastrada.</div>}
       </div>
@@ -314,13 +338,15 @@ export function Pessoas({ dados, senha, aoGerar }: {
   );
 }
 
-// ── Locais ───────────────────────────────────────────────────────────────
+// ── Operações ───────────────────────────────────────────────────────────────
 
 function CamposDoLocal({ dados, c }: { dados: DadosDosLocais; c: Local | null }) {
   const sfx = c ? String(c.id) : 'novo';
+  const [cliente, setCliente] = useState(c && c.cliente_id !== null ? String(c.cliente_id) : '');
+  const doCliente = dados.clientes.find((k) => String(k.id) === cliente);
   return (
     <div className="row g-2">
-      <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`lnome${sfx}`}>Nome do local</label>
+      <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`lnome${sfx}`}>Nome da operação</label>
         <input className="form-control" id={`lnome${sfx}`} name="name" defaultValue={c ? c.nome : ''} required maxLength={120} placeholder="Ex.: GL — Armazém 1 (Simões Filho)" /></div>
       <div className="col-md-3"><label className="form-label small fw-semibold" htmlFor={`lcc${sfx}`}>Subcentro de custo</label>
         <input className="form-control" id={`lcc${sfx}`} name="cost_center" defaultValue={c ? c.centro_de_custo : ''} maxLength={50} /></div>
@@ -330,12 +356,16 @@ function CamposDoLocal({ dados, c }: { dados: DadosDosLocais; c: Local | null })
           {dados.gestores.map((g) => <option value={g.id} key={g.id}>{g.nome}{g.pendente ? ' (convite pendente)' : ''}</option>)}
         </select></div>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`lcli${sfx}`}>Cliente</label>
-        <select className="form-select" id={`lcli${sfx}`} name="contratante_id" defaultValue={c && c.cliente_id !== null ? String(c.cliente_id) : ''}>
+        <select className="form-select" id={`lcli${sfx}`} name="contratante_id" value={cliente} onChange={(ev) => setCliente(ev.target.value)}>
           <option value="">Sem cliente ligado</option>
           {dados.clientes.filter((k) => k.ativo || (c && c.cliente_id === k.id)).map((k) => (
             <option value={k.id} key={k.id}>{k.nome}</option>
           ))}
         </select></div>
+      {doCliente && (
+        <div className="col-md-6"><CampoContrato key={doCliente.id} id={`lctt${sfx}`} contratos={doCliente.contratos || []}
+          atual={c && c.cliente_id === doCliente.id ? { id: c.contrato_id ?? null, nome: c.contrato ?? null } : null} /></div>
+      )}
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`lest${sfx}`}>Estado</label>
         <select className="form-select" id={`lest${sfx}`} name="estado_id" defaultValue={c && c.estado_id !== null ? String(c.estado_id) : ''}>
           <option value="">—</option>
@@ -345,39 +375,48 @@ function CamposDoLocal({ dados, c }: { dados: DadosDosLocais; c: Local | null })
         </select></div>
       <div className="col-12"><label className="form-label small fw-semibold" htmlFor={`lend${sfx}`}>Endereço</label>
         <input className="form-control" id={`lend${sfx}`} name="endereco" defaultValue={c ? c.endereco : ''} maxLength={255} /></div>
+      <div className="col-12"><CaixaDeTeste id={`lteste${sfx}`} marcada={c?.de_teste_marcada} rotulo="Operação de teste" /></div>
     </div>
   );
 }
 
 export function Locais({ dados }: { dados: DadosDosLocais }) {
   const { submeter, ocupado, aviso } = useFormulario();
+  const { busca, setBusca, achados, buscando } = useBusca(dados.locais,
+    (c) => [c.nome, c.cliente, c.contrato, c.estado, c.centro_de_custo, c.responsavel]);
   return (
     <div data-tela-pronta="locais">
       <RecadosDoEnvio />{aviso}
-      <h1 className="fc-titulo">Locais</h1>
-      <p className="fc-sub">Cada local é um armazém, loja ou sede de um cliente, num estado, com o seu subcentro de custo. A estrutura (setores, ambientes e pontos com QR) fica em "Estrutura"; áreas e turnos, na Passagem de Turno.</p>
+      <h1 className="fc-titulo">Operações</h1>
+      <p className="fc-sub">Cliente › Contrato › Operação: cada operação é uma frente de serviço de um contrato, num estado, com o seu subcentro de custo. A estrutura (setores, ambientes e pontos com QR) fica em "Estrutura"; áreas e turnos, na Passagem de Turno.</p>
       {!dados.clientes.length && (
-        <div className="alert alert-info small">Para ligar os locais a um cliente, cadastre antes a <Ir href={dados.links.empresas}>empresa</Ir> e o <Ir href={dados.links.clientes}>cliente</Ir>. Os 27 <Ir href={dados.links.estados}>estados</Ir> já estão na lista.</div>
+        <div className="alert alert-info small">Para ligar as operações a um cliente, cadastre antes a <Ir href={dados.links.empresas}>empresa</Ir> e o <Ir href={dados.links.clientes}>cliente</Ir>. Os 27 <Ir href={dados.links.estados}>estados</Ir> já estão na lista.</div>
       )}
 
       <details className="fc-cartao mb-3" open={!dados.locais.length || undefined}>
-        <summary className="fw-bold">Cadastrar local</summary>
+        <summary className="fw-bold">Cadastrar operação</summary>
         <form method="post" className="mt-3" onSubmit={submeter(`${API}/contratos`)}>
           <CamposDoLocal dados={dados} c={null} />
           <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Cadastrar</button>
         </form>
       </details>
 
+      <CampoBusca id="busca-operacoes" rotulo="Buscar operação" dica="Nome, cliente, contrato ou responsável"
+        busca={busca} aoMudar={setBusca} achados={achados.length} total={dados.locais.length} um="operação" varios="operações" />
       <div className="fc-cartao p-0">
-        {dados.locais.length ? dados.locais.map((c) => (
+        {buscando && !achados.length && <SemResultado busca={busca} dica="nome, cliente, contrato ou responsável" />}
+        {dados.locais.length ? achados.map((c) => (
           <details className="border-bottom px-3 py-2" key={c.id}>
             <summary className="d-flex flex-wrap gap-2 align-items-center">
               <strong>{c.nome}</strong>
               {c.cliente && <span className="small">{c.cliente}</span>}
+              {c.contrato && c.contrato !== c.cliente && <span className="small">{c.contrato}</span>}
+              <SeloDeTeste selo={c.selo_de_teste} />
+              {c.pessoas !== undefined && <span className="small text-muted">{plural(c.pessoas, 'pessoa na equipe', 'pessoas na equipe', 'ninguém na equipe')}</span>}
               {c.estado && <span className="badge text-bg-light">{c.estado}</span>}
               {c.centro_de_custo && <span className="small text-muted">CC {c.centro_de_custo}</span>}
               {!c.ativo && <span className="badge text-bg-secondary">inativo</span>}
-              <span className="small text-muted ms-auto">{c.responsavel || 'sem gestor responsável'}</span>
+              <span className="small text-muted ms-auto">{c.responsavel ? `${c.responsavel}${c.responsavel_ativo === false ? ' (inativo: escolha outro)' : ''}` : 'sem gestor responsável'}</span>
             </summary>
             <form method="post" className="mt-3 mb-2" onSubmit={submeter(`${API}/contratos/${c.id}`)}>
               <CamposDoLocal dados={dados} c={c} />
@@ -390,7 +429,7 @@ export function Locais({ dados }: { dados: DadosDosLocais }) {
               </div>
             </form>
           </details>
-        )) : <div className="fc-vazio">Nenhum local ainda.</div>}
+        )) : <div className="fc-vazio">Nenhuma operação ainda.</div>}
       </div>
     </div>
   );

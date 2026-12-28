@@ -38,7 +38,7 @@ def montado(app_module, base):  # noqa: F811
     cc = f'CC-{uuid.uuid4().hex[:6]}'
     j = fabrica.enviar(c, f'{API}/clientes/{ctid}/centros', {
         'name': nome, 'cost_center': cc, 'estado_id': str(base['ba'])})
-    assert fabrica.frases(j) == [f'Centro de custo "{nome}" criado. Agora cadastre as áreas.']
+    assert fabrica.frases(j) == [f'Operação "{nome}" criada. Agora cadastre as áreas.']
     cid = int(re.fullmatch(r'/novo/centros/(\d+)', j['destino']).group(1))
     return {'c': c, 'ctid': ctid, 'cid': cid, 'cc': cc, **base}
 
@@ -77,7 +77,7 @@ def test_areas_uma_por_linha_com_qr_e_checklist(app_module, montado):
     j = fabrica.enviar(c, f'{API}/{cid}/areas', {
         'areas': 'Banheiro 01\nBanheiro 02\n  Recepção  \nCopa\nbanheiro 01\n'})
     assert fabrica.frases(j) == [
-        '4 área(s) cadastrada(s), cada uma com o seu QR e o seu checklist.']
+        '4 áreas cadastradas, cada uma com o seu QR e o seu checklist.']
     assert j['destino'] == f'/novo/centros/{cid}'
     areas = _areas(app_module, cid)
     assert set(areas) == {'Banheiro 01', 'Banheiro 02', 'Recepção', 'Copa'}
@@ -103,7 +103,7 @@ def test_areas_uma_por_linha_com_qr_e_checklist(app_module, montado):
     assert pdf.status_code == 200 and pdf.data.startswith(b'%PDF')
     # Repetida: recusa o lote inteiro, dizendo qual.
     j = fabrica.enviar(c, f'{API}/{cid}/areas', {'areas': 'Vestiário\nCopa'}, status=400)
-    assert 'Já existe neste centro de custo: Copa' in j['error']
+    assert 'Já existe nesta operação: Copa' in j['error']
     assert 'Vestiário' not in _areas(app_module, cid)
 
 

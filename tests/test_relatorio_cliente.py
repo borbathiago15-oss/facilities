@@ -168,11 +168,17 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     assert cli.get('/novo' + url_cli).status_code == 404
     assert cli.get(url_cli + '/arquivo.pdf').status_code == 404
     assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
-    assert fabrica.frases(fabrica.enviar(coord, api + '/liberar')) == [
-        'Relatório liberado: o cliente já vê no portal, nesta versão.']
+    frases = fabrica.frases(fabrica.enviar(coord, api + '/liberar'))
     with app_module.app.app_context():
-        assert rel.relatorio_do_mes(cena['local'], SETEMBRO).liberado_em is not None
-    assert fabrica.ler(coord, api)['liberado_em'] is not None
+        liberado_em = rel.relatorio_do_mes(cena['local'], SETEMBRO).liberado_em
+        assert liberado_em is not None
+    # A confirmação diz o mês, para quem, quando e por quem.
+    confirmacao = ('Relatório de setembro de 2026 liberado para Grupo GL em '
+                   f'{tempo.fmt(liberado_em, "%d/%m/%Y às %H:%M")} por Carla Coordenadora.')
+    assert frases == [confirmacao]
+    d = fabrica.ler(coord, api)
+    assert d['liberado_em'] is not None
+    assert d['liberacao'] == {'texto': confirmacao, 'impedimentos': []}
     [item] = fabrica.ler(cli, '/api/v1/cliente/relatorios')['relatorios']
     assert {k: item[k] for k in ('mes', 'local', 'url', 'pdf')} == {
         'mes': 'Setembro de 2026', 'local': 'Shopping Centro', 'url': '/novo' + url_cli,
@@ -201,21 +207,114 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     from openpyxl import load_workbook
     r = cli.get(url_cli + '/arquivo.xlsx')
     wb = load_workbook(io.BytesIO(r.data))
-    assert wb.sheetnames[:3] == ['Resumo', 'Rotinas por ambiente', 'Chamados']
+    # Os chamados e os elogios têm o resumo numa aba e a lista na outra: os
+    # MESMOS números da tela (a lista sozinha não dizia quantos eram).
+    assert wb.sheetnames == ['Resumo', 'Rotinas por ambiente', 'Resumo dos chamados', 'Chamados',
+                             'Não conformidades', 'Avisos, visitas, cobranças',
+                             'Resumo dos elogios', 'Elogios']
+    resumo = {a: b for a, b in wb['Resumo dos chamados'].iter_rows(min_row=2, max_col=2,
+                                                                  values_only=True)}
+    ch = d['corpo']['chamados']
+    assert (resumo['Abertos no mês'], resumo['Resolvidos no mês']) == (
+        ch['abertos'], ch['resolvidos']) == (1, 1)
+    assert resumo['No prazo (%)'] == 100 and resumo['Em resumo'] == ch['resumo']
+    # Setembro fechou: "no fim do mês", não "até agora".
+    assert resumo['Em aberto no fim do mês'] == 0 and 'Em aberto até agora' not in resumo
+    geral = {a: (b, c) for a, b, c in wb['Resumo'].iter_rows(min_row=2, max_col=3,
+                                                             values_only=True)}
+    assert geral['Mês'] == ('setembro de 2026', 'Mês fechado')
+    assert geral['Cliente'][0] == 'Grupo GL' and geral['Operação'][0] == 'Shopping Centro'
+    # Sem aviso pelo QR no mês: "Sem dados" na célula — não vazia, não zero.
+    assert geral['Avisos pelo QR no prazo'] == ('Sem dados', 'nada a medir')
+    elogios = {a: b for a, b in wb['Resumo dos elogios'].iter_rows(min_row=2, max_col=2,
+                                                                  values_only=True)}
+    assert elogios['Avaliações pelo QR no mês'] == 0
+    assert elogios['Média de estrelas (de 5)'] == 'Sem dados'
     # Recolher tira do portal.
     assert fabrica.frases(fabrica.enviar(coord, api + '/recolher')) == [
-        'Relatório recolhido: o cliente deixa de ver até liberar de novo.']
+        'Relatório retirado do cliente: ele deixa de ver até você liberar de novo.']
+    assert fabrica.ler(coord, api)['liberacao'] is None
     assert cli.get(api_cli).status_code == 404
     assert cli.get('/novo' + url_cli).status_code == 404
     assert cli.get(url_cli + '/arquivo.pdf').status_code == 404
     assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
 
 
-def test_mes_invalido_vira_o_mes_atual():
-    """Sem mês (ou com um mês errado) os relatórios abrem no mês ATUAL — era
-    o mês passado (teste 360-3)."""
+def _outro_contratante(app_module, email='cli.hn@hn.com'):
+    """O Hospital Norte passa a ser de outro cliente, com a conta de portal dele."""
+    from app import db
+    from facilities.cadastros import servico as cad
+    with app_module.app.app_context():
+        emp = cad.salvar_empresa(None, {'nome': 'Outra empresa'}, None)
+        hn = cad.salvar_contratante(None, {'nome': 'Grupo HN', 'empresa_id': emp.id}, None)
+        db.session.flush()
+        fabrica.local('Hospital Norte').contratante_id = hn.id
+        db.session.commit()
+        fabrica.cliente(app_module, email, hn.id)
+    return fabrica.entrar_com_codigo(app_module, email)
+
+
+def test_de_ponta_a_ponta_so_o_cliente_daquele_contratante_le(app_module, cena):
+    app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = True
+    with app_module.app.app_context():
+        fabrica.cliente(app_module, 'cli.gl@gl.com', cena['cliente'])
+    dono = fabrica.entrar_com_codigo(app_module, 'cli.gl@gl.com')
+    outro = _outro_contratante(app_module)
+    coord = fabrica.entrar(app_module, 'coord.rel@trino.com')
+    url = f"/cliente/relatorios/{cena['local']}/2026-09"
+    fabrica.enviar(coord, f"/api/v1/relatorios/cliente/{cena['local']}/2026-09/liberar")
+    # O cliente daquele contratante lê: a lista, o relatório, o PDF e a foto.
+    [item] = fabrica.ler(dono, '/api/v1/cliente/relatorios')['relatorios']
+    d = fabrica.ler(dono, '/api/v1' + url)
+    assert item['local'] == d['local']['nome'] == 'Shopping Centro'
+    assert dono.get(url + '/arquivo.pdf').mimetype == 'application/pdf'
+    fotos = [f['url'] for f in d['corpo']['fotos']]
+    assert fotos and all(dono.get(u).status_code == 200 for u in fotos)
+    # O de outro contratante continua sem ver: nem a lista, nem o relatório,
+    # nem os arquivos, nem as fotos.
+    assert fabrica.ler(outro, '/api/v1/cliente/relatorios') == {'relatorios': []}
+    for caminho in ('/api/v1' + url, url + '/arquivo.pdf', url + '/arquivo.xlsx', *fotos):
+        assert outro.get(caminho).status_code == 404, caminho
+
+
+def test_liberar_diz_quando_o_cliente_ainda_nao_consegue_ver(app_module, cena):
+    """Liberar não basta: portal desligado ou cliente sem acesso. A tela diz
+    o motivo e o que fazer, em vez de prometer que o cliente já vê."""
+    from facilities.relatorios import cliente as rel
+    coord = fabrica.entrar(app_module, 'coord.rel@trino.com')
+    api = f"/api/v1/relatorios/cliente/{cena['local']}/2026-09"
+    app_module.app.config['CLIENTE_EXTERNO_LIBERADO'] = False
+    recados = fabrica.enviar(coord, api + '/liberar')['recados']
+    assert [r['tipo'] for r in recados] == ['success', 'warning', 'warning']
+    assert recados[0]['texto'].startswith('Relatório de setembro de 2026 liberado para Grupo GL ')
+    desligado = ('O portal do cliente está desligado neste sistema: o cliente ainda NÃO '
+                 'consegue abrir o relatório. A liberação fica registrada e ele passa a ver '
+                 'quando o portal for ligado. Para entregar agora, baixe o PDF.')
+    sem_conta = ('Grupo GL ainda não tem acesso ao portal: ninguém de lá consegue abrir o '
+                 'relatório. Crie o acesso em Pessoas e acessos, com o perfil Cliente.')
+    assert [r['texto'] for r in recados[1:]] == [desligado, sem_conta]
+    assert fabrica.ler(coord, api)['liberacao']['impedimentos'] == [desligado, sem_conta]
+    # A operação sem cliente ligado: ninguém vê, e a frase diz onde ligar.
+    with app_module.app.app_context():
+        from app import db
+        loc = fabrica.local()
+        loc.contratante_id = None
+        assert rel.por_que_o_cliente_nao_ve(loc)[-1] == (
+            'Esta operação não está ligada a um cliente, então ninguém vai ver no portal. '
+            'Ligue a operação ao cliente em Cadastros › Operações.')
+        db.session.rollback()
+
+
+def test_mes_invalido_e_recusado_e_sem_mes_abre_o_mes_atual():
+    """Sem mês os relatórios abrem no mês ATUAL — era o mês passado (teste
+    360-3). O mês errado é recusado com o motivo e o que fazer: não vira o
+    mês de hoje em silêncio (teste de persona, 27/12/2026)."""
     from facilities.relatorios.cliente import mes_de
-    assert mes_de('abc', hoje=date(2026, 10, 18)) == date(2026, 10, 1)
+    for errado in ('abc', '2026-13', '2026-9-01', '09/2026'):
+        with pytest.raises(tempo.DataInvalida) as recusa:
+            mes_de(errado, hoje=date(2026, 10, 18))
+        assert str(recusa.value) == (f'O mês do relatório “{errado}” não é um mês válido. '
+                                     'Escolha o mês e o ano na lista e tente de novo.')
     assert mes_de('', hoje=date(2026, 10, 18)) == date(2026, 10, 1)
     assert mes_de(None, hoje=date(2027, 1, 1)) == date(2027, 1, 1)
     assert mes_de('2026-07', hoje=date(2026, 10, 18)) == date(2026, 7, 1)

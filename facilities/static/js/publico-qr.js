@@ -18,19 +18,34 @@
     if (foco) { foco.setAttribute('tabindex', '-1'); foco.focus(); }
   }
 
+  function escrito() {
+    var texto = form.querySelector('[name=texto]');
+    return !!(texto && texto.value.trim());
+  }
+
   function problemaOk() {
     var marcado = form.querySelector('[name=itens]:checked, [name=tipo]:checked');
-    var texto = form.querySelector('[name=texto]');
-    return !!(marcado || (texto && texto.value.trim()));
+    // "Outro problema" sem texto não diz o que procurar.
+    if (marcado && marcado.value === 'outro') return escrito();
+    return !!marcado || escrito();
+  }
+
+  // O recado de quando falta algo no passo do problema.
+  function cobrar() {
+    var erro = form.querySelector('[data-erro-problema]');
+    var outro = form.querySelector('[name=tipo][value=outro]:checked');
+    erro.textContent = outro
+      ? 'Em "Outro problema", escreva em poucas palavras o que está acontecendo.'
+      : 'Marque o que está acontecendo ou escreva em poucas palavras.';
+    erro.hidden = false;
   }
 
   form.querySelectorAll('[data-proximo]').forEach(function (b) {
     b.addEventListener('click', function () {
       var passo = passos[atual].getAttribute('data-passo');
       if (passo === 'problema') {
-        var erro = form.querySelector('[data-erro-problema]');
-        if (!problemaOk()) { erro.hidden = false; return; }
-        erro.hidden = true;
+        if (!problemaOk()) { cobrar(); return; }
+        form.querySelector('[data-erro-problema]').hidden = true;
       }
       mostrar(Math.min(atual + 1, passos.length - 1));
     });
@@ -62,13 +77,56 @@
   var pedindoLimpeza = false;
   var limpeza = form.querySelector('[data-pedir-limpeza]');
   if (limpeza) limpeza.addEventListener('click', function () { pedindoLimpeza = true; });
+  // O envio não fica parado em silêncio: a tela diz que está preparando a foto
+  // ou enviando; se a foto não fica pronta, oferece enviar sem ela. Nenhum
+  // botão é desligado.
+  var envio = form.querySelector('[data-envio-estado]');
+  var semFoto = form.querySelector('[data-enviar-sem-foto]');
+  var espera = null;
+  function dizer(frase) {
+    if (envio) { envio.textContent = frase; envio.hidden = !frase; }
+  }
+  function sossegar() {
+    clearTimeout(espera);
+    espera = null;
+    if (semFoto) semFoto.hidden = true;
+  }
+  if (semFoto) {
+    semFoto.addEventListener('click', function () {
+      sossegar();
+      foto.value = '';
+      dizer('Enviando…');
+      form.submit();
+    });
+  }
+  // Voltando pelo botão do celular, a página não fica com o "Enviando…".
+  window.addEventListener('pageshow', function () { sossegar(); dizer(''); pedindoLimpeza = false; });
+
   form.addEventListener('submit', function (ev) {
-    if (pedindoLimpeza || (ev.submitter && ev.submitter.hasAttribute('data-pedir-limpeza'))) return;
-    if (!problemaOk()) {
+    var limpezaAgora = pedindoLimpeza ||
+      (ev.submitter && ev.submitter.hasAttribute('data-pedir-limpeza'));
+    if (!limpezaAgora && !problemaOk()) {
       ev.preventDefault();
       mostrar(passos.indexOf(form.querySelector('[data-passo=problema]')));
-      form.querySelector('[data-erro-problema]').hidden = false;
+      cobrar();
+      return;
     }
+    // O envio segurado aqui é o da foto ainda sendo reduzida (foto-leve.js).
+    if (ev.defaultPrevented) {
+      dizer('Preparando a foto…');
+      if (!espera) {
+        espera = setTimeout(function () {
+          dizer('A foto está demorando a ficar pronta. Espere mais um pouco ou envie sem ela.');
+          if (semFoto) semFoto.hidden = false;
+        }, 20000);
+      }
+      return;
+    }
+    sossegar();
+    dizer('Enviando…');
   });
-  mostrar(0);
+  // Depois de um envio recusado a página abre onde a pessoa estava.
+  var inicial = passos.indexOf(form.querySelector('[data-passo="' +
+    form.getAttribute('data-passo-inicial') + '"]'));
+  mostrar(Math.max(inicial, 0));
 })();

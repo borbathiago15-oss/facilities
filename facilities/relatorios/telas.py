@@ -120,26 +120,38 @@ def arquivo(local, primeiro, formato, so_liberado=False):
 
 
 def contexto_inicio(args):
+    from facilities import de_teste
     _so_quem_le()
     primeiro = rel.mes_de(args.get('mes'))
-    locais = clientes_visiveis()
+    periodo = rel.periodo_do_mes(primeiro)
+    # O mês que ainda não começou não tem relatório: a lista fica vazia e a
+    # tela diz por quê (antes abria uma lista igual à de um mês de verdade,
+    # e cada relatório vinha com zeros).
+    futuro = periodo['situacao'] == rel.MES_FUTURO
+    locais = [] if futuro else clientes_visiveis()
+    proximo = rel.fim_do_mes(primeiro) + timedelta(days=1)
     registros = {r.client_id: r for r in rel.RelatorioCliente.query.filter(
         rel.RelatorioCliente.client_id.in_([c.id for c in locais] or [-1]),
         rel.RelatorioCliente.mes == primeiro)}
     return dict(locais=locais, primeiro=primeiro, registros=registros,
-                nome_do_mes=rel.nome_do_mes(primeiro),
+                nome_do_mes=rel.nome_do_mes(primeiro), periodo=periodo,
+                # A operação de teste continua tendo o relatório DELA (é a
+                # tela da própria operação), com o selo de teste na lista.
+                de_teste={c.id for c in locais if de_teste.e_de_teste(c)},
                 # O mês que ainda não acabou não pode ser liberado: a tela diz
                 # isso e aponta o mês que fechou.
                 em_andamento=rel.fim_do_mes(primeiro) >= tempo.hoje(),
                 nome_do_anterior=rel.nome_do_mes(rel.mes_anterior(primeiro)),
                 anterior=rel.mes_anterior(primeiro).strftime('%Y-%m'),
-                seguinte=(rel.fim_do_mes(primeiro) + timedelta(days=1)).strftime('%Y-%m'))
+                # Não há "mês seguinte" depois do mês de hoje.
+                seguinte=(proximo.strftime('%Y-%m')
+                          if rel.situacao_do_mes(proximo) != rel.MES_FUTURO else None))
 
 
 def contexto_cliente(cid, mes):
     _so_quem_le()
     loc = _local(cid)
-    primeiro = rel.mes_de(mes)
+    primeiro = rel.exigir_mes_que_comecou(rel.mes_de(mes))
     d, registro, todas, fotos, automatica = montar(loc, primeiro)
     escolhidas = {f['ref'] for f in fotos}
     mudou = rel.mudancas(registro, d) if registro and registro.liberado_em else []
@@ -161,7 +173,7 @@ def contexto_previa(cid, mes, versao=None):
     o mês está liberado; senão a atual."""
     _so_quem_le()
     loc = _local(id_do_caminho(cid))
-    primeiro = rel.mes_de(mes)
+    primeiro = rel.exigir_mes_que_comecou(rel.mes_de(mes))
     registro = rel.relatorio_do_mes(loc.id, primeiro)
     liberado = bool(registro and registro.liberado_em)
     if versao not in ('liberada', 'atual') or (versao == 'liberada' and not liberado):
@@ -177,7 +189,7 @@ def contexto_previa(cid, mes, versao=None):
 def acao_agir(cid, mes, acao, dados):
     _so_quem_le()
     loc = _local(cid)
-    primeiro = rel.mes_de(mes)
+    primeiro = rel.exigir_mes_que_comecou(rel.mes_de(mes))
     destino = url_for('relatorios.cliente', cid=loc.id, mes=primeiro.strftime('%Y-%m'))
     passos = {
         'fotos': (lambda: rel.escolher_fotos(loc.id, primeiro, dados.getlist('foto'),
@@ -186,22 +198,29 @@ def acao_agir(cid, mes, acao, dados):
                     'Voltou para a amostra automática de fotos.'),
         'recado': (lambda: rel.salvar_recado(loc.id, primeiro, dados.get('recado'),
                                              current_user), 'Recado salvo.'),
-        'liberar': (lambda: rel.liberar(loc.id, primeiro, current_user),
-                    'Relatório liberado: o cliente já vê no portal, nesta versão.'),
+        'liberar': (lambda: rel.liberar(loc.id, primeiro, current_user), None),
         'recolher': (lambda: rel.recolher(loc.id, primeiro, current_user),
-                     'Relatório recolhido: o cliente deixa de ver até liberar de novo.'),
+                     'Relatório retirado do cliente: ele deixa de ver até você liberar de novo.'),
     }
     if acao not in passos:
         abort(404)
     fazer, ok = passos[acao]
     try:
-        fazer()
+        feito = fazer()
         db.session.commit()
     except RegraDoRelatorio as erro:
         db.session.rollback()
         flash(erro.mensagem, 'danger')
         return destino
-    flash(ok, 'success')
+    if acao != 'liberar':
+        flash(ok, 'success')
+        return destino
+    # A confirmação diz o que foi liberado, para quem, quando e por quem. Se o
+    # cliente ainda não consegue abrir, a tela não promete que ele já vê.
+    impedimentos = rel.por_que_o_cliente_nao_ve(loc)
+    flash(rel.frase_da_liberacao(feito, loc), 'success')
+    for motivo in impedimentos:
+        flash(motivo, 'warning')
     return destino
 
 
@@ -210,11 +229,17 @@ def acao_agir(cid, mes, acao, dados):
 def contexto_sla(args):
     """Por cliente e categoria, no período (o mesmo ``?de=&ate=`` do painel),
     dos locais da carteira de quem olha."""
+    from facilities import de_teste
     from facilities.paineis.servico import ler_periodo
     from facilities.rotas import sla
     _so_quem_le()
     de, ate = ler_periodo(args, maximo_dias=366)
-    return dict(de=de, ate=ate, **sla.cumprimento(clientes_visiveis(), de, ate))
+    # Operação de teste ou de estresse fica fora do cumprimento do SLA (a
+    # conta SOMA a carteira): a tela e o Excel dizem quantas ficaram de fora.
+    visiveis = clientes_visiveis()
+    locais = [c for c in visiveis if not de_teste.e_de_teste(c)]
+    return dict(de=de, ate=ate, de_teste_fora=len(visiveis) - len(locais),
+                **sla.cumprimento(locais, de, ate))
 
 
 @bp.get('/sla/arquivo.xlsx')
@@ -236,5 +261,5 @@ def baixar(cid, mes, formato):
     _so_quem_le()
     # ``?versao=liberada`` (a prévia "como o cliente vê hoje"): o arquivo da
     # versão congelada na liberação, o mesmo que o cliente baixa no portal.
-    return arquivo(_local(cid), rel.mes_de(mes), formato,
+    return arquivo(_local(cid), rel.exigir_mes_que_comecou(rel.mes_de(mes)), formato,
                    so_liberado=request.args.get('versao') == 'liberada')

@@ -79,8 +79,8 @@ describe('as pessoas', () => {
     expect(screen.getByText('inativo')).toBeInTheDocument();
     expect(screen.getByText('1 local(is) direto(s)')).toBeInTheDocument();
     // Em quais locais a pessoa está, sem abrir o formulário (teste 360).
-    expect(screen.getByText('Locais vinculados: CD 1')).toBeInTheDocument();
-    expect(screen.getByText('Locais vinculados: nenhum marcado')).toBeInTheDocument();
+    expect(screen.getByText('Operações vinculadas: CD 1')).toBeInTheDocument();
+    expect(screen.getByText('Operações vinculadas: nenhuma marcada')).toBeInTheDocument();
     expect(screen.getAllByText(/2 etapas/)).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Desligar a segunda etapa/ })).toHaveLength(1);
     expect(screen.getAllByText('(inativo)', { exact: false }).length).toBeGreaterThan(0);
@@ -190,22 +190,46 @@ describe('as pessoas', () => {
     expect(screen.queryByText(SENHA)).toBeNull();
   });
 
-  it('"Gerar senha temporária" pede a confirmação da antiga', async () => {
+  it('"Gerar senha temporária" pergunta na própria tela: cancelar não gera, confirmar gera uma vez', async () => {
     respostas['/api/v1/admin/usuarios/2/nova-senha'] = { status: 200, corpo: {
       recados: [], destino: '/novo/admin/usuarios', senha: { senha: SENHA, texto: `Senha temporária de Ana: ${SENHA}` } } };
-    const confirmar = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const caixaDoNavegador = vi.spyOn(window, 'confirm');
     abrirPessoas();
     await screen.findByText('Ana');
-    const botoes = screen.getAllByRole('button', { name: /Gerar senha temporária/ });
-    await userEvent.type(screen.getByLabelText('Sua senha atual', { selector: '#senhaNova2' }), 'senha-do-admin');
-    await userEvent.click(botoes[1]);
-    expect(confirmar).toHaveBeenLastCalledWith('Gerar uma senha temporária nova para Ana? A atual deixa de valer.');
-    expect(chamadas.some((c) => c.url.endsWith('/nova-senha'))).toBe(false);
-    await userEvent.click(botoes[1]);
+    const botao = screen.getAllByRole('button', { name: /Gerar senha temporária/ })[1];
+    const campo = screen.getByLabelText('Sua senha atual', { selector: '#senhaNova2' });
+    const geradas = () => chamadas.filter((c) => c.url.endsWith('/nova-senha'));
+    await userEvent.type(campo, 'senha-do-admin');
+    await userEvent.click(botao);
+    const pergunta = screen.getByRole('alertdialog', { name: 'Confirmação' });
+    expect(pergunta).toHaveTextContent('Gerar uma senha temporária nova para Ana? A atual deixa de valer.');
+    expect(geradas()).toHaveLength(0);
+    await userEvent.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(geradas()).toHaveLength(0);
+    expect(campo).toHaveValue('senha-do-admin');
+    await userEvent.click(botao);
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, gerar a senha' }));
     expect(await screen.findByText(SENHA)).toBeInTheDocument();
+    expect(geradas()).toHaveLength(1);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     // A senha do próprio administrador vai junto, no campo que a ação confere.
-    const envio = chamadas.find((c) => c.url.endsWith('/2/nova-senha'))!;
-    expect((envio.init!.body as FormData).get('senha_atual')).toBe('senha-do-admin');
+    expect((geradas()[0].init!.body as FormData).get('senha_atual')).toBe('senha-do-admin');
+    expect(caixaDoNavegador).not.toHaveBeenCalled();
+  });
+
+  it('a recusa ao gerar a senha aparece na tela e a pergunta fecha', async () => {
+    respostas['/api/v1/admin/usuarios/2/nova-senha'] = { status: 400, corpo: {
+      error: 'A sua senha não confere. Nada foi alterado.' } };
+    abrirPessoas();
+    await screen.findByText('Ana');
+    await userEvent.type(screen.getByLabelText('Sua senha atual', { selector: '#senhaNova2' }), 'errada');
+    await userEvent.click(screen.getAllByRole('button', { name: /Gerar senha temporária/ })[1]);
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, gerar a senha' }));
+    const recado = await screen.findByText('A sua senha não confere. Nada foi alterado.');
+    expect(recado.closest('[role="alert"]')).not.toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(chamadas.filter((c) => c.url.endsWith('/nova-senha'))).toHaveLength(1);
   });
 
   it('as duas ações sensíveis pedem a senha do administrador; errada a ponto de bloquear, leva ao login', async () => {
@@ -282,7 +306,6 @@ describe('o "Ver como"', () => {
   it('só quem pode ser visto tem os botões; "só ver" entra e recarrega já como a pessoa', async () => {
     respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 200, corpo: { destino: '/novo/app', recados: [] } };
     const ir = comLocation();
-    const confirmar = vi.spyOn(window, 'confirm');
     abrirPessoas();
     await screen.findByText('Bruno');
     // O administrador, a própria conta e quem está inativo não têm o botão.
@@ -291,26 +314,50 @@ describe('o "Ver como"', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Ver como Bruno, só para ver' }));
     await waitFor(() => expect(ir).toHaveBeenCalledWith('/novo/app'));
     // Só ver não pergunta nada e não pede "agir".
-    expect(confirmar).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     const envio = chamadas.find((c) => c.url === '/api/v1/admin/usuarios/5/ver-como')!;
     expect(envio.init!.method).toBe('POST');
     expect(JSON.parse(String(envio.init!.body))).toEqual({});
   });
 
-  it('"ver e testar envios" avisa antes que o envio fica em nome da pessoa', async () => {
+  it('"ver e testar envios" avisa antes que o envio fica em nome da pessoa, e só entra no "Sim"', async () => {
     respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 200, corpo: { destino: '/novo/app', recados: [] } };
     const ir = comLocation();
-    const confirmar = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const caixaDoNavegador = vi.spyOn(window, 'confirm');
     abrirPessoas();
     await screen.findByText('Bruno');
     const botao = screen.getByRole('button', { name: 'Ver como Bruno e testar envios' });
+    const envios = () => chamadas.filter((c) => c.url.endsWith('/ver-como'));
     await userEvent.click(botao);
-    expect(confirmar.mock.calls[0][0]).toContain('fica gravado em nome de Bruno');
-    expect(chamadas.some((c) => c.url.endsWith('/ver-como'))).toBe(false);
+    const pergunta = screen.getByRole('alertdialog', { name: 'Confirmação' });
+    expect(pergunta).toHaveTextContent('fica gravado em nome de Bruno');
+    expect(envios()).toHaveLength(0);
+    // Um segundo toque no mesmo botão não vale como resposta.
+    expect(botao).toBeDisabled();
+    await userEvent.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(envios()).toHaveLength(0);
     await userEvent.click(botao);
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, ver e testar envios' }));
     await waitFor(() => expect(ir).toHaveBeenCalledWith('/novo/app'));
-    const envio = chamadas.find((c) => c.url.endsWith('/5/ver-como'))!;
-    expect(JSON.parse(String(envio.init!.body))).toEqual({ agir: '1' });
+    expect(envios()).toHaveLength(1);
+    expect(JSON.parse(String(envios()[0].init!.body))).toEqual({ agir: '1' });
+    expect(caixaDoNavegador).not.toHaveBeenCalled();
+  });
+
+  it('a recusa do "testar envios" aparece na tela e o botão volta a valer', async () => {
+    respostas['/api/v1/admin/usuarios/5/ver-como'] = { status: 400, corpo: {
+      error: 'Bruno está desativada. Ative a pessoa antes de ver como ela.' } };
+    const ir = comLocation();
+    abrirPessoas();
+    await screen.findByText('Bruno');
+    await userEvent.click(screen.getByRole('button', { name: 'Ver como Bruno e testar envios' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, ver e testar envios' }));
+    const recado = await screen.findByText('Bruno está desativada. Ative a pessoa antes de ver como ela.');
+    expect(recado.closest('[role="alert"]')).not.toBeNull();
+    expect(ir).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ver como Bruno e testar envios' })).toBeEnabled();
   });
 
   it('a recusa do servidor aparece na tela, sem sair dela', async () => {
@@ -376,8 +423,8 @@ describe('os locais', () => {
 
   it('sem cliente, o aviso da antiga; sem local, o cadastro aberto', () => {
     render(<MemoryRouter><Locais dados={{ ...dados, locais: [], clientes: [] }} /></MemoryRouter>);
-    expect(screen.getByText(/Para ligar os locais a um cliente/)).toBeInTheDocument();
-    expect(screen.getByText('Cadastrar local', { selector: 'summary' }).closest('details')).toHaveAttribute('open');
-    expect(screen.getByText('Nenhum local ainda.')).toBeInTheDocument();
+    expect(screen.getByText(/Para ligar as operações a um cliente/)).toBeInTheDocument();
+    expect(screen.getByText('Cadastrar operação', { selector: 'summary' }).closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('Nenhuma operação ainda.')).toBeInTheDocument();
   });
 });

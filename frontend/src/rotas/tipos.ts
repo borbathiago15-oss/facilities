@@ -105,7 +105,18 @@ export type Rota = {
 export type ItemDaRota = {
   id: number; ativo: boolean; ponto_id: number; ponto: string; modelo_id: number; modelo: string;
   ordem: number; horarios: string; frequencia_min: number | null; tempo_previsto_min: number | null;
-  dias_semana: string; horarios_por_dia: [string, string][]; hoje: string[];
+  dias_semana: string; horarios_por_dia: [string, string][];
+  /** As horas que a agenda gera de verdade HOJE para esta linha — vazio quando
+   *  ela não roda hoje (não é dia da rota, feriado, rota desativada, área
+   *  excluída). */
+  hoje: string[];
+  roda_hoje?: boolean;
+  /** A frase pronta do servidor: "hoje: 07:00, 09:00" ou "não roda hoje
+   *  (sábado não é dia desta rota) · próxima: seg 29/12 às 07:00". */
+  hoje_texto?: string;
+  /** ``false``: a área (o ponto com QR) foi excluída ou desativada — a linha
+   *  não gera tarefa nem entra nas contagens. */
+  area_ativa?: boolean;
   /** Teste de estresse 4: a linha com checklist LEGADO, diferente do que o
    *  ponto pede (pelo nome, pelo ambiente ou pelo setor) — o que ela tem, o
    *  que o ponto pede e a frase da tela. ``null``: combina. */
@@ -126,6 +137,9 @@ export type DadosDaRota = {
   /** O valor do campo "Checklist" que pede o checklist de cada ponto. */
   checklist_automatico?: string;
   pessoas: { id: number; nome: string; perfil: string }[];
+  /** Sem ninguém para escalar: por quê e o que fazer (a frase do servidor),
+   *  no lugar do seletor vazio. Com gente para escalar, ``null``. */
+  sem_quem_escalar?: string | null;
   escalas: { id: number; nome: string; dias_semana: string; desde: string; ate: string | null }[];
   pode_montar: boolean;
   dias: Dias;
@@ -156,7 +170,7 @@ export type DadosDoDia = {
     prazo: string | null; resolvida: { quem: string; hora: string; resolucao: string } | null;
     /** Aviso antigo encerrado como legado no saneamento (não se atende aqui). */
     legado?: boolean;
-    // O andamento, passo a passo ("10:02 — Recebido pelo QR do local").
+    // O andamento, passo a passo ("10:02 — Recebido pelo QR").
     historico?: string[];
   }[];
   elogios: { id: number; hora: string; ambiente: string; ponto: string; nota: number; texto: string; responsavel: string | null }[];

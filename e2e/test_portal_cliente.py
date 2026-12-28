@@ -37,7 +37,7 @@ def test_cliente_cobra_e_a_coordenacao_responde(servidor, navegador, perfil, por
         cli.goto(base + '/')
         cli.wait_for_url('**/novo/cliente/')
         abrir(cli, base + portal + '/cliente/', 'portal-inicio')
-        assert cli.get_by_role('heading', name='Seus locais').is_visible()
+        assert cli.get_by_role('heading', name='Suas operações').is_visible()
         assert cli.locator('text=GL Armazém 1').count() >= 1
         _sem_rolagem_lateral(cli)
         cli.click('text=GL Armazém 1')
@@ -62,7 +62,7 @@ def test_cliente_cobra_e_a_coordenacao_responde(servidor, navegador, perfil, por
         cli.fill('#ctit', 'Vidros da recepção')
         cli.fill('#ctex', 'Os vidros estão manchados desde segunda.')
         cli.click('button:has-text("Enviar à coordenação")')
-        cli.wait_for_selector('.alert:has-text("enviada à coordenação do contrato")')
+        cli.wait_for_selector('.alert:has-text("enviada à coordenação da operação")')
         cli.wait_for_url(f'**{portal}/cliente/cobrancas/*')
         tela_pronta(cli, 'portal-cobranca')
         assert cli.locator('text=Aguardando a coordenação').count() >= 1

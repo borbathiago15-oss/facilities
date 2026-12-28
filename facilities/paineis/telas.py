@@ -22,11 +22,16 @@ def ve_painel(user):
 
 
 def contexto_painel(args):
-    from facilities import atrasos
+    from facilities import atrasos, de_teste
     if not ve_painel(current_user):
         raise Forbidden('O painel é da supervisão, da gestão e da diretoria.')
     de, ate = servico.ler_periodo(args, maximo_dias=366)
-    locais = clientes_visiveis()
+    # Operação de teste ou de estresse não entra no painel (teste de persona,
+    # 27/12/2026): ele SOMA a carteira — a nota média, as faixas, a tendência
+    # e o ranking leriam número de treino como se fosse de cliente. A tela
+    # diz quantas ficaram de fora (``de_teste_fora``), para ninguém procurar.
+    visiveis = clientes_visiveis()
+    locais = [c for c in visiveis if not de_teste.e_de_teste(c)]
     linhas = servico.notas(locais, de, ate)
     # Teste de estresse 3: "atrasado agora" é a conta única
     # (``facilities.atrasos``) — as demandas com o prazo vencido E as paradas
@@ -37,6 +42,7 @@ def contexto_painel(args):
     atrasadas = {cid: conta['total'] for cid, conta in atraso.items()}
     # Elogios do público (27/10/2026): a média de estrelas do período por
     # local. Fica FORA da nota — é a voz de quem usa o local, não execução.
+    # Só entra quem TEM avaliação: operação sem nenhuma fica "Sem dados".
     from datetime import timedelta
     from facilities.rotas.ocorrencias import media_dos_elogios
     elogios = media_dos_elogios([c.id for c in locais], servico._utc(de),
@@ -46,5 +52,7 @@ def contexto_painel(args):
                 grupos=servico.por_cliente(linhas) if agrupar else None,
                 resumo=servico.resumo(linhas), atrasadas=atrasadas, atraso=atraso,
                 elogios=elogios,
+                tendencia=servico.tendencia(locais, de, ate),
+                de_teste_fora=len(visiveis) - len(locais),
                 faixas=servico.FAIXAS, indicadores=servico.INDICADORES,
                 faixa_critica=servico.FAIXA_CRITICA, faixa_boa=servico.FAIXA_BOA)

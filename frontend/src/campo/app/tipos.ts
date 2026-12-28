@@ -90,7 +90,12 @@ export type DadosDosMateriais = {
 };
 
 export type DadosDasVisitas = {
-  visitas: { id: number; nome: string; local: string; ate: string; selo: 'atrasada' | 'hoje' | null; url: string }[];
+  visitas: {
+    id: number; nome: string; local: string; ate: string;
+    /** O dia do vencimento, "aaaa-mm-dd": a tela escreve "hoje", "ontem" ou a data. */
+    ate_dia?: string | null;
+    selo: 'atrasada' | 'hoje' | null; url: string;
+  }[];
   links: LinksDoCampo;
 };
 
@@ -114,7 +119,8 @@ export type DadosDaVisita = {
     observacao: string; supervisor: string | null;
   };
   fotos: { id: number; url: string; alt: string; legenda: string }[];
-  respostas: { codigo: string; texto: string; valor: string }[];
+  /** ``valor_rotulo``: a resposta em palavras ("Não conforme", "Sem resposta"). */
+  respostas: { codigo: string; texto: string; valor: string; valor_rotulo?: string }[];
   itens: ItemDaVisita[];
   exige_foto_antes: boolean;
   exige_foto_depois: boolean;

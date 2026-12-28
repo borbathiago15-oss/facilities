@@ -139,6 +139,10 @@ def test_chamado_anexar_reabrir_e_cancelar(servidor, navegador, perfil, chamados
         adm = adm_ctx.new_page()
         entrar(adm, base, 'admin@e2e.test')
         _abrir(adm, base + chamados + f'/chamados/{cid}', 'chamado')
+        # O chamado já nasce com responsável (a Ana, da rota de hoje): a troca
+        # fica recolhida.
+        assert adm.get_by_test_id('acompanhamento').filter(has_text='Ana Souza').count() == 1
+        adm.locator('summary', has_text='Trocar responsável').click()
         adm.locator('select[name=responsavel_id]').select_option(
             label='Caio Técnico — Técnico de manutenção')
         _enviar(adm, 'Atribuir', 'Chamado atribuído a Caio Técnico')

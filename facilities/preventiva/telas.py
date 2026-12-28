@@ -152,9 +152,24 @@ def acao_abrir_agora(pid):
               + (f': {numero}.' if numero else '.')
               + ' Para abrir outra, mude a data do próximo vencimento no plano.', 'info')
         return destino
+    from facilities.chamados import servico as chamados
     quem = (f'Aviso enviado a: {", ".join(avisados)}.' if avisados else
-            'Ninguém foi avisado: o plano está sem responsável ativo e não há gestor ligado '
-            'ao local. O administrador recebeu um alerta.')
+            'Ninguém foi avisado: a ordem ficou sem responsável e não há gestor nem supervisor '
+            'ligado à operação. O administrador recebeu um alerta.')
+    if avisados and getattr(ch, 'sem_gestao', False):
+        quem += (' Ninguém da gestão foi avisado: não há gestor nem supervisor ligado à '
+                 'operação. O administrador recebeu um alerta.')
+    # A verdade sobre o responsável: com quem a ordem ficou — ou que não foi
+    # atribuída, e em que fila espera.
+    if chamados.sem_responsavel(ch):
+        # O urgente sem dono leva o nome do alerta dele.
+        alerta = (f'{chamados.ALERTA_URGENTE_SEM_DONO.lower()} (ordem não atribuída)'
+                  if ch.prioridade == chamados.URGENTE else 'ordem não atribuída')
+        quem = (f'ATENÇÃO: {alerta} — está na fila {chamados.fila_de(ch)[1]}, porque '
+                'o plano está sem responsável ativo e não há ninguém na rota hoje nem '
+                f'encarregado ligado à operação. Atribua a ordem a alguém da equipe. {quem}')
+    else:
+        quem = f'Responsável: {ch.responsavel.name}. {quem}'
     flash(f'Ordem {numero} aberta agora, com vencimento em {vencimento}. {quem} '
           'A rotina automática continua igual: na data, ela encontra esta ordem já aberta '
           'e só agenda o ciclo seguinte.', 'success')

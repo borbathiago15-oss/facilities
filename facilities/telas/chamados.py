@@ -22,9 +22,12 @@ PDF) continua servido pelo servidor (``/chamados/anexos/<id>``). O "Material
 usado" do chamado chama a mesma ação do formulário antigo
 (``materiais.telas.acao_consumo``). Sem cópia no aparelho (gestão).
 """
+from datetime import datetime
+
 from flask import abort, current_app, flash, request, url_for
 from flask_login import current_user, login_required
 
+from facilities import de_teste, nomes
 from facilities import demandas as dem
 from facilities.chamados import rotas as chr_
 from facilities.core.acesso import allowed_client_ids_or_none, module_required
@@ -32,6 +35,7 @@ from facilities.preventiva import telas as prv
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
 from facilities.telas.estreia import url_nova
+from facilities.textos import SEM_DADOS, plural
 
 MODULO = chr_.MODULO
 
@@ -42,7 +46,12 @@ ROTULO_EVENTO = {
     'iniciado': 'iniciou o atendimento', 'aguardando': 'pôs em espera',
     'retomado': 'retomou o atendimento', 'resolvido': 'resolveu',
     'fechado': 'confirmou a solução', 'reaberto': 'reabriu', 'cancelado': 'cancelou',
-    'comentario': 'comentou', 'lembrete': 'lembrou quem abriu de conferir e confirmar',
+    'comentario': 'comentou', 'lembrete': 'enviou o lembrete de conferir e confirmar',
+    # Teste 360 (27/12/2026): a atribuição automática da abertura e o chamado
+    # que nasceu sem responsável (o autor é o "Sistema").
+    'atribuido_auto': 'escolheu o responsável', 'sem_responsavel': 'não achou responsável',
+    # A preventiva que passou do prazo e escalou sozinha.
+    'preventiva_vencida': 'avisou que a ordem venceu',
 }
 
 
@@ -179,60 +188,109 @@ def selo_do_prazo(ch, agora):
 
     Em "Aguardando" o relógio do prazo está parado (D8): o selo diz isso, e
     não "atrasado há" nem "vence em" — como a borda vermelha da lista e os
-    contadores (``Chamado.atrasado``)."""
+    contadores (``Chamado.atrasado``). O chamado em aberto SEM prazo ganha o
+    selo "sem prazo" (o detalhe diz o motivo e o que fazer): antes não
+    aparecia nada, e não dava para saber se faltava o prazo ou a tela."""
     if ch.status in ('fechado', 'cancelado'):
         return None
     if ch.status == 'resolvido':
         return {'tipo': 'ok', 'perto': False,
                 'texto': 'resolvido ' + _filtro('hora_local', ch.resolvido_em, '%d/%m %H:%M')}
-    if ch.status == 'aguardando' and ch.prazo:
+    if not ch.prazo:
+        return {'tipo': 'sem_prazo', 'perto': False, 'texto': 'sem prazo'}
+    if ch.status == 'aguardando':
         return {'tipo': 'parado', 'perto': False, 'texto': 'prazo parado'}
-    if ch.prazo and agora > ch.prazo:
+    if agora > ch.prazo:
+        # A ordem preventiva diz "Vencida há N dias" (na lista e no detalhe).
+        vencida = prv.servico.vencida_ha(ch, agora)
+        if vencida:
+            return {'tipo': 'atrasado', 'perto': False, 'texto': vencida}
         h = int((agora - ch.prazo).total_seconds() // 3600)
         if h < 24:
             quanto = f"{h if h > 0 else 'menos de 1'}h"
         else:
-            quanto = f"{h // 24} {'dia' if h // 24 == 1 else 'dias'}"
+            quanto = plural(h // 24, 'dia', 'dias')
         return {'tipo': 'atrasado', 'perto': False, 'texto': f'atrasado há {quanto}'}
-    if ch.prazo:
-        h = int((ch.prazo - agora).total_seconds() // 3600)
-        if h < 24:
-            quando = f"em {h if h > 0 else 'menos de 1'}h"
-        else:
-            quando = _filtro('hora_local', ch.prazo, '%d/%m %H:%M')
-        return {'tipo': 'vence', 'perto': h < 4, 'texto': f'vence {quando}'}
-    return None
+    h = int((ch.prazo - agora).total_seconds() // 3600)
+    if h < 24:
+        quando = f"em {h if h > 0 else 'menos de 1'}h"
+    else:
+        quando = _filtro('hora_local', ch.prazo, '%d/%m %H:%M')
+    return {'tipo': 'vence', 'perto': h < 4, 'texto': f'vence {quando}'}
 
 
-def _resumo(ch, agora):
+def _resumo(ch, agora, memo=None):
+    """O chamado como a lista e o detalhe escrevem. As chaves antigas ficam
+    (``contrato``, ``area``, ``local``, ``responsavel``); as novas trazem o
+    que a tela escreve sem montar nada à mão:
+
+    * ``operacao`` — Cliente · Contrato · Operação, sem repetir nome;
+    * ``onde`` — o "Onde?" gravado, passado pela regra única na saída;
+    * ``linha`` — a linha de baixo da lista (operação, área, onde, categoria);
+    * ``fila``/``fila_rotulo`` e ``sem_responsavel`` — o chamado em aberto
+      sem ninguém que possa atender, e em que fila ele espera;
+    * ``responsavel_inativo`` — o nome gravado que não pode mais atender;
+    * ``acompanhamento`` — responsável, previsão e próximo passo (N6);
+    * ``de_teste`` — a operação é de teste (fora dos indicadores)."""
+    servico = chr_.servico
+    fila, fila_rotulo = servico.fila_de(ch)
+    acomp = servico.acompanhamento_do_chamado(ch, agora, memo)
+    sem_dono = servico.sem_responsavel(ch)
+    onde = servico.onde_do_chamado(ch)
+    area = ch.area.nome if ch.area else None
+    operacao = nomes.hierarquia(ch.contrato)
     return {
         'id': ch.id, 'numero': ch.numero, 'titulo': ch.titulo,
         'prioridade': ch.prioridade, 'prioridade_rotulo': ch.prioridade_rotulo,
         'status': ch.status, 'status_rotulo': ch.status_rotulo,
         'prazo_selo': selo_do_prazo(ch, agora), 'atrasado': ch.atrasado(agora),
-        'contrato': ch.contrato.name, 'area': ch.area.nome if ch.area else None,
+        'contrato': ch.contrato.name, 'area': area,
         'local': ch.local or '', 'categoria_rotulo': ch.categoria_rotulo,
         'responsavel': ch.responsavel.name if ch.responsavel else None,
+        'operacao': operacao, 'onde': onde,
+        'linha': nomes.juntar(operacao, area, onde, ch.categoria_rotulo),
+        'fila': fila, 'fila_rotulo': fila_rotulo, 'sem_responsavel': sem_dono,
+        'responsavel_inativo': (ch.responsavel.name
+                                if sem_dono and ch.responsavel is not None else None),
+        'acompanhamento': acomp,
+        'de_teste': de_teste.ROTULO if de_teste.e_de_teste(ch.contrato) else None,
     }
 
 
 def numeros_escritos(n):
-    """Os números do topo, escritos como a tela antiga escreve."""
+    """Os números do topo, escritos como a tela antiga escreve. O que não
+    tem base (nenhum chamado resolvido COM prazo no período; nenhum resolvido)
+    sai "Sem dados" — nunca "—", que não diz se faltou dado ou se a tela
+    falhou, nem 0%, que é uma medida."""
     pct = n['pct_no_prazo']
     horas = n['horas_medias']
     if horas is None:
-        tempo_medio = '—'
+        tempo_medio = SEM_DADOS
     elif horas < 1:
         tempo_medio = 'menos de 1h'
     elif horas < 48:
         tempo_medio = '%.0fh' % horas
     else:
         tempo_medio = ('%.1f' % (horas / 24)).replace('.', ',') + ' dias'
+    sem_prazo = n.get('resolvidos_sem_prazo') or 0
+    de_teste_abertos = n.get('de_teste_em_aberto') or 0
     return {
         'em_aberto': n['em_aberto'], 'atrasados': n['atrasados'],
         'aguardando_confirmacao': n['aguardando_confirmacao'], 'dias': n['dias'],
-        'pct_no_prazo': '—' if pct is None else ('%.1f' % pct).replace('.', ',') + '%',
+        'pct_no_prazo': SEM_DADOS if pct is None else ('%.1f' % pct).replace('.', ',') + '%',
         'tempo_medio': tempo_medio,
+        'sem_responsavel': n.get('sem_responsavel', 0),
+        # De onde sai o percentual: só o resolvido que TINHA prazo é medido.
+        'base_no_prazo': (
+            (plural(n.get('resolvidos_com_prazo') or 0, 'chamado resolvido com prazo',
+                    'chamados resolvidos com prazo',
+                    'nenhum chamado resolvido com prazo no período')
+             + (f"; {plural(sem_prazo, 'resolvido sem prazo fica', 'resolvidos sem prazo ficam')}"
+                ' fora da conta' if sem_prazo else ''))),
+        # N5: o que ficou fora dos números por ser de operação de teste.
+        'de_teste': (f"{plural(de_teste_abertos, 'chamado em aberto', 'chamados em aberto')} de "
+                     'operações de teste não entram nestes números (aparecem na lista com o '
+                     f'selo "{de_teste.ROTULO}").' if de_teste_abertos else None),
     }
 
 
@@ -244,10 +302,11 @@ def numeros_escritos(n):
 def api_chamados_lista():
     c = chr_.contexto_index(request.args)
     agora = c['agora']
+    memo = {}
     return _sem_cache({
-        'chamados': [_resumo(ch, agora) for ch in c['chamados']],
+        'chamados': [_resumo(ch, agora, memo) for ch in c['chamados']],
         'cortada': c['cortada'], 'por_pagina': c['por_pagina'],
-        'contratos': [{'id': x.id, 'nome': x.name} for x in c['contratos']],
+        'contratos': [_operacao(x) for x in c['contratos']],
         'client_id': c['client_id'], 'visao': c['visao'], 'visoes': _pares(c['visoes']),
         'prioridade': c['prioridade'], 'categoria': c['categoria'],
         'prioridades': _pares(c['prioridades']), 'categorias': _pares(c['categorias']),
@@ -260,6 +319,12 @@ def api_chamados_lista():
         'avisos_do_qr': ([] if c['prioridade'] or c['categoria'] else
                          avisos_do_qr(c['contratos'], c['client_id'], agora, c['visao'])),
     })
+
+
+def _operacao(x):
+    """Uma operação nas listas de escolha: o nome dela e, em ``rotulo``, com
+    o cliente e o contrato na frente (Cliente · Contrato · Operação)."""
+    return {'id': x.id, 'nome': x.name, 'rotulo': nomes.hierarquia(x)}
 
 
 def avisos_do_qr_em_numeros(contratos, client_id, agora):
@@ -287,7 +352,7 @@ def avisos_do_qr(contratos, client_id, agora, visao='abertos'):
     chamados (o aviso não tem nem uma nem outra)."""
     if visao == 'confirmar':
         return []
-    from facilities import tempo
+    from facilities import responsavel, tempo
     from facilities.campo.rotas import PERFIS_DO_CAMPO
     from facilities.rotas import ocorrencias
     from facilities.rotas.models import SITUACOES_OCORRENCIA
@@ -303,12 +368,20 @@ def avisos_do_qr(contratos, client_id, agora, visao='abertos'):
             continue
         saida.append({
             'id': o.id, 'titulo': o.titulo,
-            'onde': f'{ponto.ambiente.setor.local.name} · {ponto.ambiente.nome} · {ponto.nome}',
+            'onde': nomes.onde(ponto, com_operacao=True),
             'situacao': SITUACOES_OCORRENCIA[o.status],
             'quando': tempo.fmt(o.criada_em, '%d/%m %H:%M'),
             'prazo': tempo.fmt(o.prazo, '%d/%m %H:%M') if o.prazo else None,
             'atrasada': ocorrencias.atrasada(o, agora),
             'responsavel': dono.name if dono else None,
+            # N6: responsável (a regra do dono), previsão e próximo passo.
+            'acompanhamento': responsavel.acompanhamento(
+                dono, o.client_id, o.prazo,
+                'Atender no ponto e marcar o aviso como resolvido.', ponto=ponto,
+                agora_utc=agora,
+                motivo_sem_prazo='este tipo de aviso está sem prazo de atendimento para o cliente',
+                acao_sem_prazo='Defina o prazo em Cadastros › Clientes › Prazos, ou dê prazo e '
+                               'responsável aos avisos sem prazo em Demandas.'),
             # O encarregado e o técnico atendem pelo aplicativo, no ponto; a
             # gestão e a supervisão, pela tela do dia do local.
             'url': nova(f'/app/turno?ponto={ponto.codigo_qr}' if do_campo
@@ -324,21 +397,30 @@ def avisos_do_qr(contratos, client_id, agora, visao='abertos'):
 def api_chamados_novo():
     c = chr_.contexto_novo(request.args)
     return _sem_cache({
-        'contratos': [{'id': x.id, 'nome': x.name} for x in c['contratos']],
+        'contratos': [_operacao(x) for x in c['contratos']],
         'areas': {str(k): v for k, v in c['areas'].items()},
         'client_id': c['client_id'],
         'avisados': _avisados(c['avisados']) if c['avisados'] else None,
         'prioridades': _pares(c['prioridades']), 'categorias': _pares(c['categorias']),
+        # A fila de atendimento (obrigatória quando a operação não tem quem
+        # receba o chamado sozinho) e a que cada categoria sugere.
+        'filas': _pares(c['filas']), 'fila_da_categoria': c['fila_da_categoria'],
     })
 
 
 def _avisados(c):
-    """Quem será avisado do chamado novo num local: os nomes e o perfil de
-    cada pessoa (a tela mostra antes de salvar) e, sem ninguém, se é porque
-    só quem está abrindo cuida do local."""
+    """O que a tela mostra ANTES de salvar um chamado numa operação: quem
+    será avisado (os nomes e o perfil; sem ninguém, se é porque só quem está
+    abrindo cuida dela), quem será o RESPONSÁVEL AUTOMÁTICO e por qual regra
+    — ou que não haverá, com o motivo (aí a fila é obrigatória) — e a régua
+    de prazo que vale nesta operação, com a origem."""
+    quem = c['responsavel']
     return {'client_id': c['client_id'],
-            'pessoas': [{'nome': u.name, 'perfil': u.perfil_rotulo} for u in c['pessoas']],
-            'so_voce': bool(c['autor_cuida']) and not c['pessoas']}
+            'pessoas': [{'nome': u.name, 'perfil': u.perfil_rotulo} for u in c['pessoas']
+                        if u.id != quem.user_id],
+            'so_voce': bool(c['autor_cuida']) and not c['pessoas'],
+            'responsavel': {**quem.para_tela(), 'e_voce': quem.user_id == current_user.id},
+            'regua': c['regua']}
 
 
 @api.get('/chamados/avisados')
@@ -349,7 +431,16 @@ def api_chamados_avisados():
 
 
 def _pausa(seg):
-    return f'{seg // 3600} h {(seg % 3600) // 60} min aguardando (somado ao prazo)'
+    """Quanto o chamado ficou parado, como a tela escreve. Menos de um
+    minuto não vira "0 h 0 min"."""
+    horas, minutos = seg // 3600, (seg % 3600) // 60
+    if not horas and not minutos:
+        quanto = 'menos de 1 min'
+    elif not horas:
+        quanto = f'{minutos} min'
+    else:
+        quanto = f'{horas} h' + (f' {minutos} min' if minutos else '')
+    return f'{quanto} aguardando (somado ao prazo)'
 
 
 @api.get('/chamados/<int:chamado_id>')
@@ -374,7 +465,9 @@ def api_chamados_ver(chamado_id):
             'client_id': ch.client_id,
             'solicitante': ch.solicitante.name, 'aberto_em': _hora(ch.aberto_em),
             'responsavel_id': ch.responsavel_id,
-            'prazo': _hora(ch.prazo) if ch.prazo else '—',
+            # Sem prazo: a tela diz "Sem prazo", e ``acompanhamento.previsao``
+            # traz o motivo e o que fazer (nunca um "—" mudo).
+            'prazo': _hora(ch.prazo) if ch.prazo else 'Sem prazo',
             'origem': ch.origem,
             'visita': (nova(url_for('visitas.ver', vid=ch.origem_id))
                        if ch.origem == 'visita' else None),
@@ -389,6 +482,10 @@ def api_chamados_ver(chamado_id):
         'acoes': c['acoes'],
         'tecnicos': [{'id': t.id, 'nome': t.name, 'perfil': t.perfil_rotulo}
                      for t in c['tecnicos']],
+        # N9: sem ninguém para receber o chamado, a tela bloqueia a troca e
+        # diz por quê — a mesma frase da recusa do servidor.
+        'sem_tecnicos': (chr_.servico.MSG_NINGUEM_PARA_ATRIBUIR
+                         if 'atribuir' in c['acoes'] and not c['tecnicos'] else None),
         'prioridades': _pares(c['prioridades']),
         'eventos': [{'tipo': e.tipo, 'autor': e.autor.name if e.autor else 'Sistema',
                      'rotulo': ROTULO_EVENTO.get(e.tipo, e.tipo), 'quando': _hora(e.created_at),
@@ -463,21 +560,42 @@ def api_demandas_painel():
     papel = current_user._effective_role()
     ve_rotina = current_user.e_gestao() or papel in ('supervisor', 'visualizador')
     ve_estrutura = current_user.e_gestao() or papel == 'visualizador'
+    fora = c.get('fora_por_teste') or 0
     return _sem_cache({
         'itens': [{'tipo': i['tipo'], 'tipo_rotulo': tipos[i['tipo']],
                    'situacao': i['situacao'], 'situacao_rotulo': situacoes[i['situacao']],
                    'numero': i['numero'] or '', 'titulo': i['titulo'], 'local': i['local'],
                    'estado': i['estado'], 'responsavel': i['responsavel'] or '',
                    'prazo': _hora(i['prazo'], '%d/%m %H:%M') if i['prazo'] else None,
+                   # Cliente · Contrato · Operação, sem repetir nome.
+                   'operacao': i.get('operacao') or i['local'],
+                   # O chamado em aberto sem ninguém que possa atender, e a
+                   # fila em que ele espera.
+                   'sem_responsavel': bool(i.get('sem_responsavel')),
+                   'fila_rotulo': i.get('fila_rotulo'),
+                   # O urgente sem dono tem alerta próprio; a preventiva
+                   # vencida diz há quantos dias.
+                   'urgente': bool(i.get('urgente')), 'vencida': i.get('vencida'),
+                   # N6: responsável, previsão e próximo passo — sempre.
+                   'acompanhamento': i.get('acompanhamento'),
+                   # O pedido de insumo: quem PEDIU (não é o responsável).
+                   'pedido_por': i.get('pedido_por'),
+                   # N5: demanda de operação de teste (fora dos cartões).
+                   'de_teste': i.get('de_teste'),
                    # O andamento do aviso do público (o pedido de limpeza fica
                    # aberto até a equipe concluir): cada passo com a hora.
                    'historico': [f"{_hora(h['quando'], '%d/%m %H:%M')} — {h['texto']}"
                                  for h in i.get('historico') or ()],
                    'link': nova(i['link'])} for i in c['itens']],
-        'locais': [{'id': x.id, 'nome': x.name} for x in c['locais']],
+        'locais': [_operacao(x) for x in c['locais']],
         'local': c['cid'], 'tipo': c['tipo'], 'situacao': c['situacao'],
         'tipos': _pares(tipos), 'situacoes': _pares(situacoes),
         'contagem': c['contagem'],
+        # N5: quantas demandas de operações de teste ficaram fora dos cartões.
+        'fora_por_teste': (
+            f"{plural(fora, 'demanda de operação de teste não entra', 'demandas de operações de teste não entram')}"
+            f' nos cartões acima ({"aparece" if fora == 1 else "aparecem"} na lista com o selo '
+            f'"{de_teste.ROTULO}").' if fora else None),
         # Teste de estresse 2: os avisos do QR sem prazo e sem responsável, e
         # a ação em massa sobre eles (``None`` = este perfil não faz).
         'saneamento': _saneamento_das_demandas(c['saneamento']),
@@ -501,58 +619,98 @@ def api_demandas_painel():
 @api.get('/preventiva/locais/<int:cid>')
 @login_required
 def api_preventiva_local(cid):
+    from facilities import responsavel
     c = prv.contexto_local(cid)
     loc, prioridades = c['local'], c['prioridades']
     hoje = c['dia']
+    atende = {t.id for t in c['tecnicos']}
 
     def abertura(p):
         """Quando a ordem do próximo vencimento abre (teste 360): já aberta
-        (pelo "Abrir agora"), hoje (na próxima passada da rotina) ou no dia."""
+        (pelo "Abrir agora"), HOJE (na próxima passada da rotina), ATRASADA
+        (a data de abrir já passou e a rotina ainda não abriu — antes saía
+        "hoje" para uma data passada) ou no dia."""
         ciclo = prv.servico.ciclo_do_proximo_vencimento(p)
         dia = prv.servico.abre_em(p)
         ch = ciclo.chamado if ciclo is not None else None
+        if ciclo is not None:
+            abre = 'aberta'
+        elif dia == hoje:
+            abre = 'hoje'
+        else:
+            abre = 'atrasada' if dia < hoje else 'depois'
         return {
             'abre_em': dia.strftime('%d/%m/%Y'),
-            'abre': 'aberta' if ciclo is not None else ('hoje' if dia <= hoje else 'depois'),
+            'abre': abre,
             'ordem_aberta': ({'numero': ch.numero,
                               'url': nova(url_for('chamados.ver', chamado_id=ch.id))}
                              if ch is not None else None),
             'pode_abrir_agora': bool(c['pode_abrir'] and p.is_active and ciclo is None),
         }
 
+    agora = datetime.utcnow()
+
     def ciclo(x):
         ch = x.chamado
+        quando = prv.servico.quando_vence(x.vencimento, hoje)
+        # A ordem vencida e não feita: há quantos dias, quem resolve, a
+        # previsão e o próximo passo.
+        atraso = prv.servico.vencida_ha(ch, agora)
         return {'vencimento': x.vencimento.strftime('%d/%m/%Y'),
+                'atraso': atraso,
+                'acompanhamento': (chr_.servico.acompanhamento_do_chamado(ch, agora)
+                                   if atraso else None),
+                # "Venceu em …" só para a data que passou; a do futuro "Vence".
+                'quando': quando[0].upper() + quando[1:],
+                'vencido': x.vencimento < hoje,
                 'chamado': ({'url': nova(url_for('chamados.ver', chamado_id=ch.id)),
                              'numero': ch.numero, 'status_rotulo': ch.status_rotulo}
                             if ch else None)}
 
     def plano(p):
+        ativo = p.responsavel_id in atende
         return {
             'id': p.id, 'nome': p.nome, 'ativo': bool(p.is_active),
-            'ponto_id': p.ponto_id, 'ponto': f'{p.ponto.ambiente.nome} · {p.ponto.nome}',
+            # Onde é, sem repetir nome (ambiente e ponto com o mesmo nome).
+            'ponto_id': p.ponto_id, 'ponto': nomes.onde(p.ponto),
             'equipamento_id': p.equipamento_id,
             'equipamento': p.equipamento.nome if p.equipamento else None,
             'modelo_id': p.modelo_id, 'modelo': p.modelo.nome,
             'intervalo_dias': p.intervalo_dias, 'antecedencia_dias': p.antecedencia_dias,
             'proxima_em': p.proxima_em.strftime('%d/%m/%Y'),
             'proxima_em_iso': p.proxima_em.isoformat(),
+            'proxima_vencida': p.proxima_em < hoje,
             'prioridade': p.prioridade, 'prioridade_rotulo': prioridades[p.prioridade],
             'responsavel_id': p.responsavel_id,
             'responsavel': p.responsavel.name if p.responsavel else None,
-            'ciclos': [ciclo(x) for x in p.ciclos[:3]],
+            # O responsável gravado que não atende mais esta operação
+            # (desativado, perdeu a operação): a tela diz "inativo" e NÃO o
+            # troca por outro em silêncio no formulário.
+            'responsavel_inativo': bool(p.responsavel_id) and not ativo,
+            # Quem recebe a próxima ordem, pela regra única: o responsável do
+            # plano; sem ele, a pessoa da rota ou o encarregado; sem ninguém,
+            # "Não atribuído" com o motivo e o que fazer.
+            'quem_recebe': responsavel.exibir(p.responsavel if ativo else None, loc.id,
+                                              ponto=p.ponto),
+            # Os três últimos e toda ordem vencida mais antiga que eles.
+            'ciclos': [ciclo(x) for i, x in enumerate(p.ciclos)
+                       if i < 3 or prv.servico.vencida_ha(x.chamado, agora)],
             **abertura(p),
         }
     return _sem_cache({
-        'local': {'id': loc.id, 'nome': loc.name},
+        'local': {'id': loc.id, 'nome': loc.name, 'rotulo': nomes.hierarquia(loc),
+                  'de_teste': de_teste.ROTULO if de_teste.e_de_teste(loc) else None},
         'planos': [plano(p) for p in c['planos']],
         # Com o item desativado que um plano ainda usa (só no "Editar" dele).
         'modelos': [{'id': m.id, 'nome': m.nome, 'ativo': bool(m.is_active)} for m in c['modelos']],
-        'pontos': [{'id': p.id, 'rotulo': f'{p.ambiente.nome} · {p.nome}', 'ativo': bool(p.is_active)}
+        'pontos': [{'id': p.id, 'rotulo': nomes.onde(p), 'ativo': bool(p.is_active)}
                    for p in c['pontos']],
         'equipamentos': [{'id': e.id, 'nome': e.nome, 'ativo': bool(e.is_active)}
                          for e in c['equipamentos']],
-        'tecnicos': [{'id': t.id, 'nome': t.name} for t in c['tecnicos']],
+        'tecnicos': [{'id': t.id, 'nome': t.name, 'perfil': t.perfil_rotulo}
+                     for t in c['tecnicos']],
+        # N9: sem ninguém para ser o responsável, a tela diz por quê.
+        'sem_tecnicos': None if c['tecnicos'] else prv.servico.MSG_SEM_QUEM_ATENDA,
         'prioridades': _pares(prioridades), 'hoje': c['hoje'],
         'pode_montar': c['pode_montar'], 'pode_abrir': c['pode_abrir'],
         'rotina': rotina_para_a_tela(c['rotina']),

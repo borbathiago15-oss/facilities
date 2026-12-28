@@ -155,8 +155,9 @@ def _rotas_novas(app_module):
 
 def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
-    # Com o "Abrir agora" da visita (teste 360, 26/12/2026).
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 13
+    # Com o "Abrir agora" da visita (teste 360, 26/12/2026) e, do estoque, o
+    # mínimo por material e o pedido de reposição (28/12/2026).
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 15
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 8
     assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 8
     for metodo, url in rotas:
@@ -179,7 +180,7 @@ TELAS = (
     ('/materiais/custo?de=2026-01-01&ate=2026-12-31', '/api/v1/materiais/custo?de=2026-01-01&ate=2026-12-31'),
     ('/materiais/pedidos', '/api/v1/materiais/pedidos'),
     ('/materiais/locais/{local}', '/api/v1/materiais/locais/{local}'),
-    ('/materiais/locais/{local}/mes?m=xpto', '/api/v1/materiais/locais/{local}/mes?m=xpto'),
+    ('/materiais/locais/{local}/mes?m=2026-02', '/api/v1/materiais/locais/{local}/mes?m=2026-02'),
     ('/materiais/locais/{local_b}', '/api/v1/materiais/locais/{local_b}'),
     ('/materiais/locais/999999', '/api/v1/materiais/locais/999999'),
 )
@@ -298,7 +299,7 @@ def test_quem_so_le_nao_recebe_as_acoes_e_o_servidor_recusa(app_module, cena):
                'motivo': 'x'},
               'Entrada, saída e ajuste de estoque são da gestão.', f'/novo/materiais/locais/{a}')
     _recusado(c, f"/api/v1/materiais/pedidos/{cena['pedido']}/visto", {},
-              'Quem marca o pedido como visto é o gestor do contrato.', '/novo/materiais/pedidos')
+              'Quem marca o pedido como visto é a gestão da operação.', '/novo/materiais/pedidos')
     for antigo in (f'/materiais/locais/{a}/movimento', f"/materiais/pedidos/{cena['pedido']}/visto"):
         assert c.post(antigo, data={}).status_code in (404, 405), antigo
     with app_module.app.app_context():
@@ -334,13 +335,13 @@ def test_a_equipe_traz_os_dados_da_tela(app_module, cena, auth_client):
          'hora_fim': '15:00', 'rota_id': cena['rota'], 'rota': f'Rota {SEGREDO}', 'ativo': True},
         {'id': cena['posto_parado'], 'nome': 'Portaria noite', 'hora_inicio': '22:00',
          'hora_fim': '06:00', 'rota_id': None, 'rota': None, 'ativo': False}]
-    # A escala em vigor: os dias como a tela escreve ("Seg Ter … ", com o
-    # espaço antes do "· desde") e as datas em dia/mês/ano.
+    # A escala em vigor: os dias como a tela escreve ("Seg Ter …", sem espaço
+    # sobrando: o separador é da tela) e as datas em dia/mês/ano.
     assert d['escalas'] == [
         {'id': cena['escala'], 'funcionario': f'Ana {SEGREDO}',
-         'posto': 'Limpeza 2º andar — manhã', 'dias': 'Seg Ter Qua Qui Sex Sáb Dom ',
+         'posto': 'Limpeza 2º andar — manhã', 'dias': 'Seg Ter Qua Qui Sex Sáb Dom',
          'data_inicio': (hoje - timedelta(days=20)).strftime('%d/%m/%Y'),
-         'data_fim': (hoje + timedelta(days=60)).strftime('%d/%m/%Y')}]
+         'data_fim': (hoje + timedelta(days=60)).strftime('%d/%m/%Y'), 'futura': False}]
     # O "Login no aplicativo": quem é do campo e atende o local (a gestão não
     # entra); a "Rota do posto": as rotas ativas do local.
     with app_module.app.app_context():
@@ -404,9 +405,13 @@ def test_a_grade_do_mes_traz_os_dados_da_tela(app_module, cena, auth_client):
     hoje = tempo.hoje()
     este = hoje.replace(day=1)
     passado = (este - timedelta(days=1)).replace(day=1)
-    # O mês pedido; o que não é mês (2026-13, xpto) cai no mês de hoje.
+    # O que não é mês (2026-13, xpto) é recusado com o motivo (não vira o mês
+    # de hoje em silêncio).
+    for ruim in ('2026-13', 'xpto'):
+        erro = fabrica.ler(c, f'/api/v1/equipes/locais/{a}/mes?m={ruim}', 400)['error']
+        assert ruim in erro and 'não é um mês válido' in erro, ruim
+    # O mês pedido; sem mês, o de hoje.
     for busca, primeiro in (('', este), (f'?m={hoje.strftime("%Y-%m")}', este),
-                            ('?m=2026-13', este), ('?m=xpto', este),
                             (f'?m={passado.strftime("%Y-%m")}', passado),
                             ('?m=2020-01', date(2020, 1, 1))):
         d = fabrica.ler(c, f'/api/v1/equipes/locais/{a}/mes{busca}')
@@ -448,13 +453,19 @@ def test_as_visitas_trazem_os_dados_da_tela(app_module, cena, auth_client):
          'supervisor_id': cena['sup'], 'supervisor': 'Supervisora Quatro',
          # Quando a visita da próxima data abre (teste 360): no dia, ainda não
          # aberta, e o administrador pode abrir já. A parada não abre.
-         'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': True},
+         'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': True,
+         'quem_faz': {'texto': 'Supervisora Quatro', 'sem_supervisor': False, 'alerta': None,
+                      'acao': None, 'nomes': ['Supervisora Quatro']}},
         {'id': cena['parada'], 'nome': 'Visita parada', 'ativo': False,
          'modelo_id': cena['modelo'], 'modelo': modelo, 'intervalo_dias': 30,
          'proxima_em': (hoje + timedelta(days=5)).strftime('%d/%m/%Y'),
          'proxima_em_iso': (hoje + timedelta(days=5)).isoformat(),
          'supervisor_id': None, 'supervisor': None,
-         'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': False}]
+         'abre': 'depois', 'visita_aberta': None, 'pode_abrir_agora': False,
+         # Ninguém escolhido: a operação tem uma supervisora, é ela quem faz.
+         'quem_faz': {'texto': 'Supervisora Quatro', 'sem_supervisor': False, 'alerta': None,
+                      'acao': None, 'nomes': ['Supervisora Quatro']}}]
+    assert d['sem_supervisor'] is None
     assert d['pode_abrir'] is True
     assert set(d['rotina']) >= {'a_cada_min', 'parada', 'ultima'} and d['rotina']['a_cada_min'] == 5
     # A visita em si leva ao aplicativo do supervisor (Fase 1d).
@@ -511,11 +522,12 @@ def test_o_estoque_do_local_traz_os_dados_da_tela(app_module, cena, auth_client)
     d = fabrica.ler(c, f'/api/v1/materiais/locais/{a}')
     assert d['local'] == {'id': a, 'nome': LOCAL_A}
     # O saldo: 10 − 1,5 de detergente e 3 − 1 de pano, com a vírgula.
+    sem_alerta = {'minimo': None, 'alerta': None, 'sugerida': '', 'pedido_aberto': None}
     assert d['com_saldo'] == [
         {'id': cena['detergente'], 'nome': 'Detergente neutro', 'unidade': 'L', 'saldo': '8,5',
-         'negativo': False},
+         'negativo': False, **sem_alerta},
         {'id': cena['pano'], 'nome': 'Pano de chão', 'unidade': 'un', 'saldo': '2',
-         'negativo': False}]
+         'negativo': False, **sem_alerta}]
 
     # Os últimos lançamentos: o dia, o tipo, a quantidade com o sinal e a
     # unidade, o valor (o material sem preço fica com o traço), quem e o motivo.
@@ -566,34 +578,43 @@ def test_o_consumo_do_mes_e_o_custo_trazem_os_dados_da_tela(app_module, cena, au
     a = cena['local']
     hoje = tempo.hoje()
     este = hoje.replace(day=1)
-    do_mes = {'mes': este.strftime('%m/%Y'), 'total': 'R$ 1.851,75', 'sem_preco': ['Pano de chão'],
+    parcial = 'R$ 1.851,75 — 1 item sem preço cadastrado'
+    do_mes = {'mes': este.strftime('%m/%Y'), 'total': parcial, 'sem_preco': ['Pano de chão'],
               'linhas': [{'material': 'Detergente neutro', 'quantidade': '1,5 L', 'vezes': 1,
                           'valor': 'R$ 1.851,75'},
                          {'material': 'Pano de chão', 'quantidade': '1 un', 'vezes': 1,
                           'valor': 'sem preço'}],
               'anterior': (este - timedelta(days=1)).strftime('%Y-%m'),
               'seguinte': (este + timedelta(days=32)).strftime('%Y-%m')}
-    vazio = {'mes': '01/2020', 'total': 'R$ 0,00', 'sem_preco': [], 'linhas': [],
+    vazio = {'mes': '01/2020', 'total': 'Sem dados', 'sem_preco': [], 'linhas': [],
              'anterior': '2019-12', 'seguinte': '2020-02'}
-    # O mês pedido; o que não é mês (abc) cai no mês de hoje. O material sem
-    # preço entra na lista, fora do custo ("sem preço").
-    for busca, esperado in (('', do_mes), ('?m=2020-01', vazio), ('?m=abc', do_mes)):
+    # O que não é mês (abc) é recusado com o motivo. O material sem preço
+    # entra na lista, fora do custo ("sem preço"), e o total diz que é parcial.
+    erro = fabrica.ler(c, f'/api/v1/materiais/locais/{a}/mes?m=abc', 400)['error']
+    assert 'abc' in erro and 'não é um mês válido' in erro
+    for busca, esperado in (('', do_mes), ('?m=2020-01', vazio)):
         d = fabrica.ler(c, f'/api/v1/materiais/locais/{a}/mes{busca}')
+        estado = d.pop('estado')['estado']
+        assert estado == ('fechado' if esperado is vazio else 'aberto'), busca
         assert d == {**esperado, 'local': {'id': a, 'nome': LOCAL_A},
                      'links': {'local': f'/novo/materiais/locais/{a}'}}, busca
-    # O custo: o período (invertido, inválido) e as três somas.
-    com_custo = {'total': 'R$ 1.851,75', 'sem_preco': 1,
-                 'clientes': [['Grupo GL', 'R$ 1.851,75']], 'estados': [['BA', 'R$ 1.851,75']],
+    # O custo: o período e as três somas, cada uma dizendo quando é parcial.
+    com_custo = {'total': parcial, 'sem_preco': 1, 'de_teste': 0,
+                 'clientes': [['Grupo GL', parcial]], 'estados': [['BA', parcial]],
                  'locais': [{'url': f'/novo/materiais/locais/{a}', 'nome': LOCAL_A,
                              'cliente': 'Grupo GL', 'estado': 'BA', 'consumos': 2,
-                             'sem_preco': 1, 'valor': 'R$ 1.851,75'}]}
-    sem_custo = {'total': 'R$ 0,00', 'sem_preco': 0, 'clientes': [], 'estados': [], 'locais': []}
+                             'sem_preco': 1, 'valor': parcial}]}
+    sem_custo = {'total': 'Sem dados', 'sem_preco': 0, 'de_teste': 0, 'clientes': [],
+                 'estados': [], 'locais': []}
+    # Período invertido ou data que não é data: recusado com o motivo.
+    for ruim, trecho in ((f'?de={hoje.isoformat()}&ate=2020-01-01', 'é depois da data final'),
+                         ('?de=xpto&ate=', 'não é uma data válida')):
+        erro = fabrica.ler(c, '/api/v1/materiais/custo' + ruim, 400)['error']
+        assert trecho in erro, ruim
     ano_2020 = date(2020, 1, 1)
     for busca, de, ate, esperado in (
             ('', este, hoje, com_custo),
             (f'?de={hoje.isoformat()}&ate={hoje.isoformat()}', hoje, hoje, com_custo),
-            (f'?de={hoje.isoformat()}&ate=2020-01-01', ano_2020, hoje, com_custo),
-            ('?de=xpto&ate=', este, hoje, com_custo),
             ('?de=2020-01-01&ate=2020-01-31', ano_2020, date(2020, 1, 31), sem_custo)):
         d = fabrica.ler(c, '/api/v1/materiais/custo' + busca)
         assert d == {**esperado, 'de': de.isoformat(), 'ate': ate.isoformat(),
@@ -616,6 +637,10 @@ def test_os_pedidos_trazem_os_dados_da_tela(app_module, cena, auth_client):
     assert (p['local'], p['pessoa']) == (LOCAL_A, 'Encarregada Quatro')
     assert re.match(DIA_HORA, p['criado_em']) and re.match(r'\d\d/\d\d \d\d:\d\d$', p['prazo'])
     assert p['foto'] is None and p['quem_viu'] is None and p['visto_em'] is None
+    # O prazo diz de onde veio e o pedido aberto, quem responde e até quando.
+    assert p['prazo_origem'] == 'Herdado: 48 h — padrão do sistema'
+    assert set(p['acompanhamento']) == {'responsavel', 'previsao', 'proximo_passo'}
+    assert p['acompanhamento']['previsao']['tem'] and p['acompanhamento']['proximo_passo']
     # Atrasado: o selo vermelho e o "· atrasado"; visto: o cinza e quem viu.
     with app_module.app.app_context():
         db.session.get(PedidoInsumo, cena['pedido']).prazo = datetime.utcnow() - timedelta(hours=1)
@@ -629,6 +654,7 @@ def test_os_pedidos_trazem_os_dados_da_tela(app_module, cena, auth_client):
     [p] = fabrica.ler(c, '/api/v1/materiais/pedidos')['pedidos']
     assert p['selo'] == 'visto' and not p['atrasado'] and p['prazo'] is None
     assert p['pode_marcar'] is False and p['status'] == 'visto'
+    assert p['prazo_origem'] is None and p['acompanhamento'] is None
     assert p['situacao_rotulo'] == 'Visto pelo gestor'
     assert p['quem_viu'] == 'Administrador' and re.match(DIA_HORA, p['visto_em'])
     assert (p['local'], p['pessoa']) == (LOCAL_A, 'Encarregada Quatro')
@@ -670,12 +696,12 @@ def test_funcionarios_e_postos(app_module, cena, auth_client):
     # As recusas: sem nome; matrícula repetida no local.
     _recusado(c, criar, {'nome': ''}, 'Informe o nome do funcionário.', volta, json=True)
     _recusado(c, editar, {'nome': 'João', 'matricula': '123'},
-              f'A matrícula 123 já é de Ana {SEGREDO} neste local.', volta)
+              f'A matrícula 123 já é de Ana {SEGREDO} nesta operação.', volta)
     # O login que já é de outro funcionário (a Ana) e o que não atende o local.
     _recusado(c, editar, {'nome': 'João', 'user_id': str(cena['enc'])},
               f'Este login já está ligado a Ana {SEGREDO} ({LOCAL_A}).', volta)
     _recusado(c, editar, {'nome': 'João', 'user_id': '999999'},
-              'O login escolhido não atende este local.', volta)
+              'O login escolhido não atende esta operação.', volta)
     # Nenhuma recusa gravou; o login que serve (a supervisora) é aceito.
     assert _func(app_module, 'João')[1] == (a, 'Porteiro', '78', None, False)
     _feito(c, editar, {'nome': 'João', 'funcao': 'Porteiro', 'matricula': '78',
@@ -702,7 +728,7 @@ def test_funcionarios_e_postos(app_module, cena, auth_client):
                          'Dê um nome ao posto (ex.: Limpeza 2º andar — manhã).'),
                         ({**posto('Y'), 'hora_inicio': 'xx'}, 'Início: use o formato 07:00.'),
                         (posto('Limpeza 2º andar — manhã'),
-                         'Já existe um posto com este nome neste local.')):
+                         'Já existe um posto com este nome nesta operação.')):
         _recusado(c, criar, ruim, frase, volta, json=True)
     assert c.post('/api/v1/equipes/postos/999999', data={'ativo': '1'}).status_code == 404
     with app_module.app.app_context():
@@ -746,7 +772,7 @@ def test_a_escala(app_module, cena, auth_client):
             ({**form, 'data_fim': (hoje - timedelta(days=3)).isoformat()},
              'O fim da escala é antes do começo.'),
             ({**form, 'posto_id': str(cena['posto_parado'])},
-             'Escolha um posto ativo deste local.')):
+             'Escolha um posto ativo desta operação.')):
         _recusado(c, criar, ruim, frase, volta)
     assert escalas() == [(eid, retrato)]
     # Encerrar (e a data que não é data, recusada sem gravar).
@@ -770,7 +796,7 @@ def test_as_visitas(app_module, cena, auth_client):
     form = lambda nome: {'nome': nome, 'modelo_id': str(cena['modelo']), 'intervalo_dias': '14',  # noqa: E731
                          'proxima_em': proxima.isoformat(), 'supervisor_id': str(cena['sup'])}
     _feito(c, criar, form('Qualidade'),
-           'Visita programada. Ela abre sozinha na data e avisa quem faz.', volta)
+           'Visita programada. Ela abre sozinha na data e avisa Supervisora Quatro.', volta)
 
     def retrato(nome):
         with app_module.app.app_context():
@@ -781,7 +807,7 @@ def test_as_visitas(app_module, cena, auth_client):
     assert x == (a, cena['modelo'], 14, proxima, cena['sup'], True)
     editar = f'/api/v1/visitas/programadas/{p}'
     _feito(c, editar, {**form('Qualidade'), 'intervalo_dias': '21', 'supervisor_id': ''},
-           'Programação atualizada.', volta)
+           'Programação atualizada. Ela abre sozinha na data e avisa Supervisora Quatro.', volta)
     desativada = 'Programação desativada: não abre mais visitas (o histórico fica).'
     for ativo, recado in (('0', desativada), ('1', 'Programação reativada.'), ('0', desativada)):
         _feito(c, editar, {'ativo': ativo}, recado, volta, json=True)
@@ -791,7 +817,7 @@ def test_as_visitas(app_module, cena, auth_client):
                          'Dê um nome à visita (ex.: Visita semanal de qualidade).'),
                         ({**form('Y'), 'intervalo_dias': '0'}, 'A cada quantos dias: de 1 a 365.'),
                         ({**form('Z'), 'modelo_id': '999999'},
-                         'Escolha um checklist publicado deste local.')):
+                         'Escolha um checklist publicado desta operação.')):
         _recusado(c, criar, ruim, frase, volta, json=True)
     with app_module.app.app_context():
         assert VisitaProgramada.query.filter_by(client_id=a).count() == 3
@@ -837,9 +863,9 @@ def test_o_catalogo_e_o_estoque(app_module, cena, auth_client):
     estoque = f'/novo/materiais/locais/{a}'
     movimento = f'/api/v1/materiais/locais/{a}/movimento'
     for tipo, q, motivo, recado in (
-            ('entrada', '10', '', 'Entrada: 10 kg de Sabão. Saldo agora: 10.'),
-            ('saida', '2', 'Quebrou', 'Saída (perda, devolução): 2 kg de Sabão. Saldo agora: 8.'),
-            ('ajuste', '-1', 'Inventário', 'Ajuste de inventário: 1 kg de Sabão. Saldo agora: 7.')):
+            ('entrada', '10', '', 'Entrada: 10 kg de Sabão. Saldo agora: 10 kg.'),
+            ('saida', '2', 'Quebrou', 'Saída (perda, devolução): 2 kg de Sabão. Saldo agora: 8 kg.'),
+            ('ajuste', '-1', 'Inventário', 'Ajuste de inventário: 1 kg de Sabão. Saldo agora: 7 kg.')):
         _feito(c, movimento, {'tipo': tipo, 'material_id': str(m), 'quantidade': q,
                               'motivo': motivo}, recado, estoque)
     # O consumo do local (o mesmo formulário do estoque, sem voltar ao chamado).
@@ -849,8 +875,8 @@ def test_o_catalogo_e_o_estoque(app_module, cena, auth_client):
            'Consumo registrado: 1,5 kg de Sabão.', estoque)
     # As recusas: o tipo, o motivo que falta, o saldo que não dá, o material
     # que não existe.
-    falta = ('Saldo insuficiente: há 5,5 kg de Sabão neste local. Peça reposição — ou o gestor '
-             'do contrato autoriza o saldo negativo.')
+    falta = ('Saldo insuficiente: há 5,5 kg de Sabão nesta operação. Peça reposição — ou a gestão '
+             'da operação autoriza o saldo negativo.')
     for ruim, frase in (
             ({'tipo': 'consumo', 'material_id': str(m), 'quantidade': '1'},
              'Escolha entrada, saída ou ajuste.'),

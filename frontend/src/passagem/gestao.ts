@@ -55,8 +55,10 @@ export function idade(dias: number, horas: number): string {
 }
 
 /** "0 dia(s)" para a pendência aberta hoje lia como erro (``parada``). */
-export function parada(dias: number): string {
-  return dias ? 'há ' + plural(dias, 'dia', 'dias') : 'hoje';
+export function parada(dias: number, desde?: string | null): string {
+  if (dias) return 'há ' + plural(dias, 'dia', 'dias');
+  // Menos de 24h não é sempre "hoje": a aberta ontem à noite é "desde ontem".
+  return !desde || desde === 'hoje' ? 'hoje' : 'desde ' + desde;
 }
 
 /** O resumo do filtro recolhido: o recorte que se está vendo, sem abrir. */
@@ -88,12 +90,12 @@ export function bloqueioDaTarefa(temModelo: boolean, temTurno: boolean, podeConf
   if (!temModelo) {
     return 'Este contrato ainda não tem um modelo de passagem. Sem o modelo não dá para atribuir tarefa a um turno: ' +
       (podeConfigurar ? 'cadastre o modelo de passagem em Configurar e volte aqui.'
-        : 'peça ao gestor do local ou ao administrador para cadastrar o modelo de passagem.');
+        : 'peça ao gestor da operação ou ao administrador para cadastrar o modelo de passagem.');
   }
   if (!temTurno) {
     return 'Este modelo de passagem ainda não tem turno cadastrado. Sem o turno não dá para atribuir a tarefa: ' +
       (podeConfigurar ? 'cadastre os turnos do modelo em Configurar e volte aqui.'
-        : 'peça ao gestor do local ou ao administrador para cadastrar os turnos no modelo de passagem.');
+        : 'peça ao gestor da operação ou ao administrador para cadastrar os turnos no modelo de passagem.');
   }
   return null;
 }

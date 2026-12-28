@@ -88,10 +88,14 @@ def do_ano(local_id, ano):
 
 
 def cadastrar(local, dados, autor):
-    from datetime import datetime
+    from facilities import tempo
+    # A data que não é data é recusada com o motivo e o que fazer
+    # (``tempo.ler_dia``); sem data, a tela pede a data.
     try:
-        dia = datetime.strptime((dados.get('data') or '').strip(), '%Y-%m-%d').date()
-    except ValueError:
+        dia = tempo.ler_dia(dados.get('data'), 'A data do feriado')
+    except tempo.DataInvalida as erro:
+        raise FeriadoInvalido(str(erro))
+    if dia is None:
         raise FeriadoInvalido('Escolha a data do feriado.')
     nome = (dados.get('nome') or '').strip()[:80]
     if not nome:
@@ -100,7 +104,7 @@ def cadastrar(local, dados, autor):
         raise FeriadoInvalido(f'{dia.strftime("%d/%m/%Y")} já é feriado nacional '
                               f'({nacionais(dia.year)[dia]}).')
     if Feriado.query.filter_by(client_id=local.id, data=dia).first() is not None:
-        raise FeriadoInvalido(f'{dia.strftime("%d/%m/%Y")} já está cadastrado neste local.')
+        raise FeriadoInvalido(f'{dia.strftime("%d/%m/%Y")} já está cadastrado nesta operação.')
     f = Feriado(client_id=local.id, data=dia, nome=nome, criado_por=getattr(autor, 'id', None))
     db.session.add(f)
     db.session.flush()
@@ -111,6 +115,6 @@ def remover(local, fid):
     """O feriado cadastrado por engano sai (é configuração, não histórico)."""
     f = db.session.get(Feriado, fid)
     if f is None or f.client_id != local.id:
-        raise FeriadoInvalido('Feriado não encontrado neste local.')
+        raise FeriadoInvalido('Feriado não encontrado nesta operação.')
     db.session.delete(f)
     return f

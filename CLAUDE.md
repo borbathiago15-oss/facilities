@@ -19,7 +19,26 @@ do Trino Intelligence. Repositório: borbathiago15-oss/facilities (privado).
 - **Nomes internos herdados do Trino** (`diario_operacional`, `client_id`,
   `master`/`pleno`): não renomear. Eles permitem trazer correções da Passagem
   do Trino Intelligence para cá. Na tela, a língua é a do Facilities
-  ("contrato", "gestor", "técnico").
+  ("gestor", "técnico") e a hierarquia é **Cliente › Contrato › Operação**
+  (decisão do dono, 27/12/2026): *cliente* é quem contrata (`contratantes`);
+  *contrato* agrupa as operações do cliente (`contratos`); *operação* é a
+  frente de serviço dentro do contrato — o registro `clients` ("Armazém 1",
+  "Swap"), que a tela já chamou de "local". "Local" fica só para o lugar
+  físico ("Onde?", "Leia o QR do local").
+- **Um jeito só de escrever**: nome de setor/ambiente/área/operação sai de
+  `facilities/nomes.py` (no React, `frontend/src/nomes.ts`) — nunca montado à
+  mão com " · "; contagem, plural e "Sem dados" (ausência não é zero) saem de
+  `facilities/textos.py` / `frontend/src/textos.ts`; "hoje/ontem/amanhã" saem
+  de `tempo.dia_relativo` / `frontend/src/datas.ts`.
+- **Regras com uma fonte só** (27/12/2026): o responsável que a tela mostra
+  em atraso, cobrança e chamado sai de `facilities/responsavel.py` (quem está
+  na rota da operação no dia; sem ele, o encarregado; sem os dois, "Não
+  atribuído" com motivo e ação — a gestão acompanha, não é quem resolve);
+  cliente/operação de teste ficam fora dos indicadores por
+  `facilities/de_teste.py`; data vinda da tela é lida por `tempo.ler_dia` /
+  `ler_mes` / `ler_ano` (inválida é recusada, nunca vira hoje); arquivo vazio
+  não é guardado (`core/anexos.exigir_conteudo`); lista longa tem busca
+  (`frontend/src/Busca.tsx`).
 - Grava-se em UTC, exibe-se em Brasília (`facilities/tempo.py`,
   filtro `hora_local`).
 - Textos de tela em português claro, para quem está no posto — não para quem

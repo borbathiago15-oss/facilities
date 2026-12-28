@@ -277,7 +277,7 @@ def _nav_do_servidor(c):
 
 
 def test_menu_lateral_agrupa_os_modulos_e_marca_o_aberto(app_module, auth_client):
-    """O menu lateral (padrão do Trino Intelligence): grupos Hoje, Operação,
+    """O menu lateral (padrão do Trino Intelligence): grupos Hoje, Dia a dia,
     Recursos, Cadastros (pedido do dono, 19/10/2026) e Configuração; o módulo
     aberto marcado (e o grupo dele aberto). A casca das telas o recebe pelo
     ``/api/v1/eu``: os grupos, os itens e a regra que acende cada um."""
@@ -286,12 +286,12 @@ def test_menu_lateral_agrupa_os_modulos_e_marca_o_aberto(app_module, auth_client
     eu = fabrica.ler(auth_client, '/api/v1/eu')
     menu = eu['menu']
     titulos = [g['titulo'] for g in menu]
-    for grupo in ('Hoje', 'Operação', 'Recursos', 'Cadastros', 'Configuração'):
+    for grupo in ('Hoje', 'Dia a dia', 'Recursos', 'Cadastros', 'Configuração'):
         assert grupo in titulos, grupo
     itens = {i['rotulo']: i for g in menu for i in g['itens']}
     for modulo in ('Início', 'Painel', 'Demandas', 'Chamados', 'Passagem de turno',
-                   'Rotina dos locais', 'Materiais e estoque', 'Estrutura e QR dos locais',
-                   'Locais', 'Pessoas e acessos'):
+                   'Rotina das operações', 'Materiais e estoque', 'Estrutura e QR das operações',
+                   'Operações', 'Pessoas e acessos'):
         assert modulo in itens, modulo
     # O módulo aberto: a casca sabe de que tela é o endereço (``telas``) e
     # acende o item pela regra dele (``acende_em``), a de ``core/menu.py``.
@@ -303,16 +303,16 @@ def test_menu_lateral_agrupa_os_modulos_e_marca_o_aberto(app_module, auth_client
     with app_module.app.test_request_context('/'):
         na_tela = montar(User.query.filter_by(email=ADMIN_EMAIL).one(), tela)
     assert [i['rotulo'] for g in na_tela for i in g['itens'] if i['ativo']] == ['Chamados']
-    operacao = next(g for g in na_tela if g['titulo'] == 'Operação')
+    operacao = next(g for g in na_tela if g['titulo'] == 'Dia a dia')
     assert operacao['aberto'] and not operacao['fixo']
     assert [g['titulo'] for g in na_tela] == titulos
     # As páginas que ficaram no servidor desenham o mesmo menu (``_menu.html``).
     nav = _nav_do_servidor(auth_client)
-    for grupo in ('Hoje', 'Operação', 'Recursos', 'Cadastros', 'Configuração'):
+    for grupo in ('Hoje', 'Dia a dia', 'Recursos', 'Cadastros', 'Configuração'):
         assert f'>{grupo}<' in nav
     assert re.findall(r'<span>([^<]+)</span>', nav) == [i['rotulo'] for g in menu
                                                         for i in g['itens']]
-    assert re.search(r'<details class="fc-lat-grupo" open>\s*<summary[^>]*>Operação', nav)
+    assert re.search(r'<details class="fc-lat-grupo" open>\s*<summary[^>]*>Dia a dia', nav)
 
 
 def test_menu_do_encarregado_so_mostra_o_que_ele_abre(app_module):
@@ -321,8 +321,8 @@ def test_menu_do_encarregado_so_mostra_o_que_ele_abre(app_module):
     c = fabrica.entrar(app_module, 'menu.enc@trino.com')
     rotulos = [i['rotulo'] for g in fabrica.ler(c, '/api/v1/eu')['menu'] for i in g['itens']]
     assert 'Chamados' in rotulos and 'Passagem de turno' in rotulos
-    for escondido in ('Painel', 'Rotina dos locais', 'Materiais e estoque',
-                      'Estrutura e QR dos locais', 'Pessoas e acessos'):
+    for escondido in ('Painel', 'Rotina das operações', 'Materiais e estoque',
+                      'Estrutura e QR das operações', 'Pessoas e acessos'):
         assert escondido not in rotulos, escondido
     # O menu das páginas que ficaram no servidor: os mesmos itens.
     nav = _nav_do_servidor(c)

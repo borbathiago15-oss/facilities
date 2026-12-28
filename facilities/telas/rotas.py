@@ -26,6 +26,7 @@ fotos e as referências) continuam no servidor. Sem cópia no aparelho.
 from flask import request, url_for
 from flask_login import login_required
 
+from facilities import nomes
 from facilities.rotas import ocorrencias as ocorrencias_do_publico
 from facilities.rotas import publico
 from facilities.rotas import telas as rt
@@ -216,7 +217,11 @@ def api_rotas_local(cid):
                      'copia': bool(m.origem_id)} for m in c['modelos']],
         'biblioteca': [{'id': b.id, 'nome': b.nome} for b in c['biblioteca']],
         'rotas': [{'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
-                   'fim': _hm(r.hora_fim), 'atividades': len(r.itens),
+                   'fim': _hm(r.hora_fim),
+                   # Só as atividades que contam: a linha ativa, de área ativa
+                   # (``servico.itens_ativos``) — a tirada da rota e a de área
+                   # excluída não entram no número.
+                   'atividades': len(rt.servico.itens_ativos(r)),
                    'ativa': bool(r.is_active),
                    # Linhas com checklist divergente do ponto (estresse 4).
                    'divergentes': c['divergentes'].get(r.id, 0)} for r in c['rotas']],
@@ -417,6 +422,11 @@ def _origem(c, modelo):
 def api_rotas_rota(rid):
     c = rt.contexto_rota(rid)
     r, dias = c['rota'], c['dias']
+    # O que cada linha diz sobre HOJE (``servico.hoje_dos_itens``): as horas
+    # que a agenda gera de verdade hoje ou, fora do dia da rota, no feriado,
+    # com a rota desativada ou a área excluída, por que não roda e quando é a
+    # próxima — a tela não escreve "hoje" para o que não é de hoje.
+    hoje_de = c['hoje_dos_itens']
     return _sem_cache({
         'rota': {'id': r.id, 'nome': r.nome, 'turno': r.turno, 'inicio': _hm(r.hora_inicio),
                  'fim': _hm(r.hora_fim), 'intervalo_inicio': _hm(r.intervalo_inicio),
@@ -429,12 +439,18 @@ def api_rotas_rota(rid):
                  'local': {'id': r.client_id, 'nome': r.local.name}},
         'itens': [{
             'id': it.id, 'ativo': bool(it.is_active), 'ponto_id': it.ponto_id,
-            'ponto': f'{it.ponto.ambiente.nome} · {it.ponto.nome}', 'modelo_id': it.modelo_id,
+            'ponto': nomes.onde(it.ponto), 'modelo_id': it.modelo_id,
             'modelo': it.modelo.nome, 'ordem': it.ordem, 'horarios': it.horarios or '',
             'frequencia_min': it.frequencia_min, 'tempo_previsto_min': it.tempo_previsto_min,
             'dias_semana': it.dias_semana or '',
             'horarios_por_dia': [[dias.get(d, d), hs] for d, hs in it.horarios_por_dia_dict.items()],
-            'hoje': [h.strftime('%H:%M') for h in c['horarios'](it)],
+            # ``hoje``: as horas de hoje (vazio quando não roda hoje);
+            # ``hoje_texto``: a frase pronta ("hoje: 07:00, 09:00" ou "não
+            # roda hoje (sábado não é dia desta rota) · próxima: seg 29/12 às
+            # 07:00"); ``area_ativa``: a área (o ponto com QR) continua em uso.
+            'hoje': hoje_de[it.id]['horas'], 'roda_hoje': hoje_de[it.id]['roda_hoje'],
+            'hoje_texto': hoje_de[it.id]['texto'],
+            'area_ativa': rt.servico.area_ativa(it.ponto),
             # Teste de estresse 4: ``None`` ou o checklist LEGADO divergente —
             # o que a linha tem, o que o ponto pede e a frase da tela.
             'divergencia': c['divergencias'].get(it.id),
@@ -449,6 +465,10 @@ def api_rotas_rota(rid):
         'modelos': [{'id': m.id, 'nome': m.nome, 'origem': _origem(c, m)} for m in c['modelos']],
         'checklist_automatico': c['automatico'],
         'pessoas': [{'id': p.id, 'nome': p.name, 'perfil': p.perfil_rotulo} for p in c['pessoas']],
+        # Sem ninguém para escalar, a tela diz por quê e o que fazer no lugar
+        # do seletor vazio (a mesma frase da recusa do servidor); com gente,
+        # ``None``.
+        'sem_quem_escalar': None if c['pessoas'] else c['sem_quem_escalar'],
         'escalas': [{'id': e.id, 'nome': e.pessoa.name, 'dias_semana': e.dias_semana or '',
                      'desde': e.data_inicio.strftime('%d/%m/%Y'),
                      'ate': e.data_fim.strftime('%d/%m/%Y') if e.data_fim else None}
@@ -457,8 +477,10 @@ def api_rotas_rota(rid):
         'dias': _dias(dias),
         'hoje': c['hoje'],
         # Teste 360-3: as tarefas de hoje que já estão na agenda ou, sem
-        # nenhuma, por quê e quando é a primeira.
-        'agenda': {'texto': c['agenda']['texto'], 'tem_hoje': bool(c['agenda']['horas'])},
+        # nenhuma, por quê e quando é a primeira. ``tem_hoje`` é da regra
+        # (``servico.agenda_de_hoje``): a rota desativada não tem "tarefas de
+        # hoje", mesmo com o que sobrou no acompanhamento do dia.
+        'agenda': {'texto': c['agenda']['texto'], 'tem_hoje': bool(c['agenda']['tem_hoje'])},
         'links': {'estrutura': nova(url_for('cadastros.local', cid=r.client_id))},
     })
 

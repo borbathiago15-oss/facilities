@@ -26,6 +26,7 @@ antiga). As telas da gestão não têm cópia no aparelho (sw.js).
 from flask import abort, current_app, get_flashed_messages, jsonify, request, url_for
 from flask_login import current_user, login_required
 
+from facilities import de_teste, nomes
 from facilities.core.acesso import module_required, permissao_requerida
 from facilities.passagem import rotas as passagem
 from facilities.telas import _casca, api, bp
@@ -51,6 +52,15 @@ def _anexo(a, quem_anexou=None):
     return {'id': a.id, 'nome': a.nome or '', 'mime': a.mime or '',
             'url': url_for('diario_operacional.baixar_anexo', anexo_id=a.id),
             'anexado_por': (quem_anexou or {}).get(a.uploaded_by)}
+
+
+def _selo_de_teste(operacoes, client_id):
+    """O selo "Teste — fora dos indicadores" quando a operação da tela é de
+    teste ou de estresse (``facilities/de_teste.py``); senão None. A tela da
+    própria operação continua funcionando — só avisa que os números dela não
+    entram nos indicadores da casa."""
+    operacao = next((x for x in operacoes if x.id == client_id), None)
+    return de_teste.ROTULO if de_teste.e_de_teste(operacao) else None
 
 
 def _sem_cache(dados):
@@ -112,6 +122,8 @@ def dados_do_turno(c):
             'descricao': p['descricao'], 'origem_turno': p['origem_turno'],
             'origem_data': _dia(p['origem_data']), 'horas': p['horas'], 'dias': p['dias'],
             'vencida': p['vencida'], 'alta': p['alta'], 'passagens': p['passagens'],
+            # Quem resolve, até quando e o que acontece agora (nunca em branco).
+            'acompanhamento': p.get('acompanhamento'),
             'ultima_tentativa': ({'texto': p['ultima_tentativa']['texto'],
                                   'quem': p['ultima_tentativa']['quem'],
                                   'quando': _hora(p['ultima_tentativa']['quando'],
@@ -121,6 +133,7 @@ def dados_do_turno(c):
         # Teste de estresse: quem pode configurar ganha, na tela bloqueada
         # (local sem modelo), o botão do modelo padrão e o link de Configurar.
         'pode_configurar': u.pode('diario_config'),
+        'selo_de_teste': _selo_de_teste(c['clients'], c['client_id']),
         'links': {
             'painel': nova('', client_id=c['client_id']),
             'trocar_contrato': nova('turno') + '?client_id=',
@@ -160,6 +173,12 @@ def dados_da_leitura(c):
                   'encerrado_em': _hora(t.submitted_at) if t.submitted_at else None},
         'cliente': c['cliente'].name if c['cliente'] else None,
         'configuracao': c['configuracao'].nome if c['configuracao'] else None,
+        # O "onde" da passagem numa linha só, sem repetir nome (operação ·
+        # área · modelo): "Limpeza · Limpeza — rotina do turno" sai uma vez.
+        'onde': nomes.juntar(c['cliente'].name if c['cliente'] else None,
+                             passagem.nome_da_area_do_modelo(c['configuracao']),
+                             c['configuracao'].nome if c['configuracao'] else None),
+        'selo_de_teste': de_teste.ROTULO if de_teste.e_de_teste(c['cliente']) else None,
         'autor': c['autor'].name if c['autor'] else None,
         'no_aparelho': no_aparelho,
         'congelada': c['congelada'],
@@ -262,7 +281,11 @@ def dados_do_painel(c):
                            'turno': d['quando_ocorrencias'].get(o.id, {}).get('turno')},
                 'chamado': ({'id': chamados[o.id].id, 'numero': chamados[o.id].numero,
                              'status_rotulo': chamados[o.id].status_rotulo,
-                             'url': f'/novo/chamados/{chamados[o.id].id}'}
+                             'url': f'/novo/chamados/{chamados[o.id].id}',
+                             # Com quem está, para quando e o próximo passo
+                             # (None quando o chamado já saiu da fila).
+                             'acompanhamento': passagem.acompanhamento_do_chamado(
+                                 chamados[o.id])}
                             if o.id in chamados else None),
             } for o in d['ocorrencias']],
             'criticas': [{
@@ -271,9 +294,13 @@ def dados_do_painel(c):
                 'prioridade': x['pendencia'].prioridade or '',
                 'alta': x['alta'], 'vencida': x['vencida'],
                 'horas': x['horas'], 'dias': x['dias'],
+                'acompanhamento': x.get('acompanhamento'),
             } for x in d['criticas']],
         }
     cid = c['client_id']
+    # Quem pode ser o responsável de uma pendência nova (só a gestão cria).
+    # Lista vazia = ação bloqueada na tela, com ``sem_quem_assuma``.
+    pessoas = passagem.pessoas_para_pendencia(cid) if (cid and u.e_gestao()) else []
     return {
         'clients': [{'id': x.id, 'nome': x.name} for x in c['clients']],
         'client_id': cid,
@@ -290,6 +317,8 @@ def dados_do_painel(c):
         'pode_ver_chamado': c['pode_ver_chamado'],
         # As duas perguntas que a tela antiga faz ao ``current_user``.
         'e_gestao': u.e_gestao(), 'pode_configurar': u.pode('diario_config'),
+        'pessoas': pessoas, 'sem_quem_assuma': passagem.MSG_SEM_QUEM_ASSUMA,
+        'selo_de_teste': _selo_de_teste(c['clients'], cid),
         'nome_do_sistema': current_app.jinja_env.globals.get('NOME_DO_SISTEMA', ''),
         'links': {
             'nova_passagem': nova('turno', client_id=cid),
@@ -327,6 +356,7 @@ def dados_do_relatorio(c):
 
     return {
         'cliente': {'id': cliente.id, 'nome': cliente.name},
+        'selo_de_teste': de_teste.ROTULO if de_teste.e_de_teste(cliente) else None,
         'meses': [[n, nome] for n, nome in c['meses']], 'anos': c['anos'],
         'mes': c['mes'], 'ano': c['ano'],
         'areas': c['areas'], 'area_sel': c['area_sel'], 'todas_as_areas': c['todas_as_areas'],
@@ -338,6 +368,11 @@ def dados_do_relatorio(c):
             'inicio': _dia(rel['inicio'], '%d/%m/%Y'),
             'fim_apurado': _dia(rel['fim_apurado'], '%d/%m/%Y'),
             'em_andamento': rel['em_andamento'],
+            # Só é "consolidado" depois do último dia da competência.
+            'fechado': rel['fechado'],
+            # As frases do scorecard: as mesmas do PDF.
+            'textos': rel['textos'],
+            'onde': nomes.juntar(cliente.name, rel['area']),
             'turnos': {'total': rel['turnos']['total'],
                        'por_turno': [[n, q] for n, q in rel['turnos']['por_turno']]},
             'aderencia': {**_faixa(rel['aderencia']), 'meta': _pct(rel['aderencia']['meta'])},
@@ -356,6 +391,10 @@ def dados_do_relatorio(c):
                     'prioridade': x['p'].prioridade or '', 'descricao': x['p'].descricao or '',
                     'anterior': x['anterior'], 'ultima_tentativa': x['ultima_tentativa'],
                     'turno': x['turno'], 'passagens': x['passagens'], 'dias': x['dias'],
+                    # "hoje"/"ontem" só quando É hoje/ontem em Brasília.
+                    'desde': x['desde'], 'aberta_em': _dia(x['aberta_em'], '%d/%m/%Y'),
+                    'parada': x['parada'],
+                    'acompanhamento': x['acompanhamento'],
                 } for x in pend['lista_em_aberto']],
             },
             'ocorrencias': {
@@ -384,7 +423,7 @@ def api_passagem_relatorio_mensal():
     """O fechamento do mês: o mesmo ``contexto_relatorio_mensal`` da tela
     antiga (sem contrato, 400; contrato de fora, 403; competência fora da
     régua, 400 — antes de qualquer consulta). O 400 sai em JSON, com a
-    mesma frase da antiga ("Informe o contrato", "Competência inválida")."""
+    mesma frase da antiga ("Escolha a operação", "Competência inválida")."""
     from werkzeug.exceptions import BadRequest
     try:
         c = passagem.contexto_relatorio_mensal()
@@ -399,6 +438,7 @@ def dados_da_configuracao(c):
     return {
         'clients': [{'id': x.id, 'nome': x.name} for x in c['clients']],
         'client_id': cid,
+        'selo_de_teste': _selo_de_teste(c['clients'], cid),
         'configs': c['configs'],
         'areas': c['areas'],
         # A chave do JSON é texto: ``{"7": 3}``.

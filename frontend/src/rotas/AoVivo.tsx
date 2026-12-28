@@ -167,7 +167,7 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
     <div data-tela-pronta="rotas-ao-vivo">
       <Migalhas itens={[['Rotas', '/novo/rotas/'], ['Rotas ao vivo', null]]} />
       <h1 className="fc-titulo">Rotas ao vivo</h1>
-      <p className="fc-sub">As rotas de hoje ({dados.data_br}), agora: quem está em rota, o que já foi feito, o que falta, o que atrasou e o que saiu do combinado — por cliente, local e turno. O turno que começou ontem e virou a noite fica aqui até o fim do dia: a madrugada dele conta em hoje. A parada da madrugada e a do turno que vira a noite aparecem com a data completa (dia/mês/ano) junto da hora.</p>
+      <p className="fc-sub">As rotas de hoje ({dados.data_br}), agora: quem está em rota, o que já foi feito, o que falta, o que atrasou e o que saiu do combinado — por cliente, operação e turno. O turno que começou ontem e virou a noite fica aqui até o fim do dia: a madrugada dele conta em hoje. A parada da madrugada e a do turno que vira a noite aparecem com a data completa (dia/mês/ano) junto da hora.</p>
       <div className="d-flex flex-wrap gap-2 align-items-center mb-3">
         <button className="btn btn-outline-primary btn-sm" type="button" onClick={aoAtualizar} disabled={atualizando || !aoAtualizar}>
           <i className="bi bi-arrow-clockwise" aria-hidden="true"></i> {atualizando ? 'Atualizando…' : 'Atualizar agora'}
@@ -193,10 +193,10 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
           </select>
         </div>
         <div className="col-sm-4">
-          <label className="form-label small fw-semibold" htmlFor="rv-local">Local</label>
+          <label className="form-label small fw-semibold" htmlFor="rv-local">Operação</label>
           <select className="form-select" id="rv-local" value={dados.local === null ? '' : String(dados.local)}
             onChange={(ev) => navegar(enderecoAoVivo({ ...filtro, local: ev.target.value === '' ? null : Number(ev.target.value) }))}>
-            <option value="">{dados.cliente === null ? 'Todos os locais' : 'Todos os locais deste cliente'}</option>
+            <option value="">{dados.cliente === null ? 'Todas as operações' : 'Todas as operações deste cliente'}</option>
             {dados.locais.map((l) => <option value={l.id} key={l.id}>{l.nome}</option>)}
           </select>
         </div>
@@ -225,7 +225,7 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
 
       {semNada && (
         <div className="fc-cartao fc-vazio" data-testid="sem-rota-hoje">
-          {dados.turno ? `Nenhuma rota do turno "${dados.turno}" hoje nestes locais.` : 'Nenhuma rota com parada hoje nestes locais.'}
+          {dados.turno ? `Nenhuma rota do turno "${dados.turno}" hoje nestas operações.` : 'Nenhuma rota com parada hoje nestas operações.'}
         </div>)}
 
       {dados.grupos.map((g) => (
@@ -235,7 +235,7 @@ export function AoVivo({ dados, atualizando, aoAtualizar, falhou }: {
             <section className="fc-cartao mb-3" aria-labelledby={`rv-loc-${l.id}`} key={l.id} data-testid={`local-${l.id}`}>
               <div className="d-flex flex-wrap gap-2 align-items-baseline justify-content-between rv-local-topo">
                 <h3 className="h5 fw-bold mb-1" id={`rv-loc-${l.id}`}>{l.nome}</h3>{' '}
-                <Ir className="small" href={l.url_dia}><i className="bi bi-calendar-check" aria-hidden="true"></i> Ver o dia deste local, parada por parada</Ir>
+                <Ir className="small" href={l.url_dia}><i className="bi bi-calendar-check" aria-hidden="true"></i> Ver o dia desta operação, parada por parada</Ir>
               </div>
               {/* O que está atrasado agora no local, pela conta única: as
                   paradas daqui e as demandas com o prazo vencido (teste de

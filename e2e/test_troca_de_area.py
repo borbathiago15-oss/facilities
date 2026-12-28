@@ -36,7 +36,7 @@ def test_ir_para_outra_area_adianta_a_da_rota(servidor, navegador, perfil, campo
         pg.wait_for_selector('.fc-exec-sub')
         assert 'adiantada: Pedido do cliente' in pg.locator('.fc-exec-sub').inner_text()
         _feito_e_pronto(pg, 'Balcão limpo?')
-        pg.wait_for_selector('text=Pronto. Recepção feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Recepção. Registro feito às', timeout=15000)
         assert pg.evaluate('document.documentElement.scrollWidth') <= pg.viewport_size['width']
         linhas = servidor['sql'](
             "SELECT t.status, e.motivo_troca FROM execucoes e JOIN tarefas_dia t "
@@ -54,13 +54,13 @@ def test_area_fora_da_rota_abre_o_escopo(servidor, navegador, perfil, campo):
         pg = ctx.new_page()
         entrar(pg, base, 'tito@e2e.test')
         abrir(pg, base + campo + '/turno?ponto=' + QR_SALA)
-        pg.wait_for_selector('text=Nenhuma tarefa de rota aqui hoje.')
+        pg.wait_for_selector('text=Nenhuma tarefa da rota aqui hoje.')
         pg.get_by_role('button', name='Limpar esta área fora da rota').click()
         pg.get_by_role('button', name='Área mais suja, precisa adiantar').click()
         sub = pg.locator('.fc-exec-sub').inner_text()
         assert 'Limpeza da sala' in sub and 'fora da rota' in sub and 'Área mais suja' in sub
         _feito_e_pronto(pg, 'Mesa limpa?')
-        pg.wait_for_selector('text=Pronto.', timeout=15000)
+        pg.wait_for_selector('text=Registro feito às', timeout=15000)
         linhas = servidor['sql'](
             "SELECT e.extra, e.motivo_troca FROM execucoes e JOIN pontos_inspecao p "
             "ON p.id = e.ponto_id WHERE p.codigo_qr = '%s'" % QR_SALA)

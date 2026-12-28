@@ -19,7 +19,9 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from facilities import tempo
-from facilities.relatorios.cliente import NOTA_DAS_TAREFAS_EM_ABERTO
+from facilities.relatorios.cliente import (
+    NOTA_DAS_TAREFAS_EM_ABERTO, NOTA_DO_PRAZO_DOS_CHAMADOS, NOTA_DO_TEMPO_MEDIO,
+)
 from tests import fabrica
 from tests.test_relatorio_cliente import SETEMBRO, cena  # noqa: F401 (a fixture)
 
@@ -27,8 +29,12 @@ MODULOS = ('facilities.telas.relatorios', 'facilities.telas.integracao')
 MES = '2026-09'
 MESES = ('Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto',
          'Setembro', 'Outubro', 'Novembro', 'Dezembro')
-INDICADORES = ['Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes',
+INDICADORES = ['Aderência à rota', 'Avisos pelo QR no prazo', 'Visitas conformes',
                'Chamados no prazo']
+# Data errada vinda da tela é recusada com o motivo e o que fazer
+# (``tempo.ler_mes`` / ``ler_dia``): nunca vira o mês ou o dia de hoje.
+MES_ERRADO = ('O mês do relatório “xpto” não é um mês válido. Escolha o mês e o ano na lista '
+              'e tente de novo.')
 
 
 def _texto_do_json(r):
@@ -73,9 +79,17 @@ def _envio_antigo_saiu(c, url, **kw):
 
 
 def _mes_que_abre():
-    """O mês que a tela abre quando ninguém escolhe um (ou escolhe errado):
-    o mês ATUAL (era o mês passado até o teste 360-3)."""
+    """O mês que a tela abre quando ninguém escolhe um: o mês ATUAL (era o
+    mês passado até o teste 360-3). Mês errado não abre mês nenhum: é
+    recusado (``MES_ERRADO``)."""
     return tempo.hoje().replace(day=1)
+
+
+def _recusa(c, url, frase):
+    """A data errada: 400 em JSON, com o motivo e o que fazer."""
+    r = c.get(url)
+    assert r.status_code == 400 and r.is_json, (url, r.status_code)
+    assert r.get_json() == {'error': frase}, url
 
 
 def _ym(dia):
@@ -149,7 +163,7 @@ def test_a_porta_perfil_a_perfil(app_module, hosp, papel):
     tudo = base in ('master', 'visualizador')       # o administrador e a diretoria
     a, b = hosp['local'], hosp['hosp']
     nao_le = 'Os relatórios são da supervisão, da gestão e da diretoria.'
-    fora = 'Este contrato não está entre os seus contratos. Se precisa dele, peça ao administrador.'
+    fora = 'Esta operação não está entre as suas operações. Se precisa dela, peça ao administrador.'
     lista = (200, None) if le else (403, nao_le)
     painel = (200, None) if le else (403, 'O painel é da supervisão, da gestão e da diretoria.')
 
@@ -157,11 +171,18 @@ def test_a_porta_perfil_a_perfil(app_module, hosp, papel):
         if not le:
             return 403, nao_le
         return (200, None) if tudo or dele else (403, fora)
+
+    def do_mes_errado(dele):
+        """A porta vem antes da data: quem não entra recebe o 403 de sempre.
+        Quem entra abre a página (a casca) e os DADOS recusam o mês, com o
+        motivo — o mês errado não vira mais o mês de hoje."""
+        codigo, frase = do_local(dele)
+        return (400, MES_ERRADO) if codigo == 200 else (codigo, frase)
     esperado = {
         '/relatorios/': lista,
         '/relatorios/?mes=2026-09': lista,
         f'/relatorios/cliente/{a}/2026-09': do_local(de_a),
-        f'/relatorios/cliente/{a}/xpto': do_local(de_a),
+        f'/relatorios/cliente/{a}/xpto': do_mes_errado(de_a),
         f'/relatorios/cliente/{b}/2026-09': do_local(not de_a),
         # O local que não existe: 404 para quem lê relatórios; 403 para os demais.
         '/relatorios/cliente/999999/2026-09': (404, None) if le else (403, nao_le),
@@ -172,7 +193,10 @@ def test_a_porta_perfil_a_perfil(app_module, hosp, papel):
     for tela, (codigo, frase) in esperado.items():
         r_api, r_nova = c.get('/api/v1' + tela), c.get('/novo' + tela)
         assert r_api.status_code == codigo, (papel, tela, r_api.status_code)
-        assert r_nova.status_code == codigo, (papel, tela, r_nova.status_code)
+        # O mesmo código na página — menos na data errada: a página abre e é
+        # a tela que mostra a recusa dos dados.
+        na_pagina = 200 if frase == MES_ERRADO else codigo
+        assert r_nova.status_code == na_pagina, (papel, tela, r_nova.status_code)
         if codigo != 200:
             assert r_api.is_json and 'Lâmpada' not in _texto_do_json(r_api)
         if frase:
@@ -220,8 +244,13 @@ def test_o_inicio_traz_os_locais_do_mes(app_module, cena, auth_client):  # noqa:
         liberado_em = tempo.fmt(rel.relatorio_do_mes(a, SETEMBRO).liberado_em, '%d/%m %H:%M')
         ids = {nome: fabrica.local(nome).id for nome in CONTRATOS_SEMEADOS}
     atual = _mes_que_abre()
-    # (a busca, o mês que abre): sem mês, ou com um mês errado, o mês ATUAL.
-    for busca, mes in (('', atual), (f'?mes={MES}', SETEMBRO), ('?mes=xpto', atual),
+    hoje = tempo.hoje()
+    # O mês errado é recusado com o motivo: não abre o mês de hoje no lugar.
+    _recusa(c, '/api/v1/relatorios/?mes=xpto', MES_ERRADO)
+    _recusa(c, '/api/v1/relatorios/?mes=2026-13',
+            MES_ERRADO.replace('xpto', '2026-13'))
+    # (a busca, o mês que abre): sem mês, o mês ATUAL.
+    for busca, mes in (('', atual), (f'?mes={MES}', SETEMBRO),
                        ('?mes=2026-08', date(2026, 8, 1))):
         d = fabrica.ler(c, '/api/v1/relatorios/' + busca)
         assert d['mes'] == _ym(mes)
@@ -231,23 +260,53 @@ def test_o_inicio_traz_os_locais_do_mes(app_module, cena, auth_client):  # noqa:
         anterior = mes - timedelta(days=1)
         assert d['em_andamento'] is (mes == atual)
         assert d['nome_do_anterior'] == f'{MESES[anterior.month - 1].lower()} de {anterior.year}'
+        # Depois do mês de hoje não há mês seguinte para abrir.
         assert d['links'] == {
             'anterior': '/novo/relatorios/?mes=' + _ym(mes - timedelta(days=1)),
-            'seguinte': '/novo/relatorios/?mes=' + _ym(mes + timedelta(days=32))}
+            'seguinte': (None if mes == atual
+                         else '/novo/relatorios/?mes=' + _ym(mes + timedelta(days=32)))}
+        # "Mês fechado" só no mês que fechou; o de hoje é parcial, até hoje.
+        fim = (mes + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        if mes == atual:
+            assert d['periodo'] == {
+                'situacao': 'em_aberto',
+                'rotulo': f'Mês em aberto — parcial até hoje ({hoje:%d/%m})',
+                'texto': f'Mês em aberto: os números são parciais, vão até hoje ({hoje:%d/%m}) '
+                         f'e ainda mudam. O mês fecha em {fim:%d/%m/%Y}.'}
+        else:
+            assert d['periodo'] == {
+                'situacao': 'fechado', 'rotulo': 'Mês fechado',
+                'texto': f'Mês fechado: de {mes:%d/%m} a {fim:%d/%m/%Y}.'}
         # Os locais em ordem de nome, com o cliente de cada um; o endereço leva
         # ao relatório daquele local naquele mês. (O administrador vê também
         # os locais que outros testes da rodada deixaram: aqui, os semeados.)
         liberado = mes == SETEMBRO
         assert [x for x in d['locais'] if x['nome'] in ids] == [
-            {'id': ids[nome], 'nome': nome, 'cliente': cliente,
+            # Cliente › Contrato › Operação: o contrato vem quando há; a
+            # operação de teste viria com o selo (aqui, nenhuma).
+            {'id': ids[nome], 'nome': nome, 'cliente': cliente, 'contrato': contrato,
+             'de_teste': None,
              'url': f'/novo/relatorios/cliente/{ids[nome]}/{_ym(mes)}',
              'liberado': liberado and nome == 'Shopping Centro',
              'liberado_em': liberado_em if liberado and nome == 'Shopping Centro' else None}
-            for nome, cliente in (('Condomínio Sul', 'Sem cliente'),
-                                  ('Hospital Norte', 'Sem cliente'),
-                                  ('Shopping Centro', 'Grupo GL'))]
+            for nome, cliente, contrato in (('Condomínio Sul', 'Sem cliente ligado', None),
+                                            ('Hospital Norte', 'Sem cliente ligado', None),
+                                            ('Shopping Centro', 'Grupo GL', 'Grupo GL'))]
         _leva_a_nova(c, '/relatorios/' + busca)
     assert re.fullmatch(r'\d\d/\d\d \d\d:\d\d', liberado_em)
+    # O mês que ainda não começou não tem relatório: a lista vem vazia e a
+    # tela diz por quê (não chama de "em andamento" nem de "fechado").
+    futuro = (atual + timedelta(days=32)).replace(day=1)
+    d = fabrica.ler(c, f'/api/v1/relatorios/?mes={_ym(futuro)}')
+    assert d['locais'] == [] and d['links']['seguinte'] is None
+    assert d['periodo'] == {
+        'situacao': 'futuro', 'rotulo': 'Mês que ainda não começou',
+        'texto': f'{MESES[futuro.month - 1]} de {futuro.year} ainda não começou: o relatório '
+                 f'aparece a partir de {futuro:%d/%m/%Y}.'}
+    # E o relatório desse mês é recusado, com o que fazer.
+    _recusa(c, f"/api/v1/relatorios/cliente/{a}/{_ym(futuro)}",
+            f'{MESES[futuro.month - 1]} de {futuro.year} ainda não começou: o relatório '
+            f'aparece a partir de {futuro:%d/%m/%Y}. Escolha o mês atual ou um mês anterior.')
 
 
 def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
@@ -274,13 +333,23 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
         'rotinas_nota': NOTA_DAS_TAREFAS_EM_ABERTO,
         # Mês fechado: a coluna é "Previstas", sem a do mês inteiro (estresse 3).
         'rotinas_colunas': {'agenda': 'Previstas', 'do_mes': False, 'nota': None},
-        'variacao': 'sem comparação com o mês anterior',
+        # Agosto não tem nota: não há com o que comparar — nem seta.
+        'variacao': 'Variação sobre o mês anterior: Sem dados (falta a nota de um dos dois '
+                    'meses para comparar).',
+        'variacao_sentido': None,
+        # O topo: cada nível com o nome dele (o contrato tem o nome do cliente
+        # e não se repete) e a situação do mês — setembro fechou.
+        'cabecalho': [['Cliente:', 'Grupo GL'], ['Operação:', 'Shopping Centro']],
+        'periodo': {'situacao': 'fechado', 'rotulo': 'Mês fechado',
+                    'texto': 'Mês fechado: de 01/09 a 30/09/2026.'},
+        'de_teste': None,
+        # Sem aviso e sem visita no mês: "Sem dados", não zero nem traço.
         'indicadores': [
             {'chave': 'aderencia', 'rotulo': 'Aderência à rota', 'pct': '50,0%', 'base': '1 de 2'},
-            {'chave': 'ocorrencias', 'rotulo': 'Ocorrências no prazo', 'pct': '—',
-             'base': 'sem movimento'},
-            {'chave': 'visitas', 'rotulo': 'Visitas conformes', 'pct': '—',
-             'base': 'sem movimento'},
+            {'chave': 'ocorrencias', 'rotulo': 'Avisos pelo QR no prazo', 'pct': 'Sem dados',
+             'base': 'nada a medir'},
+            {'chave': 'visitas', 'rotulo': 'Visitas conformes', 'pct': 'Sem dados',
+             'base': 'nada a medir'},
             {'chave': 'chamados', 'rotulo': 'Chamados no prazo', 'pct': '100,0%',
              'base': '1 de 1'}],
         'rotinas': [{'ambiente': 'Banheiro masculino 2º andar', 'previstas': 2, 'no_prazo': 1,
@@ -289,22 +358,38 @@ def _corpo_de_setembro(app_module, cena, elogios):  # noqa: F811
         'chamados': {
             'abertos': 1, 'resolvidos': 1, 'pendentes_no_fim': 0, 'pct_no_prazo': '100,0%',
             'tempo_medio': '24,0 h', 'lista_cortada': False,
+            # A frase do resumo e o que os números medem (as mesmas do PDF).
+            'resumo': '1 aberto no mês · 1 resolvido · 100,0% no prazo (1 de 1 com prazo) · '
+                      'tempo médio de solução 24,0 h · 0 em aberto no fim do mês.',
+            'notas': [NOTA_DO_PRAZO_DOS_CHAMADOS, NOTA_DO_TEMPO_MEDIO],
             'lista': [{'numero': numero, 'titulo': 'Lâmpada queimada', 'categoria': 'Outro',
                        'aberto_em': '10/09 08:00', 'resolvido_em': '11/09 08:00',
-                       'situacao': 'Fechado · no prazo'}]},
-        'ncs': {'total': 1, 'corrigidas': 0, 'itens': [['Piso limpo?', 1]]},
-        'ocorrencias': {'total': 0, 'resolvidas': 0, 'pct_no_prazo': '—', 'tempo_medio': '—'},
+                       'de_antes': False, 'situacao': 'Fechado · no prazo'}]},
+        'ncs': {'total': 1, 'corrigidas': 0, 'itens': [['Piso limpo?', 1]],
+                'resumo': '1 item não conforme nos checklists; nenhum corrigido por chamado '
+                          'ainda.'},
+        'ocorrencias': {'total': 0, 'resolvidas': 0, 'pct_no_prazo': 'Sem dados',
+                        'tempo_medio': 'Sem dados'},
         'visitas': {'programadas': 0, 'feitas': 0, 'conformes': 0},
         'cobrancas': {'abertas': 0, 'respondidas': 0, 'no_prazo': 0, 'encerradas': 0},
+        # Nada no mês não é "0 de 0": cada linha diz que não houve.
+        'linhas_do_mes': [['Avisos pelo QR', 'Nenhum aviso recebido no mês.'],
+                          ['Visitas de supervisão', 'Nenhuma visita prevista no mês.'],
+                          ['Cobranças do cliente', 'Nenhuma cobrança aberta no mês.']],
         'elogios': elogios,
         'fotos': [do_chamado, da_rotina],
+        # Quantas fotos o relatório tem: as linhas acima, não uma conta à parte.
+        'fotos_total': 2,
     }, do_chamado, da_rotina
 
 
 # Os pedidos de limpeza do QR público (teste 360-2): nenhum nesta cena.
-SEM_PEDIDOS_DE_LIMPEZA = {'total': 0, 'concluidos': 0, 'abertos': 0, 'tempo_medio': '—'}
-SEM_ELOGIOS = {'total': 0, 'media': '—', 'comentarios': [],
-               'pedidos_limpeza': SEM_PEDIDOS_DE_LIMPEZA}
+SEM_PEDIDOS_DE_LIMPEZA = {'total': 0, 'concluidos': 0, 'abertos': 0,
+                          'tempo_medio': 'Sem dados'}
+# Sem avaliação nenhuma a média é "Sem dados" — nunca 0,0.
+SEM_ELOGIOS = {'total': 0, 'media': 'Sem dados', 'comentarios': [],
+               'resumo': 'Média de estrelas: Sem dados — nenhuma avaliação pelo QR no mês.',
+               'pedidos_limpeza': SEM_PEDIDOS_DE_LIMPEZA, 'pedidos_limpeza_resumo': None}
 
 
 def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noqa: F811
@@ -323,10 +408,11 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
     # Duas avaliações (5 e 1): a média; só a que tem texto vira comentário.
     corpo, do_chamado, da_rotina = _corpo_de_setembro(app_module, cena, {
         'total': 2, 'media': '3,0',
+        'resumo': 'Média 3,0 de 5 estrelas em 2 avaliações pelo QR dos pontos.',
         'comentarios': [{'nota': 5, 'estrelas': 'estrelas', 'texto': 'Banheiro impecável',
                          'onde': 'Banheiro masculino 2º andar · Porta do banheiro',
                          'quando': '20/09'}],
-        'pedidos_limpeza': SEM_PEDIDOS_DE_LIMPEZA})
+        'pedidos_limpeza': SEM_PEDIDOS_DE_LIMPEZA, 'pedidos_limpeza_resumo': None})
     assert d.pop('corpo') == corpo
     # A escolha das fotos: as candidatas do mês, as marcadas e o "até 12".
     assert d.pop('escolha') == {
@@ -335,7 +421,7 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
     assert d == {
         'mes': MES, 'nome_do_mes': 'Setembro de 2026', 'cliente': 'Grupo GL',
         'local': {'id': a, 'nome': 'Shopping Centro'}, 'liberado_em': None,
-        'pode_gerir': True, 'mes_fechado': True, 'mudou': [], 'recado': '',
+        'liberacao': None, 'pode_gerir': True, 'mes_fechado': True, 'mudou': [], 'recado': '',
         # O PDF e o Excel: os endereços de sempre, no servidor.
         'links': {'inicio': f'/novo/relatorios/?mes={MES}', 'pdf': url + '/arquivo.pdf',
                   'xlsx': url + '/arquivo.xlsx',
@@ -343,12 +429,18 @@ def test_o_relatorio_traz_os_dados_do_mes(app_module, cena, auth_client):  # noq
                   'previa': f'/novo{url}/previa'}}
     assert c.get(d['links']['pdf']).mimetype == 'application/pdf'
     _leva_a_nova(c, url)
-    # O mês inválido vira o mês atual.
-    d = fabrica.ler(c, f'/api/v1/relatorios/cliente/{a}/xpto')
+    # O mês inválido é recusado com o motivo: não vira o mês atual — nem na
+    # tela, nem na prévia, nem no arquivo.
+    _recusa(c, f'/api/v1/relatorios/cliente/{a}/xpto', MES_ERRADO)
+    _recusa(c, f'/api/v1/relatorios/cliente/{a}/xpto/previa', MES_ERRADO)
+    assert c.get(f'/relatorios/cliente/{a}/xpto/arquivo.pdf').status_code == 400
+    # O mês em andamento abre, e diz que é parcial (não "fechado").
     atual = _mes_que_abre()
-    assert d['mes'] == _ym(atual)
-    assert d['nome_do_mes'] == f'{MESES[atual.month - 1]} de {atual.year}'
-    assert d['links']['pdf'] == f'/relatorios/cliente/{a}/{_ym(atual)}/arquivo.pdf'
+    d = fabrica.ler(c, f'/api/v1/relatorios/cliente/{a}/{_ym(atual)}')
+    assert d['mes'] == _ym(atual) and d['mes_fechado'] is False
+    assert d['corpo']['periodo']['situacao'] == 'em_aberto'
+    assert d['corpo']['periodo']['rotulo'] == (
+        f'Mês em aberto — parcial até hoje ({tempo.hoje():%d/%m})')
 
 
 def test_quem_so_le_nao_recebe_a_gestao_e_o_servidor_recusa(app_module, cena):  # noqa: F811
@@ -361,9 +453,9 @@ def test_quem_so_le_nao_recebe_a_gestao_e_o_servidor_recusa(app_module, cena):  
     assert d['corpo'] == _corpo_de_setembro(app_module, cena, SEM_ELOGIOS)[0]
     for acao, dados, frase in (
             ('liberar', {}, 'Quem libera o relatório para o cliente é a gestão.'),
-            ('recado', {'recado': 'Invasão'}, 'O recado ao cliente é da gestão do contrato.'),
-            ('fotos', {'foto': 'x'}, 'Quem escolhe as fotos é a gestão do contrato.'),
-            ('amostra', {}, 'Quem escolhe as fotos é a gestão do contrato.'),
+            ('recado', {'recado': 'Invasão'}, 'O recado ao cliente é da gestão da operação.'),
+            ('fotos', {'foto': 'x'}, 'Quem escolhe as fotos é a gestão da operação.'),
+            ('amostra', {}, 'Quem escolhe as fotos é a gestão da operação.'),
             ('recolher', {}, 'Só a gestão recolhe um relatório liberado.')):
         _envio_antigo_saiu(sup, f'{url}/{acao}', data=dados)
         r, j = _nova(sup, f'/api/v1{url}/{acao}', data=dados)
@@ -424,11 +516,19 @@ def test_os_envios_do_relatorio_gravam_e_recusam(app_module, cena, auth_client):
     with app_module.app.app_context():
         assert rel.relatorio_do_mes(a, tempo.hoje().replace(day=1)) is None
     # Liberar; depois um número muda, e a tela avisa o que mudou desde a liberação.
-    envia('liberar', 'success', 'Relatório liberado: o cliente já vê no portal, nesta versão.')
+    r, j = _nova(c, f'{api}/liberar')
+    assert r.status_code == 200 and j['destino'] == volta and 'error' not in j, j
     with app_module.app.app_context():
         r = rel.relatorio_do_mes(a, SETEMBRO)
         assert r.liberado_em is not None and r.congelado_json
         liberado_em = tempo.fmt(r.liberado_em)
+        confirmacao = ('Relatório de setembro de 2026 liberado para Grupo GL em '
+                       f'{tempo.fmt(r.liberado_em, "%d/%m/%Y às %H:%M")} por '
+                       f'{r.quem_liberou.name}.')
+    # A confirmação; e, sem portal ligado nem conta de cliente, os dois avisos.
+    assert j['recados'][0] == {'tipo': 'success', 'texto': confirmacao}
+    assert [x['tipo'] for x in j['recados'][1:]] == ['warning', 'warning']
+    with app_module.app.app_context():
         db.session.add(ElogioPublico(client_id=a, ponto_id=cena['ponto'], nota=5,
                                      criado_em=datetime(2026, 9, 20, 15)))
         db.session.commit()
@@ -436,7 +536,8 @@ def test_os_envios_do_relatorio_gravam_e_recusam(app_module, cena, auth_client):
     assert d['liberado_em'] == liberado_em and re.fullmatch(r'\d\d/\d\d/\d{4} \d\d:\d\d',
                                                            liberado_em)
     assert d['mudou'] == [['Elogios do público', '0', '1']]
-    envia('recolher', 'success', 'Relatório recolhido: o cliente deixa de ver até liberar de novo.')
+    envia('recolher', 'success',
+          'Relatório retirado do cliente: ele deixa de ver até você liberar de novo.')
     with app_module.app.app_context():
         assert rel.relatorio_do_mes(a, SETEMBRO).liberado_em is None
     assert fabrica.ler(c, api)['liberado_em'] is None
@@ -492,8 +593,13 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
     def linha(nome, **com):
         """A linha de um local sem movimento no período (e o que ``com`` trocar)."""
         return dict({'local': nome, 'local_id': ids.get(nome), 'nota': None, 'faixa': None,
+                     # Sem movimento é "Sem dados" (ausência não é nota zero), com
+                     # o porquê e quando a nota aparece.
                      'sem_nota': {'situacao': 'sem_movimento',
-                                  'texto': 'sem movimento no período', 'detalhe': ''},
+                                  'texto': 'Sem dados: sem movimento no período',
+                                  'detalhe': 'Nada para medir no período: nenhuma tarefa da '
+                                             'rota, aviso pelo QR, visita ou chamado. A nota '
+                                             'aparece quando houver o que medir.'},
                      'indicadores': [None] * 4, 'elogios': None, 'atrasadas': 0,
                      # Nada atrasado agora (``facilities.atrasos``, estresse 3).
                      'atraso': None,
@@ -509,8 +615,10 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
         'de': '2026-09-01', 'ate': '2026-09-30', 'de_br': '01/09/2026', 'ate_br': '30/09/2026',
         # Com nota primeiro; a gestão vê todos os locais, agrupados por cliente.
         'linhas': [shop, sul, norte] if gestao else [shop],
+        # O grupo sem nota nenhuma tem média "Sem dados" (a média de ninguém
+        # não é zero).
         'grupos': [{'cliente': 'Grupo GL', 'media': '75,0', 'linhas': [shop]},
-                   {'cliente': 'Sem cliente', 'media': '—', 'linhas': [sul, norte]}]
+                   {'cliente': 'Sem cliente ligado', 'media': 'Sem dados', 'linhas': [sul, norte]}]
         if gestao else None,
         'resumo': {'media': '75,0', 'faixas': [['Crítica', 0], ['Atenção', 1], ['Boa', 0]],
                    'sem_dado': 2 if gestao else 0, 'em_andamento': 0, 'base_insuficiente': 0}}
@@ -522,30 +630,88 @@ def test_o_painel_traz_as_notas_do_periodo(app_module, cena, auth_client, quem):
         'situacao': 'em_andamento', 'texto': 'sem nota ainda',
         'detalhe': 'Há movimento no período: 1 chamado em aberto. '
                    'A nota só conta o que já venceu ou foi encerrado.'})
-    # Sem período (ou com um período errado): os últimos 30 dias, sem nota.
+    # Sem período: os últimos 30 dias, sem nota.
     ultimos = {
         'de': (hoje - timedelta(days=29)).isoformat(), 'ate': hoje.isoformat(),
         'de_br': (hoje - timedelta(days=29)).strftime('%d/%m/%Y'),
         'ate_br': hoje.strftime('%d/%m/%Y'),
         'linhas': [sul, norte, sem] if gestao else [sem],
-        'grupos': [{'cliente': 'Grupo GL', 'media': '—', 'linhas': [sem]},
-                   {'cliente': 'Sem cliente', 'media': '—', 'linhas': [sul, norte]}]
+        'grupos': [{'cliente': 'Grupo GL', 'media': 'Sem dados', 'linhas': [sem]},
+                   {'cliente': 'Sem cliente ligado', 'media': 'Sem dados', 'linhas': [sul, norte]}]
         if gestao else None,
-        'resumo': {'media': '—', 'faixas': [['Crítica', 0], ['Atenção', 0], ['Boa', 0]],
+        'resumo': {'media': 'Sem dados', 'faixas': [['Crítica', 0], ['Atenção', 0], ['Boa', 0]],
                    'sem_dado': 3 if gestao else 1, 'em_andamento': 1, 'base_insuficiente': 0}}
-    # Mais de 366 dias: o período é cortado para um ano até o fim pedido.
-    cortado = dict(setembro, de='2025-09-30', de_br='30/09/2025')
-    for busca, esperado in (('?de=2026-09-01&ate=2026-09-30', setembro),
-                            ('?de=2026-09-30&ate=2026-09-01', setembro),     # invertido
-                            ('', ultimos), ('?de=xpto', ultimos),
-                            ('?de=2020-01-01&ate=2026-09-30', cortado)):
+    tendencias = {}
+    for busca, esperado in (('?de=2026-09-01&ate=2026-09-30', setembro), ('', ultimos)):
         d = fabrica.ler(c, '/api/v1/painel' + busca)
         if gestao:
             d = so_os_semeados(d)
+        tendencias[busca] = d.pop('tendencia')
+        # Nenhuma operação de teste nesta carteira: nenhuma ficou de fora.
         assert d == dict(esperado, faixa_critica=70, faixa_boa=85, base_minima=5,
-                         indicadores=INDICADORES), busca
+                         indicadores=INDICADORES, de_teste_fora=0), busca
         _leva_a_nova(c, '/painel' + busca)
-    assert (date.fromisoformat(cortado['ate']) - date.fromisoformat(cortado['de'])).days == 365
+    # O período errado é recusado com o motivo e o que fazer: não é invertido,
+    # trocado pelos últimos 30 dias nem cortado em silêncio.
+    for busca, frase in (
+            ('?de=2026-09-30&ate=2026-09-01',
+             'A data inicial (30/09/2026) é depois da data final (01/09/2026). Acerte o '
+             'período e tente de novo.'),
+            ('?de=xpto',
+             'A data inicial “xpto” não é uma data válida. Escolha a data no calendário '
+             '(dia, mês e ano) e tente de novo.'),
+            ('?de=2025-01-01&ate=2026-09-30',
+             'O período de 01/01/2025 a 30/09/2026 tem 638 dias, e esta tela mostra no '
+             'máximo 366. Escolha um período menor e tente de novo.')):
+        _recusa(c, '/api/v1/painel' + busca, frase)
+    # A tendência de setembro (visão executiva): por semana, contra o período
+    # anterior do mesmo tamanho. Agosto não tem número: não há variação nem
+    # seta, e a semana sem o que medir é "Sem dados" — não é zero.
+    t = tendencias['?de=2026-09-01&ate=2026-09-30']
+    assert t['passo'] == 'por semana' and t['anterior'] == '02/08/2026 a 31/08/2026'
+    assert [i['chave'] for i in t['itens']] == ['nota', 'aderencia', 'ocorrencias', 'visitas',
+                                                'chamados']
+    assert [i['rotulo'] for i in t['itens']] == ['Nota média'] + INDICADORES
+    semanas = ['01/09 a 07/09', '08/09 a 14/09', '15/09 a 21/09', '22/09 a 28/09',
+               '29/09 a 30/09']
+    sem_dados = {'valor': None, 'texto': 'Sem dados'}
+    sem_anterior = 'Sem dados para comparar: o período anterior não tem número.'
+    nota, aderencia, avisos, _visitas, chamados = t['itens']
+    assert nota == {
+        'chave': 'nota', 'rotulo': 'Nota média', 'atual': '75,0', 'anterior': 'Sem dados',
+        'tem_atual': True, 'tem_anterior': False, 'variacao': sem_anterior, 'sentido': None,
+        # A semana da tarefa feita (100) e a da tarefa não feita (0 medido:
+        # aparece como zero); as outras não têm o que medir.
+        'serie': [dict(x, rotulo=r) for r, x in zip(semanas, (
+            sem_dados, {'valor': 100.0, 'texto': '100,0'}, {'valor': 0.0, 'texto': '0,0'},
+            sem_dados, sem_dados))]}
+    assert (aderencia['atual'], aderencia['anterior'], aderencia['sentido']) == (
+        '50,0%', 'Sem dados', None)
+    assert [x['texto'] for x in aderencia['serie']] == [
+        'Sem dados', '100,0%', '0,0%', 'Sem dados', 'Sem dados']
+    assert (chamados['atual'], chamados['variacao']) == ('100,0%', sem_anterior)
+    # Nenhum aviso pelo QR nos dois períodos: "Sem dados" nos dois, sem barra.
+    assert avisos == {
+        'chave': 'ocorrencias', 'rotulo': 'Avisos pelo QR no prazo', 'atual': 'Sem dados',
+        'anterior': 'Sem dados', 'tem_atual': False, 'tem_anterior': False, 'sentido': None,
+        'variacao': 'Sem dados para comparar: os dois períodos não têm número.',
+        'serie': [dict(sem_dados, rotulo=r) for r in semanas]}
+    # Com número nos dois períodos a variação aparece, com o sentido da seta:
+    # a semana da tarefa não feita (0,0 medido) contra a da tarefa feita (100,0).
+    t = fabrica.ler(c, '/api/v1/painel?de=2026-09-15&ate=2026-09-21')['tendencia']
+    assert t['passo'] == 'por dia' and t['anterior'] == '08/09/2026 a 14/09/2026'
+    nota, aderencia = t['itens'][:2]
+    assert (nota['atual'], nota['anterior'], nota['sentido'], nota['variacao']) == (
+        '0,0', '100,0', 'desce', '-100,0 pontos sobre o período anterior')
+    assert (aderencia['atual'], aderencia['anterior'], aderencia['sentido']) == (
+        '0,0%', '100,0%', 'desce')
+    assert aderencia['variacao'] == '-100,0 pontos percentuais sobre o período anterior'
+    assert len(nota['serie']) == 7 and nota['serie'][0]['rotulo'] == '15/09'
+    # Este período sem número e o anterior com: também não há variação.
+    t = fabrica.ler(c, '/api/v1/painel?de=2026-09-22&ate=2026-09-28')['tendencia']
+    nota = t['itens'][0]
+    assert (nota['atual'], nota['anterior'], nota['sentido']) == ('Sem dados', '0,0', None)
+    assert nota['variacao'] == 'Sem dados para comparar: este período não tem número.'
 
 
 # ── A integração ──────────────────────────────────────────────────────────
@@ -575,7 +741,7 @@ def test_a_lista_traz_as_chaves_os_acessos_e_os_locais(app_module, cena, auth_cl
     assert d['chaves'] == [
         {'id': ids[nome], 'nome': nome, 'prefixo': f"fac_{textos[nome].split('_')[1]}_…",
          'locais': onde, 'criada_em': hoje, 'ultimo_uso_em': None, 'ativa': ativa}
-        for nome, onde, ativa in (('Produção', 'todos os locais', True),
+        for nome, onde, ativa in (('Produção', 'todas as operações', True),
                                   ('Só o shopping', 'Shopping Centro', False))]
     # O acesso recusado fica registrado, só com os parâmetros conhecidos.
     [acesso] = d['acessos']
@@ -583,10 +749,11 @@ def test_a_lista_traz_as_chaves_os_acessos_e_os_locais(app_module, cena, auth_cl
     assert isinstance(acesso.pop('id'), int)
     assert acesso == {'chave': 'chave inválida', 'rota': 'locais', 'parametros': 'de=2026-09-01',
                       'status': 401, 'itens': ''}
-    # Os locais que uma chave nova pode ler, em ordem de nome (outros testes
-    # da rodada deixam locais a mais: aqui, os semeados).
+    # As operações que uma chave nova pode ler, em ordem de nome, cada uma
+    # dizendo se está ativa (outros testes da rodada deixam operações a mais:
+    # aqui, as semeadas).
     assert [x for x in d['locais'] if x['nome'] in locais] == [
-        {'id': locais[nome], 'nome': nome}
+        {'id': locais[nome], 'nome': nome, 'ativa': True}
         for nome in ('Condomínio Sul', 'Hospital Norte', 'Shopping Centro')]
     _leva_a_nova(c, '/admin/integracao/')
 
@@ -639,7 +806,8 @@ def test_criar_e_revogar(app_module, cena, auth_client):  # noqa: F811
     # As recusas: sem nome, sem local.
     for dados, frase in (
             ({'nome': '', 'todos': '1'}, 'Dê um nome à chave (ex.: Trino Intelligence — produção).'),
-            ({'nome': 'Sem local'}, 'Escolha os locais que a chave pode ler (ou "todos").')):
+            ({'nome': 'Sem local'},
+             'Escolha as operações que a chave pode ler (ou marque "Todas as operações").')):
         r, j = _nova(c, '/api/v1/admin/integracao/', data=dados)
         _confere(r, j, 'danger', frase, lista)
         assert 'chave' not in j

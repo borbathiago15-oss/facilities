@@ -32,6 +32,8 @@ describe('números e textos do painel e do relatório', () => {
     expect(idade(0, 5)).toBe('há 5h');
     expect(idade(0, 0)).toBe('agora');
     expect(parada(0)).toBe('hoje');
+    expect(parada(0, 'hoje')).toBe('hoje');
+    expect(parada(0, 'ontem')).toBe('desde ontem');
     expect(parada(1)).toBe('há 1 dia');
     expect(parada(3)).toBe('há 3 dias');
   });
@@ -63,7 +65,7 @@ describe('a tarefa para um turno', () => {
   });
   it('sem modelo ou sem turno a tarefa fica bloqueada, e o recado diz quem resolve (teste 360-3)', () => {
     expect(bloqueioDaTarefa(false, false)).toMatch(/ainda não tem um modelo de passagem\. Sem o modelo não dá para atribuir/);
-    expect(bloqueioDaTarefa(false, false)).toMatch(/peça ao gestor do local ou ao administrador/);
+    expect(bloqueioDaTarefa(false, false)).toMatch(/peça ao gestor da operação ou ao administrador/);
     expect(bloqueioDaTarefa(false, false, true)).toMatch(/cadastre o modelo de passagem em Configurar/);
     expect(bloqueioDaTarefa(true, false)).toMatch(/ainda não tem turno cadastrado/);
     expect(bloqueioDaTarefa(true, true)).toBeNull();

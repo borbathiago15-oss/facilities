@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -142,7 +142,7 @@ describe('painel', () => {
     await userEvent.click(screen.getByRole('button', { name: /Tarefa para um turno/ }));
     const bloqueio = screen.getByTestId('tarefa-bloqueio');
     expect(bloqueio.textContent).toContain('ainda não tem turno cadastrado');
-    expect(bloqueio.textContent).toContain('peça ao gestor do local ou ao administrador');
+    expect(bloqueio.textContent).toContain('peça ao gestor da operação ou ao administrador');
     expect(bloqueio.querySelector('a')).toBeNull();
     expect(screen.getByRole('button', { name: 'Atribuir ao turno' })).toBeDisabled();
   });
@@ -161,5 +161,81 @@ describe('painel', () => {
     sessionStorage.setItem('fc-aviso', JSON.stringify({ texto: 'Passagem encerrada.', tipo: 'success' }));
     abrir();
     expect(document.querySelector('#fc-aviso-js .alert-success')!.textContent).toBe('Passagem encerrada.');
+  });
+});
+
+describe('painel sem caixas do navegador', () => {
+  // prompt, confirm e alert não aparecem no aplicativo instalado.
+  let caixas: ReturnType<typeof vi.spyOn>[] = [];
+  beforeEach(() => { caixas = [vi.spyOn(window, 'prompt'), vi.spyOn(window, 'confirm'), vi.mocked(window.alert) as never]; });
+  afterEach(() => { caixas.forEach((c) => expect(c).not.toHaveBeenCalled()); });
+  const recusa = (error: string) => vi.mocked(globalThis.fetch).mockImplementationOnce(async (url, init) => {
+    chamadas.push({ url: String(url), init });
+    return new Response(JSON.stringify({ error }), { status: 409 });
+  });
+  const PERGUNTA = 'O que foi feito para resolver?';
+
+  it('"marcar resolvida" pede o que foi feito na tela; cancelar não envia; enviar vai uma vez', async () => {
+    abrir();
+    await userEvent.click(screen.getByRole('button', { name: 'marcar resolvida' }));
+    expect(screen.getByLabelText(PERGUNTA)).toHaveFocus();
+    expect(chamadas).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByLabelText(PERGUNTA)).toBeNull();
+    expect(chamadas).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'marcar resolvida' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Diga em uma linha o que foi feito.');
+    expect(chamadas).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText(PERGUNTA), '  Trocaram o cano{Enter}');
+    await waitFor(() => expect(recarregar).toHaveBeenCalled());
+    expect(chamadas).toHaveLength(1);
+    expect(chamadas[0].url).toBe('/passagem-de-turno/api/pendencias/31/resolver');
+    expect(JSON.parse(String(chamadas[0].init!.body))).toEqual({ resolucao: 'Trocaram o cano' });
+  });
+
+  it('a recusa e a falta de rede ao resolver aparecem no cartão, sem apagar o texto', async () => {
+    abrir();
+    await userEvent.click(screen.getByRole('button', { name: 'marcar resolvida' }));
+    await userEvent.type(screen.getByLabelText(PERGUNTA), 'Feito');
+    recusa('Essa pendência já foi resolvida.');
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    const quadro = screen.getByTestId('pergunta');
+    expect(await within(quadro).findByRole('alert')).toHaveTextContent('Essa pendência já foi resolvida.');
+    expect(screen.getByLabelText(PERGUNTA)).toHaveValue('Feito');
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError('sem rede'));
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(within(quadro).getByRole('alert')).toHaveTextContent('a pendência continua em aberto'));
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeEnabled();
+    expect(recarregar).not.toHaveBeenCalled();
+  });
+
+  it('"Abrir chamado" que não deu diz o motivo embaixo do botão', async () => {
+    abrir();
+    const botao = screen.getByRole('button', { name: /Abrir chamado/ });
+    recusa('Essa ocorrência já tem chamado.');
+    await userEvent.click(botao);
+    const recado = await within(botao.closest('td')!).findByRole('alert');
+    expect(recado).toHaveTextContent('Essa ocorrência já tem chamado.');
+    expect(botao).toBeEnabled();
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError('sem rede'));
+    await userEvent.click(botao);
+    await waitFor(() => expect(within(botao.closest('td')!).getByRole('alert'))
+      .toHaveTextContent('Sem conexão: o chamado não foi aberto.'));
+    expect(botao).toBeEnabled();
+  });
+
+  it('a pendência da gestão que não salvou avisa na janela e guarda o que foi escrito', async () => {
+    abrir();
+    await userEvent.click(screen.getByRole('button', { name: /Deixar pendência/ }));
+    await userEvent.type(screen.getByLabelText('Pendência'), 'Trocar a lâmpada');
+    recusa('Escolha um contrato.');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Escolha um contrato.');
+    expect(screen.getByLabelText('Pendência')).toHaveValue('Trocar a lâmpada');
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError('sem rede'));
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('a pendência não foi salva'));
+    expect(recarregar).not.toHaveBeenCalled();
   });
 });

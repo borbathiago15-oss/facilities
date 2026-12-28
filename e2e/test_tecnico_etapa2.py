@@ -1,9 +1,11 @@
 """Bloco do técnico, etapa 2 — as telas do aplicativo no CELULAR (decisões do
 dono de 22/10/2026):
 
-* chegada pelo QR da entrada → o turno do local → o ponto abre direto no
+* chegada pelo QR da entrada: ler o QR abre "Confirmar chegada"; o toque
+  registra, com a localização do celular (27/12/2026) → o turno do local → o
+  ponto abre direto no
   checklist (antes → um check por item, foto no item que exige → depois →
-  Pronto) → "Pronto. Copa feito às…" e a PRÓXIMA tarefa com "Ler o QR";
+  Pronto) → "Pronto: Copa. Registro feito às…" e a PRÓXIMA tarefa com "Ler o QR";
 * QR comum antes da chegada: só "Confirme a chegada";
 * "Não deu" com "Faltou material" → não conformidade + pedido de insumo;
 * levou mais que o previsto: a tela do motivo do atraso, e o reenvio;
@@ -33,6 +35,25 @@ def _foto(tmp_path, nome='foto.jpg'):
     return str(caminho)
 
 
+# Onde o celular de mentira está. O "GL Armazém 2" não tem posição marcada
+# no cadastro: a chegada entra com a posição real do aparelho.
+NA_OPERACAO = {'latitude': -12.977749, 'longitude': -38.501630, 'accuracy': 15}
+
+
+def _com_localizacao(ctx):
+    """A chegada só é registrada com a posição válida do celular."""
+    ctx.grant_permissions(['camera', 'geolocation'])
+    ctx.set_geolocation(NA_OPERACAO)
+
+
+def _confirmar_chegada(pg):
+    """Ler o QR da entrada não registra a chegada: abre "Confirmar chegada".
+    O toque registra — e só a resposta do servidor vira "Chegada registrada"."""
+    pg.wait_for_selector('[data-confirmar-chegada]', timeout=20000)
+    pg.locator('[data-confirmar-chegada]').click()
+    pg.wait_for_selector('text=Chegada registrada: GL Armazém 2, às', timeout=15000)
+
+
 def _abrir_ponto(pg, base, codigo, campo='/app'):
     """Abre o ponto como o código digitado no leitor abre (a câmera de
     mentira só mostra um QR por navegador): sem o selo, com a hora do
@@ -52,6 +73,7 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
     base = servidor['base']
     b, ctx = abrir_contexto(navegador, 'celular', camera_com=base + '/q/' + QR_ENTRADA)
     try:
+        _com_localizacao(ctx)
         pg = ctx.new_page()
         entrar(pg, base, 'ana@e2e.test')
         # O login leva ao início do aplicativo.
@@ -67,10 +89,14 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
         assert pg.get_by_role('link', name='Ler o QR').is_visible()
         assert pg.locator('#turno-ponto button').count() == 0
         _capturar(pg, '02-confirme-a-chegada')
-        # A câmera lê o QR da entrada: chegada registrada e o turno do local.
+        # A câmera lê o QR da entrada: a tela "Confirmar chegada" — ler o QR
+        # ainda não registra nada.
         pg.goto(base + campo + '/ler-qr')     # a câmera lê na hora
+        pg.wait_for_selector('[data-confirmar-chegada]', timeout=20000)
+        assert servidor['sql']('SELECT COUNT(*) FROM chegadas') == [(0,)]
+        # O toque registra a chegada (com a localização) e abre o turno do local.
+        _confirmar_chegada(pg)
         pg.wait_for_url(f'**{campo}/turno?local=*', timeout=20000)
-        pg.wait_for_selector('text=Você chegou ao GL Armazém 2 às')
         assert pg.locator('.fc-roteiro-n').count() == 2
         assert pg.locator('.fc-proxima', has_text='Copa').count() == 1
         assert servidor['sql']('SELECT com_camera FROM chegadas') == [(1,)]
@@ -100,7 +126,7 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
         pg.set_input_files('[data-foto="depois"]', _foto(tmp_path, 'depois.jpg'))
         assert pronto.is_enabled()
         pronto.click()
-        pg.wait_for_selector('text=Pronto. Copa feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Copa. Registro feito às', timeout=15000)
         # A próxima tarefa da rota, com "Ler o QR" — nunca a tela do mesmo ponto.
         assert pg.locator('.fc-proxima-tarefa', has_text='Refeitório').is_visible()
         assert pg.locator('.fc-proxima-tarefa').get_by_role('link', name='Ler o QR').is_visible()
@@ -117,8 +143,9 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
 
 
 def _chegar(pg, base, campo='/app'):
+    _com_localizacao(pg.context)
     pg.goto(base + campo + '/turno?ponto=' + QR_ENTRADA + '&lido=camera')
-    pg.wait_for_selector('text=Você chegou ao GL Armazém 2 às', timeout=15000)
+    _confirmar_chegada(pg)
 
 
 def test_nao_deu_com_faltou_material(servidor, navegador, campo, tmp_path):
@@ -144,7 +171,7 @@ def test_nao_deu_com_faltou_material(servidor, navegador, campo, tmp_path):
         pg.set_input_files('[data-foto="item:lixo_retirado"]', _foto(tmp_path, 'lixo.jpg'))
         pg.set_input_files('[data-foto="depois"]', _foto(tmp_path, 'depois.jpg'))
         pg.get_by_role('button', name='Pronto').click()
-        pg.wait_for_selector('text=Pronto. Copa feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Copa. Registro feito às', timeout=15000)
         assert pg.locator('text=1 item com problema: a gestão foi avisada e o material foi pedido').is_visible()
         assert servidor['sql']('SELECT item_codigo, resposta FROM nao_conformidades') == \
             [('pia_limpa', 'Não feito: faltou material')]
@@ -175,8 +202,8 @@ def test_atraso_pede_o_motivo_e_reenvia(servidor, navegador, campo, tmp_path):
         pg.set_input_files('[data-foto="depois"]', _foto(tmp_path, 'depois.jpg'))
         pg.clock.set_system_time(datetime.now())
         pg.get_by_role('button', name='Pronto').click()
-        pg.wait_for_selector('text=o previsto era 1.', timeout=15000)
-        assert pg.get_by_role('heading', name='Esta limpeza levou 2').is_visible()
+        pg.wait_for_selector('text=o previsto era 1 min.', timeout=15000)
+        assert pg.get_by_role('heading', name='Esta tarefa levou 2').is_visible()
         assert pg.locator('text=O que aconteceu?').is_visible()
         assert pg.locator('.fc-motivo').count() == 6
         _capturar(pg, '07-atraso-motivo')
@@ -185,7 +212,7 @@ def test_atraso_pede_o_motivo_e_reenvia(servidor, navegador, campo, tmp_path):
         assert pg.locator('text=Escreva o que aconteceu.').is_visible()
         pg.get_by_label('O que aconteceu').fill('Pia entupida, tive que desentupir')
         pg.get_by_role('button', name='Confirmar').click()
-        pg.wait_for_selector('text=Pronto. Copa feito às', timeout=15000)
+        pg.wait_for_selector('text=Pronto: Copa. Registro feito às', timeout=15000)
         assert pg.locator('text=o motivo ficou registrado').is_visible()
         assert servidor['sql']('SELECT motivo_atraso, motivo_atraso_texto, sem_sinal FROM execucoes') == \
             [('outro', 'Pia entupida, tive que desentupir', 1)]

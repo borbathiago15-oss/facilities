@@ -19,8 +19,9 @@ from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, requ
 from flask_login import current_user, login_required
 from werkzeug.exceptions import Forbidden
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
+from facilities.textos import plural
 from facilities.core.acesso import allowed_client_ids_or_none, clientes_visiveis, require_client
 from facilities.core.models import Client
 from facilities.cadastros.models import PontoInspecao
@@ -117,17 +118,18 @@ def _replanejar(rota):
         return
     partes = []
     if removidas:
-        partes.append(f'{removidas} tarefa(s) que ainda não tinham começado saíram')
+        partes.append(plural(removidas, 'tarefa que ainda não tinha começado saiu',
+                             'tarefas que ainda não tinham começado saíram'))
     if atualizadas:
-        partes.append(f'{atualizadas} foram ajustadas')
+        partes.append(plural(atualizadas, 'foi ajustada', 'foram ajustadas'))
     if criadas:
-        partes.append(f'{criadas} nova(s)')
+        partes.append(plural(criadas, 'nova', 'novas'))
     if partes:
         flash('Agenda de hoje e amanhã refeita: ' + ', '.join(partes) + '. O que já foi '
               'feito ficou como estava.', 'info')
     # Teste 360-3: a rota mexida que fica SEM tarefa hoje diz por quê e quando
     # é a primeira — antes a tela dizia "hoje: 08:00" e nada aparecia no app.
-    if rota.is_active and any(i.is_active for i in rota.itens):
+    if rota.is_active and servico.itens_ativos(rota):
         agenda = servico.agenda_de_hoje(rota)
         if not agenda['horas']:
             flash(agenda['texto'], 'warning')
@@ -279,7 +281,7 @@ def acao_salvar_rota_pronta(rmid, dados):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
         return destino
-    flash(f'Rota pronta "{m.nome}" salva. Os locais que já aplicaram não mudam.', 'success')
+    flash(f'Rota pronta "{m.nome}" salva. As operações que já aplicaram não mudam.', 'success')
     return url_for('rotas.rota_pronta', rmid=m.id)
 
 
@@ -324,10 +326,12 @@ def acao_aplicar_rota_pronta(cid, rmid, dados):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
         return url_for('rotas.aplicar_rota_pronta', cid=loc.id, modelo=m.id)
-    flash(f'Rota "{rota.nome}" criada com {r["itens"]} ponto(s) de checklist. Novos neste '
-          f'local: {r["ambientes"]} ambiente(s), {r["pontos"]} ponto(s) com QR e '
-          f'{r["checklists"]} checklist(s). Falta a escala: quem faz esta rota. A '
-          'confirmação de presença começa desligada.', 'success')
+    flash(f'Rota "{rota.nome}" criada com '
+          f'{plural(r["itens"], "ponto de checklist", "pontos de checklist")}. Novos nesta '
+          f'operação: {plural(r["ambientes"], "ambiente", "ambientes")}, '
+          f'{plural(r["pontos"], "ponto com QR", "pontos com QR")} e '
+          f'{plural(r["checklists"], "checklist", "checklists")}. Falta a escala: quem faz '
+          'esta rota. A confirmação de presença começa desligada.', 'success')
     return url_for('rotas.rota', rid=rota.id)
 
 
@@ -372,10 +376,13 @@ def acao_importar_plano_criar(cid, dados):
         db.session.rollback()
         flash(erro.mensagem, 'danger')
         return url_for('rotas.importar_plano', cid=loc.id)
-    flash(f'Plano importado: {resumo["rotas"]} rota(s) com {resumo["itens"]} atividade(s). '
-          f'Novos neste local: {resumo["setores"]} setor(es), {resumo["ambientes"]} bloco(s), '
-          f'{resumo["pontos"]} ponto(s) com QR e {resumo["checklists"]} checklist(s). Falta a '
-          'escala: quem faz cada rota.', 'success')
+    flash(f'Plano importado: {plural(resumo["rotas"], "rota", "rotas")} com '
+          f'{plural(resumo["itens"], "atividade", "atividades")}. Novos nesta operação: '
+          f'{plural(resumo["setores"], "setor", "setores")}, '
+          f'{plural(resumo["ambientes"], "bloco", "blocos")}, '
+          f'{plural(resumo["pontos"], "ponto com QR", "pontos com QR")} e '
+          f'{plural(resumo["checklists"], "checklist", "checklists")}. Falta a escala: quem '
+          'faz cada rota.', 'success')
     return url_for('rotas.local', cid=loc.id)
 
 
@@ -399,7 +406,8 @@ def acao_instalar_modelos_prontos():
         raise Forbidden('A biblioteca da Trino é mantida pelo administrador.')
     criados = semear(current_user)
     db.session.commit()
-    flash(f'{len(criados)} modelo(s) instalado(s): {", ".join(criados)}.' if criados
+    flash(f'{plural(len(criados), "modelo instalado", "modelos instalados")}: '
+          f'{", ".join(criados)}.' if criados
           else 'Os modelos prontos já estavam na biblioteca.', 'success')
     return url_for('rotas.biblioteca')
 
@@ -436,7 +444,7 @@ def acao_copiar(cid, dados):
     bruto = str(dados.get('modelo_id') or '')
     origem = db.get_or_404(ChecklistModelo, int(bruto) if bruto.isdigit() else 0)
     return _gravar(servico.copiar_da_biblioteca, origem, loc.id, current_user,
-                   sucesso=lambda m: f'"{m.nome}" copiado para este local. Ajuste o que '
+                   sucesso=lambda m: f'"{m.nome}" copiado para esta operação. Ajuste o que '
                                      'precisar e publique.',
                    destino=url_for('rotas.local', cid=loc.id))
 
@@ -555,11 +563,9 @@ def documento(did):
 def contexto_feriados(cid, bruto):
     from facilities.rotas import feriados as fer
     loc = _local(cid)
-    try:
-        ano = int(bruto or tempo.hoje().year)
-    except ValueError:
-        ano = tempo.hoje().year
-    ano = min(max(ano, 2000), 2100)
+    # N4: o ano que não é ano é recusado com o motivo (400) — não vira o ano
+    # de hoje em silêncio; sem ano no endereço, o de hoje.
+    ano = tempo.ler_ano(bruto, 'O ano dos feriados', vazio=tempo.hoje().year)
     rotas_param = (Rota.query.filter_by(client_id=loc.id, is_active=True,
                                         funciona_em_feriado=False).order_by(Rota.nome).all())
     return dict(local=loc, ano=ano, lista=fer.do_ano(loc.id, ano), hoje=tempo.hoje(),
@@ -650,8 +656,12 @@ def contexto_rota(rid):
                 automatico=servico.CHECKLIST_AUTOMATICO,
                 pessoas=servico.pessoas_escalaveis(r.client_id),
                 pode_montar=_pode_montar(), dias=servico.DIAS_DA_SEMANA,
+                # N9: sem ninguém para escalar, a tela diz por quê e o que fazer.
+                sem_quem_escalar=servico.SEM_QUEM_ESCALAR,
                 hoje=tempo.hoje().isoformat(), agenda=servico.agenda_de_hoje(r),
-                horarios=lambda it: servico.horarios_do_item(r, it, tempo.hoje()))
+                # Teste 360: "hoje" só quando a rota roda hoje (dia da semana,
+                # feriado, rota e área ativas) — ``servico.hoje_dos_itens``.
+                hoje_dos_itens=servico.hoje_dos_itens(r))
 
 
 def acao_editar_rota(rid, dados):
@@ -715,15 +725,17 @@ def _recado_do_acerto(acertadas, outras, recusas):
     """Os recados do acerto de checklist (teste de estresse 4): o que mudou e
     o que ficou como estava, com o porquê."""
     if acertadas:
-        flash((f'{acertadas} linha(s) passaram' if acertadas > 1 else '1 linha passou')
+        flash(plural(acertadas, 'linha passou', 'linhas passaram')
               + ' para o checklist que o ponto pede. As tarefas que ainda não começaram já '
               'saem com ele; o que já foi feito ficou como estava.'
-              + (f' {outras} linha(s) de outras rotas do local, da mesma área, mudaram junto.'
-                 if outras else ''), 'success')
+              + (' ' + plural(outras, 'linha de outra rota da operação, da mesma área, mudou',
+                              'linhas de outras rotas da operação, da mesma área, mudaram')
+                 + ' junto.' if outras else ''), 'success')
     for frase in recusas[:5]:
         flash(frase, 'warning')
     if len(recusas) > 5:
-        flash(f'E mais {len(recusas) - 5} linha(s) que não puderam ser acertadas.', 'warning')
+        flash('E mais ' + plural(len(recusas) - 5, 'linha que não pôde ser acertada',
+                                 'linhas que não puderam ser acertadas') + '.', 'warning')
 
 
 def acao_acertar_checklist(rid, iid=None):
@@ -762,7 +774,7 @@ def acao_acertar_checklist(rid, iid=None):
 def acao_criar_escala(rid, dados):
     r = _rota(rid, montar=True)
     return _gravar(servico.salvar_escala, r, _com_dias(dados),
-                   sucesso=lambda e: f'{e.pessoa.name} escalado(a) nesta rota.',
+                   sucesso=lambda e: f'{e.pessoa.name} entrou na escala desta rota.',
                    destino=url_for('rotas.rota', rid=r.id), replanejar=r)
 
 
@@ -784,10 +796,9 @@ def acao_encerrar_escala(rid, eid):
 
 def contexto_dia(cid, bruto):
     loc = _local(cid)
-    try:
-        d = datetime.strptime(bruto or '', '%Y-%m-%d').date()
-    except ValueError:
-        d = tempo.hoje()
+    # N4: a data que não é data é recusada com o motivo (400) — a tela não
+    # mostra o dia de hoje no lugar do dia pedido. Sem data no endereço, hoje.
+    d = tempo.ler_dia(bruto, 'A data do acompanhamento', vazio=tempo.hoje())
     if d == tempo.hoje():
         servico.garantir_hoje([loc.id])
         db.session.commit()
@@ -798,11 +809,17 @@ def contexto_dia(cid, bruto):
               .filter(Execucao.concluida_em >= tempo.para_utc(d, datetime.min.time()))
               .order_by(Execucao.concluida_em).all())
     extras = [e for e in extras if tempo.local(e.concluida_em).date() == d]
-    ocors = (OcorrenciaPublica.query.filter(OcorrenciaPublica.client_id == loc.id)
-             .order_by(OcorrenciaPublica.criada_em.desc()).limit(200).all())
-    ocors = [o for o in ocors if o.status in OCORRENCIAS_EM_ABERTO
-             or tempo.local(o.criada_em).date() == d]
     inicio_do_dia = tempo.para_utc(d, datetime.min.time())
+    # Os avisos do dia e os que continuam em aberto (de qualquer dia). O
+    # recorte é feito na consulta: antes vinham só os 200 mais novos da
+    # operação e o filtro era depois — o aviso antigo em aberto sumia da tela
+    # quando havia mais de 200 depois dele.
+    ocors = (OcorrenciaPublica.query.filter(
+        OcorrenciaPublica.client_id == loc.id,
+        db.or_(OcorrenciaPublica.status.in_(OCORRENCIAS_EM_ABERTO),
+               db.and_(OcorrenciaPublica.criada_em >= inicio_do_dia,
+                       OcorrenciaPublica.criada_em < inicio_do_dia + timedelta(days=1))))
+        .order_by(OcorrenciaPublica.criada_em.desc()).all())
     elogios = (ElogioPublico.query.filter(ElogioPublico.client_id == loc.id,
                                           ElogioPublico.criado_em >= inicio_do_dia,
                                           ElogioPublico.criado_em < inicio_do_dia
@@ -829,13 +846,18 @@ def liberar_chegada(cid):
     ser lido). Formulário: ``user_id`` e ``data`` (opcional, hoje)."""
     loc = _local(cid, montar=True)
     dados = request.form if request.form else (request.get_json(silent=True) or {})
+    from facilities.telas.estreia import url_nova
     try:
         uid = int(str(dados.get('user_id') or '').strip() or 0)
-        dia = datetime.strptime(str(dados.get('data') or ''), '%Y-%m-%d').date() \
-            if dados.get('data') else None
     except ValueError:
-        uid, dia = 0, None
-    from facilities.telas.estreia import url_nova
+        uid = 0
+    # N4: gravação com data inválida é recusa, com o motivo — antes a data
+    # errada virava "hoje" e a chegada era liberada no dia errado.
+    try:
+        dia = tempo.ler_dia(dados.get('data'), 'A data da chegada')
+    except tempo.DataInvalida as erro:
+        flash(str(erro), 'danger')
+        return redirect(url_nova('rotas.dia', cid=loc.id))
     destino = url_nova('rotas.dia', cid=loc.id, data=dia.isoformat() if dia else None)
     try:
         c, nova = chegadas.liberar(current_user, uid, loc, dia)
@@ -854,7 +876,7 @@ def _execucao(eid):
     ex = db.get_or_404(Execucao, eid)
     permitidos = allowed_client_ids_or_none()
     if permitidos is not None and ex.client_id not in permitidos:
-        raise Forbidden('Esta execução é de um local que não está entre os seus.')
+        raise Forbidden('Esta execução é de uma operação que não está entre as suas.')
     if not (_pode_acompanhar() or ex.user_id == current_user.id):
         raise Forbidden('Sem acesso a esta execução.')
     return ex
@@ -1106,21 +1128,32 @@ def _api_erro(erro):
 @bp.post('/app/api/chegada')
 @login_required
 def api_chegada():
-    """A pessoa leu o QR da ENTRADA do local: registra a chegada do dia
-    (idempotente). ``{'ponto': <QR>, 'selo_leitura': <opcional>}``."""
+    """A pessoa confirmou a chegada pelo QR da ENTRADA: registra a chegada do
+    dia (idempotente). ``{'ponto': <QR>, 'selo_leitura': <opcional>, 'gps':
+    {'lat', 'lng', 'precisao'} | {'erro': 'negado' | 'indisponivel'}}``.
+
+    Só registra com a posição válida do celular (``chegadas.registrar``); sem
+    ela, 409 com ``motivo='sem_localizacao'``, o motivo e o que fazer."""
     dados = request.get_json(silent=True) or {}
     ponto = PontoInspecao.query.filter_by(codigo_qr=str(dados.get('ponto') or '')[:32]).first()
     if ponto is None:
         return jsonify({'error': 'QR não reconhecido.'}), 404
     require_client(ponto.client_id)
     lido = servico._hora_da_leitura(dados.get('selo_leitura'), current_user, ponto)
+    quando = lido or datetime.utcnow()
     try:
-        c, nova = chegadas.registrar(current_user, ponto, lido or datetime.utcnow(),
+        c, nova = chegadas.registrar(current_user, ponto, quando,
                                      com_camera=dados.get('com_camera', True),
                                      gps_bruto=dados.get('gps'))
         db.session.commit()
     except RegraDaRota as erro:
-        return _api_erro(erro)
+        resposta = _api_erro(erro)
+        if erro.extra.get('gps') == 'fora':
+            # A tentativa de fora do raio não registra a chegada, mas quem
+            # supervisiona a operação fica sabendo (um aviso por pessoa e dia).
+            chegadas.avisar_tentativa_de_fora(current_user, ponto, quando)
+            db.session.commit()
+        return resposta
     return jsonify({'ok': True, 'nova': nova,
                     'chegada': {'id': c.id, 'local': c.client_id, 'data': c.data.isoformat(),
                                 'hora': tempo.fmt(c.chegou_em, '%H:%M'),
@@ -1133,7 +1166,7 @@ def api_turno():
     """O turno de hoje da pessoa no local ``?local=<id>`` (o do QR lido)."""
     bruto = str(request.args.get('local') or request.args.get('client_id') or '').strip()
     if not bruto.isdigit():
-        return jsonify({'error': 'Escolha o local.'}), 400
+        return jsonify({'error': 'Escolha a operação.'}), 400
     try:
         dados = servico.turno_de_hoje(current_user, int(bruto))
         db.session.commit()
@@ -1152,7 +1185,7 @@ def api_materiais():
     from facilities.materiais.models import Material
     bruto = str(request.args.get('local') or '').strip()
     if not bruto.isdigit():
-        return jsonify({'error': 'Escolha o local.'}), 400
+        return jsonify({'error': 'Escolha a operação.'}), 400
     require_client(int(bruto))
     import unicodedata
     no_local = set(materiais.saldos(int(bruto)))

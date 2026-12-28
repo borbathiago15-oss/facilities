@@ -113,7 +113,11 @@ def somar(conta, tarefa, agora=None):
 def paradas_atrasadas(client_ids, agora=None):
     """``{local: quantas paradas atrasadas agora}`` no dia operacional — a
     parada em aberto que passou do horário mais a tolerância. É o número de
-    "atrasadas" do painel Rotas ao vivo, da Equipe de hoje e do Painel."""
+    "atrasadas" do painel Rotas ao vivo, da Equipe de hoje e do Painel.
+
+    A parada de área excluída não conta (N1, ``servico.so_as_que_contam``):
+    ninguém está atrasado no que não existe mais."""
+    from facilities.rotas import servico
     agora = agora or datetime.utcnow()
     ids = list(client_ids)
     if not ids:
@@ -122,7 +126,7 @@ def paradas_atrasadas(client_ids, agora=None):
     for cid, previsto, tolerancia in db.session.query(
             TarefaDia.client_id, TarefaDia.previsto_para, TarefaDia.tolerancia_min).filter(
             TarefaDia.client_id.in_(ids), TarefaDia.status == PREVISTA, filtro(agora),
-            TarefaDia.previsto_para < agora):
+            TarefaDia.previsto_para < agora, servico.so_as_que_contam()):
         if agora > previsto + timedelta(minutes=tolerancia or 0):
             contas[cid] = contas.get(cid, 0) + 1
     return contas

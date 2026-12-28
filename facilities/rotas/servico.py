@@ -27,8 +27,9 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from flask import current_app
 from sqlalchemy.exc import IntegrityError
 
-from facilities import tempo
+from facilities import nomes, tempo
 from facilities.extensions import db
+from facilities.textos import palavra, plural
 from facilities.core.models import User
 from facilities.cadastros.models import PontoInspecao
 from facilities.rotas.models import (
@@ -278,7 +279,7 @@ def copiar_da_biblioteca(origem, client_id, autor):
         raise RegraDaRota('Escolha um checklist publicado da biblioteca.')
     existe = ChecklistModelo.query.filter_by(client_id=client_id, origem_id=origem.id).first()
     if existe is not None:
-        raise RegraDaRota(f'Este local já tem uma cópia: "{existe.nome}".')
+        raise RegraDaRota(f'Esta operação já tem uma cópia: "{existe.nome}".')
     nome = origem.nome
     if ChecklistModelo.query.filter(ChecklistModelo.client_id == client_id,
                                     db.func.lower(ChecklistModelo.nome) == nome.lower()).first():
@@ -335,7 +336,7 @@ def salvar_rota(local, rota, dados):
     outra = Rota.query.filter(Rota.client_id == local.id,
                               db.func.lower(Rota.nome) == nome.lower()).first()
     if outra is not None and (rota is None or outra.id != rota.id):
-        raise RegraDaRota('Já existe uma rota com este nome neste local.')
+        raise RegraDaRota('Já existe uma rota com este nome nesta operação.')
     inicio = _hora(dados.get('hora_inicio'), 'Início do turno')
     fim = _hora(dados.get('hora_fim'), 'Fim do turno')
     if inicio == fim:
@@ -468,7 +469,8 @@ def _dias_do_item(bruto, rota):
         return None
     fora = [DIAS_DA_SEMANA[d] for d in dias if d not in rota.dias_semana]
     if fora:
-        raise RegraDaRota(f'A rota não roda em {", ".join(fora)}: tire esse(s) dia(s) da '
+        raise RegraDaRota(f'A rota não roda em {", ".join(fora)}: '
+                          f'{"tire esse dia" if len(fora) == 1 else "tire esses dias"} da '
                           'atividade ou inclua na rota.')
     return dias
 
@@ -551,13 +553,14 @@ def salvar_item(rota, item, dados, autor=None):
     from facilities.cadastros.models import PontoInspecao
     ponto = db.session.get(PontoInspecao, int(dados.get('ponto_id') or 0))
     if ponto is None or ponto.client_id != rota.client_id or not ponto.is_active:
-        raise RegraDaRota('Escolha um ponto ativo deste local.')
+        raise RegraDaRota('Escolha um ponto ativo desta operação.')
     if str(dados.get('modelo_id') or '').strip() == CHECKLIST_AUTOMATICO:
         modelo = _checklist_do_ponto(ponto, autor)
     else:
         modelo = db.session.get(ChecklistModelo, int(dados.get('modelo_id') or 0))
     if modelo is None or modelo.client_id != rota.client_id or not modelo.is_active:
-        raise RegraDaRota('Escolha um checklist deste local (copie da biblioteca, se precisar).')
+        raise RegraDaRota('Escolha um checklist desta operação (copie da biblioteca, se '
+                          'precisar).')
     if modelo.versao_atual is None:
         raise RegraDaRota('Publique o checklist antes de usá-lo numa rota.')
     fixos = _horarios_fixos(dados.get('horarios'))
@@ -660,21 +663,35 @@ def pessoas_escalaveis(local_id):
             .order_by(User.name).all())
 
 
+# N9 (27/12/2026): escalar (ou trocar o escalado) sem ninguém disponível não
+# vira seletor vazio nem troca calada — a tela e o servidor dizem o motivo e
+# o que fazer, com a mesma frase.
+SEM_QUEM_ESCALAR = ('Não há ninguém disponível para escalar nesta operação: nenhum '
+                    'encarregado, ASG, técnico ou supervisor ativo está ligado a ela. '
+                    'Ligue a pessoa à operação em Pessoas e acessos e volte para escalar.')
+
+
 def salvar_escala(rota, dados):
-    uid = int(dados.get('user_id') or 0)
+    disponiveis = pessoas_escalaveis(rota.client_id)
+    if not disponiveis:
+        raise RegraDaRota(SEM_QUEM_ESCALAR, 409)
+    try:
+        uid = int(dados.get('user_id') or 0)
+    except (TypeError, ValueError):
+        uid = 0
     pessoa = db.session.get(User, uid)
-    if pessoa is None or pessoa not in pessoas_escalaveis(rota.client_id):
-        raise RegraDaRota('Escolha uma pessoa ativa deste local (encarregado, ASG, técnico '
+    if pessoa is None or pessoa not in disponiveis:
+        raise RegraDaRota('Escolha uma pessoa ativa desta operação (encarregado, ASG, técnico '
                           'ou supervisor).')
     try:
-        inicio = datetime.strptime(dados.get('data_inicio') or tempo.hoje().isoformat(),
-                                   '%Y-%m-%d').date()
-        fim = (datetime.strptime(dados['data_fim'], '%Y-%m-%d').date()
-               if dados.get('data_fim') else None)
-    except ValueError:
-        raise RegraDaRota('Data inválida.')
+        inicio = tempo.ler_dia(dados.get('data_inicio'), 'O começo da escala',
+                               vazio=tempo.hoje())
+        fim = tempo.ler_dia(dados.get('data_fim'), 'O fim da escala')
+    except tempo.DataInvalida as erro:
+        raise RegraDaRota(str(erro))
     if fim is not None and fim < inicio:
-        raise RegraDaRota('O fim da escala é antes do começo.')
+        raise RegraDaRota(f'O fim da escala ({fim.strftime("%d/%m/%Y")}) é antes do começo '
+                          f'({inicio.strftime("%d/%m/%Y")}). Acerte as datas e salve de novo.')
     e = RotaEscala(user_id=pessoa.id, dias_semana=_dias(dados.get('dias_semana')),
                    data_inicio=inicio, data_fim=fim)
     rota.escalas.append(e)
@@ -690,6 +707,60 @@ def escalado(rota, dia):
                 and e.pessoa is not None and e.pessoa.is_active):
             return e.user_id
     return None
+
+
+# ── A área excluída não conta (N1, 27/12/2026) ────────────────────────────
+# O defeito de origem: a rota seguia contando a área (o ponto com QR) que a
+# gestão tinha excluído — na contagem de atividades, no "X de Y", no previsto
+# e no percentual do dia. A regra, uma só para as rotas:
+#
+# * a área desativada (sozinha, ou junto com o ambiente ou o setor dela: a
+#   exclusão desce em cascata até o ponto) não é atividade da rota
+#   (``itens_ativos``) nem gera tarefa (``_previstas``);
+# * a tarefa dela que ainda estava só na agenda (prevista, sem registro) sai
+#   da conta na hora (``so_as_que_contam``) e sai da agenda na próxima
+#   passada da rotina (``tirar_da_agenda_as_de_area_excluida``): nunca vira
+#   "atrasada" nem "não feita";
+# * o que já tinha registro (feita, dada como não realizada, ou fechada como
+#   não feita enquanto a área existia) é história e fica como está.
+
+def area_ativa(ponto):
+    """A área (o ponto com QR) está em uso?"""
+    return ponto is not None and bool(ponto.is_active)
+
+
+def itens_ativos(rota):
+    """As atividades da rota que contam: a linha ativa, de área ativa."""
+    return [i for i in rota.itens if i.is_active and area_ativa(i.ponto)]
+
+
+def so_as_que_contam():
+    """Condição (SQLAlchemy) das tarefas que entram nas contas do dia: fora
+    fica a que ainda está só na agenda (prevista) de uma área excluída."""
+    return db.or_(TarefaDia.status != PREVISTA,
+                  TarefaDia.ponto.has(PontoInspecao.is_active.is_(True)))
+
+
+def conta(tarefa):
+    """A mesma regra de ``so_as_que_contam`` para uma tarefa já carregada."""
+    return tarefa.status != PREVISTA or area_ativa(tarefa.ponto)
+
+
+def tirar_da_agenda_as_de_area_excluida(client_ids=None):
+    """Tira da agenda a tarefa em aberto (prevista, sem registro nenhum) de
+    área que foi excluída. Como no ``replanejar``: ela ainda não existia de
+    fato — era só a agenda. Devolve quantas saíram; o commit é de quem chama."""
+    q = (TarefaDia.query.join(PontoInspecao, PontoInspecao.id == TarefaDia.ponto_id)
+         .filter(TarefaDia.status == PREVISTA, PontoInspecao.is_active.is_(False))
+         .filter(~TarefaDia.execucoes.any()))
+    if client_ids is not None:
+        q = q.filter(TarefaDia.client_id.in_(list(client_ids) or [-1]))
+    fora = q.all()
+    for t in fora:
+        db.session.delete(t)
+    if fora:
+        db.session.flush()
+    return len(fora)
 
 
 # ── Agendador ─────────────────────────────────────────────────────────────
@@ -721,6 +792,126 @@ def horarios_do_item(rota, item, dia):
     if intervalo:
         momentos = {m for m in momentos if not intervalo[0] <= m < intervalo[1]}
     return sorted(momentos)
+
+
+NOMES_DOS_DIAS = {'1': 'segunda-feira', '2': 'terça-feira', '3': 'quarta-feira',
+                  '4': 'quinta-feira', '5': 'sexta-feira', '6': 'sábado', '7': 'domingo'}
+# Até quantos dias à frente a tela procura o próximo dia da rota.
+DIAS_A_FRENTE = 14
+
+
+def _vira_a_noite(rota, dia):
+    """O turno da rota que começa em ``dia`` acaba no dia seguinte?"""
+    ini, fim = _janela(rota, dia)
+    return fim.date() != ini.date()
+
+
+def por_que_nao_roda(rota, dia, em_feriado=None):
+    """Por que a rota NÃO roda em ``dia`` — ou None quando roda. É a régua do
+    agendador (``_rotas_do_dia``) dita em palavras: a rota desativada, o dia
+    da semana que não é dela, o feriado da operação.
+
+    ``em_feriado``: os dias de feriado da operação já lidos (a tela que olha
+    vários dias lê uma vez); sem isso, consulta o dia."""
+    from facilities.rotas import feriados
+    if not rota.is_active:
+        return 'a rota está desativada'
+    dia_semana = str(dia.isoweekday())
+    if dia_semana not in (rota.dias_semana or ''):
+        return f'{NOMES_DOS_DIAS[dia_semana]} não é dia desta rota'
+    if not rota.funciona_em_feriado:
+        feriado = (dia in em_feriado) if em_feriado is not None else \
+            rota.client_id in feriados.locais_em_feriado({rota.client_id}, dia)
+        if feriado:
+            return 'feriado'
+    return None
+
+
+def _por_que_o_item_nao_roda(item):
+    """Por que a atividade não gera tarefa em dia nenhum — ou None."""
+    if not item.is_active:
+        return 'a atividade está desativada'
+    if not area_ativa(item.ponto):
+        return 'a área foi desativada'
+    if item.modelo is None or not item.modelo.is_active:
+        return 'o checklist está desativado'
+    if item.modelo.versao_atual is None:
+        return 'o checklist ainda não foi publicado'
+    return None
+
+
+def hoje_dos_itens(rota, agora_utc=None):
+    """O que a linha de cada atividade diz sobre HOJE (teste 360, 27/12/2026).
+
+    O defeito: a tela escrevia "hoje: 07:00, 09:00" lendo só os horários do
+    item — também no dia que não é da rota, no feriado, com a rota
+    desativada e com a área excluída. "Hoje" passa a ser só o que a agenda
+    gera de verdade hoje (a mesma régua do agendador); fora disso, a linha
+    diz por que não roda hoje e qual é o próximo dia.
+
+    → ``{item.id: {'roda_hoje': bool, 'horas': ['07:00', …], 'motivo': frase
+    ou None, 'proxima': 'seg 29/12 às 07:00' ou None, 'texto': a frase
+    pronta}}``. As horas do turno que atravessa a meia-noite e as da
+    madrugada vêm com a data (``tempo.hora_com_data``)."""
+    from facilities.rotas import feriados
+    agora_utc = agora_utc or datetime.utcnow()
+    hoje = tempo.local(agora_utc).date()
+    ate = hoje + timedelta(days=DIAS_A_FRENTE)
+    em_feriado = (set() if rota.funciona_em_feriado
+                  else feriados.dias_de_feriado(rota.client_id, hoje, ate))
+    da_rota = por_que_nao_roda(rota, hoje, em_feriado)
+    previstos = {}
+    if da_rota is None:
+        for item, _versao, previsto, _tolerancia in _previstas(rota, hoje):
+            previstos.setdefault(item.id, []).append(previsto)
+    vira = _vira_a_noite(rota, hoje)
+    saida = {}
+    for item in rota.itens:
+        do_item = _por_que_o_item_nao_roda(item)
+        horas = [tempo.hora_com_data(p, agora_utc, vira=vira)
+                 for p in sorted(previstos.get(item.id, ()))] if do_item is None else []
+        motivo = proxima = None
+        if not horas:
+            dia_semana = str(hoje.isoweekday())
+            if do_item is not None:
+                motivo = do_item
+            elif da_rota is not None:
+                motivo = da_rota
+            elif item.dias_semana and dia_semana not in item.dias_semana:
+                motivo = f'{NOMES_DOS_DIAS[dia_semana]} não é dia desta atividade'
+            elif horarios_do_item(rota, item, hoje):
+                motivo = 'os horários de hoje já tinham passado quando a rota mudou'
+            else:
+                motivo = 'sem horário hoje'
+            if do_item is None and rota.is_active:
+                proxima = _proximo_dia_do_item(rota, item, hoje, em_feriado)
+        if horas:
+            texto = 'hoje: ' + ', '.join(horas)
+        else:
+            texto = f'não roda hoje ({motivo})' + (f' · próxima: {proxima}' if proxima else '')
+        saida[item.id] = {'roda_hoje': bool(horas), 'horas': horas, 'motivo': motivo,
+                          'proxima': proxima, 'texto': texto}
+    return saida
+
+
+def _proximo_dia_do_item(rota, item, hoje, em_feriado):
+    """"amanhã (28/12) às 07:00" / "seg 29/12 às 07:00": o próximo dia, depois
+    de hoje, em que a rota roda e a atividade tem horário. None se não há
+    nos próximos ``DIAS_A_FRENTE`` dias."""
+    for n in range(1, DIAS_A_FRENTE + 1):
+        dia = hoje + timedelta(days=n)
+        if por_que_nao_roda(rota, dia, em_feriado) is not None:
+            continue
+        momentos = horarios_do_item(rota, item, dia)
+        if momentos:
+            primeiro = momentos[0]
+            data = primeiro.strftime('%d/%m')
+            # "amanhã" sai de ``tempo.dia_relativo``; outro dia, o dia da semana.
+            relativo = tempo.dia_relativo(primeiro.date(), hoje, '%d/%m')
+            quando = (f'{DIAS_DA_SEMANA[str(primeiro.isoweekday())]} {data}'
+                      if relativo == data else f'{relativo} ({data})')
+            return f'{quando} às {primeiro.strftime("%H:%M")}'
+    return None
 
 
 def _rotas_ativas(client_ids=None, rota_ids=None):
@@ -826,7 +1017,7 @@ def _previstas(rota, dia):
     for item in rota.itens:
         versao = item.modelo.versao_atual if item.modelo else None
         if (not item.is_active or versao is None or not item.modelo.is_active
-                or item.ponto is None or not item.ponto.is_active):
+                or not area_ativa(item.ponto)):
             continue
         vencidos, entrou = [], False
         for m in horarios_do_item(rota, item, dia):
@@ -991,48 +1182,74 @@ def agenda_de_hoje(rota, agora_utc=None):
     primeira. Só lê.
 
     → ``{'horas': ['08:00', …], 'pessoa': nome ou None, 'motivo': frase ou
-    None, 'primeira': 'amanhã, 27/12, às 08:00' ou None, 'texto': a frase
-    inteira}``."""
-    from facilities.rotas import dia_operacional, feriados
+    None, 'primeira': 'amanhã, 27/12, às 08:00' ou None, 'em_curso': as horas
+    do turno que começou ontem, 'tem_hoje': a rota ATIVA tem tarefa na agenda
+    de hoje?, 'texto': a frase inteira}``.
+
+    Teste 360 (27/12/2026): a rota desativada não diz "Hoje: N tarefas na
+    agenda" (o que sobrou é o que já tinha registro); a tarefa de área
+    excluída não entra na conta; e a hora do turno que atravessa a meia-noite
+    sai com a data (``tempo.hora_com_data``) — "23:00, 03:00" não dizia de
+    que dia era cada uma."""
+    from facilities.rotas import dia_operacional
     agora_utc = agora_utc or datetime.utcnow()
     hoje = tempo.local(agora_utc).date()
-    do_dia = (TarefaDia.query.filter(TarefaDia.rota_id == rota.id,
+    do_dia = (TarefaDia.query.filter(TarefaDia.rota_id == rota.id, so_as_que_contam(),
                                      dia_operacional.filtro(agora_utc, so_em_curso=True))
               .order_by(TarefaDia.previsto_para).all())
     de_hoje = [t for t in do_dia if t.data == hoje]
     # Teste de estresse 3: o turno que começou ONTEM e ainda corre (o noturno
     # na madrugada). As tarefas dele são do dia em que o turno começou — a
     # tela dizia "hoje não há tarefa" com a equipe no meio da rota.
-    em_curso = [tempo.fmt(t.previsto_para, '%H:%M') for t in do_dia if t.data < hoje]
+    de_ontem = [t for t in do_dia if t.data < hoje]
+    em_curso = [tempo.fmt(t.previsto_para, '%H:%M') for t in de_ontem]
     horas = [tempo.fmt(t.previsto_para, '%H:%M') for t in de_hoje]
+    vira = _vira_a_noite(rota, hoje)
+
+    def escritas(tarefas, vira_):
+        lista = [tempo.hora_com_data(t.previsto_para, agora_utc, vira=vira_)
+                 for t in tarefas[:12]]
+        return ', '.join(lista) + ('…' if len(tarefas) > 12 else '')
+
     pessoas = sorted({t.pessoa.name for t in de_hoje if t.pessoa is not None})
     saida = {'horas': horas, 'pessoa': ', '.join(pessoas) or None, 'motivo': None,
-             'primeira': None, 'em_curso': em_curso}
+             'primeira': None, 'em_curso': em_curso,
+             'tem_hoje': bool(horas) and bool(rota.is_active)}
     antes = ''
-    if em_curso:
-        n = len(em_curso)
-        antes = (f'Turno em curso, que começou ontem: {n} tarefa{"s" if n > 1 else ""} na '
-                 f'agenda — {", ".join(em_curso[:12])}{"…" if n > 12 else ""}. ')
-    if horas:
-        n = len(horas)
-        para = f' para {saida["pessoa"]}' if pessoas else \
-            ' para todo o pessoal do local (ninguém escalado hoje)'
-        saida['texto'] = antes + (f'Hoje: {n} tarefa{"s" if n > 1 else ""} na agenda{para} — '
-                                  f'{", ".join(horas[:12])}{"…" if n > 12 else ""}.')
-        return saida
-    tem_atividade = any(i.is_active for i in rota.itens)
+    if de_ontem:
+        antes = ('Turno em curso, que começou ontem: '
+                 f'{plural(len(de_ontem), "tarefa", "tarefas")} na agenda — '
+                 f'{escritas(de_ontem, True)}. ')
     if not rota.is_active:
+        # A rota desativada não tem "tarefas de hoje": o que ficou é o que já
+        # tinha registro ou horário vencido quando ela foi desativada.
         saida['motivo'] = 'a rota está desativada'
-    elif not tem_atividade:
+        ficou = ''
+        if de_hoje:
+            n = len(de_hoje)
+            ficou = (' ' + palavra(
+                n, 'A tarefa de hoje que já tinha horário vencido ou registro continua',
+                'As tarefas de hoje que já tinham horário vencido ou registro continuam')
+                + f' no acompanhamento do dia ({escritas(de_hoje, vira)}).')
+        saida['texto'] = antes + ('A rota está desativada: não entra tarefa nova na agenda.'
+                                  + ficou)
+        return saida
+    if horas:
+        para = f' para {saida["pessoa"]}' if pessoas else \
+            ' para toda a equipe da operação (ninguém escalado hoje)'
+        saida['texto'] = antes + (f'Hoje: {plural(len(horas), "tarefa", "tarefas")} na '
+                                  f'agenda{para} — {escritas(de_hoje, vira)}.')
+        return saida
+    if not itens_ativos(rota):
         saida['motivo'] = 'a rota ainda não tem atividade'
     else:
         _ini, fim = _janela(rota, hoje)
-        if str(hoje.isoweekday()) not in (rota.dias_semana or ''):
+        da_rota = por_que_nao_roda(rota, hoje)
+        if da_rota == 'feriado':
+            saida['motivo'] = 'hoje é feriado nesta operação e a rota não funciona em feriado'
+        elif da_rota is not None:
             saida['motivo'] = (f'hoje ({DIAS_DA_SEMANA[str(hoje.isoweekday())]}) não é dia '
                                'desta rota')
-        elif not rota.funciona_em_feriado and \
-                rota.client_id in feriados.locais_em_feriado({rota.client_id}, hoje):
-            saida['motivo'] = 'hoje é feriado neste local e a rota não funciona em feriado'
         elif tempo.para_utc(fim.date(), fim.time()) <= agora_utc:
             saida['motivo'] = (f'o turno de hoje ({rota.hora_inicio.strftime("%H:%M")} às '
                                f'{rota.hora_fim.strftime("%H:%M")}) já terminou')
@@ -1044,9 +1261,14 @@ def agenda_de_hoje(rota, agora_utc=None):
                 continue
             previstos = sorted(p for _i, _v, p, _t in _previstas(rota, dia))
             if previstos:
-                quando = 'amanhã, ' if n == 1 else f'{DIAS_DA_SEMANA[str(dia.isoweekday())]}, '
-                saida['primeira'] = (f'{quando}{dia.strftime("%d/%m")}, às '
-                                     f'{tempo.fmt(previstos[0], "%H:%M")}')
+                # A data é a do HORÁRIO (a primeira tarefa do noturno pode
+                # cair depois da meia-noite), não a do começo do turno.
+                primeiro = tempo.local(previstos[0])
+                data = primeiro.strftime('%d/%m')
+                relativo = tempo.dia_relativo(primeiro.date(), hoje, '%d/%m')
+                quando = (DIAS_DA_SEMANA[str(primeiro.isoweekday())] if relativo == data
+                          else relativo)
+                saida['primeira'] = f'{quando}, {data}, às {primeiro.strftime("%H:%M")}'
                 break
     saida['texto'] = antes + (
         f'{"No turno que começa hoje" if antes else "Hoje"} não há tarefa desta rota: '
@@ -1060,6 +1282,9 @@ def fechar_perdidas(agora_utc):
     (decisão do dono, 23/10/2026): um aviso por pessoa, rota e dia — não um por
     tarefa — para quem estava escalado e para o superior dele (sem superior,
     o gestor responsável pelo local)."""
+    # N1: a tarefa de área excluída que ainda estava só na agenda sai dela —
+    # ninguém deixou de fazer o que não existe mais.
+    tirar_da_agenda_as_de_area_excluida()
     q = TarefaDia.query.filter(TarefaDia.status == PREVISTA,
                                TarefaDia.fim_do_turno < agora_utc)
     grupos = {}
@@ -1074,9 +1299,10 @@ def fechar_perdidas(agora_utc):
 
 def _avisar_perdidas(user_id, rota, dia, n):
     from facilities.core.models import Notification
-    titulo = (f'{n} tarefa(s) não feita(s) — {rota.nome}' if n > 1
+    titulo = (f'{n} tarefas não feitas — {rota.nome}' if n > 1
               else f'Tarefa não feita — {rota.nome}')[:150]
-    texto = f'{dia.strftime("%d/%m")} · {rota.local.name}. O turno acabou sem o registro.'
+    texto = (f'{dia.strftime("%d/%m/%Y")}, {rota.local.name}: o turno acabou sem o registro '
+             f'{palavra(n, "desta tarefa", "destas tarefas")}.')
     pessoa = db.session.get(User, user_id) if user_id else None
     if pessoa is not None and pessoa.is_active and not pessoa.is_deleted:
         db.session.add(Notification(user_id=pessoa.id, notification_type='tarefa_perdida',
@@ -1099,13 +1325,16 @@ def avisar_tarefas(agora_utc):
     n = 0
     for t in TarefaDia.query.filter(TarefaDia.status == PREVISTA, TarefaDia.avisada_em.is_(None),
                                     TarefaDia.previsto_para <= agora_utc + timedelta(minutes=2),
-                                    TarefaDia.user_id.isnot(None)).all():
+                                    TarefaDia.user_id.isnot(None), so_as_que_contam()).all():
         if agora_utc > t.previsto_para + timedelta(minutes=t.tolerancia_min):
             t.avisada_em = agora_utc            # passou: não avisa atrasado
             continue
+        # O lugar escrito uma vez só ("Banheiro" no ambiente "Banheiro" não
+        # se repete): ``nomes.onde``.
         push.avisar_ao_gravar(
-            [t.user_id], f'{tempo.fmt(t.previsto_para, "%H:%M")} · {t.ponto.nome}',
-            f'{t.versao.modelo.nome} — {t.ponto.ambiente.nome}. Leia o QR do local.',
+            [t.user_id], f'{tempo.hora_com_data(t.previsto_para, agora_utc)} — '
+                         f'{nomes.onde(t.ponto)}'[:150],
+            f'{t.versao.modelo.nome}. Leia o QR do local.',
             f'/app/turno?ponto={t.ponto.codigo_qr}', marca=f'tarefa-{t.id}')
         t.avisada_em = agora_utc
         n += 1
@@ -1314,9 +1543,11 @@ def garantir_hoje(client_ids):
     """Gera (se faltar) as tarefas de hoje dos locais pedidos — a rede de
     segurança para quando o agendador ainda não rodou: abrir "Meu turno"
     nunca mostra uma lista vazia por falta de rodada."""
+    if not client_ids:
+        return 0
+    tirar_da_agenda_as_de_area_excluida(client_ids)       # N1: área excluída não conta
     hoje = tempo.hoje()
-    return gerar(hoje, client_ids) + gerar(hoje - timedelta(days=1), client_ids) \
-        if client_ids else 0
+    return gerar(hoje, client_ids) + gerar(hoje - timedelta(days=1), client_ids)
 
 
 def garantir_hoje_e_gravar(locais):
@@ -1362,7 +1593,7 @@ def _tarefas_das_telas(client_ids, condicao, user=None):
     from sqlalchemy.orm import selectinload
     from facilities.cadastros.models import Ambiente
     q = TarefaDia.query.filter(TarefaDia.client_id.in_(list(client_ids) or [-1]),
-                               condicao).options(
+                               condicao, so_as_que_contam()).options(
         # As telas do turno leem tudo isto de cada tarefa: em lote, não uma a uma.
         selectinload(TarefaDia.ponto).selectinload(PontoInspecao.ambiente)
         .selectinload(Ambiente.setor),
@@ -1402,10 +1633,10 @@ def turno_de_hoje(user, client_id, agora_utc=None):
     agora_utc = agora_utc or datetime.utcnow()
     permitidos = allowed_client_ids_or_none(user)
     if permitidos is not None and client_id not in permitidos:
-        raise RegraDaRota('Este local não está entre os seus.', 403)
+        raise RegraDaRota('Esta operação não está entre as suas.', 403)
     local = db.session.get(Client, client_id)
     if local is None or local.is_deleted:
-        raise RegraDaRota('Local não encontrado.', 404)
+        raise RegraDaRota('Operação não encontrada.', 404)
     garantir_hoje([client_id])
     hoje = tempo.local(agora_utc).date()
     tarefas = [t for d in (hoje - timedelta(days=1), hoje)
@@ -1588,8 +1819,8 @@ def _motivo_do_atraso(dados, previsto, duracao):
     if fora_do_tempo(previsto, duracao):
         if motivo is None or (motivo == 'outro' and not texto):
             raise RegraDaRota(
-                f'Esta limpeza levou {duracao} min; o previsto era {previsto}. Diga o que '
-                'aconteceu.', 422, codigo_app='motivo_atraso',
+                f'Esta limpeza levou {duracao} min; o previsto era {previsto} min. Diga o '
+                'que aconteceu.', 422, codigo_app='motivo_atraso',
                 extra={'duracao_min': duracao, 'previsto_min': previsto})
     return motivo, texto if motivo else None
 
@@ -1701,7 +1932,7 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
         raise RegraDaRota('QR não reconhecido. Leia a etiqueta do local de novo.', 404)
     permitidos = allowed_client_ids_or_none(user)
     if permitidos is not None and ponto.client_id not in permitidos:
-        raise RegraDaRota('Este local não está entre os seus.', 403)
+        raise RegraDaRota('Esta operação não está entre as suas.', 403)
     if not ponto.is_active:
         raise RegraDaRota('Este ponto foi desativado. Avise a gestão.', 409)
     fotos_lidas, recusa_da_foto = _ler_fotos_da_execucao(fotos)
@@ -1765,7 +1996,7 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
             versao = modelo.versao_atual if modelo else None
         if modelo is None or versao is None or modelo.client_id != ponto.client_id \
                 or not modelo.is_active:
-            raise RegraDaRota('Escolha um checklist deste local.')
+            raise RegraDaRota('Escolha um checklist desta operação.')
 
     # Os horários: o selo do servidor (com sinal) ou o aparelho (sem sinal).
     sem_sinal = bool(dados.get('sem_sinal'))
@@ -1843,7 +2074,7 @@ def registrar_execucao(user, dados, fotos, agora_utc=None):
     from facilities.rotas import gps
     local = db.session.get(Client, ponto.client_id)
     if gps.gravar(ex, local, dados.get('gps')) == gps.FORA:
-        gps.avisar_fora(user, local, f'{ponto.ambiente.nome} · {ponto.nome}', agora_utc)
+        gps.avisar_fora(user, local, nomes.onde(ponto), agora_utc)
     db.session.add(ex)
     try:
         db.session.flush()
@@ -1887,7 +2118,7 @@ def marcar_nao_realizada(tarefa, user, motivo, texto='', abrir_chamado=False):
     from facilities.core.acesso import allowed_client_ids_or_none
     permitidos = allowed_client_ids_or_none(user)
     if permitidos is not None and tarefa.client_id not in permitidos:
-        raise RegraDaRota('Este local não está entre os seus.', 403)
+        raise RegraDaRota('Esta operação não está entre as suas.', 403)
     if user._effective_role() not in PERFIS_QUE_EXECUTAM:
         raise RegraDaRota('Seu perfil não registra tarefa.', 403)
     if tarefa.status not in (PREVISTA, PERDIDA):
@@ -1907,7 +2138,7 @@ def marcar_nao_realizada(tarefa, user, motivo, texto='', abrir_chamado=False):
             f'{tarefa.ponto.nome}: {MOTIVOS_NAO_REALIZADA[motivo].lower()}'[:200],
             descricao=(f'Tarefa da rota "{tarefa.rota.nome}" das '
                        f'{tempo.fmt(tarefa.previsto_para, "%H:%M")} não realizada. {texto}'),
-            local=f'{tarefa.ponto.ambiente.nome} · {tarefa.ponto.nome}'[:200],
+            local=nomes.onde(tarefa.ponto)[:200],
             categoria='limpeza' if motivo != 'equipamento' else 'equipamento',
             origem=ORIGEM_TAREFA_ROTA, origem_id=tarefa.id)
         tarefa.chamado_id = ch.id
@@ -1945,7 +2176,7 @@ def _pedidos_dos_nao_feitos(user, ex, ncs):
                 or nf['material_id'] in vistos:
             continue
         vistos.add(nf['material_id'])
-        texto = f'{ex.ponto.ambiente.nome} · {ex.ponto.nome}: "{it["texto"]}" não feito'
+        texto = f'{nomes.onde(ex.ponto)}: "{it["texto"]}" não feito'
         try:
             pedidos.append(materiais.pedir(
                 user, ex.ponto.ambiente.setor.local,
@@ -1969,7 +2200,8 @@ def _chamado_das_ncs(ex, ncs, user, categoria='outro', pedidos=()):
     db.session.flush()
     lista = '\n'.join(f'- {nc.item_texto}: {nc.resposta or "—"}' for nc in ncs)
     descricao = (f'Checklist "{ex.versao.modelo.nome}" feito por {user.name} em '
-                 f'{tempo.fmt(ex.concluida_em)}.\n{len(ncs)} item(ns) com problema:\n{lista}')
+                 f'{tempo.fmt(ex.concluida_em)}.\n'
+                 f'{plural(len(ncs), "item com problema", "itens com problema")}:\n{lista}')
     if ex.observacao:
         descricao += f'\nObservação: {ex.observacao}'
     if ex.motivo_atraso:
@@ -1982,9 +2214,10 @@ def _chamado_das_ncs(ex, ncs, user, categoria='outro', pedidos=()):
         with db.session.begin_nested():
             ch = chamados.abrir(
                 user, ex.client_id,
-                f'{ex.ponto.nome} · {len(ncs)} item(ns) com problema'[:200],
+                (f'{ex.ponto.nome}: '
+                 f'{plural(len(ncs), "item com problema", "itens com problema")}')[:200],
                 descricao=descricao,
-                local=f'{ex.ponto.ambiente.nome} · {ex.ponto.nome}'[:200],
+                local=nomes.onde(ex.ponto)[:200],
                 categoria=categoria, origem=ORIGEM_EXECUCAO, origem_id=ex.id)
     except chamados.RecusaChamado:
         # Perfil sem chamados (não deveria acontecer no campo): as não
@@ -2015,7 +2248,7 @@ def abrir_chamado_da_nc(nc, user):
         user, nc.client_id, f'{ex.ponto.nome}: {nc.item_texto}'[:200],
         descricao=f'Não conformidade no checklist: "{nc.item_texto}" — resposta: '
                   f'{nc.resposta or "—"}.',
-        local=f'{ex.ponto.ambiente.nome} · {ex.ponto.nome}'[:200],
+        local=nomes.onde(ex.ponto)[:200],
         origem=ORIGEM_NAO_CONFORMIDADE, origem_id=nc.id)
     nc.chamado_id = ch.id
     return ch.id

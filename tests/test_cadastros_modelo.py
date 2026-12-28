@@ -95,7 +95,7 @@ def test_mover_so_dentro_do_mesmo_local(ctx):
     setor_alheio = s.salvar_setor(outro_local, None, {'nome': 'Recepção'}, None)
     loc = fabrica.local()
     amb = db.session.get(Ambiente, ids['ambiente'])
-    with pytest.raises(s.CadastroInvalido, match='deste local'):
+    with pytest.raises(s.CadastroInvalido, match='desta operação'):
         s.salvar_ambiente(loc, amb, {'nome': amb.nome, 'setor_id': setor_alheio.id}, None)
     db.session.rollback()
     destino = s.salvar_setor(loc, None, {'nome': 'Operação'}, None)
@@ -163,7 +163,7 @@ def test_estado_com_local_ativo_nao_desativa(ctx):
     from facilities.cadastros.models import Estado
     from app import db
     ba = db.session.get(Estado, ids['estado'])
-    with pytest.raises(s.CadastroInvalido, match='local'):
+    with pytest.raises(s.CadastroInvalido, match='tem 1 operação ativa'):
         s.definir_estado_ativo(ba, False, None)
 
 

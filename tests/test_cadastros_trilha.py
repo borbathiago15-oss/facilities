@@ -49,7 +49,7 @@ def test_edicao_do_local_entra_na_trilha(app_module, auth_client):
         antes = loc.cost_center
     j = fabrica.enviar(auth_client, f'/api/v1/admin/contratos/{cid}',
                        {'name': nome, 'cost_center': 'CS-9', 'is_active': '1'})
-    assert fabrica.frases(j) == [f'Local {nome} atualizado.']
+    assert fabrica.frases(j) == [f'Operação {nome} atualizada.']
     with app_module.app.app_context():
         from facilities.cadastros.models import CadastroEvento
         ev = CadastroEvento.query.filter_by(entidade='local', entidade_id=cid).one()
@@ -57,7 +57,8 @@ def test_edicao_do_local_entra_na_trilha(app_module, auth_client):
     d = fabrica.ler(auth_client, f'{API}/locais/{cid}/trilha')
     assert d['local'] == {'id': cid, 'nome': nome}
     [na_tela] = d['eventos']
-    assert (na_tela['entidade'], na_tela['acao'], na_tela['entidade_id']) == ('Local', 'Alterado', cid)
+    assert (na_tela['entidade'], na_tela['acao'], na_tela['entidade_id']) == (
+        'Operação', 'Alterado', cid)
     assert ['Centro de custo', antes or '—', 'CS-9'] in na_tela['mudancas']
 
 

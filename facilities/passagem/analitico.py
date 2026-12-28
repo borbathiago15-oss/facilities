@@ -109,8 +109,9 @@ def janela(periodo, de=None, ate=None, hoje=None):
     """O recorte de datas escolhido no topo da tela → (inicio, fim, rótulo).
 
     Sempre devolve um par de ``date`` inclusivo nas duas pontas. Data inicial
-    depois da final é invertida em silêncio: é erro de digitação, não motivo
-    para negar a tela.
+    depois da final é RECUSADA com o motivo (``tempo.exigir_periodo`` →
+    ``tempo.DataInvalida``, que a tela recebe como 400): invertida em
+    silêncio, a pessoa lia um período achando que era outro.
     """
     hoje = hoje or tempo.hoje()
     if periodo == 'hoje':
@@ -118,12 +119,12 @@ def janela(periodo, de=None, ate=None, hoje=None):
     if periodo == '30d':
         return hoje - timedelta(days=29), hoje, 'Últimos 30 dias'
     if periodo == 'mes':
-        return hoje.replace(day=1), hoje, 'Mês atual'
+        # O mês em curso NÃO está fechado: o rótulo diz até onde vai o número.
+        return hoje.replace(day=1), hoje, f'Mês atual (parcial até {hoje.strftime("%d/%m")})'
     if periodo == 'custom':
         inicio = de if isinstance(de, date) else hoje - timedelta(days=6)
         fim = ate if isinstance(ate, date) else hoje
-        if inicio > fim:
-            inicio, fim = fim, inicio
+        tempo.exigir_periodo(inicio, fim)
         rotulo = f'{inicio.strftime("%d/%m/%Y")} a {fim.strftime("%d/%m/%Y")}'
         return inicio, fim, rotulo
     return hoje - timedelta(days=6), hoje, 'Últimos 7 dias'
@@ -537,9 +538,50 @@ def pendencias_da_janela(client_id, inicio, fim):
             .order_by(DiarioPendencia.created_at.asc()).all())
 
 
-def resolucao_de_pendencias(client_id, inicio, fim):
-    """Eficácia da safra: das que nasceram na janela, quantas foram baixadas."""
-    safra = pendencias_da_janela(client_id, inicio, fim)
+def _serve_ao_recorte(turno_ids, area_id=None, turno=None):
+    """``serve(turno_id)``: a pendência nascida nesse turno entra no recorte
+    (área e nome do turno) que a tela escolheu?
+
+    Os números de pendência do painel e do relatório ignoravam o filtro de
+    área e de turno: com "Expedição" escolhida, o cartão de pendências
+    continuava somando as do Almoxarifado ao lado de uma aderência que era só
+    da Expedição. A régua é a de ``area_carrega``: a área leva as pendências
+    dela e as que são da operação inteira (as da gestão, sem turno, e as de
+    modelo sem área). No filtro de turno, a da gestão vale para todos.
+    """
+    sem_area = not area_id or int(area_id) == TODAS_AS_AREAS
+    sem_turno = not turno or turno == 'todos'
+    if sem_area and sem_turno:
+        return lambda turno_id: True
+    ids = {i for i in (turno_ids or ()) if i}
+    areas = areas_dos_turnos(ids) if not sem_area else {}
+    nomes_dos_turnos = {}
+    if not sem_turno and ids:
+        nomes_dos_turnos = dict(DiarioTurno.query
+                                .with_entities(DiarioTurno.id, DiarioTurno.turno)
+                                .filter(DiarioTurno.id.in_(list(ids))).all())
+    alvo = ('area', int(area_id)) if not sem_area else None
+
+    def serve(turno_id):
+        if not turno_id:
+            return True
+        if alvo is not None and not area_carrega(area_de_origem(turno_id, areas), alvo):
+            return False
+        return sem_turno or nomes_dos_turnos.get(turno_id) == turno
+    return serve
+
+
+def do_recorte(pendencias, area_id=None, turno=None):
+    """As pendências que pertencem à área e ao turno escolhidos na tela."""
+    pendencias = list(pendencias)
+    serve = _serve_ao_recorte({p.turno_id for p in pendencias}, area_id, turno)
+    return [p for p in pendencias if serve(p.turno_id)]
+
+
+def resolucao_de_pendencias(client_id, inicio, fim, area_id=None, turno=None):
+    """Eficácia da safra: das que nasceram na janela, quantas foram baixadas
+    — no recorte de área e turno da tela (``do_recorte``)."""
+    safra = do_recorte(pendencias_da_janela(client_id, inicio, fim), area_id, turno)
     abertas = len(safra)
     resolvidas = sum(1 for p in safra if p.status == 'resolvida')
     pct = round(resolvidas * 100.0 / abertas, 1) if abertas else None
@@ -547,7 +589,56 @@ def resolucao_de_pendencias(client_id, inicio, fim):
             'faixa': faixa_aderencia(pct)}
 
 
-def criticas_e_vencidas(client_id, agora=None):
+# ── Responsável, previsão e próximo passo de uma pendência ───────────────
+#
+# A regra é a do sistema inteiro (``facilities/responsavel.py``): quem
+# resolve é quem está na rota ou o encarregado; a pendência no nome de alguém
+# de quem resolve fica com ele. O prazo da pendência é um DIA (``due_date``):
+# vale até o fim desse dia, em Brasília. Sem responsável ou sem prazo, a tela
+# diz o motivo e o que fazer — nunca um campo em branco.
+PROXIMO_PASSO_DA_PENDENCIA = ('O turno que está no posto resolve na passagem, ou anota o que '
+                              'tentou para o turno seguinte.')
+MOTIVO_SEM_PRAZO = 'esta pendência foi aberta sem prazo'
+ACAO_SEM_PRAZO = ('Combine uma data com quem vai resolver e cobre na próxima passagem de turno.')
+
+
+def acompanhamentos_das_pendencias(pendencias, agora=None):
+    """``{pendencia_id: {'responsavel', 'previsao', 'proximo_passo'}}``.
+
+    Uma consulta de pessoas para a lista inteira, e a regra de quem resolve
+    calculada uma vez por (operação, pessoa atribuída) — não uma por linha.
+    """
+    from datetime import time
+
+    from facilities import responsavel
+    from facilities.core.models import User
+    pendencias = list(pendencias)
+    if not pendencias:
+        return {}
+    agora = agora or datetime.utcnow()
+    hoje = tempo.local(agora).date()
+    ids = {p.assigned_to for p in pendencias if p.assigned_to}
+    pessoas = ({u.id: u for u in User.query.filter(User.id.in_(list(ids))).all()}
+               if ids else {})
+    por_dono, saida = {}, {}
+    for p in pendencias:
+        dono = (p.client_id, p.assigned_to)
+        if dono not in por_dono:
+            por_dono[dono] = responsavel.acompanhamento(
+                pessoas.get(p.assigned_to), p.client_id, None,
+                PROXIMO_PASSO_DA_PENDENCIA, agora_utc=agora)
+        base = por_dono[dono]
+        prazo = tempo.para_utc(p.due_date, time(23, 59, 59)) if p.due_date else None
+        previsao = responsavel.previsao(prazo, agora, MOTIVO_SEM_PRAZO, ACAO_SEM_PRAZO)
+        if p.due_date:
+            # O prazo é um dia, não uma hora: "até hoje", "até 28/12/2026".
+            previsao['texto'] = 'até ' + tempo.dia_relativo(p.due_date, hoje)
+        saida[p.id] = {'responsavel': dict(base['responsavel']), 'previsao': previsao,
+                       'proximo_passo': base['proximo_passo']}
+    return saida
+
+
+def criticas_e_vencidas(client_id, agora=None, area_id=None, turno=None):
     """Pendências abertas de prioridade alta OU paradas há mais de 24h.
 
     Deliberadamente fora da janela de datas — ver a régua no topo do módulo.
@@ -556,14 +647,18 @@ def criticas_e_vencidas(client_id, agora=None):
     ``_fora_do_rascunho``). Ela passa a contar no encerramento, com a idade
     desde a criação — o tempo de rascunho não é perdoado, só não é cobrado
     antes de a passagem existir.
+
+    ``area_id`` e ``turno``: o recorte da tela (``do_recorte``). O cartão e
+    a lista do painel contam a MESMA fila que o filtro mostra.
     """
     agora = agora or datetime.utcnow()
     corte = agora - timedelta(hours=HORAS_PARA_VENCER)
-    abertas = (DiarioPendencia.query
-               .filter(DiarioPendencia.client_id == client_id,
-                       DiarioPendencia.status == 'aberta',
-                       _fora_do_rascunho(DiarioPendencia, client_id))
-               .order_by(DiarioPendencia.created_at.asc()).all())
+    abertas = do_recorte(DiarioPendencia.query
+                         .filter(DiarioPendencia.client_id == client_id,
+                                 DiarioPendencia.status == 'aberta',
+                                 _fora_do_rascunho(DiarioPendencia, client_id))
+                         .order_by(DiarioPendencia.created_at.asc()).all(),
+                         area_id, turno)
     # A idade sai da mesma âncora que a fila da tela do piso usa (ver
     # ``nasceu_em``); os dois números precisam ser o mesmo número.
     ids_turno = {p.turno_id for p in abertas if p.turno_id}
@@ -581,6 +676,10 @@ def criticas_e_vencidas(client_id, agora=None):
                          'horas': int(horas), 'dias': int(horas // 24)})
     # Mais velha primeiro: é a que já custou mais turno.
     fila.sort(key=lambda x: -x['horas'])
+    # Quem resolve, para quando e o que acontece agora — em cada linha.
+    acompanhamentos = acompanhamentos_das_pendencias([x['pendencia'] for x in fila], agora)
+    for x in fila:
+        x['acompanhamento'] = acompanhamentos.get(x['pendencia'].id)
     return fila
 
 
@@ -670,6 +769,10 @@ def fila_de_pendencias(client_id, agora=None):
         })
     # Mais velha no topo: é a que já custou mais turno.
     fila.sort(key=lambda x: -x['horas'])
+    # Quem resolve, para quando e o que acontece agora — em cada cartão.
+    acompanhamentos = acompanhamentos_das_pendencias(abertas, agora)
+    for x in fila:
+        x['acompanhamento'] = acompanhamentos.get(x['id'])
     return fila
 
 
@@ -1049,7 +1152,7 @@ def comparativo_de_turnos(client_id, inicio, fim, turnos_da_config=None,
     return linhas
 
 
-def burndown(client_id, fim, dias=14):
+def burndown(client_id, fim, dias=14, area_id=None, turno=None):
     """Criadas × baixadas, dia a dia — a curva que mostra se a fila anda.
 
     Duas consultas, cada uma trazendo só a coluna de data da janela: o
@@ -1062,7 +1165,8 @@ def burndown(client_id, fim, dias=14):
 
     Pendência de turno em rascunho fica fora das duas curvas, como fica da
     taxa de resolução (ver ``_fora_do_rascunho``): a curva e o cartão ao
-    lado precisam contar a mesma fila.
+    lado precisam contar a mesma fila — por isso ela também respeita a área
+    e o turno escolhidos na tela (``_serve_ao_recorte``).
     """
     inicio = fim - timedelta(days=dias - 1)
     de, ate = _limites_do_dia(inicio, fim)
@@ -1070,13 +1174,14 @@ def burndown(client_id, fim, dias=14):
 
     def _por_dia(coluna):
         linhas = (DiarioPendencia.query
-                  .with_entities(coluna)
+                  .with_entities(coluna, DiarioPendencia.turno_id)
                   .filter(DiarioPendencia.client_id == client_id,
                           coluna >= de, coluna <= ate,
                           _fora_do_rascunho(DiarioPendencia, client_id)).all())
+        serve = _serve_ao_recorte({t for _m, t in linhas}, area_id, turno)
         mapa = {}
-        for (momento,) in linhas:
-            if momento is None:
+        for momento, turno_id in linhas:
+            if momento is None or not serve(turno_id):
                 continue
             dia = tempo.local(momento).date()
             mapa[dia] = mapa.get(dia, 0) + 1
@@ -1131,8 +1236,9 @@ def painel(client_id, periodo='7d', de=None, ate=None, turno=None, hoje=None,
     # em ontem.
     quando_ocorr = {o.id: {'dia': _dia_da_ocorrencia(o, t),
                            'turno': getattr(t, 'turno', None)} for o, t in pares}
-    resolucao = resolucao_de_pendencias(client_id, inicio, fim)
-    criticas = criticas_e_vencidas(client_id)
+    # As pendências no MESMO recorte de área e turno dos outros cartões.
+    resolucao = resolucao_de_pendencias(client_id, inicio, fim, area_id, turno)
+    criticas = criticas_e_vencidas(client_id, area_id=area_id, turno=turno)
 
     indice = indice_de_ocorrencias(len(ocorr), len(turnos))
     # Tendência: mesma conta na janela anterior de igual tamanho.
@@ -1186,7 +1292,7 @@ def painel(client_id, periodo='7d', de=None, ate=None, turno=None, hoje=None,
         'turnos_comparativo': comparativo_de_turnos(client_id, inicio, fim,
                                                     nomes_de_turno,
                                                     area_id=area_id),
-        'burndown': burndown(client_id, fim, dias_curva),
+        'burndown': burndown(client_id, fim, dias_curva, area_id, turno),
         'ocorrencias': ocorr,
         'quando_ocorrencias': quando_ocorr,
         'n_turnos': len(turnos),
@@ -1310,21 +1416,32 @@ def fechamento_mensal(client_id, ano, mes, hoje=None, area_id=None):
     for t in turnos:
         por_turno[t.turno] = por_turno.get(t.turno, 0) + 1
 
-    safra = pendencias_da_janela(client_id, inicio, fim)
+    # As pendências no recorte de ÁREA do relatório (``do_recorte``): o
+    # documento da Expedição não soma as pendências do Almoxarifado.
+    safra = do_recorte(pendencias_da_janela(client_id, inicio, fim), area_id)
     resolvidas = [p for p in safra if p.status == 'resolvida']
     # Em aberto: as da safra que não foram baixadas, mais o que vinha de
     # antes e continua aberto — o relatório do mês não pode esconder um
     # arrasto que já dura dois meses só porque ele nasceu em agosto.
-    abertas_antigas = (DiarioPendencia.query
-                       .filter(DiarioPendencia.client_id == client_id,
-                               DiarioPendencia.status == 'aberta',
-                               DiarioPendencia.created_at < _limites_do_dia(inicio, fim)[0],
-                               _fora_do_rascunho(DiarioPendencia, client_id))
-                       .order_by(DiarioPendencia.created_at.asc()).all())
+    abertas_antigas = do_recorte(
+        DiarioPendencia.query
+        .filter(DiarioPendencia.client_id == client_id,
+                DiarioPendencia.status == 'aberta',
+                DiarioPendencia.created_at < _limites_do_dia(inicio, fim)[0],
+                _fora_do_rascunho(DiarioPendencia, client_id))
+        .order_by(DiarioPendencia.created_at.asc()).all(), area_id)
     em_aberto = [p for p in safra if p.status != 'resolvida'] + list(abertas_antigas)
     em_aberto.sort(key=lambda p: p.created_at or datetime.min)
 
-    referencia = datetime.combine(min(fim, hoje), datetime.max.time())
+    # "Em aberto" é o estado de AGORA (a lista é de quem ainda não foi
+    # baixada), então a idade conta até agora — a MESMA conta da tela do piso
+    # (dias completos desde que a pendência nasceu, tudo em UTC). Antes a
+    # conta parava no fim da competência e subtraía a hora de Brasília da de
+    # UTC: a pendência aberta no último dia de um mês já fechado saía
+    # "parada: hoje", semanas depois. Com ``hoje`` de outro dia (o relatório
+    # refeito para uma data), a referência é o fim daquele dia.
+    referencia = (datetime.utcnow() if hoje == tempo.hoje()
+                  else _limites_do_dia(hoje, hoje)[1])
     # Mesma âncora da tela do piso: sem isto, a mesma pendência lançada com
     # atraso dizia "aberta há 3 dias" no celular e "0 dia(s)" no relatório —
     # o defeito clássico de dois lugares refazendo a conta cada um do seu
@@ -1337,7 +1454,14 @@ def fechamento_mensal(client_id, ano, mes, hoje=None, area_id=None):
         nascimento = nasceu_em(p, origens_pend.get(p.turno_id))
         if not nascimento:
             return 0
-        return max(0, (referencia - nascimento).days)
+        return max(0, int((referencia - nascimento).total_seconds() // 86400))
+
+    def _aberta_em(p):
+        """O dia (de Brasília) desde quando a pendência existe."""
+        nascimento = nasceu_em(p, origens_pend.get(p.turno_id))
+        return tempo.local(nascimento).date() if nascimento else None
+
+    acompanhamentos = acompanhamentos_das_pendencias(em_aberto)
 
     # Ocorrências pelo DIA DO TURNO, com o turno junto (ver
     # ``_ocorrencias_com_turno``): é o que faz o total deste bloco bater com
@@ -1376,10 +1500,13 @@ def fechamento_mensal(client_id, ano, mes, hoje=None, area_id=None):
     # nada sobre o que foi feito nesses nove dias.
     trilhas = _resumo_das_trilhas([p.id for p in resolvidas + em_aberto])
 
-    return {
+    rel = {
         'client_id': client_id, 'ano': ano, 'mes': mes,
         'mes_nome': MESES[mes - 1], 'inicio': inicio, 'fim': fim,
         'fim_apurado': fim_apurado, 'em_andamento': em_andamento,
+        # O estado REAL do período: só é "fechado" (e o número, consolidado)
+        # depois do último dia da competência.
+        'fechado': hoje > fim,
         'competencia': f'{MESES[mes - 1]}/{ano}',
         'turnos': {'total': len(turnos), 'por_turno': list(por_turno.items())},
         'aderencia': {'pct': pct_ader, 'cumpridas': cumpridas,
@@ -1399,6 +1526,14 @@ def fechamento_mensal(client_id, ano, mes, hoje=None, area_id=None):
                 {'p': p, 'turno': nome_do_turno.get(p.turno_id) or '—',
                  'responsavel': nomes.get(p.assigned_to) or '—',
                  'dias': _dias_parada(p),
+                 # Desde quando: "hoje"/"ontem" só quando É hoje/ontem em
+                 # Brasília; senão a data.
+                 'aberta_em': _aberta_em(p),
+                 'desde': tempo.dia_relativo(_aberta_em(p), hoje),
+                 'parada': parada_dita(_dias_parada(p),
+                                       tempo.dia_relativo(_aberta_em(p), hoje)),
+                 # Quem resolve, para quando e o que acontece agora.
+                 'acompanhamento': acompanhamentos.get(p.id),
                  'passagens': trilhas.get(p.id, {}).get('passagens', 0),
                  'ultima_tentativa': trilhas.get(p.id, {}).get('ultima', ''),
                  'anterior': bool(p.created_at
@@ -1420,6 +1555,83 @@ def fechamento_mensal(client_id, ano, mes, hoje=None, area_id=None):
         },
         'rotinas': raio_x_das_rotinas(turnos, exigencias),
         'bordo': bordo,
+    }
+    # As frases do scorecard, uma vez só — a tela e o PDF escrevem as mesmas.
+    rel['textos'] = textos_do_fechamento(rel)
+    return rel
+
+
+def parada_dita(dias, desde=None):
+    """Há quanto tempo a pendência está em aberto, por extenso: "desde hoje"
+    (só quando o dia É hoje em Brasília), "há 1 dia (desde ontem)", "há 12
+    dias (desde 15/12/2026)". ``desde`` é o ``tempo.dia_relativo`` do dia
+    em que ela nasceu."""
+    from facilities import textos
+    if not dias:
+        return 'desde hoje' if desde in (None, '', 'hoje') else f'desde {desde}'
+    frase = 'há ' + textos.plural(dias, 'dia', 'dias')
+    return frase + (f' (desde {desde})' if desde else '')
+
+
+def pct_ou_sem_dados(valor):
+    """"93,5%" — ou "Sem dados" quando não há base (zero de zero não é 0%)."""
+    from facilities import textos
+    if valor is None:
+        return textos.SEM_DADOS
+    return f'{valor:.1f}'.replace('.', ',') + '%'
+
+
+def textos_do_fechamento(rel):
+    """As frases do scorecard do mês, prontas — a tela e o PDF leem daqui.
+
+    * o título diz o ESTADO REAL do período: "consolidado" só com a
+      competência fechada; no mês em curso, "parcial (até dd/mm)";
+    * percentual sem base é "Sem dados", com o porquê ao lado — nunca
+      "0 de 0" nem um traço;
+    * a contagem sai com a palavra no número certo ("1 resolvida de 1
+      aberta").
+    """
+    from facilities import textos
+    ader, pend = rel['aderencia'], rel['pendencias']
+    ocor, turnos = rel['ocorrencias'], rel['turnos']
+    if rel.get('fechado'):
+        titulo, estado = 'Scorecard consolidado do mês', 'Mês fechado'
+    elif rel.get('em_andamento') and rel.get('fim_apurado'):
+        ate = rel['fim_apurado'].strftime('%d/%m')
+        titulo = f'Scorecard parcial do mês (até {ate})'
+        estado = f'Mês em aberto: parcial até {ate}'
+    else:
+        titulo = 'Scorecard do mês (competência ainda não iniciada)'
+        estado = 'Competência ainda não iniciada'
+    meta = f"meta {int(ader['meta'])}%"
+    if ader['exigidas']:
+        nota_ader = (f"{ader['cumpridas']} de "
+                     + textos.plural(ader['exigidas'], 'atividade obrigatória',
+                                     'atividades obrigatórias') + f' · {meta}')
+    else:
+        nota_ader = f'Nenhuma atividade obrigatória exigida no período · {meta}'
+    if pend['abertas']:
+        nota_pend = (textos.plural(pend['resolvidas'], 'resolvida', 'resolvidas') + ' de '
+                     + textos.plural(pend['abertas'], 'aberta', 'abertas') + ' no mês')
+    else:
+        nota_pend = 'Nenhuma pendência aberta no mês: nada a medir'
+    if ocor['pareto']:
+        nota_ocor = f"Mais frequente: {ocor['pareto'][0]['tipo']} ({ocor['pareto'][0]['qtd']})"
+    elif turnos['total']:
+        nota_ocor = 'Nenhum desvio registrado'
+    else:
+        nota_ocor = 'Nenhum turno encerrado na competência: nada a medir'
+    return {
+        'estado': estado,
+        'scorecard_titulo': titulo,
+        'aderencia_valor': pct_ou_sem_dados(ader['pct']),
+        'aderencia_nota': nota_ader,
+        'pendencias_valor': pct_ou_sem_dados(pend['pct']),
+        'pendencias_nota': nota_pend,
+        # Zero ocorrência só é zero MEDIDO quando houve turno encerrado.
+        'ocorrencias_valor': (str(ocor['total']) if (turnos['total'] or ocor['total'])
+                              else textos.SEM_DADOS),
+        'ocorrencias_nota': nota_ocor,
     }
 
 

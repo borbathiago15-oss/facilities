@@ -9,7 +9,8 @@ from werkzeug.exceptions import Forbidden
 
 from facilities import tempo
 from facilities.extensions import db
-from facilities.core.acesso import allowed_client_ids_or_none, clientes_visiveis, require_client
+from facilities.core.acesso import (allowed_client_ids_or_none, clientes_visiveis, id_do_caminho,
+                                    require_client)
 from facilities.core.models import Client
 from facilities.materiais import servico
 from facilities.materiais.models import (CONSUMO, TIPOS_MOVIMENTO, Material, MovimentoEstoque,
@@ -30,7 +31,7 @@ def _so_gestao():
 
 
 def _local(cid):
-    loc = db.get_or_404(Client, cid)
+    loc = db.get_or_404(Client, id_do_caminho(cid))
     if loc.is_deleted:
         abort(404)
     require_client(loc.id)
@@ -46,16 +47,15 @@ def _recusa(erro, destino):
 
 
 def _periodo(args):
+    """O período do custo. Sem nada, o mês corrente até hoje. Data que não é
+    data, ou começo depois do fim, é RECUSADA com o motivo
+    (``tempo.DataInvalida`` → 400) — não vira "hoje" nem é invertida em
+    silêncio (testes novos, 27/12/2026: quem pedia 31/02 recebia o mês de
+    hoje sem aviso)."""
     hoje = tempo.hoje()
-    try:
-        de = datetime.strptime(args.get('de') or '', '%Y-%m-%d').date()
-    except ValueError:
-        de = hoje.replace(day=1)
-    try:
-        ate = datetime.strptime(args.get('ate') or '', '%Y-%m-%d').date()
-    except ValueError:
-        ate = hoje
-    return (de, ate) if de <= ate else (ate, de)
+    de = tempo.ler_dia(args.get('de'), 'A data inicial do custo', vazio=hoje.replace(day=1))
+    ate = tempo.ler_dia(args.get('ate'), 'A data final do custo', vazio=hoje)
+    return tempo.exigir_periodo(de, ate, 'A data inicial do custo', 'a data final')
 
 
 # As telas (React, Fase 4b: ``/novo/materiais/...`` e
@@ -110,10 +110,27 @@ def contexto_local(cid):
     _so_quem_ve_custo()
     loc = _local(cid)
     saldos = servico.saldos(loc.id)
+    minimos = servico.minimos(loc.id)
     materiais = Material.query.filter_by(is_active=True).order_by(Material.nome).all()
+    # O saldo lista o que já teve movimento e o que tem mínimo definido (nunca
+    # lançado = saldo zero: pede reposição).
+    com_saldo = [m for m in Material.query.order_by(Material.nome)
+                 if m.id in saldos or (m.is_active and m.id in minimos)]
+    for m in com_saldo:
+        saldos.setdefault(m.id, servico.Decimal('0.000'))
+    # O alerta é só do material ativo: o desativado saiu das listas.
+    niveis = {}
+    for m in com_saldo:
+        if not m.is_active:
+            continue
+        minimo = minimos.get(m.id)
+        alerta = servico.alerta_do_saldo(saldos[m.id], minimo)
+        niveis[m.id] = {
+            'minimo': minimo, 'alerta': alerta,
+            'sugerida': servico.sugestao_de_reposicao(saldos[m.id], minimo) if alerta else None}
     return dict(
-        local=loc, materiais=materiais, saldos=saldos,
-        com_saldo=[m for m in Material.query.order_by(Material.nome) if m.id in saldos],
+        local=loc, materiais=materiais, saldos=saldos, com_saldo=com_saldo, niveis=niveis,
+        pedidos_abertos=servico.pedidos_abertos_por_material(loc.id),
         movimentos=MovimentoEstoque.query.filter_by(client_id=loc.id)
         .order_by(MovimentoEstoque.criado_em.desc()).limit(50).all(),
         rotas=Rota.query.filter_by(client_id=loc.id, is_active=True).order_by(Rota.nome).all(),
@@ -135,7 +152,41 @@ def acao_movimento(cid, dados):
         return _recusa(erro, destino)
     flash(f'{mov.tipo_rotulo}: {fmt_qtd(abs(mov.quantidade))} {mov.material.unidade} de '
           f'{mov.material.nome}. Saldo agora: '
-          f'{fmt_qtd(servico.saldo(loc.id, mov.material_id))}.', 'success')
+          f'{fmt_qtd(servico.saldo(loc.id, mov.material_id))} {mov.material.unidade}.',
+          'success')
+    return destino
+
+
+def acao_minimo(cid, dados):
+    """A gestão define (ou tira) o mínimo de um material na operação."""
+    loc = _local(cid)
+    _so_gestao()
+    destino = url_for('materiais.local', cid=loc.id)
+    try:
+        mat, minimo = servico.definir_minimo(current_user, loc, dados)
+        db.session.commit()
+    except RegraDoMaterial as erro:
+        return _recusa(erro, destino)
+    if minimo is None:
+        flash(f'{mat.nome}: sem mínimo nesta operação. O aviso sai quando o saldo zerar.',
+              'success')
+    else:
+        flash(f'{mat.nome}: mínimo de {fmt_qtd(minimo)} {mat.unidade} nesta operação.',
+              'success')
+    return destino
+
+
+def acao_reposicao(cid, dados):
+    """O pedido de reposição feito na tela de estoque, do alerta."""
+    loc = _local(cid)
+    _so_gestao()
+    destino = url_for('materiais.local', cid=loc.id)
+    try:
+        p = servico.pedir_reposicao(current_user, loc, dados)
+        db.session.commit()
+    except RegraDoMaterial as erro:
+        return _recusa(erro, destino)
+    flash(*servico.recado_do_pedido(p))
     return destino
 
 
@@ -162,17 +213,17 @@ def contexto_mes(cid, args):
     _so_quem_ve_custo()
     loc = _local(cid)
     hoje = tempo.hoje()
-    try:
-        ano, m = (int(x) for x in (args.get('m') or hoje.strftime('%Y-%m')).split('-'))
-        primeiro = date(ano, m, 1)
-    except ValueError:
-        primeiro = hoje.replace(day=1)
+    # Mês que não é mês é recusado com o motivo (não vira o mês de hoje).
+    primeiro = tempo.ler_mes(args.get('m'), 'O mês do consumo', vazio=hoje.replace(day=1))
     ultimo = (primeiro + timedelta(days=32)).replace(day=1) - timedelta(days=1)
     linhas = servico.consumo_do_mes(loc.id, primeiro, ultimo)
-    return dict(local=loc, primeiro=primeiro, linhas=linhas,
+    return dict(local=loc, primeiro=primeiro, hoje=hoje, linhas=linhas,
                 total=sum((x['valor'] for x in linhas if x['valor'] is not None),
                           servico.Decimal('0.00')),
-                sem_preco=[x for x in linhas if x['valor'] is None],
+                # Os materiais com lançamento sem valor (nenhum, ou parte).
+                sem_preco=[x for x in linhas if x['valor'] is None or x.get('sem_preco')],
+                lancamentos=sum(x['vezes'] for x in linhas),
+                lancamentos_sem_preco=sum(x.get('sem_preco') or 0 for x in linhas),
                 anterior=(primeiro - timedelta(days=1)).strftime('%Y-%m'),
                 seguinte=(ultimo + timedelta(days=1)).strftime('%Y-%m'))
 
@@ -195,7 +246,10 @@ def contexto_pedidos():
     lista = q.order_by(PedidoInsumo.status, PedidoInsumo.criado_em.desc()).limit(200).all()
     return dict(pedidos=lista, agora=datetime.utcnow(),
                 gestor_de={p.client_id: servico.e_gestor_do_contrato(current_user, p.client_id)
-                           for p in lista})
+                           for p in lista},
+                # Quem responde o pedido de cada operação (os nomes da gestão).
+                gestao_de={cid: servico.gestao_da_operacao(cid)
+                           for cid in {p.client_id for p in lista}})
 
 
 def acao_visto(pid):
@@ -278,9 +332,12 @@ def acao_app_pedido(dados, arquivos):
         db.session.commit()
     except RegraDoMaterial as erro:
         return _recusa(erro, url_for('materiais.app'))
+    # O recado diz a verdade sobre quem recebeu: "enviado à gestão" só quando
+    # alguém foi avisado; sem gestão ativa, diz isso e o que fazer.
+    texto, categoria = servico.recado_do_pedido(p)
     if getattr(p, 'foto_nao_guardada', False):
-        flash('Pedido enviado ao gestor do contrato, mas a foto não foi guardada (o '
-              'armazenamento de arquivos não respondeu).', 'warning')
-    else:
-        flash('Pedido enviado ao gestor do contrato.', 'success')
+        texto += (' A foto não foi guardada (o armazenamento de arquivos não respondeu): '
+                  'se ela for importante, peça de novo com a foto.')
+        categoria = 'warning'
+    flash(texto, categoria)
     return url_for('materiais.app')

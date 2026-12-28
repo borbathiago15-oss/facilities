@@ -1,11 +1,14 @@
-// O assistente "Novo contrato" e os convites (Fase 3a da migração para
+// O assistente "Nova operação" e os convites (Fase 3a da migração para
 // React; as telas antigas eram templates/cadastros/novo_contrato/*.html +
 // static/js/novo-contrato.js, com os mesmos textos, campos e classes).
-// Passos: 1. Cliente → 2. Local → 3. Estrutura e QR → 4. Equipe. Cada passo
+// Passos: 1. Cliente → 2. Operação → 3. Estrutura e QR → 4. Equipe. Cada passo
 // grava na hora: dá para parar e voltar depois pelo mesmo endereço.
 import { useState } from 'react';
 import { useParams } from 'react-router';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Recados } from '../passagem/Recados';
+import { plural } from '../textos';
+import { CaixaDeTeste, CampoContrato, SeloDeTeste } from './operacao';
 import { CodigoDoQr, enviar, Ir, Pagina, RecadosDoEnvio, tresDigitos, useFormulario, useIr } from './comum';
 import { camposDaFuncao, continuar, etapas, podeSerSuperior, situacao } from './regras';
 import type {
@@ -21,7 +24,7 @@ export function Passos({ p }: { p: DadosDosPassos }) {
   const cli = p.cliente;
   return (
     <>
-      <nav aria-label="Passos do novo contrato">
+      <nav aria-label="Passos da nova operação">
         <ol className="fc-passos">
           {etapas(p).map((e) => {
             const dentro = (
@@ -53,24 +56,29 @@ export function Passos({ p }: { p: DadosDosPassos }) {
 
 export function NovoContrato({ dados }: { dados: DadosDoNovoContrato }) {
   const { submeter, ocupado, aviso } = useFormulario();
+  const { busca, setBusca, achados, buscando } = useBusca(dados.clientes,
+    (c) => [c.nome, c.centro_custo, ...c.locais.map((l) => l.nome)]);
   return (
     <div data-tela-pronta="novo-contrato">
       <RecadosDoEnvio />{aviso}
-      <h1 className="fc-titulo">Novo contrato</h1>
-      <p className="fc-sub">Quatro passos: o cliente, o local, onde ficam os QR e quem trabalha lá. Cada passo fica salvo na hora: dá para parar e continuar depois por aqui.</p>
+      <h1 className="fc-titulo">Nova operação</h1>
+      <p className="fc-sub">Quatro passos: o cliente, a operação, onde ficam os QR e quem trabalha lá. Cada passo fica salvo na hora: dá para parar e continuar depois por aqui.</p>
       <Passos p={dados.passos} />
 
       <div className="fc-cartao mb-3">
-        <h2 className="h6 fw-bold">De qual cliente é o local?</h2>
+        <h2 className="h6 fw-bold">De qual cliente é a operação?</h2>
         {dados.clientes.length ? (
           <div className="list-group list-group-flush">
-            {dados.clientes.map((c) => (
+            <CampoBusca id="busca-cliente" rotulo="Buscar" dica="Cliente ou operação" busca={busca} aoMudar={setBusca}
+              achados={achados.length} total={dados.clientes.length} um="cliente" varios="clientes" />
+            {buscando && !achados.length && <SemResultado busca={busca} dica="cliente ou operação" />}
+            {achados.map((c) => (
               <div className="list-group-item px-0" key={c.id}>
                 <div className="d-flex flex-wrap align-items-center gap-2">
                   {c.logo && <img className="fc-logo-cliente" src={c.logo} alt={`Logo de ${c.nome}`} />}
                   <strong>{c.nome}</strong>
                   {c.centro_custo && <span className="small text-muted">CC {c.centro_custo}</span>}
-                  <Ir className="btn btn-primary btn-sm fw-bold ms-auto" href={`/novo/novo-contrato/cliente/${c.id}/local`}><i className="bi bi-plus-lg" aria-hidden="true"></i> Novo local deste cliente</Ir>
+                  <Ir className="btn btn-primary btn-sm fw-bold ms-auto" href={`/novo/novo-contrato/cliente/${c.id}/local`}><i className="bi bi-plus-lg" aria-hidden="true"></i> Nova operação deste cliente</Ir>
                 </div>
                 {c.locais.length > 0 && (
                   <ul className="list-unstyled small mt-2 mb-0">
@@ -80,6 +88,9 @@ export function NovoContrato({ dados }: { dados: DadosDoNovoContrato }) {
                       return (
                         <li className="d-flex flex-wrap gap-2 align-items-center py-1 border-top" key={l.id}>
                           <span>{l.nome}</span>
+                          {l.contrato && l.contrato !== c.nome && <span className="text-muted">{l.contrato}</span>}
+                          <SeloDeTeste selo={l.selo_de_teste} />
+                          {!!a.pendencias?.length && <span className="badge text-bg-warning">implantação incompleta: {plural(a.pendencias.length, 'item', 'itens')}</span>}
                           {/* Cada pessoa uma vez (teste de estresse 3): o total e,
                               dele, quantas ainda não aceitaram o convite — antes
                               a convidada era somada como pessoa E como convite. */}
@@ -96,7 +107,7 @@ export function NovoContrato({ dados }: { dados: DadosDoNovoContrato }) {
         ) : (
           <div className="fc-vazio">{dados.pode_criar
             ? 'Você ainda não tem cliente. Cadastre o primeiro logo abaixo.'
-            : 'O seu gerente ainda não tem cliente cadastrado. Peça a ele para cadastrar o cliente; depois você monta os locais aqui.'}</div>
+            : 'O seu gerente ainda não tem cliente cadastrado. Peça a ele para cadastrar o cliente; depois você monta as operações aqui.'}</div>
         )}
       </div>
 
@@ -120,7 +131,7 @@ export function NovoContrato({ dados }: { dados: DadosDoNovoContrato }) {
                   <input className="form-control" id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" />
                   <div className="form-text">PNG ou JPG até 2 MB. Ela sai nas etiquetas de QR; sem logo, sai o nome do cliente.</div></div>
               </div>
-              <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Cadastrar e seguir para o local</button>
+              <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Cadastrar e seguir para a operação</button>
             </form>
           )}
         </details>
@@ -133,7 +144,7 @@ export function PaginaNovoContrato() {
   return <Pagina<DadosDoNovoContrato> api="/cadastros/novo-contrato">{(d) => <NovoContrato dados={d} />}</Pagina>;
 }
 
-// ── Passo 2: local ────────────────────────────────────────────────────────
+// ── Passo 2: operação ────────────────────────────────────────────────────────
 
 export function NovoLocal({ dados }: { dados: DadosDoNovoLocal }) {
   const { submeter, ocupado, aviso } = useFormulario();
@@ -141,16 +152,16 @@ export function NovoLocal({ dados }: { dados: DadosDoNovoLocal }) {
   return (
     <div data-tela-pronta="novo-local">
       <RecadosDoEnvio />{aviso}
-      <h1 className="fc-titulo">Novo local</h1>
-      <p className="fc-sub">O armazém, a loja ou a sede onde a equipe trabalha.</p>
+      <h1 className="fc-titulo">Nova operação</h1>
+      <p className="fc-sub">A frente de serviço: o armazém, a loja ou a sede onde a equipe trabalha.</p>
       <Passos p={dados.passos} />
 
       <div className="fc-cartao mb-3">
         <form method="post" onSubmit={submeter(`${API}/novo-contrato/cliente/${cli.id}/local`)}>
           <div className="row g-2">
-            <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor="name">Nome do local</label>
+            <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor="name">Nome da operação</label>
               <input className="form-control" id="name" name="name" required maxLength={120} placeholder={`Ex.: ${cli.nome} — Armazém 1 (Simões Filho)`} /></div>
-            <div className="col-md-3"><label className="form-label small fw-semibold" htmlFor="cost_center">Centro de custo do local</label>
+            <div className="col-md-3"><label className="form-label small fw-semibold" htmlFor="cost_center">Centro de custo da operação</label>
               <input className="form-control" id="cost_center" name="cost_center" maxLength={50} /></div>
             <div className="col-md-3"><label className="form-label small fw-semibold" htmlFor="estado_id">Estado</label>
               <select className="form-select" id="estado_id" name="estado_id" required defaultValue="">
@@ -160,6 +171,8 @@ export function NovoLocal({ dados }: { dados: DadosDoNovoLocal }) {
             </div>
             <div className="col-12"><label className="form-label small fw-semibold" htmlFor="endereco">Endereço</label>
               <input className="form-control" id="endereco" name="endereco" maxLength={255} /></div>
+            <div className="col-md-6"><CampoContrato id="contrato_id" contratos={dados.contratos || []} atual={dados.contrato_padrao_id ?? null} /></div>
+            <div className="col-md-6"><CaixaDeTeste id="de_teste" rotulo="Operação de teste" /></div>
           </div>
           <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Cadastrar e seguir para a estrutura</button>
         </form>
@@ -172,7 +185,7 @@ export function NovoLocal({ dados }: { dados: DadosDoNovoLocal }) {
             {cli.logo && <img className="fc-logo-cliente mb-2" src={cli.logo} alt={`Logo atual de ${cli.nome}`} />}
             <label className="visually-hidden" htmlFor="logo">Arquivo da logo</label>
             <input className="form-control" id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" required />
-            <div className="form-text">PNG ou JPG até 2 MB. Sai nas etiquetas de QR de todos os locais deste cliente.</div>
+            <div className="form-text">PNG ou JPG até 2 MB. Sai nas etiquetas de QR de todas as operações deste cliente.</div>
             <button className="btn btn-outline-secondary fw-bold mt-2" type="submit" disabled={ocupado}>Salvar logo</button>
           </form>
         </details>
@@ -206,7 +219,7 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
         </div>
         <div className="fc-cartao">
           <h2 className="h6 fw-bold"><i className="bi bi-printer" aria-hidden="true"></i> Etiquetas</h2>
-          <p className="small text-muted">{a.pontos} QR neste local{!a.entrada && ', ainda sem o QR da entrada'}. A folha sai em A4, 8 etiquetas por página, com a logo do cliente.</p>
+          <p className="small text-muted">{a.pontos} QR nesta operação{!a.entrada && ', ainda sem o QR da entrada'}. A folha sai em A4, 8 etiquetas por página, com a logo do cliente.</p>
           {a.pontos
             ? <a className="btn btn-outline-secondary fw-bold" href={dados.links.etiquetas} target="_blank" rel="noopener">Imprimir etiquetas</a>
             : <p className="small mb-0">Cadastre os pontos primeiro.</p>}
@@ -232,7 +245,7 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
             {!a.entrada && (
               <div className="col-12"><div className="form-check">
                 <input className="form-check-input" type="checkbox" id="entrada" name="entrada" value="1" />
-                <label className="form-check-label" htmlFor="entrada">O primeiro ponto é a <strong>entrada do local</strong> (o QR que a equipe lê ao chegar)</label>
+                <label className="form-check-label" htmlFor="entrada">O primeiro ponto é a <strong>entrada da operação</strong> (o QR que a equipe lê ao chegar)</label>
               </div></div>
             )}
           </div>
@@ -267,7 +280,7 @@ export function Estrutura({ dados }: { dados: DadosDaEstrutura }) {
 
       <div className="d-flex flex-wrap gap-2">
         <Ir className="btn btn-primary btn-lg fw-bold" href={`/novo/novo-contrato/${loc.id}/equipe`}>Seguir para a equipe <i className="bi bi-arrow-right" aria-hidden="true"></i></Ir>
-        {a.rotas > 0 && <Ir className="btn btn-outline-secondary btn-lg" href={dados.links.rotas}>Ver as {a.rotas} rota(s) do local</Ir>}
+        {a.rotas > 0 && <Ir className="btn btn-outline-secondary btn-lg" href={dados.links.rotas}>Ver as {a.rotas} rota(s) da operação</Ir>}
       </div>
     </div>
   );
@@ -317,7 +330,7 @@ export function ConviteCriado({ dados }: { dados: DadosDoConviteCriado }) {
   );
 }
 
-/** As caixas "locais que a pessoa vê": primeiro os do CLIENTE deste local;
+/** As caixas "operações que a pessoa vê": primeiro os do CLIENTE deste local;
  * os dos outros clientes ficam recolhidos, separados por cliente (teste de
  * estresse: vinham todos misturados numa lista só). A parte recolhida já
  * abre quando a pessoa tem local marcado nela — e vai no envio de qualquer
@@ -336,7 +349,7 @@ function CaixasDeLocais({ dados, prefixo, marcados }: { dados: DadosDaEquipe; pr
       <div className="d-flex flex-wrap gap-3">{dados.locais.map(caixa)}</div>
       {outros.length > 0 && (
         <details className="mt-2" open={temDeFora} data-testid={`${prefixo}outros`}>
-          <summary className="small">A pessoa também atende outro cliente? Ver os locais dos outros clientes</summary>
+          <summary className="small">A pessoa também atende outro cliente? Ver as operações dos outros clientes</summary>
           {outros.map((g) => (
             <div className="mt-2" key={g.cliente}>
               <div className="small fw-semibold text-muted">{g.cliente}</div>
@@ -346,6 +359,34 @@ function CaixasDeLocais({ dados, prefixo, marcados }: { dados: DadosDaEquipe; pr
         </details>
       )}
     </>
+  );
+}
+
+/** Concluir a implantação: só completa. Com pendência, o botão fica travado e
+ *  a tela diz o que falta, o que fazer e onde (a mesma lista da recusa). */
+function Implantacao({ dados }: { dados: DadosDaEquipe }) {
+  const { submeter, ocupado, aviso } = useFormulario();
+  const faltas = dados.pendencias || [];
+  const concluida = dados.andamento?.implantacao?.concluida_em;
+  return (
+    <section className="fc-cartao mt-3" aria-labelledby="tit-implantacao" data-testid="implantacao">
+      <h2 className="h6 fw-bold" id="tit-implantacao">Concluir a implantação</h2>
+      {aviso}
+      {faltas.length > 0 ? (
+        <>
+          <p className="small mb-2">Ainda não dá para concluir: {faltas.length === 1 ? 'falta 1 item' : `faltam ${faltas.length} itens`}.</p>
+          <ul className="small">
+            {faltas.map((f) => (
+              <li key={f.chave} className="mb-1"><strong>{f.falta}</strong> {f.acao}
+                {f.link && <> <Ir href={f.link}>{f.rotulo_do_link}</Ir></>}</li>
+            ))}
+          </ul>
+        </>
+      ) : <p className="small mb-2">{concluida ? `Implantação concluída em ${concluida}.` : 'Gerente, gestor e escala estão definidos.'}</p>}
+      <form method="post" className="m-0" onSubmit={submeter(`${API}/novo-contrato/${dados.local.id}/concluir`)}>
+        <button className="btn btn-primary fw-bold" type="submit" disabled={ocupado || faltas.length > 0}>Concluir a implantação</button>
+      </form>
+    </section>
   );
 }
 
@@ -366,6 +407,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   // Os locais de quem já trabalha aqui e "incluir quem já tem acesso": o
   // envio comum (recado e volta à tela), não o do convite.
   const locais = useFormulario();
+  const equipe = useBusca(dados.equipe, (u) => [u.nome, u.perfil, u.portal, ...u.locais_nomes]);
   const campos = camposDaFuncao(papel);
   const convidar = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
@@ -385,7 +427,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       <RecadosDoEnvio />{locais.aviso}
       {erro && <Recados servidor={[{ tipo: 'danger', texto: erro }]} key={erro} />}
       <h1 className="fc-titulo">Equipe</h1>
-      <p className="fc-sub">Convide quem vai trabalhar neste local{loc.cliente ? ` (cliente ${loc.cliente})` : ''}. As listas daqui mostram só as pessoas e os locais deste cliente. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
+      <p className="fc-sub">Convide quem vai trabalhar nesta operação{loc.cliente ? ` (cliente ${loc.cliente})` : ''}. As listas daqui mostram só as pessoas e as operações deste cliente. A pessoa recebe um link pelo WhatsApp ou por e-mail, cria a própria senha e já entra no lugar certo. O link vale 7 dias e funciona uma vez só. Quem foi convidado já entra na equipe com a marca “convite pendente”: você já pode escolher a pessoa em “Responde a”, escalar numa rota e pôr como responsável, antes de ela aceitar.</p>
       <Passos p={dados.passos} />
 
       <div className="fc-cartao mb-3">
@@ -411,7 +453,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                 {dados.superiores.filter((s) => podeSerSuperior(dados.superiores_por_perfil, papel, s.papel)).map((s) => <option value={s.id} key={s.id}>{s.nome} — {s.perfil}{s.pendente ? ' (convite pendente)' : ''}</option>)}
               </select>
               {papel === 'asg' && encarregado !== null && superior === String(encarregado) && (
-                <div className="form-text" data-testid="responde-ao-encarregado">O auxiliar responde ao encarregado deste local, que já veio escolhido{dados.superiores.find((s) => s.id === encarregado)?.pendente ? ' (mesmo com o convite dele ainda pendente)' : ''}. Troque se for outra pessoa.</div>)}
+                <div className="form-text" data-testid="responde-ao-encarregado">O auxiliar responde ao encarregado desta operação, que já veio escolhido{dados.superiores.find((s) => s.id === encarregado)?.pendente ? ' (mesmo com o convite dele ainda pendente)' : ''}. Troque se for outra pessoa.</div>)}
             </div>
             {valores.includes('cliente') && dados.clientes.length > 0 && (
               <div className="col-md-4" data-so-cliente hidden={!campos.cliente}><label className="form-label small fw-semibold" htmlFor="cliente_id">De qual cliente</label>
@@ -424,8 +466,8 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
             <div className="col-12" data-so-equipe hidden={!campos.equipe && !campos.cliente}>
               <fieldset>
                 <legend className="form-label small fw-semibold">{campos.cliente
-                  ? 'Locais de que a pessoa é o contato do cliente (marque um ou vários; no portal ela vê todos os locais do cliente)'
-                  : `Locais ${loc.cliente ? `do cliente ${loc.cliente} ` : ''}que a pessoa vai ver (marque um ou vários)`}</legend>
+                  ? 'Operações de que a pessoa é o contato do cliente (marque uma ou várias; no portal ela vê todas as operações do cliente)'
+                  : `Operações ${loc.cliente ? `do cliente ${loc.cliente} ` : ''}que a pessoa vai ver (marque uma ou várias)`}</legend>
                 <CaixasDeLocais dados={dados} prefixo="loc" marcados={[loc.id]} />
               </fieldset>
             </div>
@@ -441,21 +483,26 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                 quem tem convite pendente está nesta lista, com a marca — e
                 não conta de novo como "convite". */}
             <h2 className="h6 fw-bold px-3 pt-3" data-testid="conta-da-equipe">Quem já trabalha aqui{dados.andamento ? ` (${dados.andamento.pessoas ?? dados.andamento.equipe}${dados.andamento.convites > 0 ? `, ${dados.andamento.convites} com convite pendente` : ''})` : ''}</h2>
-            <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos dos locais marcados para ela. Uma pessoa pode ter vários locais, e dá para mudar depois.</p>
-            {dados.equipe.length ? dados.equipe.map((u) => (
+            <p className="small text-muted px-3 mb-2">Cada pessoa vê e recebe os avisos das operações marcadas para ela. Uma pessoa pode ter várias operações, e dá para mudar depois.</p>
+            <div className="px-3">
+              <CampoBusca id="busca-equipe" rotulo="Buscar pessoa" dica="Nome, função ou operação" busca={equipe.busca} aoMudar={equipe.setBusca}
+                achados={equipe.achados.length} total={dados.equipe.length} um="pessoa" varios="pessoas" />
+            </div>
+            {equipe.buscando && !equipe.achados.length && !!dados.equipe.length && <SemResultado busca={equipe.busca} dica="nome, função ou operação" />}
+            {dados.equipe.length ? equipe.achados.map((u) => (
               <div className="border-top px-3 py-2" key={u.id}>
                 <div className="d-flex flex-wrap gap-2"><strong>{u.nome}</strong><span className="small text-muted">{u.perfil}</span>{u.pendente && <span className="badge text-bg-warning">convite pendente</span>}</div>
                 {u.portal
-                  ? <div className="small text-muted" data-testid="conta-do-portal">Contato do cliente {u.portal}: entra só no portal do cliente. É o contato {u.locais_nomes.length ? `de ${u.locais_nomes.join(', ')}` : 'de todos os locais do cliente'}.</div>
-                  : <div className="small text-muted">Locais: {u.todos_os_locais ? 'todos os locais' : (u.locais_nomes.join(', ') || 'nenhum')}</div>}
+                  ? <div className="small text-muted" data-testid="conta-do-portal">Contato do cliente {u.portal}: entra só no portal do cliente. É o contato {u.locais_nomes.length ? `de ${u.locais_nomes.join(', ')}` : 'de todas as operações do cliente'}.</div>
+                  : <div className="small text-muted">Operações: {u.todos_os_locais ? 'todas as operações' : (u.locais_nomes.join(', ') || 'nenhuma')}</div>}
                 {u.pode_alterar && (
-                  <details className="mt-1"><summary className="small">Alterar os locais de {u.nome}</summary>
+                  <details className="mt-1"><summary className="small">Alterar as operações de {u.nome}</summary>
                     <form method="post" className="mt-2" onSubmit={locais.submeter(`${API}/novo-contrato/${loc.id}/equipe/${u.id}/locais`)}>
                       <fieldset>
-                        <legend className="form-label small fw-semibold">Locais que {u.nome} vê (marque um ou vários)</legend>
+                        <legend className="form-label small fw-semibold">Operações que {u.nome} vê (marque uma ou várias)</legend>
                         <CaixasDeLocais dados={dados} prefixo={`eq${u.id}loc`} marcados={u.locais} />
                       </fieldset>
-                      <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Salvar os locais</button>
+                      <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Salvar as operações</button>
                     </form>
                   </details>
                 )}
@@ -466,8 +513,8 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                 <form method="post" className="mt-2" onSubmit={locais.submeter(`${API}/novo-contrato/${loc.id}/equipe/incluir`)}>
                   <label className="form-label small fw-semibold" htmlFor="incluir-email">E-mail com que a pessoa entra</label>
                   <input className="form-control form-control-sm" id="incluir-email" name="email" type="email" required maxLength={150} inputMode="email" />
-                  <div className="form-text">Para quem já trabalha em outro local: ela passa a ver também {loc.nome}, sem convite novo.</div>
-                  <button className="btn btn-outline-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Incluir neste local</button>
+                  <div className="form-text">Para quem já trabalha em outra operação: ela passa a ver também {loc.nome}, sem convite novo.</div>
+                  <button className="btn btn-outline-primary btn-sm fw-bold mt-2" type="submit" disabled={locais.ocupado}>Incluir nesta operação</button>
                 </form>
               </details>
             </div>
@@ -475,7 +522,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
         </div>
         <div className="col-lg-6">
           <div className="fc-cartao p-0 h-100">
-            <div className="px-3 pt-3 d-flex align-items-center gap-2"><h2 className="h6 fw-bold mb-0">Convites deste local</h2>
+            <div className="px-3 pt-3 d-flex align-items-center gap-2"><h2 className="h6 fw-bold mb-0">Convites desta operação</h2>
               <Ir className="small ms-auto" href="/novo/convites">Todos os meus convites</Ir></div>
             {dados.convites.length ? dados.convites.map((c) => (
               <div className="border-top px-3 py-2 d-flex flex-wrap gap-2 align-items-center" key={c.id}>
@@ -487,9 +534,11 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
         </div>
       </div>
 
+      <Implantacao dados={dados} />
+
       <div className="d-flex flex-wrap gap-2 mt-3">
         <Ir className="btn btn-outline-secondary btn-lg" href={`/novo/novo-contrato/${loc.id}/estrutura`}><i className="bi bi-arrow-left" aria-hidden="true"></i> Estrutura e QR</Ir>
-        <Ir className="btn btn-primary btn-lg fw-bold" href={dados.links.concluir}>Concluir: ver a rotina do local</Ir>
+        <Ir className="btn btn-outline-primary btn-lg" href={dados.links.concluir}>Ver a rotina da operação</Ir>
       </div>
     </div>
   );
@@ -505,6 +554,7 @@ export function PaginaEquipe() {
 export function Convites({ dados }: { dados: DadosDosConvites }) {
   const { submeter, ocupado, aviso } = useFormulario();
   const ir = useIr();
+  const { busca, setBusca, achados, buscando } = useBusca(dados.convites, (c) => [c.nome, c.email, c.perfil, c.onde]);
   const [criado, setCriado] = useState<DadosDoConviteCriado | null>(null);
   const [gerando, setGerando] = useState(false);
   const novoLink = (id: number) => (ev: React.FormEvent<HTMLFormElement>) => {
@@ -524,8 +574,11 @@ export function Convites({ dados }: { dados: DadosDosConvites }) {
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">Convites</h1>
       <p className="fc-sub">Quem você convidou e se já criou a conta. Link perdido ou vencido? Gere um link novo: o anterior deixa de valer.</p>
+      <CampoBusca id="busca-convites" rotulo="Buscar convite" dica="Nome, e-mail, perfil ou operação" busca={busca} aoMudar={setBusca}
+        achados={achados.length} total={dados.convites.length} um="convite" varios="convites" />
       <div className="fc-cartao p-0">
-        {dados.convites.length ? dados.convites.map((c) => (
+        {buscando && !achados.length && <SemResultado busca={busca} dica="nome, e-mail, perfil ou operação" />}
+        {dados.convites.length ? achados.map((c) => (
           <div className="border-top px-3 py-2" key={c.id}>
             <div className="d-flex flex-wrap gap-2 align-items-center">
               <strong>{c.nome}</strong>
@@ -546,11 +599,11 @@ export function Convites({ dados }: { dados: DadosDosConvites }) {
               </div>
             )}
           </div>
-        )) : <div className="fc-vazio">Nenhum convite ainda. Os convites saem do passo "Equipe" do novo contrato.</div>}
+        )) : <div className="fc-vazio">Nenhum convite ainda. Os convites saem do passo "Equipe" de uma nova operação.</div>}
       </div>
 
       <h2 className="h6 fw-bold mt-4" id="configurar-passagem">Quem pode configurar a passagem de turno</h2>
-      <p className="fc-sub">Configurar a passagem é mudar as perguntas, os turnos, as áreas e os tipos de ocorrência do modelo. A gestão já pode. Um encarregado só pode se você autorizar, pessoa a pessoa. Aparecem aqui os encarregados dos seus locais.</p>
+      <p className="fc-sub">Configurar a passagem é mudar as perguntas, os turnos, as áreas e os tipos de ocorrência do modelo. A gestão já pode. Um encarregado só pode se você autorizar, pessoa a pessoa. Aparecem aqui os encarregados das suas operações.</p>
       <div className="fc-cartao p-0">
         {dados.encarregados.length ? dados.encarregados.map((u) => (
           <div className="border-top px-3 py-2 d-flex flex-wrap gap-2 align-items-center" key={u.id}>
@@ -569,7 +622,7 @@ export function Convites({ dados }: { dados: DadosDosConvites }) {
               </form>
             )}
           </div>
-        )) : <div className="fc-vazio">Nenhum encarregado nos seus locais ainda.</div>}
+        )) : <div className="fc-vazio">Nenhum encarregado nas suas operações ainda.</div>}
       </div>
     </div>
   );

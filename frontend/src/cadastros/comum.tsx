@@ -261,27 +261,9 @@ export type Rotina = {
   tarefas_geradas?: number; pode_rodar?: boolean; so_os_seus?: boolean; rodar?: string;
 };
 
-/** A pergunta antes de um envio que não se desfaz, NA PRÓPRIA TELA (teste
- *  360-2). Antes era o ``window.confirm`` do navegador: no aplicativo
- *  instalado, no navegador embutido e com "não mostrar mais diálogos"
- *  marcado, a caixa não aparece, a resposta é "não" e o botão parecia não
- *  fazer nada. Aqui a pergunta é um quadro da página, com os dois botões. */
-export function Confirmacao({ pergunta, sim, ocupado, aoConfirmar, aoCancelar }: {
-  pergunta: ReactNode; sim: string; ocupado?: boolean; aoConfirmar: () => void; aoCancelar: () => void;
-}) {
-  return (
-    <div className="alert alert-primary small mt-2 mb-1 w-100" role="alertdialog" aria-label="Confirmação"
-      data-testid="confirmacao">
-      <p className="mb-2">{pergunta}</p>
-      <div className="d-flex flex-wrap gap-2">
-        <button className="btn btn-primary btn-sm fw-bold" type="button" disabled={ocupado} autoFocus
-          onClick={aoConfirmar}>{ocupado ? 'Enviando…' : sim}</button>
-        <button className="btn btn-outline-secondary btn-sm" type="button" disabled={ocupado}
-          onClick={aoCancelar}>Cancelar</button>
-      </div>
-    </div>
-  );
-}
+// A pergunta na própria tela mora em ``../Confirmacao`` (a Passagem e a
+// Administração também usam); os cadastros continuam importando daqui.
+export { Confirmacao } from '../Confirmacao';
 
 /** O quadro "quando abre" das preventivas e das visitas (teste 360,
  *  26/12/2026): diz o dia e a hora em que a rotina abre, quando ela passou

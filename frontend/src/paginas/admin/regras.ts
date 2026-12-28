@@ -14,17 +14,25 @@ export function tamanho(bytes: number): string {
   return `${v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas })} ${unidades[i]}`;
 }
 
+export const SEM_TAMANHO = 'tamanho não anotado';
+
+/** O peso de um conjunto de fotos em que `semTamanho` delas não têm o tamanho
+ * anotado (tamanho desconhecido não é zero): sem nenhum byte conhecido, diz
+ * "tamanho não anotado" em vez de "0 KB"; com parte conhecida, "pelo menos". */
+export function peso(bytes: number, semTamanho = 0): string {
+  if (!semTamanho) return tamanho(bytes);
+  return bytes ? `pelo menos ${tamanho(bytes)}` : SEM_TAMANHO;
+}
+
 export function fotos(n: number): string {
   return `${n.toLocaleString('pt-BR')} ${n === 1 ? 'foto' : 'fotos'}`;
 }
 
-/** Quantas fotos passaram do prazo, e quanto pesam (as sem tamanho
- * registrado entram como "pelo menos"). Um pedaço de frase, sem ponto: a
- * tela põe o ponto final. */
+/** Quantas fotos passaram do prazo, e quanto pesam (ver `peso`). Um pedaço
+ * de frase, sem ponto: a tela põe o ponto final. */
 export function resumoDoPrazo(p: PainelDoArmazenamento['pendentes']): string {
   if (!p.fotos) return 'nenhuma foto passou do prazo';
-  const peso = p.sem_tamanho ? `pelo menos ${tamanho(p.bytes)}` : tamanho(p.bytes);
-  return `${fotos(p.fotos)} (${peso})`;
+  return `${fotos(p.fotos)} (${peso(p.bytes, p.sem_tamanho)})`;
 }
 
 /** Largura da barra de cada mês, em % do maior mês (o maior = 100). */

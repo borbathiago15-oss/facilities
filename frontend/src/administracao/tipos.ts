@@ -42,6 +42,9 @@ export type Local = {
   responsavel_id: number | null; responsavel: string | null;
   cliente_id: number | null; cliente: string | null;
   estado_id: number | null; estado: string | null; ativo: boolean;
+  contrato?: string | null; contrato_id?: number | null;
+  de_teste_marcada?: boolean; selo_de_teste?: string | null;
+  responsavel_ativo?: boolean; pessoas?: number;
   links: { estrutura: string; passagem: string };
 };
 
@@ -49,7 +52,7 @@ export type DadosDosLocais = {
   locais: Local[];
   // ``pendente``: convidado que ainda não aceitou o convite (teste 360-3).
   gestores: { id: number; nome: string; pendente?: boolean }[];
-  clientes: { id: number; nome: string; ativo: boolean }[];
+  clientes: { id: number; nome: string; ativo: boolean; contratos?: { id: number; nome: string }[] }[];
   estados: { id: number; nome: string; ativo: boolean }[];
   links: { empresas: string; clientes: string; estados: string };
 };

@@ -1,13 +1,15 @@
-// A equipe do local e a grade do mês (Fase 4b; as telas antigas eram
-// templates/equipes/local.html e mes.html, com os mesmos textos, campos e
-// classes). Os envios vão ao mesmo caminho da antiga abaixo de /api/v1 e
-// chamam a mesma ação (equipes.telas.acao_*).
+// A equipe da operação e a grade do mês (Fase 4b; as telas antigas eram
+// templates/equipes/local.html e mes.html). Os envios vão ao mesmo caminho da
+// antiga abaixo de /api/v1 e chamam a mesma ação (equipes.telas.acao_*).
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
 import { Ir, Migalhas, RecadosDoEnvio, useFormulario } from '../cadastros/comum';
+import { juntar } from '../nomes';
+import { SEM_DADOS, plural } from '../textos';
 import type { Celula, DadosDaEquipe, DadosDoMes, PessoaDaEquipe } from './tipos';
 
 const API = '/api/v1/equipes';
 
-/** A equipe do local, uma pessoa por registro (teste de estresse 4). A
+/** A equipe da operação, uma pessoa por registro (teste de estresse 4). A
  * resposta de antes, só com o cadastro, vira a mesma lista. */
 export function pessoasDaEquipe(dados: DadosDaEquipe): PessoaDaEquipe[] {
   return dados.equipe ?? dados.funcionarios.map((f) => ({
@@ -22,12 +24,18 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
   const opcoesDeLogin = dados.logins.map((u) => <option value={u.id} key={u.id}>{u.nome} ({u.email})</option>);
   const opcoesDeRota = dados.rotas.map((r) => <option value={r.id} key={r.id}>{r.nome}</option>);
   const equipe = pessoasDaEquipe(dados);
-  const ativos = equipe.filter((p) => p.ativo).length;
+  // Quantas pessoas: o número vem do servidor, da fonte única da contagem
+  // (equipes.servico.contar_pessoas — a mesma de Cadastros). A resposta de
+  // antes não o trazia: conta-se pela mesma regra (só quem está ativo).
+  const ativos = dados.total_de_pessoas ?? equipe.filter((p) => p.ativo).length;
+  const pessoas = useBusca(equipe, (p) => [p.nome, p.funcao, p.matricula, p.login?.email, p.outro_local, ...p.rotas]);
+  const postos = useBusca(dados.postos, (x) => [x.nome, x.rota, x.hora_inicio, x.hora_fim]);
+  const escalas = useBusca(dados.escalas, (e) => [e.funcionario, e.posto, e.dias]);
   return (
     <div data-tela-pronta="equipe-local">
       <Migalhas itens={[[loc.nome, dados.links.local], ['Equipe', null]]} />
       <RecadosDoEnvio />{aviso}
-      <h1 className="fc-titulo">Equipe · {loc.nome}</h1>
+      <h1 className="fc-titulo">{juntar('Equipe', loc.nome)}</h1>
       <p className="fc-sub">Quem trabalha aqui, em qual posto e em que dias. O supervisor lança no aplicativo quem veio, quem faltou e quem cobriu.</p>
       <div className="d-flex flex-wrap gap-2 mb-3">
         <Ir className="btn btn-primary btn-sm" href={dados.links.mes}><i className="bi bi-calendar3"></i> Conferir o mês</Ir>
@@ -35,35 +43,38 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       </div>
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-func">
-        <h2 className="h6 fw-bold" id="tit-func"><i className="bi bi-people"></i> Funcionários{equipe.length > 0 && <> <span className="small text-muted fw-normal" data-testid="total-da-equipe">({ativos === 1 ? '1 pessoa' : `${ativos} pessoas`})</span></>}</h2>
+        <h2 className="h6 fw-bold" id="tit-func"><i className="bi bi-people"></i> Funcionários{equipe.length > 0 && <> <span className="small text-muted fw-normal" data-testid="total-da-equipe">({plural(ativos, 'pessoa', 'pessoas', 'nenhuma pessoa ativa')})</span></>}</h2>
         {/* Teste de estresse 4: a equipe é o cadastro MAIS quem está nas rotas
-            do local — antes a tela dizia "Nenhum funcionário ainda" com a
+            da operação — antes a tela dizia "Nenhum funcionário ainda" com a
             equipe inteira escalada nas rotas, e cadastrar à mão duplicava a
             pessoa (o funcionário sem login + o login da rota). */}
-        <p className="small text-muted mb-2">A equipe deste local: quem tem cadastro aqui e quem está escalado nas rotas daqui. Cada pessoa aparece uma vez só, com o login dela (se usa o aplicativo) e as rotas em que está.</p>
-        {equipe.length ? equipe.map((p) => {
+        <p className="small text-muted mb-2">A equipe desta operação: quem tem cadastro aqui e quem está escalado nas rotas daqui. Cada pessoa aparece uma vez só, com o login dela (se usa o aplicativo) e as rotas em que está. Quem foi desligado continua na lista, com o selo “desligado”, e não entra na contagem.</p>
+        <CampoBusca id="busca-pessoas" rotulo="Buscar pessoa" dica="Nome, função, matrícula, e-mail ou rota" busca={pessoas.busca} aoMudar={pessoas.setBusca}
+          achados={pessoas.achados.length} total={equipe.length} um="registro" varios="registros" />
+        {equipe.length > 0 && pessoas.achados.length === 0 && <SemResultado busca={pessoas.busca} dica="nome, função, matrícula, e-mail ou rota" limpar={() => pessoas.setBusca('')} />}
+        {equipe.length ? pessoas.achados.map((p) => {
           const f = p.funcionario;
           return (
             <div className="border-top py-2" key={p.chave} data-testid={`pessoa-${p.chave}`}>
-              <div className="d-flex flex-wrap gap-2 align-items-center">
-                <span className="fw-semibold">{p.nome}</span>{' '}
+              <div className="fc-linha">
+                <span className="fw-semibold fc-quebra">{p.nome}</span>{' '}
                 {p.funcao && <span className="small text-muted">{p.funcao}</span>}{' '}
                 {p.matricula && <span className="small text-muted">matrícula {p.matricula}</span>}{' '}
                 {(f ? f.usa_app : !!p.login) ? <span className="badge text-bg-light">usa o aplicativo</span> : <span className="badge text-bg-light">sem login</span>}{' '}
                 {p.origem === 'rota' && <span className="badge text-bg-info">pela rota, ainda sem cadastro</span>}
-                {p.origem === 'outro_local' && <span className="badge text-bg-info">cadastro em {p.outro_local}</span>}
+                {p.origem === 'outro_local' && <span className="badge text-bg-info fc-quebra">cadastro em outra operação: {p.outro_local}</span>}
                 {!p.ativo && <span className="badge text-bg-secondary">desligado</span>}
               </div>
               {dados.equipe && (
-                <div className="small text-muted" data-testid={`rotas-de-${p.chave}`}>
+                <div className="small text-muted fc-quebra" data-testid={`rotas-de-${p.chave}`}>
                   {p.login && <>{p.login.email} · </>}
-                  {p.rotas.length ? <>Nas rotas: {p.rotas.join(', ')}</> : 'Fora das rotas deste local'}
+                  {p.rotas.length ? <>{p.rotas.length === 1 ? 'Na rota' : 'Nas rotas'}: {p.rotas.join(', ')}</> : 'Fora das rotas desta operação'}
                 </div>
               )}
               {/* O login de mesmo nome escalado na rota: é a mesma pessoa. */}
               {p.ligar && f && (
                 <div className="alert alert-warning py-2 small mt-1 mb-0" data-testid={`ligar-${p.chave}`}>
-                  O login <b>{p.ligar.nome}</b> ({p.ligar.email}) está escalado em rota deste local e tem o mesmo nome deste cadastro: é a mesma pessoa, por isso aparece uma vez só. Ligue o login ao cadastro para a presença e a rota contarem juntas.
+                  O login <b>{p.ligar.nome}</b> ({p.ligar.email}) está escalado em rota desta operação e tem o mesmo nome deste cadastro: é a mesma pessoa, por isso aparece uma vez só. Ligue o login ao cadastro para a presença e a rota contarem juntas.
                   {dados.pode_montar && (
                     <form method="post" className="mt-1" onSubmit={submeter(`${API}/funcionarios/${f.id}`)}>
                       <input type="hidden" name="nome" value={f.nome} />
@@ -90,7 +101,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
                   registro dela, não ao lado. Nada é apagado. */}
               {p.repetidos.length > 0 && (
                 <div className="alert alert-warning py-2 small mt-1 mb-0" data-testid={`repetidos-${p.chave}`}>
-                  {p.repetidos.length === 1 ? 'Há outro cadastro' : `Há outros ${p.repetidos.length} cadastros`} desta mesma pessoa neste local, de antes de o sistema impedir a repetição. Nada foi apagado: desligue o que sobra (o histórico de presença dele fica).
+                  {p.repetidos.length === 1 ? 'Há outro cadastro' : `Há outros ${p.repetidos.length} cadastros`} desta mesma pessoa nesta operação, de antes de o sistema impedir a repetição. Nada foi apagado: desligue o que sobra (o histórico de presença dele fica).
                   <ul className="mb-0 mt-1">
                     {p.repetidos.map((x) => (
                       <li key={x.id}>
@@ -125,7 +136,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
               )}
             </div>
           );
-        }) : <p className="small text-muted">Nenhum funcionário ainda — e ninguém escalado nas rotas deste local.</p>}
+        }) : <p className="small text-muted">Nenhum funcionário ainda — e ninguém escalado nas rotas desta operação.{dados.pode_montar ? ' Cadastre o primeiro logo abaixo.' : ' Quem cadastra a equipe é a gestão da operação.'}</p>}
         {dados.pode_montar && (
           <details className="mt-2" open={!equipe.length}>
             <summary className="fw-semibold">Cadastrar funcionário</summary>
@@ -144,10 +155,13 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-postos">
         <h2 className="h6 fw-bold" id="tit-postos"><i className="bi bi-pin-map"></i> Postos</h2>
-        {dados.postos.length ? dados.postos.map((p) => (
+        <CampoBusca id="busca-postos" rotulo="Buscar posto" dica="Nome, horário ou rota" busca={postos.busca} aoMudar={postos.setBusca}
+          achados={postos.achados.length} total={dados.postos.length} um="posto" varios="postos" />
+        {dados.postos.length > 0 && postos.achados.length === 0 && <SemResultado busca={postos.busca} dica="nome, horário ou rota" limpar={() => postos.setBusca('')} />}
+        {dados.postos.length ? postos.achados.map((p) => (
           <div className="border-top py-2" key={p.id}>
-            <div className="d-flex flex-wrap gap-2 align-items-center">
-              <span className="fw-semibold">{p.nome}</span>
+            <div className="fc-linha">
+              <span className="fw-semibold fc-quebra">{p.nome}</span>
               <span className="small text-muted">{p.hora_inicio} às {p.hora_fim}{p.rota && ` · rota "${p.rota}"`}</span>
               {!p.ativo && <span className="badge text-bg-secondary">desativado</span>}
             </div>
@@ -169,7 +183,7 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
               </details>
             )}
           </div>
-        )) : <p className="small text-muted">Nenhum posto ainda.</p>}
+        )) : <p className="small text-muted">Nenhum posto ainda.{dados.pode_montar ? ' Cadastre o primeiro logo abaixo: é no posto que a pessoa é escalada.' : ' Quem cadastra os postos é a gestão da operação.'}</p>}
         {dados.pode_montar && (
           <details className="mt-2" open={!dados.postos.length}>
             <summary className="fw-semibold">Cadastrar posto</summary>
@@ -187,20 +201,25 @@ export function Equipe({ dados }: { dados: DadosDaEquipe }) {
       </section>
 
       <section className="fc-cartao" aria-labelledby="tit-esc">
-        <h2 className="h6 fw-bold" id="tit-esc"><i className="bi bi-calendar-week"></i> Escala em vigor</h2>
-        {dados.escalas.length ? dados.escalas.map((e) => (
-          <div className="border-top py-2 d-flex flex-wrap gap-2 align-items-center" key={e.id}>
-            <span className="fw-semibold">{e.funcionario}</span>
-            <span className="small text-muted">{e.posto} · {e.dias}· desde {e.data_inicio}{e.data_fim && ` até ${e.data_fim}`}</span>
+        <h2 className="h6 fw-bold" id="tit-esc"><i className="bi bi-calendar-week"></i> Escala em vigor e a que vai começar</h2>
+        <CampoBusca id="busca-escalas" rotulo="Buscar escala" dica="Pessoa, posto ou dia da semana" busca={escalas.busca} aoMudar={escalas.setBusca}
+          achados={escalas.achados.length} total={dados.escalas.length} um="escala" varios="escalas" />
+        {dados.escalas.length > 0 && escalas.achados.length === 0 && <SemResultado busca={escalas.busca} dica="pessoa, posto ou dia da semana" limpar={() => escalas.setBusca('')} />}
+        {dados.escalas.length ? escalas.achados.map((e) => (
+          <div className="border-top py-2 fc-linha" key={e.id} data-testid={`escala-${e.id}`}>
+            <span className="fw-semibold fc-quebra">{e.funcionario}</span>
+            {/* A escala lançada para começar depois ainda não está "em vigor". */}
+            {e.futura && <span className="badge text-bg-info">ainda não começou</span>}
+            <span className="small text-muted fc-quebra">{juntar(e.posto, e.dias, `${e.futura ? 'a partir de' : 'desde'} ${e.data_inicio}${e.data_fim ? ` até ${e.data_fim}` : ''}`)}</span>
             {dados.pode_montar && (
-              <form method="post" className="d-flex gap-2 ms-auto" onSubmit={submeter(`${API}/escalas/${e.id}/encerrar`)}>
+              <form method="post" className="fc-linha ms-auto" onSubmit={submeter(`${API}/escalas/${e.id}/encerrar`)}>
                 <label className="visually-hidden" htmlFor={`ef${e.id}`}>Último dia</label>
                 <input className="form-control form-control-sm" id={`ef${e.id}`} name="data_fim" type="date" required defaultValue={dados.hoje} />
                 <button className="btn btn-outline-secondary btn-sm text-nowrap" type="submit" disabled={ocupado}>Encerrar</button>
               </form>
             )}
           </div>
-        )) : <p className="small text-muted">Ninguém escalado ainda.</p>}
+        )) : <p className="small text-muted">Ninguém escalado ainda.{dados.pode_montar ? ' Com um funcionário e um posto cadastrados, lance a escala logo abaixo.' : ''}</p>}
         {dados.pode_montar && dados.funcionarios.length > 0 && dados.postos.length > 0 && (
           <details className="mt-2" open={!dados.escalas.length}>
             <summary className="fw-semibold">Lançar escala</summary>
@@ -236,37 +255,63 @@ function CelulaDoMes({ c }: { c: Celula }) {
   return <span className={`fc-pres fc-pres-${c.tipo}`} title={c.titulo}>{c.letra}</span>;
 }
 
+/** O rótulo do cartão de dias escalados, pelo estado REAL do mês: "até
+ * hoje" só vale no mês corrente (no mês passado a conta é do mês inteiro; no
+ * que ainda não começou, não há o que contar). */
+export function rotuloDosPrevistos(estado: DadosDoMes['estado']): string {
+  if (estado?.estado === 'fechado') return 'Dias escalados no mês';
+  if (estado?.estado === 'futuro') return 'Dias escalados (o mês ainda não começou)';
+  return 'Dias escalados até hoje';
+}
+
 export function Mes({ dados }: { dados: DadosDoMes }) {
   const loc = dados.local;
   const base = `/novo/equipes/locais/${loc.id}/mes?m=`;
+  const t = dados.totais;
+  // Nada previsto e nada lançado: não há o que medir ("0 faltas" seria um
+  // número que ninguém mediu).
+  const semBase = t.previstos === 0 && t.lancados === 0 && t.faltas === 0;
+  const linhas = useBusca(dados.linhas, (x) => [x.funcionario, x.posto]);
   return (
     <div data-tela-pronta="equipe-mes">
-      <Migalhas itens={[[`Equipe · ${loc.nome}`, dados.links.equipe], ['Mês', null]]} />
+      <Migalhas itens={[[juntar('Equipe', loc.nome), dados.links.equipe], ['Mês', null]]} />
       <RecadosDoEnvio />
-      <h1 className="fc-titulo">Escala e presença · {dados.mes}</h1>
+      <h1 className="fc-titulo">{juntar('Escala e presença', dados.mes)}</h1>
       <p className="fc-sub">{loc.nome}. Cada linha é uma escala; cada coluna, um dia. O ponto cinza é dia escalado ainda sem presença lançada.</p>
+      {dados.estado && (
+        <p className={`alert py-2 small ${dados.estado.estado === 'fechado' ? 'alert-secondary' : 'alert-info'}`} role="status" data-testid="estado-do-mes">
+          <i className={`bi ${dados.estado.estado === 'fechado' ? 'bi-lock' : 'bi-hourglass-split'}`} aria-hidden="true"></i> {dados.estado.texto}
+        </p>
+      )}
       <div className="d-flex flex-wrap gap-2 mb-3">
         <Ir className="btn btn-outline-secondary btn-sm" href={base + dados.anterior}><i className="bi bi-chevron-left"></i> Mês anterior</Ir>
         <Ir className="btn btn-outline-secondary btn-sm" href={base + dados.seguinte}>Mês seguinte <i className="bi bi-chevron-right"></i></Ir>
       </div>
-      <div className="d-flex flex-wrap gap-2 mb-3">
-        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Dias escalados até hoje</div><div className="fs-4 fw-bold">{dados.totais.previstos}</div></div>
-        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Presença lançada</div><div className="fs-4 fw-bold">{dados.totais.lancados}</div></div>
-        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Faltas</div><div className="fs-4 fw-bold">{dados.totais.faltas}</div></div>
-        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Faltas cobertas</div><div className="fs-4 fw-bold">{dados.totais.cobertas}</div></div>
+      <div className="d-flex flex-wrap gap-2 mb-3" data-testid="totais-do-mes">
+        <div className="fc-cartao py-2 px-3"><div className="small text-muted">{rotuloDosPrevistos(dados.estado)}</div><div className="fs-4 fw-bold">{t.previstos === 0 ? 'Nada previsto' : t.previstos}</div></div>
+        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Presença lançada</div><div className="fs-4 fw-bold">{semBase ? SEM_DADOS : t.lancados}</div>
+          {t.previstos > 0 && <div className="small text-muted">de {plural(t.previstos, 'dia escalado', 'dias escalados')}</div>}</div>
+        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Faltas</div><div className="fs-4 fw-bold">{semBase ? SEM_DADOS : t.faltas}</div></div>
+        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Faltas cobertas</div><div className="fs-4 fw-bold">{semBase ? SEM_DADOS : t.cobertas}</div>
+          {t.faltas > t.cobertas && <div className="small text-danger">{plural(t.faltas - t.cobertas, 'falta sem cobertura', 'faltas sem cobertura')}</div>}</div>
       </div>
-      <p className="small"><span className="fc-pres fc-pres-veio">V</span> veio · <span className="fc-pres fc-pres-atrasou">A</span> atrasou · <span className="fc-pres fc-pres-faltou">F</span> faltou · <span className="fc-pres fc-pres-coberta">C</span> faltou e foi coberta · <span className="fc-pres fc-pres-pendente">·</span> sem lançamento</p>
-      <div className="fc-cartao p-0 fc-mes-rolar">
+      <p className="small"><span className="fc-pres fc-pres-veio">V</span> veio · <span className="fc-pres fc-pres-atrasou">A</span> atrasou · <span className="fc-pres fc-pres-faltou">F</span> faltou · <span className="fc-pres fc-pres-coberta">C</span> faltou e foi coberta · <span className="fc-pres fc-pres-pendente">·</span> escalado, sem lançamento · <span className="text-muted">○</span> escalado, o dia ainda não chegou</p>
+      <CampoBusca id="busca-linhas-do-mes" rotulo="Buscar na grade" dica="Pessoa ou posto" busca={linhas.busca} aoMudar={linhas.setBusca}
+        achados={linhas.achados.length} total={dados.linhas.length} um="linha" varios="linhas" />
+      {/* A grade tem de 29 a 32 colunas: rola de lado DENTRO do bloco e o nome fica preso à esquerda (app.css). */}
+      <div className="fc-cartao p-0 fc-mes-rolar" data-testid="grade-do-mes">
         <table className="table table-sm mb-0 fc-mes">
           <caption className="visually-hidden">Escala e presença do mês</caption>
           <thead><tr><th scope="col">Funcionário · posto</th>{dados.dias.map((d) => <th scope="col" className="text-center" key={d}>{d}</th>)}</tr></thead>
           <tbody>
-            {dados.linhas.length ? dados.linhas.map((linha, n) => (
+            {linhas.achados.length ? linhas.achados.map((linha, n) => (
               <tr key={n}>
-                <th scope="row" className="text-nowrap small">{linha.funcionario}<br /><span className="text-muted">{linha.posto}</span></th>
+                <th scope="row" className="small">{linha.funcionario}<br /><span className="text-muted">{linha.posto}</span></th>
                 {linha.celulas.map((c, i) => <td className="text-center" key={i}><CelulaDoMes c={c} /></td>)}
               </tr>
-            )) : <tr><td colSpan={dados.dias.length + 1} className="fc-vazio">Nenhuma escala neste mês.</td></tr>}
+            )) : <tr><td colSpan={dados.dias.length + 1} className="fc-vazio">{dados.linhas.length
+              ? `Nada encontrado com “${linhas.busca.trim()}”. Confira a grafia ou busque por outra pessoa ou posto.`
+              : 'Nenhuma escala neste mês: ninguém estava escalado nesta operação. A escala é lançada na tela da equipe.'}</td></tr>}
           </tbody>
         </table>
       </div>

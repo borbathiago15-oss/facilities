@@ -80,11 +80,11 @@ def test_o_ciclo_do_chamado(servidor, navegador, perfil, chamados):
         ana.wait_for_selector('text=Diga o que está errado e onde.')
         _pronta(ana, 'chamados-novo')
         assert ana.url.startswith(base + chamados + '/chamados/novo')
-        # Dois contratos: escolhe o contrato, e as áreas dele aparecem. Sem
-        # contrato a caixa não fica desligada (teste 360-3): ela pede o contrato.
+        # Duas operações: escolhe a operação, e as áreas dela aparecem. Sem
+        # operação a caixa não fica desligada (teste 360-3): ela pede a operação.
         ana.wait_for_selector('#area_id:enabled', state='attached', timeout=5000)
-        assert ana.locator('#area_id option').first.inner_text() == 'Escolha o contrato primeiro'
-        ana.select_option('#client_id', label='GL Armazém 1')
+        assert ana.locator('#area_id option').first.inner_text() == 'Escolha a operação primeiro'
+        ana.select_option('#client_id', label='Grupo GL · GL Armazém 1')
         ana.select_option('#area_id', label='Limpeza')
         ana.fill('#titulo', 'Torneira do banheiro vazando')
         ana.fill('#local', 'Banheiro masculino')
@@ -92,7 +92,9 @@ def test_o_ciclo_do_chamado(servidor, navegador, perfil, chamados):
         ana.set_input_files('#arquivo', foto)
         _sem_rolagem(ana, 'abrir')
         ana.get_by_role('button', name='Abrir chamado').click()
-        ana.wait_for_selector('text=Os gestores do contrato foram avisados.')
+        # Ela está na rota de hoje: o chamado já nasce com ela (sem pedir fila).
+        ana.wait_for_selector('text=Responsável: você (na rota hoje), por atribuição automática. '
+                              'A gestão da operação foi avisada.')
         _pronta(ana, 'chamado')
         cid = int(re.search(r'/chamados/(\d+)', ana.url).group(1))
         assert ana.url == base + chamados + f'/chamados/{cid}'
@@ -104,9 +106,13 @@ def test_o_ciclo_do_chamado(servidor, navegador, perfil, chamados):
         adm = _outra_pessoa(b, perfil)
         entrar(adm, base, 'admin@e2e.test')
         abrir(adm, base + chamados + f'/chamados/{cid}', 'chamado')
-        adm.locator('select[name=responsavel_id]').select_option(label='Caio Técnico — Técnico de manutenção')
+        # O chamado já nasce com responsável: a troca fica recolhida.
+        seletor = adm.locator('select[name=responsavel_id]')
+        if not seletor.is_visible():
+            adm.locator('summary', has_text='Trocar responsável').click()
+        seletor.select_option(label='Caio Técnico — Técnico de manutenção')
         _enviar(adm, 'Atribuir', 'Chamado atribuído a Caio Técnico')
-        assert adm.locator('.ch-dados', has_text='Caio Técnico').count() == 1
+        assert adm.get_by_test_id('acompanhamento').filter(has_text='Caio Técnico').count() == 1
         adm.locator('summary', has_text='Mudar prioridade').click()
         adm.locator('select[name=prioridade]').select_option(label='Urgente')
         _enviar(adm, 'Salvar', 'Prioridade alterada para urgente')
@@ -179,20 +185,20 @@ def test_demandas_e_preventiva(servidor, navegador, perfil, chamados):
         pg.fill('#nomenovo', 'Revisão do ar-condicionado')
         pg.select_option('#modelonovo', label='Limpeza do filtro')
         pg.fill('#intnovo', '90')
-        pg.select_option('#respnovo', label='Caio Técnico')
+        pg.select_option('#respnovo', label='Caio Técnico — Técnico de manutenção')
         pg.get_by_role('button', name='Cadastrar plano').click()
         pg.wait_for_selector('text=Plano preventivo cadastrado.')
         _pronta(pg, 'preventiva')
         [(pid,)] = servidor['sql']("SELECT id FROM planos_preventivos WHERE nome = 'Revisão do ar-condicionado'")
         linha = pg.locator('.border-top', has_text='Revisão do ar-condicionado')
-        assert linha.locator('text=a cada 90 dia(s)').count() == 1
+        assert linha.locator('text=a cada 90 dias').count() == 1
         linha.locator('summary', has_text='Editar').click()
         pg.fill(f'#int{pid}', '60')
         linha.get_by_role('button', name='Salvar').click()
         pg.wait_for_selector('text=Plano atualizado. Vale para os próximos ciclos.')
         _pronta(pg, 'preventiva')
         linha = pg.locator('.border-top', has_text='Revisão do ar-condicionado')
-        assert linha.locator('text=a cada 60 dia(s)').count() == 1
+        assert linha.locator('text=a cada 60 dias').count() == 1
         linha.locator('summary', has_text='Editar').click()
         linha.get_by_role('button', name='Desativar plano').click()
         pg.wait_for_selector('text=Plano desativado')
@@ -201,7 +207,7 @@ def test_demandas_e_preventiva(servidor, navegador, perfil, chamados):
         assert servidor['sql']('SELECT intervalo_dias, is_active FROM planos_preventivos WHERE id = ?', pid) == [(60, 0)]
         # O caminho de migalhas leva à rotina do local.
         pg.locator('.breadcrumb').get_by_role('link', name='GL Armazém 1').click()
-        pg.wait_for_selector('text=Checklists deste local')
+        pg.wait_for_selector('text=Checklists desta operação')
         assert pg.url.startswith(base + chamados + f'/rotas/locais/{lid}')
     finally:
         b.close()

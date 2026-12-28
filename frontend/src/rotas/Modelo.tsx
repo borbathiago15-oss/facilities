@@ -64,7 +64,7 @@ export function Modelo({ dados }: { dados: DadosDoModelo }) {
         [m.nome, null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">{m.nome}</h1>
-      <p className="fc-sub">{v ? `Versão publicada: ${v.numero}, em ${v.publicada_em}.` : 'Ainda não publicado.'} {m.local ? `Checklist do local ${m.local.nome}.` : 'Modelo da biblioteca da Trino.'}</p>
+      <p className="fc-sub">{v ? `Versão publicada: ${v.numero}, em ${v.publicada_em}.` : 'Ainda não publicado.'} {m.local ? `Checklist da operação ${m.local.nome}.` : 'Modelo da biblioteca da Trino.'}</p>
 
       <section className="fc-cartao mb-3" aria-labelledby="tit-docs">
         <h2 className="h6 fw-bold" id="tit-docs">POP / FIT completo</h2>
@@ -97,7 +97,7 @@ export function Modelo({ dados }: { dados: DadosDoModelo }) {
                 <input className="form-control" type="file" id="docarq" name="arquivo" required accept=".pdf,.xlsx,.xls,.docx,.doc,.jpg,.jpeg,.png,.webp" /></div>
               <button className="btn btn-outline-primary fw-bold" type="submit" disabled={ocupado}><i className="bi bi-paperclip" aria-hidden="true"></i> Guardar documento</button>
             </form>
-            <p className="small text-muted mt-2 mb-0">{m.local ? 'O documento é só da equipe. O cliente só vê se você clicar em "Mostrar ao cliente".' : 'Quem copiar este checklist para um local leva o documento junto.'}</p>
+            <p className="small text-muted mt-2 mb-0">{m.local ? 'O documento é só da equipe. O cliente só vê se você clicar em "Mostrar ao cliente".' : 'Quem copiar este checklist para uma operação leva o documento junto.'}</p>
           </>
         )}
       </section>

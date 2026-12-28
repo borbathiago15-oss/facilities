@@ -7,6 +7,11 @@ Cada item aparece só para quem pode abrir a tela — a mesma regra da rota
 Um item é ``(endpoint, rótulo, ícone, prefixos)``: ``prefixos`` diz em que
 telas ele fica aceso — endpoints que começam assim; ``=x`` só o endpoint
 ``x``; ``-x`` nunca em ``x``. Vazio: só no próprio endpoint.
+
+Os rótulos falam a língua da casa (Cliente › Contrato › Operação, 27/12/2026):
+a frente de serviço é a "operação" ("Operações", "Rotina das operações",
+"Nova operação"); o grupo do dia a dia chama-se "Dia a dia", para "operação"
+não querer dizer duas coisas. Os endpoints continuam os de sempre.
 """
 from flask import url_for
 
@@ -31,7 +36,7 @@ def grupos(user):
     r = user._effective_role()
     if r == 'cliente':
         return [{'titulo': 'Portal', 'fixo': True, 'itens': [
-            ('portal.inicio', 'Seus locais', 'bi-buildings',
+            ('portal.inicio', 'Suas operações', 'bi-buildings',
              ('=portal.inicio', '=portal.local', '=portal.chamado')),
             ('portal.cobrancas', 'Cobranças', 'bi-megaphone',
              ('=portal.cobrancas', '=portal.cobranca')),
@@ -63,12 +68,12 @@ def grupos(user):
         operacao.append(('diario_operacional.index', 'Passagem de turno', 'bi-journal-text',
                          ('diario_operacional.',)))
     if ve_rotina:
-        operacao.append(('rotas.inicio', 'Rotina dos locais', 'bi-signpost-split',
+        operacao.append(('rotas.inicio', 'Rotina das operações', 'bi-signpost-split',
                          ('rotas.', 'preventiva.', 'equipes.', 'visitas.')))
     if operacao:
-        saida.append({'titulo': 'Operação', 'aberto_fora_de': ('cadastros.', 'admin.',
-                                                               'montagem.', '=rotas.biblioteca',
-                                                               '=rotas.modelo'),
+        saida.append({'titulo': 'Dia a dia', 'aberto_fora_de': ('cadastros.', 'admin.',
+                                                                'montagem.', '=rotas.biblioteca',
+                                                                '=rotas.modelo'),
                       'itens': operacao})
 
     if ve_painel:
@@ -76,21 +81,21 @@ def grupos(user):
             ('materiais.catalogo', 'Materiais e estoque', 'bi-box-seam', ('materiais.',))]})
 
     if ve_cadastros:
-        # Na ordem em que se monta um contrato (empresa → cliente → estados →
-        # locais → estrutura e QR → pessoas → checklists).
+        # Na ordem em que se monta uma operação (empresa → cliente → estados →
+        # operações → estrutura e QR → pessoas → checklists).
         cad = []
         if r in ('master', 'gerente', 'pleno'):
             cad += [('centros.clientes', 'Áreas e rotas dos clientes', 'bi-diagram-2',
                      ('centros.',)),
-                    ('montagem.inicio', 'Novo contrato', 'bi-magic',
+                    ('montagem.inicio', 'Nova operação', 'bi-magic',
                      ('montagem.', '-montagem.convites')),
                     ('montagem.convites', 'Convites', 'bi-person-plus', ())]
         if r == 'master':
             cad += [('cadastros.empresas', 'Empresas do grupo', 'bi-building', ()),
                     ('cadastros.clientes', 'Clientes', 'bi-briefcase', ()),
                     ('cadastros.estados', 'Estados em uso', 'bi-map', ()),
-                    ('admin.contratos', 'Locais', 'bi-geo-alt', ())]
-        cad.append(('cadastros.inicio', 'Estrutura e QR dos locais', 'bi-diagram-3',
+                    ('admin.contratos', 'Operações', 'bi-geo-alt', ())]
+        cad.append(('cadastros.inicio', 'Estrutura e QR das operações', 'bi-diagram-3',
                     ('=cadastros.inicio', '=cadastros.local', '=cadastros.ponto',
                      '=cadastros.trilha', '=cadastros.trilha_local')))
         if ve_rotina:
@@ -101,7 +106,7 @@ def grupos(user):
                 ('integracao.chaves', 'Integração', 'bi-plug', ('integracao.',))]})
 
     if r == 'master':
-        # Pedido do dono (01/11/2026): o que é do sistema, não da operação.
+        # Pedido do dono (01/11/2026): o que é do sistema, não do dia a dia.
         saida.append({'titulo': 'Administração do sistema', 'sempre_aberto': True, 'itens': [
             ('admin.usuarios', 'Pessoas e acessos', 'bi-people', ()),
             ('telas.armazenamento', 'Armazenamento de fotos', 'bi-hdd-stack', ())]})

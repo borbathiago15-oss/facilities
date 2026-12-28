@@ -1,0 +1,38 @@
+{
+  "_": "Os casos do nome canônico de um lugar. Rodam nos DOIS lados: facilities/nomes.py (tests/test_nomes.py) e frontend/src/nomes.ts (nomes.test.ts). Mudou a regra, mude aqui.",
+  "juntar": [
+    { "caso": "cadastro simplificado: o ambiente leva o nome da área", "partes": ["Banheiro 01", "Banheiro 01"], "esperado": "Banheiro 01" },
+    { "caso": "operação, ambiente e ponto, com o ambiente repetido", "partes": ["GL Armazém 1", "Banheiro 01", "Banheiro 01"], "esperado": "GL Armazém 1 · Banheiro 01" },
+    { "caso": "o mesmo nome em outra caixa", "partes": ["BANHEIRO 01", "banheiro 01"], "esperado": "BANHEIRO 01" },
+    { "caso": "o mesmo nome com e sem acento", "partes": ["Recepção", "recepcao"], "esperado": "Recepção" },
+    { "caso": "o mesmo nome com espaço a mais", "partes": ["Banheiro   01", " Banheiro 01 "], "esperado": "Banheiro 01" },
+    { "caso": "o mesmo nome com hífen no lugar do espaço", "partes": ["Banheiro-01", "Banheiro 01"], "esperado": "Banheiro-01" },
+    { "caso": "nomes diferentes ficam os dois, com separador", "partes": ["Copa", "Pia"], "esperado": "Copa · Pia" },
+    { "caso": "segmento vazio não entra nem deixa separador sobrando", "partes": ["", "Copa", null, "  ", "Pia"], "esperado": "Copa · Pia" },
+    { "caso": "tudo vazio", "partes": ["", null], "esperado": "" },
+    { "caso": "o nível de cima já escrito no nome do de baixo (entrada da rota pronta)", "partes": ["Recepção", "Entrada — Recepção"], "esperado": "Entrada — Recepção" },
+    { "caso": "o ponto dentro do nome do ambiente continua: é ele que diz onde", "partes": ["Copa e pia", "Pia"], "esperado": "Copa e pia · Pia" },
+    { "caso": "número sozinho não some dentro de outro nome", "partes": ["2", "Banheiro 2"], "esperado": "2 · Banheiro 2" },
+    { "caso": "palavra parecida não é a mesma", "partes": ["Loja 1", "Loja 10"], "esperado": "Loja 1 · Loja 10" },
+    { "caso": "texto antigo já gravado com a repetição", "partes": ["Banheiro 01 · Banheiro 01"], "esperado": "Banheiro 01" },
+    { "caso": "texto antigo gravado, com a operação na frente", "partes": ["GL Armazém 1", "Banheiro 01 · Banheiro 01"], "esperado": "GL Armazém 1 · Banheiro 01" },
+    { "caso": "texto colado sem espaço em volta do separador", "partes": ["Copa·Pia"], "esperado": "Copa · Pia" },
+    { "caso": "repetição que não é vizinha", "partes": ["Banheiro 01", "Térreo", "Banheiro 01"], "esperado": "Banheiro 01 · Térreo" },
+    { "caso": "cliente, contrato de mesmo nome e operação", "partes": ["Grupo GL", "Grupo GL", "Armazém 1"], "esperado": "Grupo GL · Armazém 1" },
+    { "caso": "cliente, contrato próprio e operação", "partes": ["Grupo GL", "Frio 2026", "Swap"], "esperado": "Grupo GL · Frio 2026 · Swap" },
+    { "caso": "pontuação sobrando na ponta", "partes": ["Copa —", "— Pia"], "esperado": "Copa · Pia" }
+  ],
+  "sem_repetir": [
+    { "caso": "o título é o ponto; embaixo vai só o que falta", "titulo": "Banheiro 01", "partes": ["GL Armazém 1", "Banheiro 01"], "esperado": "GL Armazém 1" },
+    { "caso": "nada a acrescentar", "titulo": "Banheiro 01", "partes": ["Banheiro 01"], "esperado": "" },
+    { "caso": "o ambiente já está dentro do título", "titulo": "Entrada — Recepção", "partes": ["GL Armazém 1", "Recepção"], "esperado": "GL Armazém 1" },
+    { "caso": "título com acento, parte sem", "titulo": "Recepção", "partes": ["Térreo", "RECEPCAO"], "esperado": "Térreo" },
+    { "caso": "partes diferentes do título ficam, na ordem", "titulo": "Pia", "partes": ["GL Armazém 1", "Administrativo", "Copa"], "esperado": "GL Armazém 1 · Administrativo · Copa" }
+  ],
+  "mesmo_nome": [
+    { "a": "Grupo GL", "b": "grupo  gl", "esperado": true },
+    { "a": "Recepção", "b": "RECEPCAO", "esperado": true },
+    { "a": "Banheiro 01", "b": "Banheiro 1", "esperado": false },
+    { "a": "", "b": "", "esperado": false }
+  ]
+}

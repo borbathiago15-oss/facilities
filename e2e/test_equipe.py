@@ -31,9 +31,9 @@ def test_sueli_lanca_a_falta_e_a_cobertura(servidor, navegador, perfil, campo):
         # rota". A falta é a do posto do Armazém 1.
         assert pg.get_by_text('Pela rota').count() >= 1
         pg.get_by_role('region', name='GL Armazém 1').get_by_role('button', name='Faltou').click()
-        pg.wait_for_selector('text=Alguém cobriu esta falta?')
+        pg.wait_for_selector('text=Registrar quem cobriu esta falta')
         pg.wait_for_selector('text=Ana Souza: faltou.')
-        pg.get_by_text('Alguém cobriu esta falta?').click()
+        pg.get_by_text('Registrar quem cobriu esta falta').click()
         pg.get_by_label('Quem cobriu').select_option(label='Mariana Lima')
         pg.get_by_label('Motivo').fill('atestado médico')
         pg.get_by_role('button', name='Registrar cobertura').click()

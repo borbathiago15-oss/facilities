@@ -75,7 +75,7 @@ describe('o Início da gestão', () => {
   it('mostra os números, a fila e os atalhos como a antiga', () => {
     render(<MemoryRouter><InicioDaGestao dados={inicio()} /></MemoryRouter>);
     expect(screen.getByRole('heading', { name: 'Olá, Gustavo' })).toBeInTheDocument();     // resposta sem a saudação
-    expect(screen.getByText('02/11/2026 · Gerente · 3 local(is) na sua carteira')).toBeInTheDocument();
+    expect(screen.getByText('02/11/2026 · Gerente · 3 operações na sua carteira')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Abrir chamado/ })).toHaveAttribute('href', '/chamados/novo');
     expect(screen.getByRole('link', { name: /Atrasadas/ })).toHaveClass('fc-numero', 'fc-numero-perigo');
     expect(screen.getByRole('link', { name: /Vencem hoje/ })).toHaveClass('zerado');
@@ -148,12 +148,12 @@ describe('os avisos', () => {
     expect(alerta).toHaveTextContent('e mais 1');
     expect(alerta).toHaveTextContent('não some com "Marcar todos como lidos"');
     expect(screen.getByRole('link', { name: 'OS-00012' })).toHaveAttribute('href', '/chamados/12');
-    expect(screen.getByRole('link', { name: 'Ver as demandas do local' })).toHaveAttribute('href', '/demandas/?local=7');
+    expect(screen.getByRole('link', { name: 'Ver as demandas da operação' })).toHaveAttribute('href', '/demandas/?local=7');
     expect(screen.getByRole('link', { name: 'Abrir Pessoas' })).toHaveAttribute('href', '/admin/usuarios');
     // O alerta não é um aviso: não acende o "Marcar todos como lidos".
     expect(screen.queryByRole('button', { name: 'Marcar todos como lidos' })).toBeNull();
-    await userEvent.selectOptions(screen.getByLabelText(/Quem vai cuidar deste local/), '3');
-    await userEvent.click(screen.getByRole('button', { name: 'Ligar ao local' }));
+    await userEvent.selectOptions(screen.getByLabelText(/Quem vai cuidar desta operação/), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Ligar à operação' }));
     await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/avisos/sem-aviso/7/ligar')).toBe(true));
     const envio = chamadas.find((c) => c.url === '/api/v1/avisos/sem-aviso/7/ligar')!;
     expect((envio.init!.body as FormData).get('user_id')).toBe('3');

@@ -6,12 +6,19 @@ Cada etiqueta (decisão do dono, 22/10/2026):
   enquanto não houver logo);
 * o QR com o endereço ``/q/<código>`` e, ao lado, o NÚMERO do ponto no local
   (QR 001, 002… na ordem de cadastro: é a ordem de colar no posto), o nome do
-  ponto, o setor e o ambiente e — por extenso, desde o teste de estresse
-  (27/12/2026) — "Cliente: …" e "Local: …": antes o cliente só aparecia no
-  cabeçalho (e sumia quando havia logo) e o local ia sem dizer o que era;
+  ponto, o ambiente e o setor (sem o setor "Geral" e sem repetir o nome do
+  ponto: ``nomes.ambiente_e_setor``) e — por extenso — "Cliente: …",
+  "Contrato: …" (só quando o contrato não tem o nome do cliente) e
+  "Operação: …" (``nomes.linhas_da_hierarquia``): antes o cliente só aparecia
+  no cabeçalho (e sumia quando havia logo) e a operação ia sem dizer o que era;
 * embaixo, o que fazer com o QR ("aponte a câmera…") e o código em texto,
   para conferir a etiqueta sem ler o QR;
-* o QR da ENTRADA do local sai com uma faixa escura: "Entrada — leia ao chegar".
+* o QR da ENTRADA do local sai com uma faixa escura (``FAIXA_DA_ENTRADA``).
+
+As LINHAS e os textos fixos são um só para o PDF e para a prévia da tela
+(``linha_onde``, ``linhas_de_cliente_e_local``, ``FAIXA_DA_ENTRADA``,
+``RODAPE``, ``textos_da_previa``): a tela não escreve nada por conta própria,
+só desenha o que vem daqui — o que a pessoa confere é o que sai no papel.
 
 Feita com o reportlab, que o sistema já usa no relatório da Passagem.
 """
@@ -25,6 +32,13 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfgen import canvas
+
+from facilities import nomes
+
+# Os textos fixos da etiqueta: o PDF e a prévia da tela escrevem os mesmos.
+# "Local" aqui é o lugar físico aonde a pessoa chega (a entrada do prédio).
+FAIXA_DA_ENTRADA = 'ENTRADA DO LOCAL — leia ao chegar'
+RODAPE = 'Viu um problema aqui? Aponte a câmera do celular para o QR.'
 
 COLUNAS, LINHAS = 2, 4
 MARGEM = 12 * mm
@@ -91,16 +105,34 @@ def _desenhar_logo(c, img, x, y, largura_max, alinhar_direita=False):
                 mask='auto', preserveAspectRatio=True)
 
 
-def linhas_de_cliente_e_local(cliente, nome_local):
-    """As linhas "Cliente: …" e "Local: …" da etiqueta (o PDF e a prévia da
-    tela escrevem as mesmas). Local sem cliente ligado: só o local."""
-    linhas = [('Cliente:', cliente)] if cliente else []
-    return linhas + [('Local:', nome_local or '')]
+def linhas_de_cliente_e_local(cliente, nome_local, contrato=None):
+    """As linhas "Cliente: …", "Contrato: …" e "Operação: …" da etiqueta (o
+    PDF e a prévia da tela escrevem as mesmas). O contrato com o mesmo nome
+    do cliente não ganha linha; operação sem cliente ligado: só ela."""
+    return nomes.linhas_da_hierarquia(cliente, contrato, nome_local)
 
 
-def gerar(nome_local, itens, cliente=None, logo_cliente=None):
+def linha_onde(item):
+    """A linha "ambiente · setor" de uma etiqueta, pronta: sem o setor
+    "Geral" e sem repetir o nome do ponto, que vai escrito logo acima
+    ("Banheiro 01" no ambiente "Banheiro 01" não sai duas vezes). Vazia
+    quando não sobra nada a dizer."""
+    if item.get('onde') is not None:
+        return item['onde']
+    return nomes.ambiente_e_setor(item.get('ambiente'), item.get('setor'), item.get('nome'))
+
+
+def textos_da_previa(nome_local, cliente=None, contrato=None):
+    """O que a prévia da tela precisa para escrever a etiqueta IGUAL ao PDF:
+    as linhas de cliente, contrato e operação e os dois textos fixos."""
+    return {'linhas': [{'rotulo': r, 'valor': v}
+                       for r, v in linhas_de_cliente_e_local(cliente, nome_local, contrato)],
+            'faixa_da_entrada': FAIXA_DA_ENTRADA, 'rodape': RODAPE}
+
+
+def gerar(nome_local, itens, cliente=None, logo_cliente=None, contrato=None):
     """``itens``: dicionários com nome, setor, ambiente, codigo, url e, se
-    houver, numero e entrada."""
+    houver, numero, entrada e ``onde`` (a linha do ambiente já pronta)."""
     marca = _imagem(open(MARCA, 'rb').read()) if os.path.exists(MARCA) else None
     logo = _imagem(logo_cliente)
     buf = io.BytesIO()
@@ -117,13 +149,13 @@ def gerar(nome_local, itens, cliente=None, logo_cliente=None):
         col, lin = pos % COLUNAS, pos // COLUNAS
         x = MARGEM + col * w
         y = altura - MARGEM - (lin + 1) * h
-        _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo)
+        _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo, contrato)
     c.save()
     buf.seek(0)
     return buf
 
 
-def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo):
+def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo, contrato=None):
     # Linha de corte.
     c.setDash(2, 3)
     c.setStrokeGray(0.6)
@@ -154,8 +186,7 @@ def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo):
         c.rect(esq, y_corpo - 6 * mm, dir_ - esq, 6 * mm, stroke=0, fill=1)
         c.setFillGray(1)
         c.setFont('Helvetica-Bold', 9.5)
-        c.drawCentredString((esq + dir_) / 2, y_corpo - 4.2 * mm,
-                            'ENTRADA DO LOCAL — leia ao chegar')
+        c.drawCentredString((esq + dir_) / 2, y_corpo - 4.2 * mm, FAIXA_DA_ENTRADA)
         y_corpo -= 8 * mm
 
     # QR à esquerda; número e textos à direita.
@@ -180,25 +211,35 @@ def _etiqueta(c, x, y, w, h, item, nome_local, cliente, marca, logo):
         c.drawString(tx, y_corpo - (14 + 4.5 * n) * mm, linha)
     base = y_corpo - (14 + 4.5 * max(len(linhas), 1)) * mm
     c.setFont('Helvetica', 8.5)
-    c.drawString(tx, base - 0.5 * mm, _caber(f"{item['ambiente']} · {item['setor']}",
-                                               'Helvetica', 8.5, largura_texto))
+    onde = linha_onde(item)
+    if onde:
+        c.drawString(tx, base - 0.5 * mm, _caber(onde, 'Helvetica', 8.5, largura_texto))
     # De quem é e onde fica, por extenso (teste de estresse): a etiqueta solta
-    # numa pilha tem de dizer o cliente e o local sem depender da logo.
-    y_linha = base - 4.5 * mm
-    for rotulo, valor in linhas_de_cliente_e_local(cliente, nome_local):
+    # numa pilha tem de dizer o cliente, o contrato e a operação sem depender
+    # da logo. Sem a linha do ambiente, estas sobem para o lugar dela.
+    hierarquia = linhas_de_cliente_e_local(cliente, nome_local, contrato)
+    # Três linhas na etiqueta da entrada (que perde altura para a faixa):
+    # o passo encolhe para a última não encostar no rodapé.
+    passo = (3.5 if item.get('entrada') and len(hierarquia) > 2 else 4) * mm
+    y_linha = base - (4.5 if onde else 0.5) * mm
+    for rotulo, valor in hierarquia:
         c.setFont('Helvetica-Bold', 8.5)
         c.drawString(tx, y_linha, rotulo)
         from reportlab.pdfbase.pdfmetrics import stringWidth
         recuo = stringWidth(rotulo + ' ', 'Helvetica-Bold', 8.5)
-        c.setFont('Helvetica', 8.5)
-        c.drawString(tx + recuo, y_linha, _caber(valor, 'Helvetica', 8.5, largura_texto - recuo))
-        y_linha -= 4 * mm
+        # Nome comprido encolhe a letra antes de ser cortado: quem cola a
+        # etiqueta precisa ler de que operação ela é.
+        sobra, tamanho = largura_texto - recuo, 8.5
+        while tamanho > 6.5 and stringWidth(valor, 'Helvetica', tamanho) > sobra:
+            tamanho -= 0.5
+        c.setFont('Helvetica', tamanho)
+        c.drawString(tx + recuo, y_linha, _caber(valor, 'Helvetica', tamanho, sobra))
+        y_linha -= passo
 
     # Rodapé: o que fazer e o código.
     c.setFillGray(0)
     c.setFont('Helvetica-Bold', 8)
-    c.drawCentredString(x + w / 2, y + 10 * mm,
-                        'Viu um problema aqui? Aponte a câmera do celular para o QR.')
+    c.drawCentredString(x + w / 2, y + 10 * mm, RODAPE)
     c.setFont('Courier', 6.5)
     c.setFillGray(0.35)
     c.drawCentredString(x + w / 2, y + 6 * mm, item['codigo'])

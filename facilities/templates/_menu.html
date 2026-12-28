@@ -52,7 +52,7 @@
     <span>Trino Facilities</span>
   </a>
   <div class="fc-direita">
-    <a class="fc-sino" href="{{ url_nova('core.avisos') }}" aria-label="Avisos{% if avisos_nao_lidos %}: {{ avisos_nao_lidos }} não lido(s){% endif %}">
+    <a class="fc-sino" href="{{ url_nova('core.avisos') }}" aria-label="Avisos{% if avisos_nao_lidos %}: {{ plural(avisos_nao_lidos, 'não lido', 'não lidos') }}{% endif %}">
       <i class="bi bi-bell" aria-hidden="true"></i>{% if avisos_nao_lidos %}<span class="n">{{ avisos_nao_lidos if avisos_nao_lidos < 100 else '99+' }}</span>{% endif %}
     </a>
     <div class="dropdown fc-usuario">

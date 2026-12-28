@@ -315,9 +315,24 @@ def test_a_equipe_traz_os_escalados_do_dia(app_module, cena):
     assert ana['presenca'] == {'id': cena['falta_ontem'], 'situacao': 'faltou',
                                'rotulo': 'Faltou', 'cobertura': None}
     assert {'id': cena['mariana'], 'nome': 'Mariana Lima'} in d['locais'][0]['cobridores']
-    # Fora da janela: hoje.
-    d = fabrica.ler(sup, '/api/v1/campo/equipe?data=2001-01-01')
-    assert d['data'] == hoje.isoformat()
+    # Fora da janela (de 7 dias atrás até hoje), ou data que não é data: a
+    # tela RECUSA com o motivo e o que fazer — nunca mostra "hoje" em
+    # silêncio no lugar do dia pedido (``tempo.ler_dia``).
+    primeiro = hoje - timedelta(days=7)
+    amanha = hoje + timedelta(days=1)
+    for pedido in (hoje - timedelta(days=8), amanha, hoje.replace(year=2001, month=1, day=1)):
+        r = sup.get(f'/api/v1/campo/equipe?data={pedido.isoformat()}')
+        assert r.status_code == 400 and r.get_json() == {'error': (
+            f'O dia {pedido:%d/%m/%Y} está fora do que esta tela mostra: de '
+            f'{primeiro:%d/%m/%Y} até hoje ({hoje:%d/%m/%Y}). Escolha um dia dentro desse '
+            'intervalo e tente de novo.')}, pedido
+    r = sup.get('/api/v1/campo/equipe?data=31-02-2026')
+    assert r.status_code == 400 and r.get_json() == {'error': (
+        'O dia da equipe “31-02-2026” não é uma data válida. Escolha a data no calendário '
+        '(dia, mês e ano) e tente de novo.')}
+    # O primeiro dia da janela ainda abre.
+    assert fabrica.ler(sup, f'/api/v1/campo/equipe?data={primeiro.isoformat()}')['data'] == \
+        primeiro.isoformat()
 
 
 def test_os_materiais_trazem_o_que_a_pessoa_pode_lancar(app_module, cena):
@@ -329,12 +344,15 @@ def test_os_materiais_trazem_o_que_a_pessoa_pode_lancar(app_module, cena):
     assert [(m['id'], f"{m['nome']} ({m['unidade']})") for m in d['materiais']] == [
         (cena['detergente'], 'Detergente neutro (L)'), (cena['pano'], 'Pano de chão (un)')]
     # Os chamados em aberto do local, o mais novo primeiro, pelo número e o
-    # título (cortado em 50 letras).
+    # título (o longo é cortado em 50 letras, COM reticências: quem lê sabe
+    # que continua).
     assert [c['id'] for c in d['chamados']] == [cena['chamado'], cena['chamado_feita']]
     vazamento, da_visita = d['chamados']
     assert vazamento['rotulo'] == f"{_numero(app_module, cena['chamado'])} · Vazamento {SEGREDO}"
-    titulo = 'Visita de supervisão: 1 não conformidade(s) — Visita já feita'
-    assert da_visita['rotulo'] == f"{_numero(app_module, cena['chamado_feita'])} · {titulo[:50]}"
+    titulo = 'Visita de supervisão: 1 não conformidade — Visita já feita'
+    cortado = 'Visita de supervisão: 1 não conformidade — Visita…'
+    assert len(titulo) > 50 and len(cortado) == 50 and titulo.startswith(cortado[:-1])
+    assert da_visita['rotulo'] == f"{_numero(app_module, cena['chamado_feita'])} · {cortado}"
     assert [(r['id'], r['rotulo']) for r in d['rotas']] == [
         (cena['rota'], f'{LOCAL_A} · Rota {SEGREDO}')]
     # Os pedidos da própria pessoa: o que pediu, onde, quando (hora de
@@ -355,7 +373,9 @@ def test_as_visitas_trazem_as_que_esperam_a_pessoa(app_module, cena):
     # Só as que esperam por ela (a da outra supervisora não).
     [v] = d['visitas']
     assert v == {'id': cena['visita'], 'nome': f'Visita {SEGREDO}', 'local': LOCAL_A,
-                 'ate': tempo.hoje().strftime('%d/%m'), 'selo': 'hoje',
+                 'ate': tempo.hoje().strftime('%d/%m'),
+                 # O dia do vencimento: a tela escreve "hoje", "ontem" ou a data.
+                 'ate_dia': tempo.hoje().isoformat(), 'selo': 'hoje',
                  'url': f"/novo/app/visitas/{cena['visita']}"}
     _leva_a_nova(sup, f"/app/visitas/{cena['visita']}")
 
@@ -379,7 +399,8 @@ def test_a_visita_aberta_traz_o_checklist(app_module, cena):
     assert uniforme['mostrar_se'] is None
     assert peca['exige_foto'] is True and uniforme['obrigatorio'] is True
     assert [i['exige_foto'] for i in (uniforme, temp, piso)] == [False, False, False]
-    assert (temp['minimo'], temp['maximo']) == ('0.0', '8.0')
+    # O número como a tela escreve: "0" e "8", não o "0.0" do Python.
+    assert (temp['minimo'], temp['maximo']) == ('0', '8')
     assert (uniforme['minimo'], uniforme['maximo']) == (None, None)
     assert piso['opcoes'] == ['Limpo', 'Sujo']
     assert not d['exige_foto_antes'] and not d['exige_foto_depois']
@@ -416,11 +437,13 @@ def test_a_visita_feita_traz_as_respostas_e_as_fotos(app_module, cena):
     for f in d['fotos']:
         r = sup.get(f['url'])
         assert r.status_code == 200 and r.mimetype == 'image/png', f['url']
-    assert [(r['codigo'], r['texto'], r['valor']) for r in d['respostas']] == [
-        ('uniforme', 'Uniforme completo?', 'nao'),
-        ('peca', 'Qual peça faltou?', f'Bota {SEGREDO}'),
-        ('temp', 'Temperatura da câmara', '—'),
-        ('piso', 'Estado do piso', 'Limpo')]
+    # Cada resposta vai com o valor gravado e com o que a tela escreve: "Não"
+    # (não o código ``nao``) e, sem resposta, "Sem resposta" (não um traço).
+    assert [(r['codigo'], r['texto'], r['valor'], r['valor_rotulo']) for r in d['respostas']] == [
+        ('uniforme', 'Uniforme completo?', 'nao', 'Não'),
+        ('peca', 'Qual peça faltou?', f'Bota {SEGREDO}', f'Bota {SEGREDO}'),
+        ('temp', 'Temperatura da câmara', '—', 'Sem resposta'),
+        ('piso', 'Estado do piso', 'Limpo', 'Limpo')]
     assert d['itens'] == [] and d['pode_fazer'] is False
 
 
@@ -455,9 +478,20 @@ def test_presenca_e_cobertura_gravam_e_recusam(app_module, cena):
         return f"{volta}#escala-{cena[k]}"
     casos = [
         # (o envio, o recado, a volta, as presenças que ficam no banco)
+        # A falta SEM cobertura não sai como sucesso mudo: o posto da Ana tem
+        # rota, e as tarefas continuam no nome dela até alguém cobrir.
         ({'escala_id': cena['escala'], 'data': hoje, 'situacao': 'faltou'},
-         ('success', f'Ana {SEGREDO}: faltou. Registre quem cobriu, se alguém cobriu.'),
+         ('warning', f'Ana {SEGREDO}: faltou. Falta sem cobertura: as tarefas da rota de hoje '
+                     f'continuam no nome de Ana {SEGREDO} até alguém cobrir. Registre quem '
+                     'cobriu.'),
          escala('escala'), [(ana, hoje, 'faltou', None)]),
+        # O posto sem rota (a portaria): o aviso só pede a cobertura.
+        ({'escala_id': cena['escala2'], 'data': hoje, 'situacao': 'faltou'},
+         ('warning', 'Mariana Lima: faltou. Falta sem cobertura: registre quem cobriu, se '
+                     'alguém cobriu.'),
+         escala('escala2'), [(mariana, hoje, 'faltou', None)]),
+        ({'escala_id': cena['escala'], 'data': hoje, 'situacao': 'veio'},
+         ('success', f'Ana {SEGREDO}: veio.'), escala('escala'), [(ana, hoje, 'veio', None)]),
         ({'escala_id': cena['escala2'], 'data': hoje, 'situacao': 'atrasou',
           'observacao': 'ônibus'},
          ('success', 'Mariana Lima: atrasou.'), escala('escala2'),
@@ -465,15 +499,23 @@ def test_presenca_e_cobertura_gravam_e_recusam(app_module, cena):
         # A recusa da regra: nada é gravado.
         ({'escala_id': cena['escala'], 'data': hoje, 'situacao': 'xpto'},
          ('danger', 'Escolha: veio, faltou ou atrasou.'), escala('escala'), []),
-        # Fora da janela: vale hoje.
-        ({'escala_id': cena['escala'], 'data': '2001-01-01', 'situacao': 'veio'},
-         ('success', f'Ana {SEGREDO}: veio.'), escala('escala'), [(ana, hoje, 'veio', None)]),
     ]
     for dados, (tipo, texto), destino, presencas in casos:
         _apagar_presencas(app_module)
         r, j = _nova(sup, '/api/v1/campo/equipe/presenca', data=dados)
         _confere(r, j, tipo, texto, destino)
         assert _estado_da_equipe(app_module) == (presencas, []), dados
+    # Fora da janela, ou data que não é data: a presença é RECUSADA com o
+    # motivo e o que fazer, e nada é gravado — antes valia "hoje" em silêncio,
+    # e quem lançava o dia 20 gravava a presença no dia de hoje sem saber.
+    _apagar_presencas(app_module)
+    for data, motivo in (('2001-01-01', 'O dia 01/01/2001 está fora do que esta tela mostra: '),
+                         ('31-02-2026', 'O dia da equipe “31-02-2026” não é uma data válida. ')):
+        r, j = _nova(sup, '/api/v1/campo/equipe/presenca',
+                     data={'escala_id': cena['escala'], 'data': data, 'situacao': 'veio'})
+        assert r.status_code == 400 and set(j) == {'error'}, (data, j)
+        assert j['error'].startswith(motivo) and j['error'].endswith('e tente de novo.'), j
+        assert _estado_da_equipe(app_module) == ([], []), data
     # O formulário antigo saiu: não grava nada.
     _apagar_presencas(app_module)
     _envio_antigo_saiu(sup, '/app/equipe/presenca', data=casos[0][0])
@@ -552,8 +594,12 @@ def test_consumo_e_pedido_gravam_e_recusam(app_module, cena):
          (a, cena['detergente'], 'consumo', Decimal('-1.5'), cena['enc']), None),
         (consumo, {'client_id': a, 'material_id': cena['detergente'], 'quantidade': 'abc'},
          ('danger', 'A quantidade: use só números (ex.: 1,5).'), None, None),
+        # A operação da cena não tem gestão ativa: o pedido fica registrado e
+        # a tela DIZ que ninguém foi avisado (não um "enviado" que não chegou).
         (pedido, {'client_id': a, 'material_id': '', 'texto': 'saco de lixo 100 L'},
-         ('success', 'Pedido enviado ao gestor do contrato.'), None,
+         ('warning', 'Pedido registrado, mas esta operação não tem gestão ativa para '
+                     'recebê-lo: ninguém foi avisado. Os administradores foram alertados; '
+                     'avise também o seu supervisor por outro meio.'), None,
          (a, 0, 'saco de lixo 100 L', 'aberto', False)),
         (pedido, {'client_id': a, 'material_id': '', 'texto': ''},
          ('danger', 'Diga o que está faltando: escolha o material ou escreva.'), None, None),
@@ -571,12 +617,16 @@ def test_consumo_e_pedido_gravam_e_recusam(app_module, cena):
             [movimento] if movimento else []), dados
         assert [m for m in movs if m in movs_antes] == movs_antes
         assert pedidos == sorted(pedidos_antes + ([novo_pedido] if novo_pedido else [])), dados
-    # O pedido com foto, no próprio formulário.
+    # Com um gestor ativo na operação o pedido chega a alguém: a tela diz a
+    # quem foi e o prazo da resposta. O pedido com foto, no próprio formulário.
+    with app_module.app.app_context():
+        fabrica.pessoa(app_module, 'c1d.gestor@trino.com', 'pleno', locais=[LOCAL_A])
     _apagar_lancamentos(app_module, antes)
     r, j = _nova(enc, '/api/v1/campo/materiais/pedido', data={
         'client_id': str(a), 'texto': 'papel toalha', 'foto': (io.BytesIO(_png()), 'f.png')},
         content_type='multipart/form-data')
-    assert r.status_code == 200 and j['recados'][0]['texto'] == 'Pedido enviado ao gestor do contrato.'
+    _confere(r, j, 'success', 'Pedido enviado à gestão da operação. Prazo para a resposta: 48 h.',
+             '/novo/app/materiais')
     assert (a, 0, 'papel toalha', 'aberto', True) in _estado_dos_materiais(app_module)[1]
     # O perfil que não lança material: 403.
     with app_module.app.app_context():
@@ -638,8 +688,8 @@ def test_registrar_a_visita_grava_e_recusa(app_module, cena):
         ({'r_temp': '5'}, {}, ('danger', 'Responda: "Uniforme completo?".'), prevista),
         # Não conforme, com a foto do item e as fotos livres: abre o chamado.
         ({'r_uniforme': 'nao', 'r_peca': 'bota'}, {'f_item:peca': 1, 'f_livre': 2},
-         ('warning', 'Visita registrada. 1 item(ns) não conforme(s): o chamado {numero} foi '
-                     'aberto e a gestão avisada.'),
+         ('warning', 'Visita registrada. 1 item não conforme: o chamado {numero} foi '
+                     'aberto e a gestão foi avisada.'),
          ('feita', cena['sup'], {'uniforme': 'nao', 'peca': 'bota'}, None, 1, True,
           [('item', 'peca'), ('livre', None), ('livre', None)])),
     ]

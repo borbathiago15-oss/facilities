@@ -190,28 +190,28 @@ def test_as_pessoas_e_os_locais(servidor, navegador, perfil, conta):
         # Gerar a senha pede a senha do próprio administrador: errada, nada muda.
         gerar = paula.locator('form', has=pg.get_by_role('button', name='Gerar senha temporária'))
         gerar.get_by_label('Sua senha atual').fill('senha-errada')
-        pg.once('dialog', lambda d: d.accept())
         paula.get_by_role('button', name='Gerar senha temporária').click()
+        pg.get_by_role('button', name='Sim, gerar a senha').click()
         _recado(pg, 'A sua senha não confere. Nada foi alterado.', 'pessoas')
         paula = pg.locator('details', has=pg.locator('summary', has_text='Paula Editada'))
         if paula.get_attribute('open') is None:
             paula.locator('summary').click()
         gerar = paula.locator('form', has=pg.get_by_role('button', name='Gerar senha temporária'))
         gerar.get_by_label('Sua senha atual').fill(SENHA)
-        pg.once('dialog', lambda d: d.accept())
         paula.get_by_role('button', name='Gerar senha temporária').click()
+        pg.get_by_role('button', name='Sim, gerar a senha').click()
         _recado(pg, 'Senha temporária de Paula Editada:', 'pessoas')
         assert _senha_do_recado(pg) != senha
 
         abrir(pg, base + conta + '/admin/contratos', 'locais')
-        assert pg.get_by_role('heading', name='Locais').is_visible()
+        assert pg.get_by_role('heading', name='Operações').is_visible()
         _sem_rolagem(pg, 'os locais')
-        pg.locator('summary', has_text='Cadastrar local').click()
-        cad = pg.locator('details', has=pg.locator('summary', has_text='Cadastrar local'))
+        pg.locator('summary', has_text='Cadastrar operação').click()
+        cad = pg.locator('details', has=pg.locator('summary', has_text='Cadastrar operação'))
         cad.locator('input[name=name]').fill('CD do E2E')
         cad.locator('input[name=cost_center]').fill('E2E-01')
         cad.get_by_role('button', name='Cadastrar').click()
-        _recado(pg, 'Local CD do E2E cadastrado.', 'locais')
+        _recado(pg, 'Operação CD do E2E cadastrada.', 'locais')
         local = pg.locator('details', has=pg.locator('summary', has_text='CD do E2E'))
         local.locator('summary').click()
         assert local.locator('text=CC E2E-01').count() == 1
@@ -256,7 +256,7 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
         assert pg.evaluate("fetch('/api/v1/admin/usuarios').then(r => r.status)") == 403
         # "Só ver": o envio volta com o recado e nada é gravado.
         abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')
-        pg.select_option('select[name=client_id]', label='GL Armazém 1')
+        pg.select_option('select[name=client_id]', label='Grupo GL · GL Armazém 1')
         pg.locator('section[aria-labelledby=quem-avisado] li').first.wait_for()
         pg.fill('input[name=titulo]', 'Envio no modo só ver')
         pg.locator('form button[type=submit]', has_text='Abrir chamado').click()
@@ -284,16 +284,17 @@ def test_o_ver_como(servidor, navegador, perfil, conta):
 
         # "Ver e testar envios": pede confirmação, e o chamado fica em nome da Sueli.
         pg.locator('summary', has_text='Sueli Supervisora').click()
-        avisos = []
-        pg.once('dialog', lambda d: (avisos.append(d.message), d.accept()))
         pg.get_by_role('button', name='Ver como Sueli Supervisora e testar envios').click()
+        pergunta = pg.get_by_role('alertdialog', name='Confirmação')
+        assert 'fica gravado em nome de Sueli Supervisora' in pergunta.inner_text()
+        _sem_rolagem(pg, 'a pergunta do Ver como')
+        pergunta.get_by_role('button', name='Sim, ver e testar envios').click()
         pg.wait_for_url('**/novo/app')
         pg.get_by_role('heading', name=saudacao('Sueli')).wait_for()
-        assert 'fica gravado em nome de Sueli Supervisora' in avisos[0]
         pg.get_by_test_id('faixa-ver-como').wait_for()
         assert 'Os envios valem' in pg.get_by_test_id('faixa-ver-como').inner_text()
         abrir(pg, base + conta + '/chamados/novo', 'chamados-novo')
-        pg.select_option('select[name=client_id]', label='GL Armazém 1')
+        pg.select_option('select[name=client_id]', label='Grupo GL · GL Armazém 1')
         pg.locator('section[aria-labelledby=quem-avisado] li').first.wait_for()
         pg.fill('input[name=titulo]', 'Envio no modo de teste')
         pg.locator('form button[type=submit]', has_text='Abrir chamado').click()

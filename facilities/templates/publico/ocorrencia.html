@@ -7,7 +7,7 @@
 {% else %}
 {# Passo a passo (static/js/publico-qr.js): sem JavaScript, tudo aparece de
    uma vez e o envio funciona do mesmo jeito. #}
-<form method="post" action="{{ url_for('publico.abrir_ocorrencia', codigo=ponto.codigo_qr) }}" enctype="multipart/form-data" id="fc-qr-form" class="fc-qr-passos" data-passos>
+<form method="post" action="{{ url_for('publico.abrir_ocorrencia', codigo=ponto.codigo_qr) }}" enctype="multipart/form-data" id="fc-qr-form" class="fc-qr-passos" data-passos{% if passo %} data-passo-inicial="{{ passo }}"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if erro %}<div class="alert alert-danger" role="alert">{{ erro }}</div>{% endif %}
   {% if da_equipe %}<div class="alert alert-info small" role="status" data-previa-da-equipe>Esta é a página que o visitante vê ao ler o QR, sem senha. Você está logado: o que enviar daqui entra como um aviso de verdade, para a equipe do local.</div>{% endif %}
@@ -36,23 +36,27 @@
     <p class="text-muted small">Marque um ou mais. Não pedimos seu nome nem seu contato.</p>
     <div class="mb-3">
       {% for it in itens_reportaveis %}
-      <label class="fc-opcao fc-opcao-lista fc-qr-item mb-2"><input class="fc-opcao-radio" type="checkbox" name="itens" value="{{ it.codigo }}"> <i class="bi bi-square" aria-hidden="true"></i><span>{{ it.rotulo_problema }}</span></label>
+      {% set marcado = it.codigo in (marcados or []) %}
+      <label class="fc-opcao fc-opcao-lista fc-qr-item mb-2"><input class="fc-opcao-radio" type="checkbox" name="itens" value="{{ it.codigo }}"{% if marcado %} checked{% endif %}> <i class="bi {{ 'bi-check-square-fill' if marcado else 'bi-square' }}" aria-hidden="true"></i><span>{{ it.rotulo_problema }}</span></label>
       {% endfor %}
     </div>
     <label class="form-label fw-semibold" for="texto">Outro (escreva)</label>
-    <textarea class="form-control mb-3" id="texto" name="texto" rows="2" maxlength="300" placeholder="Ex.: a porta não fecha"></textarea>
+    <textarea class="form-control mb-3" id="texto" name="texto" rows="2" maxlength="300" placeholder="Ex.: a porta não fecha">{{ texto or '' }}</textarea>
     {% else %}
     <p class="text-muted small">Não pedimos seu nome nem seu contato.</p>
     <fieldset class="mb-3">
       <legend class="visually-hidden">O que está acontecendo?</legend>
       {% for k, v in tipos.items() %}
-      <label class="fc-opcao fc-opcao-lista mb-2"><input class="fc-opcao-radio" type="radio" name="tipo" value="{{ k }}" required> <span>{{ v }}</span></label>
+      {# Sem "required": com só o texto escrito o envio vale, e o aviso do
+         navegador num campo escondido deixava o botão Enviar sem fazer nada. #}
+      <label class="fc-opcao fc-opcao-lista mb-2"><input class="fc-opcao-radio" type="radio" name="tipo" value="{{ k }}"{% if k == tipo_marcado %} checked{% endif %}> <span>{{ v }}</span></label>
       {% endfor %}
     </fieldset>
     <label class="form-label fw-semibold" for="texto">Quer contar mais? (opcional)</label>
-    <textarea class="form-control mb-3" id="texto" name="texto" rows="2" maxlength="300"></textarea>
+    <textarea class="form-control mb-1" id="texto" name="texto" rows="2" maxlength="300" aria-describedby="texto-ajuda">{{ texto or '' }}</textarea>
+    <p class="small text-muted mb-3" id="texto-ajuda">Só em "{{ tipos['outro'] }}" é preciso escrever: sem isso a equipe não sabe o que procurar.</p>
     {% endif %}
-    <p class="small text-danger mb-2" data-erro-problema hidden>Marque o que está acontecendo ou escreva em poucas palavras.</p>
+    <p class="small text-danger mb-2" role="alert" data-erro-problema hidden>Marque o que está acontecendo ou escreva em poucas palavras.</p>
     <button class="btn btn-primary btn-lg w-100 fw-bold fc-app-acao" type="button" data-proximo>Continuar</button>
   </section>
 
@@ -66,6 +70,8 @@
     </div>
     <div class="fc-isca" aria-hidden="true"><label for="site">Não preencha</label><input id="site" name="site" tabindex="-1" autocomplete="off"></div>
     <button class="btn btn-primary btn-lg w-100 fw-bold fc-app-acao" type="submit">Enviar</button>
+    <p class="small text-muted mt-2 mb-0" role="status" data-envio-estado hidden></p>
+    <button class="btn btn-outline-secondary w-100 mt-2" type="button" data-enviar-sem-foto hidden>Enviar sem foto</button>
   </section>
 </form>
 <p class="small text-muted mt-3">É da equipe? <a href="{{ url_for('auth.login', next=request.path) }}">Entre no sistema</a>.</p>

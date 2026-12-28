@@ -53,13 +53,13 @@ def test_a_equipe_e_as_visitas_do_local(servidor, navegador, perfil, equipes):
         # duas vezes — o servidor recusa, e a tela mostra a frase.
         assert 'pessoas' in pg.get_by_test_id('total-da-equipe').inner_text()
         [(carla,)] = servidor['sql']("SELECT id FROM funcionarios WHERE nome = 'Carla Dias'")
-        assert 'Fora das rotas deste local' in pg.get_by_test_id(f'rotas-de-f{carla}').inner_text()
+        assert 'Fora das rotas desta operação' in pg.get_by_test_id(f'rotas-de-f{carla}').inner_text()
         novo = pg.locator('details', has=pg.locator('summary', has_text='Cadastrar funcionário'))
         if novo.get_attribute('open') is None:
             novo.locator('summary').click()
         pg.fill('#nfn', '  carla   DIAS ')
         pg.locator('#nfn').locator('xpath=ancestor::form').get_by_role('button', name='Cadastrar').click()
-        pg.wait_for_selector('.alert:has-text("Carla Dias já está na equipe deste local.")')
+        pg.wait_for_selector('.alert:has-text("Carla Dias já está na equipe desta operação.")')
         _pronta(pg, 'equipe-local')
         assert servidor['sql']("SELECT count(*) FROM funcionarios WHERE lower(nome) LIKE "
                                "'%carla%'") == [(1,)]
@@ -122,7 +122,7 @@ def test_a_equipe_e_as_visitas_do_local(servidor, navegador, perfil, equipes):
         _enviar(pg, 'Programar', 'Visita programada.', 'visitas-local')
         [(vid,)] = servidor['sql']("SELECT id FROM visitas_programadas WHERE nome = 'Visita mensal da diretoria'")
         linha = pg.locator('.border-top', has_text='Visita mensal da diretoria')
-        assert linha.locator('text=a cada 30 dia(s)').count() == 1
+        assert linha.locator('text=a cada 30 dias').count() == 1
         linha.locator('summary', has_text='Editar').click()
         _enviar(pg, 'Desativar', 'Programação desativada', 'visitas-local', onde=linha)
         assert servidor['sql']('SELECT intervalo_dias, is_active FROM visitas_programadas WHERE id = ?', vid) == [(30, 0)]
@@ -132,7 +132,7 @@ def test_a_equipe_e_as_visitas_do_local(servidor, navegador, perfil, equipes):
         assert pg.locator(f'a[href^="{equipes}/app/visitas/"]').count() >= 1
         # O caminho de migalhas leva à rotina do local.
         pg.locator('.breadcrumb').get_by_role('link', name='GL Armazém 1').click()
-        pg.wait_for_selector('text=Checklists deste local')
+        pg.wait_for_selector('text=Checklists desta operação')
         assert pg.url.startswith(base + equipes + f'/rotas/locais/{lid}')
     finally:
         b.close()
@@ -149,8 +149,8 @@ def test_os_materiais_do_local(servidor, navegador, perfil, equipes):
         ana.goto(base + '/novo/app/materiais')
         ana.select_option('#pl', label='GL Armazém 1')
         ana.get_by_label('O que precisa').fill('saco de lixo 100 L')
-        ana.get_by_role('button', name='Avisar o gestor').click()
-        ana.wait_for_selector('text=Pedido enviado ao gestor do contrato')
+        ana.get_by_role('button', name='Avisar a gestão').click()
+        ana.wait_for_selector('text=Pedido enviado à gestão da operação')
         ana.context.clear_cookies()
 
         pg = ctx.new_page()
@@ -179,7 +179,7 @@ def test_os_materiais_do_local(servidor, navegador, perfil, equipes):
         pg.select_option('#mvt', 'entrada')
         pg.select_option('#mvm', label='Saco de lixo 100 L (un)')
         pg.fill('#mvq', '20')
-        _enviar(pg, 'Lançar', 'Entrada: 20 un de Saco de lixo 100 L. Saldo agora: 20.', 'materiais-local',
+        _enviar(pg, 'Lançar', 'Entrada: 20 un de Saco de lixo 100 L. Saldo agora: 20 un.', 'materiais-local',
                 onde=pg.locator('#mvt').locator('xpath=ancestor::form'))
         pg.select_option('#mvt', 'saida')
         pg.select_option('#mvm', label='Saco de lixo 100 L (un)')
@@ -209,8 +209,8 @@ def test_os_materiais_do_local(servidor, navegador, perfil, equipes):
         pg.get_by_role('button', name='Ver').click()
         pg.wait_for_url('**de=2020-01-01**')
         _pronta(pg, 'materiais-custo')
-        assert contar_quando(pg.locator('.fs-4', has_text='R$ 0,00'), 1) == 1
-        assert pg.locator('text=Nada no período.').count() == 3
+        assert contar_quando(pg.locator('.fs-4', has_text='Sem dados'), 1) == 1
+        assert pg.locator('text=Sem dados: nenhum consumo no período.').count() == 3
         _sem_rolagem(pg, 'o custo')
         # Os pedidos de insumo: o da Ana, marcado como visto.
         pg.locator('.breadcrumb').get_by_role('link', name='Materiais').click()
