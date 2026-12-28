@@ -92,6 +92,9 @@ def _so_texto(bruto):
     return str(bruto).strip() if bruto is not None else ''
 
 
+ANO_MINIMO, ANO_MAXIMO = 1900, 2100
+
+
 def ler_dia(bruto, rotulo='A data', vazio=None, formato='%Y-%m-%d'):
     """Lê um dia que veio da tela (``AAAA-MM-DD``) → ``date``.
 
@@ -103,11 +106,18 @@ def ler_dia(bruto, rotulo='A data', vazio=None, formato='%Y-%m-%d'):
     if not texto:
         return vazio
     try:
-        return datetime.strptime(texto, formato).date()
+        dia = datetime.strptime(texto, formato).date()
     except ValueError:
         raise DataInvalida(
             f'{rotulo} “{texto[:30]}” não é uma data válida. Escolha a data no calendário '
             '(dia, mês e ano) e tente de novo.') from None
+    # O ano 0001 é uma data para o Python, mas as contas de período em cima
+    # dele estouram (erro 500 no painel). Fora do intervalo de uso: recusada.
+    if not ANO_MINIMO <= dia.year <= ANO_MAXIMO:
+        raise DataInvalida(
+            f'{rotulo} “{texto[:30]}” está fora do intervalo aceito ({ANO_MINIMO} a '
+            f'{ANO_MAXIMO}). Confira o ano e tente de novo.')
+    return dia
 
 
 def ler_mes(bruto, rotulo='O mês', vazio=None):

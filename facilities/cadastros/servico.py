@@ -16,7 +16,9 @@ As regras, em uma frase cada:
 """
 import json
 from datetime import date, datetime, time
+from decimal import Decimal
 
+from facilities import dinheiro
 from facilities.extensions import db
 from facilities.core.models import Client, User
 from facilities.cadastros.models import (ENTIDADES, Ambiente, CadastroEvento, Contratante,
@@ -49,6 +51,8 @@ def foto(obj):
         valor = getattr(obj, col.key)
         if isinstance(valor, (datetime, date, time)):
             valor = valor.isoformat()
+        elif isinstance(valor, Decimal):
+            valor = str(valor)
         dados[col.name] = valor
     return dados
 
@@ -686,6 +690,27 @@ def vincular_local(local, dados, autor):
                      nome_novo=dados.get('contrato_novo'))
     if 'de_teste' in dados:
         local.de_teste = _sim(dados.get('de_teste'))
+    if 'valor_cobertura' in dados:
+        local.valor_cobertura = ler_valor_de_cobertura(dados.get('valor_cobertura'))
+
+
+def ler_valor_de_cobertura(bruto):
+    """O valor de referência de uma cobertura, como digitado: vazio é "sem
+    referência"; zero não serve de estimativa."""
+    rotulo = 'Valor de referência de uma cobertura'
+    try:
+        valor = dinheiro.ler_valor(bruto, rotulo)
+    except dinheiro.ValorInvalido as erro:
+        raise CadastroInvalido(str(erro))
+    if valor is not None and not valor:
+        raise CadastroInvalido(f'{rotulo}: informe um valor maior que zero, ou deixe vazio.')
+    return valor
+
+
+def salvar_valor_de_cobertura(local, dados, autor):
+    antes = foto(local)
+    local.valor_cobertura = ler_valor_de_cobertura(dados.get('valor_cobertura'))
+    registrar_local(local, antes, autor)
 
 
 def registrar_local(local, antes, autor, nova=False):

@@ -8,7 +8,7 @@ export type PresencaDoDia = {
   id: number;
   situacao: string;
   rotulo: string;
-  cobertura: { funcionario: string; motivo: string } | null;
+  cobertura: { funcionario: string; motivo: string; causa?: string | null; valor?: string | null } | null;
 };
 
 export type LinhaDaEquipe = {
@@ -69,6 +69,8 @@ export type DadosDaEquipe = {
   /** ``false`` para o encarregado: ele vê a equipe do dia, sem lançar a
    *  presença (teste de estresse 2). Ausente = lança (resposta antiga). */
   pode_lancar?: boolean;
+  /** As causas possíveis de uma falta coberta: ``[código, nome]``. */
+  causas?: [string, string][];
   ontem: string;
   amanha: string | null;
   situacoes: [string, string][];

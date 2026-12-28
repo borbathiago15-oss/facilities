@@ -43,6 +43,7 @@ NAO_E_TELA = {
     'diario_operacional.baixar_anexo', 'materiais.foto', 'visitas.foto',
     'portal.documento', 'portal.foto_aviso', 'portal.foto_chamado', 'portal.foto_checklist', 'portal.foto_visita',
     'portal.relatorio_arquivo', 'relatorios.baixar', 'relatorios.baixar_sla', 'rotas.documento', 'rotas.foto',
+    'paineis.baixar_prejuizo',
     'rotas.referencia', 'publico.foto_da_ocorrencia',
     # Dados (JSON) das telas e da integração.
     'diario_operacional.listar_tarefas_turno', 'publico.presenca_agora', 'publico.push_chave',
@@ -175,6 +176,7 @@ REDIRECIONAMENTOS = [
     ('/materiais/locais/3/mes', '/novo/materiais/locais/3/mes'),
     # O painel e os relatórios.
     ('/painel?de=2026-10-01&ate=2026-10-31', '/novo/painel?de=2026-10-01&ate=2026-10-31'),
+    ('/painel/prejuizo?local=3', '/novo/painel/prejuizo?local=3'),
     ('/relatorios/?mes=2026-10', '/novo/relatorios/?mes=2026-10'),
     ('/relatorios/cliente/3/2026-10', '/novo/relatorios/cliente/3/2026-10'),
     # A passagem de turno.

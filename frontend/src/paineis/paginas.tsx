@@ -4,9 +4,15 @@
 import { useLocation } from 'react-router';
 import { Pagina } from '../cadastros/comum';
 import { Painel } from './Painel';
-import type { DadosDoPainel } from './tipos';
+import { Prejuizo } from './Prejuizo';
+import type { DadosDoPainel, DadosDoPrejuizo } from './tipos';
 
 export function PaginaPainel() {
   const { search } = useLocation();
   return <Pagina<DadosDoPainel> api={`/painel${search}`}>{(d) => <Painel dados={d} />}</Pagina>;
+}
+
+export function PaginaPrejuizo() {
+  const { search } = useLocation();
+  return <Pagina<DadosDoPrejuizo> api={`/painel/prejuizo${search}`}>{(d) => <Prejuizo dados={d} />}</Pagina>;
 }

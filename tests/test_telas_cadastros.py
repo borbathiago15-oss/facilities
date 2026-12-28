@@ -521,7 +521,8 @@ def test_cadastro_simplificado_traz_os_dados_da_tela(app_module, cena):
         assert d['raio'] == 300
         assert d['local'] == {'id': a, 'nome': LOCAL_A, 'centro_custo': cc,
                               'cliente': {'id': cena['cliente'], 'nome': 'Grupo GL'},
-                              'marcada': False, 'marcada_em': None, **do_contrato}
+                              'marcada': False, 'marcada_em': None, 'valor_cobertura': '',
+                              **do_contrato}
         # "1. Áreas (3)": cada uma com o número do QR ("QR 001"…), na ordem
         # em que foram cadastradas.
         assert [(p['numero'], p['nome'], p['entrada']) for p in d['areas']] == [

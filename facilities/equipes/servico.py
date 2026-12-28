@@ -32,11 +32,11 @@ import calendar
 import unicodedata
 from datetime import date, datetime, timedelta
 
-from facilities import nomes, tempo
+from facilities import dinheiro, nomes, tempo
 from facilities.extensions import db
 from facilities.core.models import PERFIS_DE_GESTAO, User
-from facilities.equipes.models import (FALTOU, SITUACOES_PRESENCA, Cobertura, EscalaTrabalho,
-                                       Funcionario, Posto, Presenca)
+from facilities.equipes.models import (CAUSAS_DE_COBERTURA, FALTOU, SITUACOES_PRESENCA, Cobertura,
+                                       EscalaTrabalho, Funcionario, Posto, Presenca)
 
 PERFIS_QUE_LANCAM = ('supervisor',) + tuple(PERFIS_DE_GESTAO) + ('master',)
 # Quem ABRE a equipe do dia. O encarregado vê a mesma tela do supervisor, nos
@@ -904,6 +904,15 @@ def registrar_cobertura(user, presenca, dados, agora_utc=None):
     motivo = (dados.get('motivo') or '').strip()[:300]
     if len(motivo) < 3:
         raise RegraDaEquipe('Diga o motivo da cobertura (ex.: atestado, folga trocada).')
+    # Causa e valor são opcionais: quem está no posto não fica travado. O que
+    # não vier aparece no painel como lacuna, não como zero.
+    causa = str(dados.get('causa') or '').strip() or None
+    if causa is not None and causa not in CAUSAS_DE_COBERTURA:
+        raise RegraDaEquipe('Escolha a causa da falta na lista.')
+    try:
+        custo = dinheiro.ler_valor(dados.get('custo'), 'Valor da cobertura')
+    except dinheiro.ValorInvalido as erro:
+        raise RegraDaEquipe(str(erro))
     quem = db.session.get(Funcionario, _id(dados, 'funcionario_id'))
     if quem is None or not quem.is_active or not _e_do_local(quem, presenca.client_id):
         raise RegraDaEquipe('Escolha um funcionário ativo desta operação para cobrir.')
@@ -914,8 +923,8 @@ def registrar_cobertura(user, presenca, dados, agora_utc=None):
     if faltou_tambem is not None:
         raise RegraDaEquipe(f'{quem.nome} também está com falta neste dia.')
     c = Cobertura(presenca_id=presenca.id, client_id=presenca.client_id,
-                  funcionario_id=quem.id, motivo=motivo, registrada_por=user.id,
-                  registrada_em=agora_utc)
+                  funcionario_id=quem.id, motivo=motivo, causa=causa, custo=custo,
+                  registrada_por=user.id, registrada_em=agora_utc)
     db.session.add(c)
     db.session.flush()
     passadas = reescalar_rota(presenca, quem, agora_utc)

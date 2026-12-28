@@ -513,7 +513,8 @@ def test_presenca_e_cobertura_de_quem_esta_escalado_na_rota(app_module, supervis
                 .filter(TarefaDia.data == db.func.date(d['hoje']))} == {d['carla']}
     linha = _local_da_tela(ler(d['cs'], EQUIPE), d['a1'])['linhas'][0]
     assert linha['presenca']['cobertura'] == {'funcionario': 'Carla Reserva',
-                                              'motivo': 'atestado médico'}
+                                              'motivo': 'atestado médico',
+                                              'causa': None, 'valor': None}
 
     # Quem não está escalado naquela rota não ganha presença por ela.
     enviar(d['cs'], f'{EQUIPE}/presenca', {'rota_id': str(d['rota_a1']),

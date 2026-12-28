@@ -56,3 +56,60 @@ export type DadosDoPainel = {
   linhas: LinhaDoPainel[];
   grupos: { cliente: string; media: string; linhas: LinhaDoPainel[] }[] | null;
 };
+
+// ── Prejuízo e causa (/api/v1/painel/prejuizo) ─────────────────────────────
+
+/** A conta de um recorte. ``total_texto`` já vem escrito: "R$ 1.234,56",
+ *  "Sem dados" (nada foi lançado) ou "Sem valor informado". */
+export type ResumoDoPrejuizo = {
+  total_texto: string;
+  estado: 'sem_dados' | 'zero' | 'sem_valor' | 'valor';
+  valor: number | null;
+  informado: string; estimado: string; n_informado: number; n_estimado: number;
+  sem_valor: number; faltas: number; cobertas: number; sem_cobertura: number;
+  atrasos: number; presencas: number; dias_lancados: number;
+};
+
+export type CausaDoPrejuizo = {
+  codigo: string; rotulo: string; coberturas: number; total_texto: string; valor: number | null;
+  informado: string; estimado: string; sem_valor: number; parte: number | null;
+};
+
+export type OperacaoDoPrejuizo = ResumoDoPrejuizo & {
+  id: number; operacao: string; referencia: string | null;
+  url_referencia: string | null; url_mes: string;
+};
+
+export type RegistroDoPrejuizo = {
+  id: number; data: string; local_id: number; operacao: string; posto: string;
+  faltou: string; cobriu: string | null; causa: string | null; causa_rotulo: string | null;
+  motivo: string | null; observacao: string | null; valor_texto: string | null;
+  origem: 'informado' | 'estimado' | 'sem_valor' | 'sem_cobertura'; origem_rotulo: string;
+  registrado_por: string | null; registrado_em: string; url: string;
+};
+
+export type DadosDoPrejuizo = {
+  de: string; ate: string; de_br: string; ate_br: string;
+  contrato: number | null; local: number | null;
+  opcoes: {
+    contratos: { id: number; nome: string }[];
+    operacoes: { id: number; nome: string; contrato_id: number | null }[];
+  };
+  de_teste_fora: number; operacoes_no_filtro: number;
+  destaque: ResumoDoPrejuizo; incompleto: string[];
+  comparacao: { sentido: string | null; texto: string; periodo: string; anterior: ResumoDoPrejuizo };
+  passo: string;
+  serie: (ResumoDoPrejuizo & { rotulo: string })[];
+  causas: CausaDoPrejuizo[];
+  grupos: { grupo: string; resumo: ResumoDoPrejuizo; linhas: OperacaoDoPrejuizo[] }[];
+  registros: RegistroDoPrejuizo[]; total_de_registros: number;
+  material: {
+    total_texto: string; saidas: number; sem_preco: number;
+    linhas: {
+      id: number; data: string; operacao: string; material: string; quantidade: string;
+      valor_texto: string | null; motivo: string | null; registrado_por: string; url: string;
+    }[];
+  };
+  lacunas: { chave: string; texto: string; fazer: string }[];
+  planilha: string;
+};

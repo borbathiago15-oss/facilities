@@ -105,6 +105,8 @@ export type DadosDoCentro = {
   local: {
     id: number; nome: string; centro_custo: string; cliente: Id | null; marcada: boolean;
     marcada_em: string | null;
+    /** "189,90", como vem no campo; '' sem referência. */
+    valor_cobertura?: string;
   };
   aba: string;
   areas: {

@@ -120,6 +120,22 @@ describe('a equipe do dia', () => {
     expect([fd.get('escala_id'), fd.get('data'), fd.get('situacao')]).toEqual(['5', '2026-11-04', 'veio']);
   });
 
+  it('causa e valor da cobertura são opcionais e vão no envio', async () => {
+    respostas['/api/v1/campo/equipe/presencas/7/cobertura'] = { status: 200, corpo: {
+      recados: [], destino: '/novo/app/equipe?data=2026-11-04' } };
+    abrir(<Equipe dados={equipe({ causas: [['atestado', 'Atestado'], ['outro', 'Outro']] })} />);
+    await userEvent.click(screen.getByText('Registrar quem cobriu esta falta'));
+    expect(screen.getByLabelText('Causa (opcional)')).not.toBeRequired();
+    expect(screen.getByLabelText('Valor em R$ (opcional)')).not.toBeRequired();
+    await userEvent.type(screen.getByLabelText('Motivo'), 'atestado');
+    await userEvent.selectOptions(screen.getByLabelText('Causa (opcional)'), 'atestado');
+    await userEvent.type(screen.getByLabelText('Valor em R$ (opcional)'), '150,00');
+    await userEvent.click(screen.getByRole('button', { name: 'Registrar cobertura' }));
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    const fd = corpo('/api/v1/campo/equipe/presencas/7/cobertura');
+    expect([fd.get('causa'), fd.get('custo')]).toEqual(['atestado', '150,00']);
+  });
+
   it('a cobertura vai ao caminho da presença; a recusa aparece na tela', async () => {
     respostas['/api/v1/campo/equipe/presencas/7/cobertura'] = { status: 400, corpo: {
       error: 'Diga o motivo da cobertura (ex.: atestado, folga trocada).' } };

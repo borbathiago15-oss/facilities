@@ -411,8 +411,10 @@ def test_app_supervisor_lanca_falta_e_cobertura(app_module, cena):
     [recado] = fabrica.frases(corpo)
     assert recado.startswith('Cobertura registrada: Mariana.')
     [loc] = fabrica.ler(sup, '/api/v1/campo/equipe')['locais']
+    # Causa e valor são opcionais: sem eles, nulos (nunca zero).
     assert loc['linhas'][0]['presenca']['cobertura'] == {'funcionario': 'Mariana',
-                                                        'motivo': 'atestado'}
+                                                        'motivo': 'atestado',
+                                                        'causa': None, 'valor': None}
     # A encarregada VÊ a equipe de hoje dos locais dela (teste de estresse 2),
     # mas não lança presença: a tela vem sem os botões e a API recusa o envio.
     ana = fabrica.entrar(app_module, 'ana.eq@trino.com')

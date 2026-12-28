@@ -375,6 +375,8 @@ function CamposDoLocal({ dados, c }: { dados: DadosDosLocais; c: Local | null })
         </select></div>
       <div className="col-12"><label className="form-label small fw-semibold" htmlFor={`lend${sfx}`}>Endereço</label>
         <input className="form-control" id={`lend${sfx}`} name="endereco" defaultValue={c ? c.endereco : ''} maxLength={255} /></div>
+      <div className="col-md-4"><label className="form-label small fw-semibold" htmlFor={`lvc${sfx}`}>Custo de referência de uma cobertura (R$)</label>
+        <input className="form-control" id={`lvc${sfx}`} name="valor_cobertura" inputMode="decimal" maxLength={20} defaultValue={c ? c.valor_cobertura || '' : ''} placeholder="Opcional. Ex.: 180,00" autoComplete="off" /></div>
       <div className="col-12"><CaixaDeTeste id={`lteste${sfx}`} marcada={c?.de_teste_marcada} rotulo="Operação de teste" /></div>
     </div>
   );

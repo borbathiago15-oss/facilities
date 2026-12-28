@@ -114,9 +114,10 @@ def test_pede_login(app_module, client):
     rotas = list(_rotas_novas(app_module))
     assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'POST']) == 3
     # Com a prévia "como o cliente vê" (teste 360, 26/12/2026): a página e os dados.
-    # Mais o cumprimento do SLA dos avisos pelo QR (teste de estresse, 27/12/2026).
-    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 6
-    assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 6
+    # Mais o cumprimento do SLA dos avisos pelo QR (teste de estresse, 27/12/2026)
+    # e o painel "Prejuízo e causa".
+    assert len([1 for m, u in rotas if u.startswith('/api/v1/') and m == 'GET']) == 7
+    assert len([1 for m, u in rotas if u.startswith('/novo/')]) == 7
     for metodo, url in rotas:
         r = client.open(url, method=metodo)
         if url.startswith('/api/v1/'):
@@ -135,6 +136,7 @@ TELAS = (
     '/relatorios/cliente/999999/2026-09',
     '/painel',
     '/painel?de=2026-09-01&ate=2026-09-30',
+    '/painel/prejuizo',
 )
 
 PAPEIS = ['master', 'visualizador', 'gerente', 'pleno', 'supervisor', 'encarregado', 'tecnico',
@@ -188,6 +190,7 @@ def test_a_porta_perfil_a_perfil(app_module, hosp, papel):
         '/relatorios/cliente/999999/2026-09': (404, None) if le else (403, nao_le),
         '/painel': painel,
         '/painel?de=2026-09-01&ate=2026-09-30': painel,
+        '/painel/prejuizo': painel,
     }
     assert list(esperado) == [t.format(**hosp) for t in TELAS]
     for tela, (codigo, frase) in esperado.items():

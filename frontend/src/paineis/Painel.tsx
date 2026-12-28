@@ -11,6 +11,7 @@ import { CampoBusca, SemResultado, acha, useBusca } from '../Busca';
 import { PrevisaoDoItem, Responsavel } from '../Responsavel';
 import { Ir, RecadosDoEnvio, buscaDoFormulario } from '../cadastros/comum';
 import { SEM_DADOS, plural } from '../textos';
+import { AbasDoPainel } from './Abas';
 import type { DadosDoPainel, ItemDaTendencia, LinhaDoPainel, Tendencia } from './tipos';
 
 /** A seta da variação: ▲ subiu, ▼ caiu, = igual. Sem comparação, nada. */
@@ -138,6 +139,7 @@ export function Painel({ dados }: { dados: DadosDoPainel }) {
     <div data-tela-pronta="painel">
       <RecadosDoEnvio />
       <h1 className="fc-titulo">Painel</h1>
+      <AbasDoPainel ativa="notas" de={dados.de} ate={dados.ate} />
       <p className="fc-sub">A nota de cada operação é a média, com pesos iguais, dos indicadores que já têm o que medir no período: só entra o que venceu ou foi encerrado — tarefa que ainda vai vencer e chamado em aberto não contam.{dados.base_minima ? ` Com o período ainda aberto, a nota só aparece com pelo menos ${dados.base_minima} itens apurados: com menos, um item só decidiria a nota.` : ''} Abaixo de {dados.faixa_critica}: crítica; de {dados.faixa_critica} até menos de {dados.faixa_boa}: atenção; {dados.faixa_boa} ou mais: boa.</p>
       <form className="d-flex flex-wrap gap-2 mb-3 align-items-center" method="get"
         onSubmit={(ev) => { ev.preventDefault(); navegar('/painel?' + buscaDoFormulario(ev.currentTarget)); }}>

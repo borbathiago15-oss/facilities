@@ -168,6 +168,25 @@ def acao_marcar_posicao(cid, dados):
     return url_for('centros.centro', cid=loc.id)
 
 
+def acao_valor_cobertura(cid, dados):
+    """O valor de referência de uma cobertura (painel "Prejuízo e causa")."""
+    from facilities.cadastros import servico
+    loc = _centro(cid)
+    try:
+        if 'valor_cobertura' not in dados:
+            raise CadastroInvalido('Informe o valor de referência, ou deixe o campo vazio '
+                                   'para ficar sem referência.')
+        servico.salvar_valor_de_cobertura(loc, dados, current_user)
+        db.session.commit()
+    except CadastroInvalido as erro:
+        return _erro(erro, url_for('centros.centro', cid=loc.id))
+    flash(f'Valor de referência de {loc.name} salvo. O painel "Prejuízo e causa" já o usa.'
+          if loc.valor_cobertura else
+          f'{loc.name} ficou sem valor de referência: cobertura sem custo informado aparece '
+          'como "sem valor".', 'success')
+    return url_for('centros.centro', cid=loc.id)
+
+
 def acao_criar_rota(cid, form):
     from facilities.rotas import servico as rotas
     loc = _centro(cid)

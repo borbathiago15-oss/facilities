@@ -34,7 +34,9 @@ from flask_login import login_required
 from facilities import atrasos, nomes
 from facilities.equipes import servico as eqs
 from facilities.equipes import telas as eqt
+from facilities.equipes.models import CAUSAS_DE_COBERTURA
 from facilities.materiais import telas as mtt
+from facilities.materiais.servico import reais
 from facilities.telas import _casca, api, bp
 from facilities.telas.cadastros import _dados, _feito, _hora, _sem_cache, nova
 from facilities.telas.campo import _links
@@ -119,7 +121,7 @@ def visitas_app_ver(vid):
 
 # ── Equipe ────────────────────────────────────────────────────────────────
 
-def _linha_da_equipe(linha):
+def _linha_da_equipe(linha, ve_o_valor):
     e, p = linha['escala'], linha['presenca']
     # O horário com rótulo (teste de estresse 2): "das 06:00 às 14:00".
     # Teste de estresse 4: o funcionário do posto que também está escalado
@@ -135,9 +137,14 @@ def _linha_da_equipe(linha):
         'também na rota ' + ', '.join(sorted(set(na_rota))) if na_rota else '') if parte)
     presenca = None
     if p is not None:
+        cob = p.cobertura
         presenca = {'id': p.id, 'situacao': p.situacao, 'rotulo': p.situacao_rotulo,
-                    'cobertura': ({'funcionario': p.cobertura.funcionario.nome,
-                                   'motivo': p.cobertura.motivo} if p.cobertura else None)}
+                    'cobertura': None if cob is None else {
+                        'funcionario': cob.funcionario.nome, 'motivo': cob.motivo,
+                        'causa': cob.causa_rotulo,
+                        # O dinheiro só para quem lança a presença.
+                        'valor': (reais(cob.custo)
+                                  if ve_o_valor and cob.custo is not None else None)}}
     func = linha['funcionario']
     saida = {'escala_id': e.id if e is not None else None,
              'funcionario_id': func.id if func is not None else None,
@@ -187,7 +194,7 @@ def _avisos_do_local(loc, c):
 def _local_da_equipe(loc, c):
     linhas = c['por_local'].get(loc.id, [])
     return {'id': loc.id, 'nome': loc.name,
-            'linhas': [_linha_da_equipe(x) for x in linhas],
+            'linhas': [_linha_da_equipe(x, c['pode_lancar']) for x in linhas],
             # Quantas PESSOAS estão escaladas no dia (não quantas linhas).
             'pessoas': eqs.pessoas_do_dia(linhas),
             'cobridores': [{'id': chave, 'nome': nome}
@@ -225,6 +232,8 @@ def api_equipes_app():
         'ontem': do_dia(c['ontem']),
         'amanha': do_dia(c['amanha']) if c['amanha'] else None,
         'situacoes': [[k, v] for k, v in c['situacoes'].items()],
+        # A lista da causa da falta coberta (opcional no formulário).
+        'causas': [[k, v] for k, v in CAUSAS_DE_COBERTURA.items()],
         # A tela única do supervisor, por cliente (teste de estresse).
         'cliente': cliente,
         'filtro': ([{'id': None, 'nome': 'Todos os clientes',

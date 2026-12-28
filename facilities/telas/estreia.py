@@ -98,6 +98,9 @@ ANTIGAS = (
     ('materiais.mes', '/materiais/locais/<int:cid>/mes'),
     # O painel e os relatórios do cliente (4c).
     ('paineis.painel', '/painel'),
+    # "Prejuízo e causa" nasceu nas telas novas; entra aqui para ter nome (o
+    # item "Painel" acende nela) e o endereço curto.
+    ('paineis.prejuizo', '/painel/prejuizo'),
     ('relatorios.inicio', '/relatorios/'),
     ('relatorios.cliente', '/relatorios/cliente/<int:cid>/<mes>'),
     # A passagem de turno (2a e 2b). O fechamento do mês
