@@ -1,7 +1,9 @@
 """Bloco do técnico, etapa 2 — as telas do aplicativo no CELULAR (decisões do
 dono de 22/10/2026):
 
-* chegada pelo QR da entrada → o turno do local → o ponto abre direto no
+* chegada pelo QR da entrada: ler o QR abre "Confirmar chegada"; o toque
+  registra, com a localização do celular (27/12/2026) → o turno do local → o
+  ponto abre direto no
   checklist (antes → um check por item, foto no item que exige → depois →
   Pronto) → "Pronto. Copa feito às…" e a PRÓXIMA tarefa com "Ler o QR";
 * QR comum antes da chegada: só "Confirme a chegada";
@@ -33,6 +35,25 @@ def _foto(tmp_path, nome='foto.jpg'):
     return str(caminho)
 
 
+# Onde o celular de mentira está. O "GL Armazém 2" não tem posição marcada
+# no cadastro: a chegada entra com a posição real do aparelho.
+NA_OPERACAO = {'latitude': -12.977749, 'longitude': -38.501630, 'accuracy': 15}
+
+
+def _com_localizacao(ctx):
+    """A chegada só é registrada com a posição válida do celular."""
+    ctx.grant_permissions(['camera', 'geolocation'])
+    ctx.set_geolocation(NA_OPERACAO)
+
+
+def _confirmar_chegada(pg):
+    """Ler o QR da entrada não registra a chegada: abre "Confirmar chegada".
+    O toque registra — e só a resposta do servidor vira "Chegada registrada"."""
+    pg.wait_for_selector('[data-confirmar-chegada]', timeout=20000)
+    pg.locator('[data-confirmar-chegada]').click()
+    pg.wait_for_selector('text=Chegada registrada: GL Armazém 2, às', timeout=15000)
+
+
 def _abrir_ponto(pg, base, codigo, campo='/app'):
     """Abre o ponto como o código digitado no leitor abre (a câmera de
     mentira só mostra um QR por navegador): sem o selo, com a hora do
@@ -52,6 +73,7 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
     base = servidor['base']
     b, ctx = abrir_contexto(navegador, 'celular', camera_com=base + '/q/' + QR_ENTRADA)
     try:
+        _com_localizacao(ctx)
         pg = ctx.new_page()
         entrar(pg, base, 'ana@e2e.test')
         # O login leva ao início do aplicativo.
@@ -67,10 +89,14 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
         assert pg.get_by_role('link', name='Ler o QR').is_visible()
         assert pg.locator('#turno-ponto button').count() == 0
         _capturar(pg, '02-confirme-a-chegada')
-        # A câmera lê o QR da entrada: chegada registrada e o turno do local.
+        # A câmera lê o QR da entrada: a tela "Confirmar chegada" — ler o QR
+        # ainda não registra nada.
         pg.goto(base + campo + '/ler-qr')     # a câmera lê na hora
+        pg.wait_for_selector('[data-confirmar-chegada]', timeout=20000)
+        assert servidor['sql']('SELECT COUNT(*) FROM chegadas') == [(0,)]
+        # O toque registra a chegada (com a localização) e abre o turno do local.
+        _confirmar_chegada(pg)
         pg.wait_for_url(f'**{campo}/turno?local=*', timeout=20000)
-        pg.wait_for_selector('text=Você chegou ao GL Armazém 2 às')
         assert pg.locator('.fc-roteiro-n').count() == 2
         assert pg.locator('.fc-proxima', has_text='Copa').count() == 1
         assert servidor['sql']('SELECT com_camera FROM chegadas') == [(1,)]
@@ -117,8 +143,9 @@ def test_chegada_turno_checklist_e_proxima_tarefa(servidor, navegador, campo, tm
 
 
 def _chegar(pg, base, campo='/app'):
+    _com_localizacao(pg.context)
     pg.goto(base + campo + '/turno?ponto=' + QR_ENTRADA + '&lido=camera')
-    pg.wait_for_selector('text=Você chegou ao GL Armazém 2 às', timeout=15000)
+    _confirmar_chegada(pg)
 
 
 def test_nao_deu_com_faltou_material(servidor, navegador, campo, tmp_path):

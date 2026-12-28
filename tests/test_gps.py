@@ -6,6 +6,9 @@
   local recebe UM aviso por pessoa e dia. A precisão do celular conta a
   favor (GPS dentro de galpão erra).
 * Sem GPS: aceita e marca "sem GPS". A coordenada da pessoa não é guardada.
+* A CHEGADA é diferente (regra de 27/12/2026: presença só com a posição
+  válida): de fora do raio não é registrada, a recusa explica e a supervisão
+  é avisada da tentativa.
 * Os modelos de limpeza da biblioteca pedem foto de antes e de depois; na
   biblioteca já instalada sai uma versão nova, e as cópias não mudam.
 """
@@ -101,16 +104,66 @@ def test_no_local_e_sem_gps(app_module, cena):
 
 
 def test_chegada_fora_do_local(app_module, cena):
+    """Regra de 27/12/2026 (presença só com a posição válida): a chegada lida
+    de FORA do raio não é registrada — a recusa diz a distância, o raio e o
+    que fazer — e quem supervisiona a operação fica sabendo da tentativa, uma
+    vez por pessoa e dia. De dentro do raio, a chegada é registrada."""
     from app import User, db
     from facilities.cadastros import servico
+    from facilities.core.models import Notification
     from facilities.rotas import chegadas
+    from facilities.rotas.models import Chegada
+    sup = fabrica.pessoa(app_module, 'sup.gps3@trino.com', 'supervisor',
+                         locais=['Shopping Centro'])
     loc = _local_com_posicao()
     entrada = servico.salvar_ponto(loc, None, {'nome': 'Portaria', 'ambiente_id': cena['ambiente'],
                                                'entrada_do_local': '1'}, None)
-    db.session.flush()
-    c, nova = chegadas.registrar(db.session.get(User, cena['ana']), entrada,
-                                 utc(SEGUNDA, '07:00'), gps_bruto=LONGE)
-    assert nova and c.gps_situacao == 'fora'
+    db.session.commit()
+    ana = db.session.get(User, cena['ana'])
+
+    def avisos():
+        return Notification.query.filter_by(user_id=sup, notification_type='gps_fora').all()
+
+    # Pela regra: de fora do raio, não registra; a recusa explica.
+    with pytest.raises(_s().RegraDaRota) as recusa:
+        chegadas.registrar(ana, entrada, utc(SEGUNDA, '07:00'), gps_bruto=LONGE)
+    erro = recusa.value
+    assert (erro.codigo, erro.codigo_app, erro.extra) == (409, 'sem_localizacao', {'gps': 'fora'})
+    assert erro.mensagem == (
+        'A chegada não foi confirmada: o celular está a 1,1 km de Shopping Centro, fora do '
+        'raio de 300 m. Tente de novo de dentro da operação. Se não der, peça ao seu '
+        'supervisor para liberar a sua chegada: ela fica registrada como "sem localização".')
+    assert Chegada.query.filter_by(user_id=ana.id).count() == 0 and avisos() == []
+
+    # Pelo aplicativo: a mesma recusa, e a supervisão é avisada da tentativa
+    # — um aviso por pessoa e dia, por mais que ela tente.
+    c = fabrica.entrar(app_module, 'ana.rota@trino.com')
+    # Abrir o link do QR da entrada (e a consulta do turno que a tela faz ao
+    # abrir) não registra nada: a chegada só nasce na confirmação, com a
+    # posição do celular.
+    abriu = c.get(f'/q/{entrada.codigo_qr}')
+    assert abriu.status_code == 302 and f'ponto={entrada.codigo_qr}' in abriu.headers['Location']
+    assert c.get(f'/app/api/turno?local={loc.id}').status_code == 200
+    db.session.expire_all()
+    assert Chegada.query.filter_by(user_id=cena['ana']).count() == 0 and avisos() == []
+    for _ in range(2):
+        r = c.post('/app/api/chegada', json={'ponto': entrada.codigo_qr, 'gps': LONGE})
+        assert r.status_code == 409, r.get_data(as_text=True)[:300]
+        assert (r.get_json()['motivo'], r.get_json()['extra']) == ('sem_localizacao',
+                                                                   {'gps': 'fora'})
+    db.session.expire_all()
+    assert Chegada.query.filter_by(user_id=cena['ana']).count() == 0
+    [aviso] = avisos()
+    assert aviso.title == 'Leitura fora do local: Ana'
+    assert 'Shopping Centro' in aviso.message and 'chegada não confirmada' in aviso.message
+
+    # De dentro do raio, a chegada é registrada — e ninguém mais é avisado.
+    r = c.post('/app/api/chegada', json={'ponto': entrada.codigo_qr, 'gps': PERTO})
+    assert r.status_code == 201 and r.get_json()['nova'] is True
+    db.session.expire_all()
+    chegada = Chegada.query.filter_by(user_id=cena['ana']).one()
+    assert chegada.gps_situacao == 'dentro' and chegada.gps_distancia_m < 100
+    assert len(avisos()) == 1
 
 
 def test_gestao_marca_a_posicao_e_ve_fora_do_local(app_module, cena):

@@ -452,6 +452,65 @@ def test_muitas_atrasadas_a_rota_cita_as_primeiras(app_module, cena):
         ['07:00', '09:00', '11:00'], 1)
 
 
+def test_area_excluida_sai_das_contas_na_hora_e_o_que_ja_foi_feito_fica(app_module, cena):
+    """N1 (27/12/2026): a área (o ponto com QR) que a gestão excluiu não é
+    atividade da rota e não conta — nem no painel ao vivo, nem nas atrasadas,
+    nem no dia da operação —, já ANTES de a rotina tirar a tarefa da agenda.
+    O que já tinha registro é história e fica."""
+    from app import db
+    from facilities.rotas import ao_vivo, dia_operacional
+    from facilities.rotas import servico as rotas
+    from facilities.rotas.models import Rota
+    d = cena
+    with app_module.app.app_context():
+        rotas.fechar_perdidas(_as(DIA, '06:05'))      # a vigília de ontem acabou
+        db.session.commit()
+        agora = _as(DIA, '10:00')
+        # Antes: a ronda do Armazém 2 tem duas paradas, a das 08:00 atrasada.
+        antes = _turno(ao_vivo.painel(_locais(d), agora=agora), d['a2'], '1º Turno')
+        assert (antes['total'], antes['atrasadas'], antes['pendentes']) == (2, 1, 1)
+        assert dia_operacional.paradas_atrasadas([d['a2']], agora) == {d['a2']: 1}
+        ronda = db.session.get(Rota, d['ronda'])
+        assert len(rotas.itens_ativos(ronda)) == 1
+
+        # A gestão exclui a área da ronda. A rotina ainda não passou.
+        t08, t10 = _tarefas(d['ronda'])
+        t08.ponto.is_active = False
+        db.session.commit()
+        p = ao_vivo.painel(_locais(d), agora=agora)
+        assert '1º Turno' not in [t['nome'] for t in p['locais'][d['a2']]['turnos']]
+        assert dia_operacional.paradas_atrasadas([d['a2']], agora) == {}
+        assert [t.rota_id for t in rotas.tarefas_do_dia([d['a2']], DIA)] == [d['vigilia']] * 2
+        assert rotas.itens_ativos(ronda) == [] and len(ronda.itens) == 1
+        # ...nem gera tarefa nova, nem é chamada de "hoje" na linha da rota.
+        assert rotas._previstas(ronda, DIA + timedelta(days=1)) == []
+        [linha] = rotas.hoje_dos_itens(ronda, agora).values()
+        assert linha == {'roda_hoje': False, 'horas': [], 'motivo': 'a área foi desativada',
+                         'proxima': None, 'texto': 'não roda hoje (a área foi desativada)'}
+
+    # Na tela: a rota sem a área não conta atividade, e a linha diz por quê.
+    [da_ronda] = [r for r in ler(d['c'], f"/api/v1/rotas/locais/{d['a2']}")['rotas']
+                  if r['id'] == d['ronda']]
+    assert da_ronda['atividades'] == 0
+    [it] = ler(d['c'], f"/api/v1/rotas/{d['ronda']}")['itens']
+    assert (it['area_ativa'], it['roda_hoje'], it['hoje'], it['hoje_texto']) == (
+        False, False, [], 'não roda hoje (a área foi desativada)')
+
+    with app_module.app.app_context():
+        # O que já tinha registro fica: a das 08:00, feita antes de a área
+        # sair, segue na conta; a das 10:00 (só agenda) não.
+        t08, t10 = _tarefas(d['ronda'])
+        _executar(t08, d['bia'], _as(DIA, '08:20'), no_prazo=False)
+        db.session.commit()
+        t1 = _turno(ao_vivo.painel(_locais(d), agora=agora), d['a2'], '1º Turno')
+        assert _conta(t1) == {'total': 1, 'feitas': 1, 'pendentes': 0, 'atrasadas': 0,
+                              'nao_feitas': 0, 'desvios': 0, 'pct': 100}
+        # A rotina tira da agenda só o que era agenda: a parada feita fica.
+        assert rotas.tirar_da_agenda_as_de_area_excluida([d['a2']]) == 1
+        db.session.commit()
+        assert [t.id for t in _tarefas(d['ronda'])] == [t08.id]
+
+
 def test_sem_local_ou_sem_rota_o_painel_vem_vazio(app_module, cena):
     from app import Client
     from facilities.rotas import ao_vivo
@@ -609,7 +668,7 @@ def test_a_porta_do_painel(app_module, cena, papel, abre):
 
 def test_o_endereco_curto_leva_a_tela_e_o_menu_acende(app_module, cena):
     """``/rotas/ao-vivo`` (sem o ``/novo``) leva à tela, com os filtros; e a
-    casca sabe que a tela é do item "Rotina dos locais" do menu."""
+    casca sabe que a tela é do item "Rotina das operações" do menu."""
     import re
     from facilities.telas import estreia
     d = cena
@@ -621,7 +680,7 @@ def test_o_endereco_curto_leva_a_tela_e_o_menu_acende(app_module, cena):
         telas = [tela for expressao, tela in estreia.mapa_das_telas()
                  if re.match(expressao, '/rotas/ao-vivo')]
     assert telas == ['rotas.ao_vivo']
-    # O item "Rotina dos locais" acende em toda tela ``rotas.*`` (menos as da biblioteca).
+    # O item "Rotina das operações" acende em toda tela ``rotas.*`` (menos as da biblioteca).
     menu = ler(d['c'], '/api/v1/eu')['menu']
     [item] = [i for g in menu for i in g['itens'] if i['endpoint'] == 'rotas.inicio']
     assert any('rotas.ao_vivo'.startswith(p) for p in item['acende_em'] if p[0] not in '=-')

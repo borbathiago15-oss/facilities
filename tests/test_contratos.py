@@ -179,3 +179,30 @@ def test_assistente_cria_a_operacao_dentro_do_contrato(ctx):
     outra = montagem.criar_local(cli, {'name': 'Swap dos contratos', 'estado_id': ids['estado'],
                                        'contrato_novo': 'Swap'}, admin)
     assert outra.contrato.nome == 'Swap' and outra.contrato.contratante_id == cli.id
+
+
+def test_pela_api_cria_renomeia_move_e_marca_de_teste(ctx):
+    ids = fabrica.estrutura(ctx)
+    from app import Client, db
+    from facilities.cadastros.models import Contrato
+    fabrica.pessoa(ctx, 'admin-contratos-api@teste', 'master')
+    c = fabrica.entrar(ctx, 'admin-contratos-api@teste')
+    fabrica.enviar(c, f"/api/v1/cadastros/clientes/{ids['cliente']}/contratos", {'nome': 'Frio'})
+    frio = Contrato.query.filter_by(contratante_id=ids['cliente'], nome='Frio').one().id
+    fabrica.enviar(c, f'/api/v1/cadastros/contratos/{frio}', {'nome': 'Frio 2027'})
+    fabrica.enviar(c, f"/api/v1/cadastros/operacoes/{ids['local']}/contrato",
+                   {'contrato_id': str(frio)})
+    db.session.expire_all()
+    assert db.session.get(Client, ids['local']).contrato.nome == 'Frio 2027'
+    lista = fabrica.ler(c, '/api/v1/cadastros/clientes')['clientes']
+    [cliente] = [k for k in lista if k['id'] == ids['cliente']]
+    [no_frio] = [k for k in cliente['contratos'] if k['id'] == frio]
+    assert [o['id'] for o in no_frio['operacoes']] == [ids['local']]
+    # A marca de teste liga e desliga pelo formulário da operação.
+    base = {'name': db.session.get(Client, ids['local']).name, 'is_active': '1',
+            'contratante_id': str(ids['cliente']), 'estado_id': str(ids['estado'])}
+    for enviado, esperado in (('1', True), ('0', False)):
+        fabrica.enviar(c, f"/api/v1/admin/contratos/{ids['local']}", {**base, 'de_teste': enviado})
+        db.session.expire_all()
+        loc = db.session.get(Client, ids['local'])
+        assert bool(loc.de_teste) is esperado and loc.contrato_id == frio

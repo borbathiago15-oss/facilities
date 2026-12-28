@@ -190,13 +190,16 @@ def test_d3_local_sem_gestao_salva_o_chamado_e_diz_que_ninguem_foi_avisado(app_m
         'client_id': sul, 'titulo': 'Portão travado', 'prioridade': 'urgente',
         'categoria': 'outro'})
     recados = ' '.join(fabrica.frases(r))
-    assert 'foram avisados' not in recados and 'ninguém foi avisado' in recados
+    # O chamado fica com quem resolve no posto (o próprio encarregado, pela
+    # regra do responsável) — e a tela não diz que a gestão foi avisada.
+    assert 'foram avisados' not in recados and 'foi avisada' not in recados
+    assert 'Ninguém da gestão foi avisado' in recados
     assert [x['tipo'] for x in r['recados']] == ['warning']
     # O mesmo recado quando a tela envia em JSON.
     r = c.post('/api/v1/chamados/', json={'client_id': sul, 'titulo': 'Luz do hall',
                                           'prioridade': 'media', 'categoria': 'eletrica'})
     assert r.status_code == 200
-    assert 'ninguém foi avisado' in r.get_json()['recados'][0]['texto']
+    assert 'Ninguém da gestão foi avisado' in r.get_json()['recados'][0]['texto']
     with app_module.app.app_context():
         assert Chamado.query.filter_by(client_id=sul, titulo='Portão travado').count() == 1
 
@@ -205,7 +208,7 @@ def test_d3_com_gestao_avisada_o_recado_segue_o_mesmo(app_module, cena):
     c = fabrica.entrar(app_module, 'aud.encarregado@trino.com')
     r = c.post('/api/v1/chamados/', json={'client_id': cena['local'], 'titulo': 'Torneira',
                                           'prioridade': 'media', 'categoria': 'hidraulica'})
-    assert 'Os gestores do contrato foram avisados.' in r.get_json()['recados'][0]['texto']
+    assert 'A gestão da operação foi avisada.' in r.get_json()['recados'][0]['texto']
 
 
 # ── D7: desativar quem é responsável não deixa o trabalho sem ninguém ───────
@@ -250,13 +253,24 @@ def test_d7_ordem_preventiva_nao_nasce_com_o_inativo_e_a_gestao_e_avisada(app_mo
     from facilities import tempo
     from facilities.chamados.models import Chamado
     from facilities.preventiva import servico as prev
+    from tests.test_chamados import so_resolvem
     pid = _plano_do_tecnico(app_module, cena)
     _desativar(app_module, cena['tec'])
     with app_module.app.app_context():
+        # Quem resolve no posto é só o encarregado desta cena (sem a sobra de
+        # outro arquivo de teste: o banco é um só por rodada).
+        so_resolvem(cena['local'], cena['enc'])
         assert prev.gerar_ordens(tempo.hoje()) == 1
         db.session.commit()
         ch = Chamado.query.filter(Chamado.titulo == 'Preventiva: Bomba d’água').one()
-        assert ch.responsavel_id is None
+        # Nunca com o inativo. A ordem segue a regra única do responsável
+        # (``facilities.responsavel``): sem ninguém na rota hoje, o
+        # encarregado ativo da operação.
+        from app import User
+        from facilities import responsavel
+        assert ch.responsavel_id != cena['tec']
+        assert ch.responsavel_id == responsavel.quem_resolve(cena['local']).user_id == cena['enc']
+        assert db.session.get(User, ch.responsavel_id).is_active
         from facilities.preventiva.models import PlanoPreventivo
         assert db.session.get(PlanoPreventivo, pid).responsavel_id == cena['tec']
     avisos = _avisos(app_module, cena['ple']) + _avisos(app_module, cena['ger'])
@@ -296,7 +310,7 @@ def test_d7_desativar_avisa_o_administrador_do_que_ficou(app_module, cena):
     corpo = _desativar(app_module, cena['tec'])
     assert [x['tipo'] for x in corpo['recados']] == ['success', 'warning']
     recados = ' '.join(fabrica.frases(corpo))
-    assert '1 plano(s) preventivo(s)' in recados and 'gestão de cada local' in recados
+    assert '1 plano preventivo' in recados and 'gestão de cada operação' in recados
 
 
 # ── R6: o coordenador monta só na carteira dele ─────────────────────────────
@@ -351,7 +365,7 @@ def test_r10_gestao_autoriza_e_retira(app_module, cena, quem):
     r = fabrica.enviar(c, f"/api/v1/cadastros/convites/pessoas/{cena['enc']}"
                           '/autorizar-passagem')
     assert fabrica.frases(r) == [
-        'Aud.Encarregado agora pode configurar a passagem de turno dos locais dele.']
+        'Aud.Encarregado agora pode configurar a passagem de turno das operações em que trabalha.']
     assert r['destino'] == '/novo/convites'
     assert _pode_configurar(app_module, cena['enc'])
     assert any('configurar a passagem' in t for t in _avisos(app_module, cena['enc']))

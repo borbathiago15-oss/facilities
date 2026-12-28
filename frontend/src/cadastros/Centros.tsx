@@ -5,6 +5,8 @@
 // mesmos locais, pontos e rotas da tela completa.
 import { useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
+import { CampoContrato, CaixaDeTeste, SeloDeTeste } from './operacao';
 import { CodigoDoQr, Ir, Migalhas, Pagina, RecadosDoEnvio, tresDigitos, useFormulario } from './comum';
 import { erroDoGps } from './regras';
 import type { DadosDaRota, DadosDoCentro, DadosDoCentrosCliente, DadosDosCentrosClientes } from './tipos';
@@ -14,13 +16,17 @@ const API = '/api/v1/cadastros/centros';
 // ── Clientes, áreas e rotas ───────────────────────────────────────────────
 
 export function CentrosClientes({ dados }: { dados: DadosDosCentrosClientes }) {
+  const { busca, setBusca, achados, buscando } = useBusca(dados.clientes, (c) => [c.nome, ...c.centros.map((o) => o.nome)]);
   return (
     <div data-tela-pronta="centros-clientes">
       <RecadosDoEnvio />
       <h1 className="fc-titulo">Clientes, áreas e rotas</h1>
-      <p className="fc-sub">Escolha o cliente, depois o centro de custo. Lá dentro você cadastra as áreas (cada uma ganha um QR) e as rotas de limpeza.</p>
+      <p className="fc-sub">Escolha o cliente, depois a operação. Lá dentro você cadastra as áreas (cada uma ganha um QR) e as rotas de limpeza.</p>
       {dados.pode_criar && <Ir className="btn btn-outline-primary mb-3" href="/novo/novo-contrato"><i className="bi bi-plus-lg" aria-hidden="true"></i> Novo cliente</Ir>}
-      {dados.clientes.length ? dados.clientes.map((c) => (
+      <CampoBusca id="busca-centros" rotulo="Buscar" dica="Cliente ou operação" busca={busca} aoMudar={setBusca}
+        achados={achados.length} total={dados.clientes.length} um="cliente" varios="clientes" />
+      {buscando && !achados.length && <SemResultado busca={busca} dica="cliente ou operação" />}
+      {dados.clientes.length ? achados.map((c) => (
         <section className="fc-cartao mb-3" aria-labelledby={`cli${c.id}`} key={c.id}>
           <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
             <h2 className="h5 fw-bold mb-0" id={`cli${c.id}`}>{c.nome}</h2>
@@ -29,9 +35,11 @@ export function CentrosClientes({ dados }: { dados: DadosDosCentrosClientes }) {
           {c.centros.length ? c.centros.map((loc) => (
             <Ir className="fc-app-item text-reset text-decoration-none" href={`/novo/centros/${loc.id}`} key={loc.id}>
               <span className="fw-semibold">{loc.nome}</span>
-              <span className="small text-muted">Centro de custo{loc.centro_custo && ` ${loc.centro_custo}`}</span>
+              {loc.contrato && loc.contrato !== c.nome && <span className="small text-muted">{loc.contrato}</span>}
+              <SeloDeTeste selo={loc.selo_de_teste} />
+              {loc.centro_custo && <span className="small text-muted">Centro de custo {loc.centro_custo}</span>}
             </Ir>
-          )) : <p className="small text-muted mb-0">Nenhum centro de custo ainda. Abra o cliente para cadastrar o primeiro.</p>}
+          )) : <p className="small text-muted mb-0">Nenhuma operação ainda. Abra o cliente para cadastrar a primeira.</p>}
         </section>
       )) : (
         <div className="fc-cartao fc-vazio">Nenhum cliente na sua carteira.{dados.pode_criar && ' Comece por "Novo cliente".'}</div>
@@ -54,19 +62,21 @@ export function CentrosCliente({ dados }: { dados: DadosDoCentrosCliente }) {
       <Migalhas itens={[['Clientes', '/novo/clientes'], [cli.nome, null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">{cli.nome}</h1>
-      <p className="fc-sub">Os centros de custo deste cliente. Em cada um você cadastra as áreas e as rotas.</p>
+      <p className="fc-sub">As operações deste cliente. Em cada uma você cadastra as áreas e as rotas.</p>
       <div className="fc-cartao p-0 mb-3">
         {dados.centros.length ? dados.centros.map((loc) => (
           <Ir className="d-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2 text-reset text-decoration-none"
             href={`/novo/centros/${loc.id}`} key={loc.id}>
             <span className="fw-semibold">{loc.nome}</span>
+            {loc.contrato && loc.contrato !== cli.nome && <span className="small text-muted">{loc.contrato}</span>}
+            <SeloDeTeste selo={loc.selo_de_teste} />
             {loc.centro_custo && <span className="small text-muted">CC {loc.centro_custo}</span>}
             <span className="small ms-auto">{loc.areas} área(s) · {loc.rotas} rota(s)</span>
           </Ir>
-        )) : <div className="fc-vazio">Nenhum centro de custo ainda. Cadastre o primeiro abaixo.</div>}
+        )) : <div className="fc-vazio">Nenhuma operação ainda. Cadastre a primeira abaixo.</div>}
       </div>
       <details className="fc-cartao" open={!dados.centros.length}>
-        <summary className="fw-bold"><i className="bi bi-plus-lg" aria-hidden="true"></i> Novo centro de custo</summary>
+        <summary className="fw-bold"><i className="bi bi-plus-lg" aria-hidden="true"></i> Nova operação</summary>
         <form method="post" className="mt-3" onSubmit={submeter(`${API}/clientes/${cli.id}/centros`)}>
           <div className="row g-2">
             <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor="name">Nome</label>
@@ -80,6 +90,8 @@ export function CentrosCliente({ dados }: { dados: DadosDoCentrosCliente }) {
               </select></div>
             <div className="col-12"><label className="form-label small fw-semibold" htmlFor="endereco">Endereço (opcional)</label>
               <input className="form-control" id="endereco" name="endereco" maxLength={255} /></div>
+            <div className="col-md-6"><CampoContrato id="contrato_id" contratos={dados.contratos || []} /></div>
+            <div className="col-md-6"><CaixaDeTeste id="de_teste" rotulo="Operação de teste" /></div>
           </div>
           <button className="btn btn-primary fw-bold mt-3" type="submit" disabled={ocupado}>Criar e cadastrar as áreas</button>
         </form>

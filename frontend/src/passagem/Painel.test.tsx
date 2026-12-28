@@ -142,7 +142,7 @@ describe('painel', () => {
     await userEvent.click(screen.getByRole('button', { name: /Tarefa para um turno/ }));
     const bloqueio = screen.getByTestId('tarefa-bloqueio');
     expect(bloqueio.textContent).toContain('ainda não tem turno cadastrado');
-    expect(bloqueio.textContent).toContain('peça ao gestor do local ou ao administrador');
+    expect(bloqueio.textContent).toContain('peça ao gestor da operação ou ao administrador');
     expect(bloqueio.querySelector('a')).toBeNull();
     expect(screen.getByRole('button', { name: 'Atribuir ao turno' })).toBeDisabled();
   });

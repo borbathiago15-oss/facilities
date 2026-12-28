@@ -127,10 +127,10 @@ def api_avisos():
 
 
 def _alertas_fixos():
-    """Os alertas fixos do sino (teste 360-2): demanda aberta em local sem
+    """Os alertas fixos do sino (teste 360-2): demanda aberta em operação sem
     ninguém para ser avisado. Ficam no alto dos Avisos até a causa sumir —
     "Marcar todos como lidos" não os apaga — e trazem a ação que corrige:
-    ligar um gestor ou um supervisor ao local."""
+    ligar um gestor ou um supervisor à operação."""
     from facilities.chamados import sem_aviso
     from facilities.telas.estreia import url_nova
     alertas = sem_aviso.pendencias(current_user)
@@ -180,11 +180,11 @@ def api_ligar_ao_local(cid):
         # Ligada, mas o aviso ainda não chegaria a ela (sem o módulo de
         # chamados, por exemplo): a tela diz, em vez de sumir com o alerta.
         flash(f'{pessoa.name} foi ligada a {local.name}, mas ainda não receberia os avisos '
-              'de chamado deste local. Confira em Pessoas se ela está ativa e tem acesso '
+              'de chamado desta operação. Confira em Pessoas se ela está ativa e tem acesso '
               'aos chamados.', 'warning')
     else:
-        flash(f'{pessoa.name} agora cuida de {local.name} e passa a receber os avisos deste '
-              'local. O que estava aberto foi avisado a ela.'
+        flash(f'{pessoa.name} agora cuida de {local.name} e passa a receber os avisos desta '
+              'operação. O que estava aberto foi avisado a ela.'
               if not ja_estava else
               f'{pessoa.name} já estava ligada a {local.name}.', 'success')
     return _feito(url_for('core.avisos'))

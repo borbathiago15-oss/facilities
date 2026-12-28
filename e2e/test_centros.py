@@ -13,9 +13,9 @@ def test_cliente_centro_areas_e_rota(servidor, navegador, perfil, cadastros):
         entrar(pg, base, 'gerente@e2e.test')
         abrir(pg, base + cadastros + '/clientes', 'centros-clientes')
         pg.get_by_role('link', name='Abrir o cliente').first.click()
-        pg.wait_for_selector('text=Novo centro de custo')
+        pg.wait_for_selector('text=Nova operação')
         if not pg.locator('#name').is_visible():
-            pg.locator('summary', has_text='Novo centro de custo').click()
+            pg.locator('summary', has_text='Nova operação').click()
         pg.fill('#name', 'CD Centros ' + perfil)
         pg.select_option('#estado_id', label='Bahia')
         pg.get_by_role('button', name='Criar e cadastrar as áreas').click()

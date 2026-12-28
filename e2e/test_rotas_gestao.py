@@ -74,7 +74,7 @@ def test_checklist_rota_atividade_e_escala(servidor, navegador, perfil, rotas):
         pg.locator('summary', has_text='+ Escalar pessoa').click()
         pg.select_option('#epes', label='Ana Souza — Encarregado')
         pg.get_by_role('button', name='Escalar', exact=True).click()
-        pg.wait_for_selector('text=Ana Souza escalado(a) nesta rota.')
+        pg.wait_for_selector('text=Ana Souza entrou na escala desta rota.')
         _pronta(pg, 'rotas-rota')
         assert servidor['sql']("SELECT COUNT(*) FROM rota_escalas e JOIN rotas r ON r.id = e.rota_id "
                                "WHERE r.nome = 'Rota do e2e' AND e.is_active") == [(1,)]
@@ -98,7 +98,7 @@ def test_biblioteca_rota_pronta_e_planilha(servidor, navegador, perfil, rotas):
         entrar(pg, base, 'admin@e2e.test')
         abrir(pg, base + rotas + '/rotas/biblioteca', 'rotas-biblioteca')
         pg.get_by_role('button', name='Instalar na biblioteca').click()
-        pg.wait_for_selector('text=modelo(s) instalado(s)')
+        pg.wait_for_selector('text=modelos instalados')
         _pronta(pg, 'rotas-biblioteca')
         _sem_rolagem(pg, 'a biblioteca')
         # Aplicar uma rota pronta no local 2: escolhe, vê a prévia, cria.
@@ -188,7 +188,7 @@ def test_rotas_ao_vivo_por_cliente_local_e_turno(servidor, navegador, perfil, ro
         pg.get_by_role('heading', name='Rotas ao vivo', exact=True).wait_for()
         assert 'atualiza sozinha a cada 1 min' in pg.get_by_test_id('atualizado').inner_text()
         # No menu, a tela é do item "Rotina dos locais".
-        assert pg.locator('.fc-lat-item.ativo').all_inner_texts() == ['Rotina dos locais']
+        assert pg.locator('.fc-lat-item.ativo').all_inner_texts() == ['Rotina das operações']
         # Todos os locais da carteira: cada um debaixo do cliente dele.
         do_gl = pg.get_by_test_id(f'cliente-{gl}')
         assert 'Grupo GL' in do_gl.get_by_role('heading', level=2).inner_text()

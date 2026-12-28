@@ -31,10 +31,22 @@ from facilities.passagem.models import DiarioConfiguracao, DiarioPendencia, Diar
 from facilities.passagem import rotas
 
 
+def desligar_quem_sobrou(app_module):
+    """Tira de cena quem outros arquivos de teste deixaram ativo nos contratos
+    semeados (o banco é um só): sem isto a contagem de avisados e o "Não
+    atribuído" dependem da ordem da suíte. Quem reaproveita a conta pelo e-mail
+    liga e vincula de novo."""
+    for u in app_module.User.query.filter(app_module.User.role != 'master',
+                                          app_module.User.is_active.is_(True)):
+        u.is_active, u.all_clients, u.clients = False, False, []
+    app_module.db.session.commit()
+
+
 @pytest.fixture()
 def cena(app_module):
     """Dois contratos (A e B) e um modelo de passagem em A."""
     with app_module.app.app_context():
+        desligar_quem_sobrou(app_module)
         clientes = app_module.Client.query.order_by(app_module.Client.id).all()
         a, b = clientes[0], clientes[1]
         admin = app_module.User.query.filter_by(email='admin@grupotrino.com.br').first()

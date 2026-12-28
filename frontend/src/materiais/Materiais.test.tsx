@@ -62,7 +62,7 @@ describe('o catálogo', () => {
     abrir(<Catalogo dados={catalogo({ pode_montar: false, locais: [] })} />);
     expect(screen.queryByText('Cadastrar material')).toBeNull();
     expect(screen.queryByText('Editar')).toBeNull();
-    expect(screen.getByText('Nenhum local na sua carteira.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma operação na sua carteira.')).toBeInTheDocument();
   });
 
   it('cadastrar envia ao mesmo caminho da antiga', async () => {
@@ -148,8 +148,8 @@ describe('o consumo do mês e o custo', () => {
   it('o custo: as somas, o aviso e o filtro do período', async () => {
     abrir(<Custo dados={custo()} />, '/materiais/custo');
     expect(screen.getByText('Total de 01/11/2026 a 02/11/2026')).toBeInTheDocument();
-    expect(screen.getByText('1 consumo(s) de material sem preço ficaram fora do total.')).toBeInTheDocument();
-    expect(screen.getByText('Grupo GL · BA · 2 lançamento(s), 1 sem preço')).toBeInTheDocument();
+    expect(screen.getByText('Total parcial: 1 consumo de material sem preço ficou fora da soma.')).toBeInTheDocument();
+    expect(screen.getByText('Grupo GL · BA · 2 lançamentos, 1 sem preço')).toBeInTheDocument();
     expect(screen.getByText('CD 1').closest('a')).toHaveAttribute('href', '/materiais/locais/3');
     await userEvent.clear(document.getElementById('cde')!);
     await userEvent.type(document.getElementById('cde')!, '2026-10-01');
@@ -158,9 +158,15 @@ describe('o consumo do mês e o custo', () => {
   });
 
   it('o custo sem nada no período', () => {
-    abrir(<Custo dados={custo({ clientes: [], estados: [], locais: [], sem_preco: 0, total: 'R$ 0,00' })} />);
-    expect(screen.getAllByText('Nada no período.')).toHaveLength(3);
-    expect(screen.queryByText(/ficaram fora do total/)).toBeNull();
+    abrir(<Custo dados={custo({ clientes: [], estados: [], locais: [], sem_preco: 0, total: 'Sem dados' })} />);
+    expect(screen.getAllByText('Sem dados: nenhum consumo no período.')).toHaveLength(3);
+    expect(screen.queryByText(/fora da soma/)).toBeNull();
+    expect(screen.queryByTestId('custo-de-teste')).toBeNull();
+  });
+
+  it('o custo diz quantas operações de teste ficaram fora', () => {
+    abrir(<Custo dados={custo({ de_teste: 2 })} />);
+    expect(screen.getByTestId('custo-de-teste')).toHaveTextContent('2 operações de teste ficaram fora das somas.');
   });
 });
 
@@ -186,6 +192,22 @@ describe('os pedidos de insumo', () => {
     expect(screen.getAllByRole('button', { name: /Marcar como visto/ })).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: /Marcar como visto/ }));
     await waitFor(() => expect(chamadas.map((c) => c.url)).toContain('/api/v1/materiais/pedidos/8/visto'));
+  });
+
+  it('o pedido aberto diz de onde vem o prazo e quem responde; a lista longa tem busca', async () => {
+    const acompanhamento = {
+      responsavel: { id: null, nome: null, papel: null, regra: null, rotulo: 'Sem gestão ativa', atribuido: false,
+        motivo: 'esta operação não tem gestão ativa para receber o pedido', acao: 'Ligue um gestor.' },
+      previsao: { quando: 'x', texto: 'amanhã às 08:00', tem: true, vencida: false, motivo: null, acao: null },
+      proximo_passo: 'Ligar um gestor à operação.' };
+    const lista = Array.from({ length: 9 }, (_, n) => pedido({ id: n + 1, resumo: `Pedido ${n + 1}`,
+      prazo_origem: n === 0 ? 'Herdado: 48 h — padrão do sistema' : null, acompanhamento: n === 0 ? acompanhamento : null }));
+    abrir(<Pedidos dados={{ pedidos: lista, links: LINKS }} />);
+    expect(screen.getByTestId('prazo-origem-1')).toHaveTextContent('Prazo de resposta: Herdado: 48 h — padrão do sistema');
+    expect(screen.getByTestId('proximo-passo')).toHaveTextContent('Ligar um gestor à operação.');
+    await userEvent.type(screen.getByLabelText('Buscar pedido'), 'pedido 7');
+    expect(screen.getByText('Pedido 7')).toBeInTheDocument();
+    expect(screen.queryByText('Pedido 1')).toBeNull();
   });
 
   it('sem pedido nenhum; a classe do selo', () => {

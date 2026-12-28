@@ -708,9 +708,9 @@ def test_relatorio_do_mes_em_andamento_projeta_o_fechamento(app_module, rotina_d
         frases = corpo['andamento']['frases']
         assert frases[0] == ('Mês em andamento: os números vão até 10/03 e faltam 21 dias para '
                              'o mês fechar. Eles ainda mudam.')
-        assert '8 já venceram ou foram encerradas (6 no prazo; 1 vencida(s) e ainda em aberto)' \
+        assert '8 já venceram ou foram encerradas (6 no prazo; 1 vencida e ainda em aberto)' \
             in frases[1]
-        assert '1 de hoje e 60 programada(s) até o fim do mês' in frases[1]
+        assert '1 de hoje e 60 programadas até o fim do mês' in frases[1]
         assert 'aderência à rota de 75,0% se o ritmo de hoje se mantiver' in frases[2]
         assert 'até 97,1% se todas as tarefas que faltam forem feitas no prazo' in frases[2]
         # O mês fechado não tem projeção: é o número final.
@@ -758,12 +758,14 @@ def test_local_com_movimento_nao_aparece_como_sem_movimento(app_module, rotina_d
         bases = {i['chave']: i['base'] for i in corpo['indicadores']}
         assert bases['aderencia'] == '3 tarefas a vencer'
         assert bases['chamados'] == '1 em aberto, nenhum resolvido'
-        assert bases['visitas'] == 'sem movimento'
+        assert bases['visitas'] == 'nada a medir'
         # No do local sem nada: aí sim, sem movimento.
         vazio = corpo_do_relatorio(rel.dados(sem, MARCO, agora=agora), [], None, False)
-        assert vazio['sem_nota'] == {'situacao': 'sem_movimento', 'texto': 'sem movimento no mês',
-                                     'detalhe': ''}
-        assert {i['base'] for i in vazio['indicadores']} == {'sem movimento'}
+        assert vazio['sem_nota'] == {
+            'situacao': 'sem_movimento', 'texto': 'Sem dados: sem movimento no mês',
+            'detalhe': 'Nada para medir no mês: nenhuma tarefa da rota, aviso pelo QR, visita '
+                       'ou chamado. A nota aparece quando houver o que medir.'}
+        assert {i['base'] for i in vazio['indicadores']} == {'nada a medir'}
 
 
 def test_pdf_e_excel_do_relatorio_trazem_as_colunas_e_a_projecao(app_module, rotina_do_mes):
@@ -802,7 +804,7 @@ def test_pdf_e_excel_do_relatorio_trazem_as_colunas_e_a_projecao(app_module, rot
         antigo['nota']['nota'] = antigo['nota']['faixa'] = None
         corpo = corpo_do_relatorio(antigo, [], None, True)
         assert corpo['andamento'] is None and corpo['rotinas_em_aberto'] is False
-        assert corpo['sem_nota']['texto'] == 'sem movimento no mês'
+        assert corpo['sem_nota']['texto'] == 'Sem dados: sem movimento no mês'
         assert arquivos.pdf(antigo, [], None).startswith(b'%PDF')
         assert arquivos.excel(antigo)[:2] == b'PK'
 
@@ -893,32 +895,49 @@ def _avisos_de_sla(uid):
         user_id=uid, notification_type=TIPO_DO_ALERTA).order_by(Notification.id)]
 
 
+def _avisados_do_aviso(oc):
+    """Quem recebeu no sino o "Checar aviso" deste aviso do QR."""
+    from facilities.core.models import Notification
+    return [n.user_id for n in Notification.query.filter_by(
+        notification_type='ocorrencia', title=f'Checar aviso: {oc.titulo}')
+        .order_by(Notification.id)]
+
+
 def test_aviso_do_qr_nasce_com_prazo_e_com_responsavel(app_module, qr_do_sla):
     """O erro: no cliente que não configurou prazo, o aviso do QR nascia sem
-    prazo e, sem ninguém escalado, sem responsável. Agora vale o SLA padrão
-    da categoria e assume quem cuida do local."""
+    prazo e, sem ninguém escalado, sem responsável e sem ninguém saber. Agora
+    vale o SLA padrão da categoria, e o aviso nunca fica sem alguém ciente.
+
+    O dono é quem RESOLVE (regra única do responsável, 27/12/2026,
+    ``facilities.responsavel``): quem está na rota ou o encarregado da
+    operação. Sem os dois — o caso daqui —, o aviso nasce "Não atribuído" e
+    quem cuida da operação (o supervisor; sem ele, a coordenadora; sem os
+    dois, o gerente do cliente) é avisado para atribuir: acompanha, não vira
+    o dono."""
     from app import db
     from facilities.rotas.models import OcorrenciaPublica
     from facilities.rotas.sla import PRAZO_PADRAO_MIN
     d, agora = qr_do_sla, _as(tempo.hoje(), '10:00')
     with app_module.app.app_context():
-        casos = (('a1', 'sujo', d['sup_a']),            # supervisor do local
+        casos = (('a1', 'sujo', d['sup_a']),            # supervisor da operação
                  ('a2', 'quebrado', d['coord_a']),      # sem supervisor: a coordenadora
                  ('b1', 'vazamento', d['sup_b']))
-        for chave, tipo, dono in casos:
+        for chave, tipo, acompanha in casos:
             oc = db.session.get(OcorrenciaPublica,
                                 _avisar_pelo_qr(d['pontos'][chave], tipo, agora))
             assert oc.prazo == agora + timedelta(minutes=PRAZO_PADRAO_MIN[tipo]), (chave, tipo)
-            assert oc.responsavel_id == dono, (chave, tipo)
+            assert oc.responsavel_id is None, (chave, tipo)
+            assert _avisados_do_aviso(oc) == [acompanha], (chave, tipo)
         assert (PRAZO_PADRAO_MIN['sujo'], PRAZO_PADRAO_MIN['quebrado'],
                 PRAZO_PADRAO_MIN['vazamento']) == (30, 240, 60)
-        # Sem supervisor nem coordenador no local, assume o gerente do cliente.
+        # Sem supervisor nem coordenador na operação, quem fica sabendo é o
+        # gerente do cliente.
         from app import User
         db.session.get(User, d['coord_a']).is_active = False
         db.session.commit()
         oc = db.session.get(OcorrenciaPublica,
                             _avisar_pelo_qr(d['pontos']['a2'], 'lixo', agora))
-        assert oc.responsavel_id == d['gerente']
+        assert oc.responsavel_id is None and _avisados_do_aviso(oc) == [d['gerente']]
 
 
 def test_escalado_na_rota_continua_sendo_o_responsavel(app_module, supervisao):
@@ -1082,7 +1101,8 @@ def test_relatorio_de_cumprimento_do_sla_por_cliente_e_categoria(app_module, qr_
     assert j['total']['estourados'] == 1
     # O SLA de cada categoria do cliente vai junto (todas, com ou sem aviso).
     assert {'tipo': 'vazamento', 'rotulo': 'Vazamento ou entupimento', 'prazo': '1 h',
-            'origem': 'padrão do sistema'} in alfa['sla']
+            'origem': 'padrão do sistema', 'sem_prazo': False, 'motivo': None,
+            'acao': None} in alfa['sla']
     assert len(alfa['sla']) == 9
     # A página existe e a planilha traz as mesmas linhas.
     assert c.get('/novo/relatorios/sla').status_code == 200
@@ -1268,9 +1288,10 @@ def test_aviso_do_qr_aparece_tambem_em_chamados(app_module, qr_do_sla):
     assert a['titulo'] == 'Local sujo' and a['atrasada'] is True and a['situacao'] == 'Recebida'
     assert a['onde'].endswith('· Banheiro · Porta') and a['prazo']
     assert a['url'] == f'/novo/rotas/locais/{d["a1"]}/dia'
-    with app_module.app.app_context():
-        from app import User, db
-        assert a['responsavel'] == db.session.get(User, d['sup_a']).name
+    # Sem ninguém na rota nem encarregado na operação, o aviso está "Não
+    # atribuído" (regra única do responsável, 27/12/2026): o supervisor
+    # acompanha, avisado, mas não aparece como o responsável.
+    assert a['responsavel'] is None
     assert lista[no_prazo]['atrasada'] is False
     # O vencido vem antes; o filtro de local e a visão da lista valem para ele.
     ids = [x['id'] for x in ler(c, '/api/v1/chamados/')['avisos_do_qr']
@@ -1387,6 +1408,6 @@ def test_recusas_falam_a_lingua_de_quem_esta_no_posto(app_module, dois_clientes)
     assert r.get_json()['error'] == ('Envio incompleto: falta a operação. '
                                      'Recarregue a tela e tente de novo.')
     r = c.get('/app/api/turno')
-    assert r.status_code == 400 and r.get_json()['error'] == 'Escolha o local.'
+    assert r.status_code == 400 and r.get_json()['error'] == 'Escolha a operação.'
     for frase in (r.get_json()['error'],):
         assert 'client_id' not in frase and '<id>' not in frase

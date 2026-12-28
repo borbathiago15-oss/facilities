@@ -11,6 +11,15 @@ erro no lote e tenta de novo numa rodada seguinte.
 Só fotos entram: as da execução da rota, da visita, os anexos de imagem do
 chamado e da passagem, a foto do aviso do público e a do pedido de material.
 Nunca as fotos de referência do checklist, POP/FIT, logos nem relatórios.
+
+Duas regras de honestidade (27/12/2026):
+
+* a foto VAZIA (0 KB) não é arquivada como sucesso: não é copiada nem
+  registrada — entra em "não saíram", com o motivo (``FOTO_VAZIA``; o que é
+  "vazio" sai de ``core.anexos.exigir_conteudo``, a régua da gravação);
+* tamanho que ninguém anotou não é zero: a foto sem tamanho (a tabela não
+  guarda, ou a linha antiga ficou sem) é contada em ``sem_tamanho`` e fica
+  fora das somas — a tela diz "pelo menos" em vez de somar 0.
 """
 import hashlib
 import logging
@@ -22,6 +31,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import exists, extract, func, or_
 
 from facilities import tempo
+from facilities.core import anexos
 from facilities.extensions import db
 from facilities.arquivo_fotos.models import (
     DIAS_PADRAO, LOTE_CONCLUIDO, LOTE_CONCLUIDO_COM_FALHAS, LOTE_EM_ANDAMENTO,
@@ -38,6 +48,10 @@ SEGUNDOS_POR_RODADA = 40
 # lote (sem isso, uma foto com defeito travaria o lote para sempre).
 TENTATIVAS_POR_LOTE = 3
 DIAS_MIN, DIAS_MAX = 1, 3650
+# O motivo que fica no lote e em "não saíram" quando a foto guardada está
+# vazia: quem lê é o administrador, que não tem como tirar a foto de novo.
+FOTO_VAZIA = ('a foto está vazia (0 KB) e não foi arquivada: não há imagem para guardar. '
+              'O registro continua onde está.')
 
 
 class RegraDoArquivo(Exception):
@@ -142,16 +156,27 @@ def _pendentes(corte):
     (quantidade, bytes conhecidos, quantas sem tamanho registrado)."""
     n = total = sem_tamanho = 0
     for f in fontes():
-        q = db.session.query(func.count(), func.sum(f.tamanho) if f.tamanho is not None
-                             else func.count()).select_from(f.modelo) \
-            .filter(f.filtro, f.criada < corte, _nao_arquivada(f))
-        qtd, soma = q.one()
-        n += qtd or 0
-        if f.tamanho is None:
-            sem_tamanho += qtd or 0
-        else:
-            total += int(soma or 0)
+        qtd, soma, sem = _conta_e_peso(
+            f, db.session.query().select_from(f.modelo)
+            .filter(f.filtro, f.criada < corte, _nao_arquivada(f)))
+        n += qtd
+        total += soma
+        sem_tamanho += sem
     return n, total, sem_tamanho
+
+
+def _conta_e_peso(fonte, consulta):
+    """(quantas fotos, bytes conhecidos, quantas sem tamanho anotado) de uma
+    consulta sobre a tabela da ``fonte``. Sem tamanho é a foto de tabela que
+    não guarda o tamanho e a linha em que ele ficou vazio — nunca somada
+    como 0."""
+    if fonte.tamanho is None:
+        qtd = consulta.with_entities(func.count()).scalar() or 0
+        return qtd, 0, qtd
+    qtd, soma, com_tamanho = consulta.with_entities(
+        func.count(), func.sum(fonte.tamanho), func.count(fonte.tamanho)).one()
+    qtd = qtd or 0
+    return qtd, int(soma or 0), qtd - (com_tamanho or 0)
 
 
 def _meses(agora_utc, n=12):
@@ -177,14 +202,13 @@ def painel(agora_utc=None):
     por_mes = {m: [0, 0] for m in meses}
     inicio_meses = datetime(meses[0][0], meses[0][1], 1)
     for f in fontes():
-        soma = func.sum(f.tamanho) if f.tamanho is not None else func.count()
-        qtd, b = db.session.query(func.count(), soma).select_from(f.modelo) \
-            .filter(f.filtro).one()
-        total_fotos += qtd or 0
+        qtd, b, sem = _conta_e_peso(f, db.session.query().select_from(f.modelo)
+                                    .filter(f.filtro))
+        total_fotos += qtd
+        sem_tamanho += sem
         if f.tamanho is None:
-            sem_tamanho += qtd or 0
             continue
-        total_bytes += int(b or 0)
+        total_bytes += b
         q = db.session.query(f.local, func.sum(f.tamanho)).select_from(f.modelo)
         if f.junta is not None:
             q = q.join(*f.junta)
@@ -318,18 +342,28 @@ def _falhou(lote, fonte, linha_id, chave, erro, agora_utc):
 
 
 def _arquivar_uma(lote, fonte, linha_id, chave, mime, principal, arquivo, agora_utc):
-    """Copia, confere e registra uma foto. Não apaga nada do principal."""
+    """Copia, confere e registra uma foto. Não apaga nada do principal.
+
+    A foto vazia (0 KB) não é copiada nem registrada: fica como falha, com o
+    motivo (``FOTO_VAZIA``) — arquivo vazio não é guardado em lugar nenhum."""
     try:
+        no_principal = True
         try:
             dados = principal.load(chave)
         except NotFound:
             # Só no arquivo (rodada que caiu entre a cópia e o registro):
             # registra o que está lá. Em lugar nenhum: é erro, e nada muda.
+            no_principal = False
             try:
                 dados = arquivo.load(chave)
             except NotFound:
                 raise NotFound('a foto não está no armazenamento principal nem no arquivo')
-        else:
+        try:
+            anexos.exigir_conteudo(dados)
+        except anexos.ArquivoVazio:
+            _falhou(lote, fonte, linha_id, chave, FOTO_VAZIA, agora_utc)
+            return False
+        if no_principal:
             arquivo.save(chave, dados, mime)
         volta = arquivo.load(chave)
         if _sha(volta) != _sha(dados):

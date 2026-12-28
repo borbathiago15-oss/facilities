@@ -2,10 +2,10 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Equipe, fraseDosAvisos } from './Equipe';
+import { Equipe, fraseDosAvisos, tituloDaEquipe } from './Equipe';
 import { Materiais } from './Materiais';
 import type { DadosDaEquipe, DadosDaVisita, DadosDasVisitas, DadosDosMateriais, ItemDaVisita } from './tipos';
-import { ListaDeVisitas, Visita, aceitavel } from './Visitas';
+import { ListaDeVisitas, Visita, aceitavel, ateQuando } from './Visitas';
 
 let chamadas: { url: string; init?: RequestInit }[] = [];
 let respostas: Record<string, { status: number; corpo: unknown }> = {};
@@ -20,7 +20,13 @@ beforeEach(() => {
     return new Response(JSON.stringify(r.corpo), { status: r.status });
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+/** O relógio de quem lê (só o relógio: os temporizadores seguem de verdade). */
+function hojeE(instante: string) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(instante));
+}
 
 function Onde() {
   const l = useLocation();
@@ -58,9 +64,22 @@ function equipe(extra: Partial<DadosDaEquipe> = {}): DadosDaEquipe {
 }
 
 describe('a equipe do dia', () => {
+  it('o título só diz "hoje" quando o dia aberto é hoje, em Brasília', () => {
+    const d = { data: '2026-11-04', dia: '04/11/2026' };
+    expect(tituloDaEquipe(d, new Date('2026-11-04T15:00:00Z'))).toBe('Equipe de hoje (04/11/2026)');
+    expect(tituloDaEquipe(d, new Date('2026-11-05T15:00:00Z'))).toBe('Equipe de ontem (04/11/2026)');
+    expect(tituloDaEquipe(d, new Date('2026-11-09T15:00:00Z'))).toBe('Equipe de 04/11/2026');
+    // 01:30 UTC do dia 5 ainda é dia 4 em Brasília.
+    expect(tituloDaEquipe(d, new Date('2026-11-05T01:30:00Z'))).toBe('Equipe de hoje (04/11/2026)');
+  });
+
   it('mostra o dia, a situação marcada e a cobertura como a antiga', () => {
+    hojeE('2026-11-04T15:00:00Z');
     abrir(<Equipe dados={equipe()} />);
-    expect(screen.getByRole('heading', { name: 'Equipe · 04/11/2026' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Equipe de hoje (04/11/2026)' })).toBeInTheDocument();
+    // A falta sem cobertura é dita com todas as letras; a coberta diz por quem.
+    expect(screen.getAllByTestId('falta-sem-cobertura')).toHaveLength(1);
+    expect(screen.getByTestId('falta-sem-cobertura')).toHaveTextContent('Falta SEM cobertura: ninguém está cobrindo este turno.');
     expect(screen.getByText('Limpeza · 07:00 às 15:00 · ASG')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Faltou' })[0]).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getAllByRole('button', { name: 'Veio' })[0]).not.toHaveAttribute('aria-pressed');
@@ -70,6 +89,19 @@ describe('a equipe do dia', () => {
     // Quem faltou não aparece entre quem pode cobrir.
     const opcoes = [...document.getElementById('cq7')!.querySelectorAll('option')].map((o) => o.textContent);
     expect(opcoes).toEqual(['Mariana Lima']);
+  });
+
+  it('falta sem ninguém para cobrir: a ação fica bloqueada, com o motivo e o que fazer', () => {
+    const base = equipe();
+    // Só a própria pessoa que faltou está na operação: não há quem escolher.
+    abrir(<Equipe dados={equipe({ locais: [{ ...base.locais[0], cobridores: [{ id: 10, nome: 'Ana Souza' }],
+      linhas: [base.locais[0].linhas[0]] }] })} />);
+    expect(screen.getByTestId('falta-sem-cobertura')).toBeInTheDocument();
+    expect(screen.getByTestId('sem-quem-cubra')).toHaveTextContent(
+      'Não dá para registrar a cobertura agora: não há outra pessoa ativa nesta operação para escolher. ' +
+      'Cadastre quem vai cobrir (no site, em Pessoas e acessos, com esta operação liberada) e volte aqui.');
+    expect(screen.queryByText('Registrar quem cobriu esta falta')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Registrar cobertura' })).toBeNull();
   });
 
   it('hoje não tem "Dia seguinte"; sem escala, diz onde se lança', () => {
@@ -92,7 +124,7 @@ describe('a equipe do dia', () => {
     respostas['/api/v1/campo/equipe/presencas/7/cobertura'] = { status: 400, corpo: {
       error: 'Diga o motivo da cobertura (ex.: atestado, folga trocada).' } };
     abrir(<Equipe dados={equipe()} />);
-    await userEvent.click(screen.getByText('Alguém cobriu esta falta?'));
+    await userEvent.click(screen.getByText('Registrar quem cobriu esta falta'));
     await userEvent.type(screen.getByLabelText('Motivo'), 'atestado');
     await userEvent.click(screen.getByRole('button', { name: 'Registrar cobertura' }));
     expect(await screen.findByText('Diga o motivo da cobertura (ex.: atestado, folga trocada).')).toBeInTheDocument();
@@ -153,13 +185,21 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     a1.rotas = [
       { id: 9, nome: 'Vigília', horario: '22:00 às 06:00', quem: 'Bia da Noite', total: 2, feitas: 0, atrasadas: 2, nao_feitas: 0, de_ontem: true },
       { id: 9, nome: 'Vigília', horario: '22:00 às 06:00', quem: 'Bia da Noite', total: 2, feitas: 0, atrasadas: 0, nao_feitas: 0, de_ontem: false }];
-    abrir(<Equipe dados={d} />);
+    // O dia aberto (04/11) é hoje: o turno que vem da véspera "começou ontem".
+    hojeE('2026-11-04T15:00:00Z');
+    const { unmount } = abrir(<Equipe dados={d} />);
     expect(screen.getByTestId('atrasado-agora-1')).toHaveTextContent('Atrasado agora 2 paradas da rota e 1 aviso pelo QR');
     expect(screen.queryByTestId('atrasado-agora-2')).toBeNull();
     // A mesma rota duas vezes: o turno em curso (de ontem) e o de hoje à noite.
     expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('Vigília · das 22:00 às 06:00 (começou ontem) · quem faz: Bia da Noite');
     expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('2 atrasadas');
-    expect(screen.getByTestId('rota-do-dia-9')).not.toHaveTextContent('começou ontem');
+    expect(screen.getByTestId('rota-do-dia-9')).not.toHaveTextContent('começou');
+    unmount();
+    // O mesmo dia aberto dias depois: "ontem" seria mentira — "no dia anterior".
+    hojeE('2026-11-09T15:00:00Z');
+    abrir(<Equipe dados={d} />);
+    expect(screen.getByTestId('rota-do-dia-9-ontem')).toHaveTextContent('Vigília · das 22:00 às 06:00 (começou no dia anterior) · quem faz: Bia da Noite');
+    expect(screen.getByTestId('rota-do-dia-9-ontem')).not.toHaveTextContent('ontem');
   });
 
   it('teste de estresse 4: a mesma pessoa em dois turnos do dia aparece uma vez, com a presença de cada turno', () => {
@@ -224,7 +264,7 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
     // Quem cobre: a própria pessoa fica de fora; "u44" vira o login no envio.
     const opcoes = [...document.getElementById('cq9')!.querySelectorAll('option')].map((o) => o.textContent);
     expect(opcoes).toEqual(['Carla Reserva']);
-    await userEvent.click(screen.getByText('Alguém cobriu esta falta?'));
+    await userEvent.click(screen.getByText('Registrar quem cobriu esta falta'));
     await userEvent.type(screen.getByLabelText('Motivo'), 'atestado');
     await userEvent.click(screen.getByRole('button', { name: 'Registrar cobertura' }));
     await waitFor(() => expect(chamadas.some((c) => c.url === '/api/v1/campo/equipe/presencas/9/cobertura')).toBe(true));
@@ -233,11 +273,11 @@ describe('a tela única do supervisor, por cliente (teste de estresse)', () => {
       .toEqual([null, '44', 'atestado', '8']);
   });
 
-  it('local com rota mas sem ninguém escalado diz o que fazer', () => {
+  it('operação com rota mas sem ninguém escalado diz o que fazer', () => {
     const d = porCliente();
     d.clientes![1].locais[0].linhas = [];
     abrir(<Equipe dados={d} />);
-    expect(screen.getByText(/Ninguém escalado neste local neste dia/)).toBeInTheDocument();
+    expect(screen.getByText('Ninguém escalado nesta operação neste dia. Escale alguém na rota ("Quem faz") ou lance a escala de posto, no site.')).toBeInTheDocument();
   });
 });
 
@@ -260,12 +300,19 @@ describe('o material', () => {
     expect(document.body.textContent).not.toMatch(/R\$/);
   });
 
-  it('sem local liberado e com o catálogo vazio, diz o que fazer', () => {
+  it('sem operação liberada e com o catálogo vazio, diz o que fazer', () => {
     const { unmount } = abrir(<Materiais dados={materiais({ locais: [] })} />);
-    expect(screen.getByText('Você ainda não tem local liberado.')).toBeInTheDocument();
+    expect(screen.getByText('Você ainda não tem operação liberada. Peça ao seu supervisor ou à gestão.')).toBeInTheDocument();
     unmount();
     abrir(<Materiais dados={materiais({ materiais: [] })} />);
     expect(screen.getByText(/catálogo de materiais ainda está vazio/)).toBeInTheDocument();
+  });
+
+  it('o campo do registro "clients" chama-se "Operação" (não "Local")', () => {
+    abrir(<Materiais dados={materiais()} />);
+    const campos = screen.getAllByLabelText('Operação');
+    expect(campos.map((c) => c.getAttribute('name'))).toEqual(['client_id', 'client_id']);
+    expect(screen.queryByLabelText('Local')).toBeNull();
   });
 
   it('o consumo e o pedido com foto vão ao caminho do campo', async () => {
@@ -298,6 +345,28 @@ describe('as visitas', () => {
     expect(screen.getByText('Hoje')).toHaveClass('fc-sit-no_horario');
     expect(screen.getByText('Atrasada')).toHaveClass('fc-sit-atrasada');
     expect(screen.getByText('Visita semanal').closest('a')).toHaveAttribute('href', '/app/visitas/1');
+    // A resposta de antes desta versão (sem o dia do vencimento): a data.
+    expect(screen.getByText('GL 1 · até 04/11')).toBeInTheDocument();
+  });
+
+  it('o prazo da visita diz "hoje" e "ontem" só pelo dia que o servidor manda', () => {
+    hojeE('2026-11-04T15:00:00Z');
+    expect(ateQuando({ ate: '04/11', ate_dia: '2026-11-04' })).toBe('até hoje');
+    expect(ateQuando({ ate: '03/11', ate_dia: '2026-11-03' })).toBe('até ontem');
+    expect(ateQuando({ ate: '05/11', ate_dia: '2026-11-05' })).toBe('até amanhã');
+    expect(ateQuando({ ate: '20/11', ate_dia: '2026-11-20' })).toBe('até 20/11/2026');
+    expect(ateQuando({ ate: '04/11' })).toBe('até 04/11');
+    // A cópia de ontem, aberta hoje: o que vencia "hoje" agora venceu ontem.
+    hojeE('2026-11-05T15:00:00Z');
+    expect(ateQuando({ ate: '04/11', ate_dia: '2026-11-04' })).toBe('até ontem');
+    const d: DadosDasVisitas = { links: LINKS, visitas: [
+      { id: 1, nome: 'Visita semanal', local: 'GL 1', ate: '04/11', ate_dia: '2026-11-04', selo: 'atrasada', url: '/novo/app/visitas/1' }] };
+    // O selo "Hoje" que o servidor mandou ontem também não vale mais: venceu.
+    d.visitas[0].selo = 'hoje';
+    abrir(<ListaDeVisitas dados={d} />);
+    expect(screen.getByText('GL 1 · até ontem')).toBeInTheDocument();
+    expect(screen.getByText('Atrasada')).toHaveClass('fc-sit-atrasada');
+    expect(screen.queryByText('Hoje')).toBeNull();
   });
 
   it('sem visita, a frase da antiga', () => {
@@ -318,7 +387,7 @@ describe('as visitas', () => {
         item({ codigo: 'uniforme', texto: 'Uniforme completo?', tipo: 'sim_nao', obrigatorio: true }),
         item({ codigo: 'peca', texto: 'Qual peça?', exige_foto: true,
           mostrar_se: { codigo: 'uniforme', valor: 'nao', texto: 'Uniforme completo?' } }),
-        item({ codigo: 'temp', texto: 'Temperatura', tipo: 'numero', minimo: '0.0', maximo: '8.0' }),
+        item({ codigo: 'temp', texto: 'Temperatura', tipo: 'numero', minimo: '0', maximo: '8' }),
         item({ codigo: 'piso', texto: 'Piso', tipo: 'escolha', opcoes: ['Limpo', 'Sujo'] }),
       ], ...extra };
   }
@@ -327,7 +396,7 @@ describe('as visitas', () => {
     abrir(<Visita dados={aberta()} />);
     expect(screen.getByText('GL 1 · A fazer · até 04/11/2026')).toBeInTheDocument();
     expect(screen.getByText('Responda só se "Uniforme completo?" for "nao".')).toBeInTheDocument();
-    expect(screen.getByText('Aceitável: de 0.0 até 8.0')).toBeInTheDocument();
+    expect(screen.getByText('Aceitável: de 0 até 8')).toBeInTheDocument();
     const nomes = [...document.querySelectorAll('form [name]')].map((e) => e.getAttribute('name'));
     expect(new Set(nomes)).toEqual(new Set(['f_antes', 'r_uniforme', 'r_peca', 'f_item:peca', 'r_temp', 'r_piso', 'f_livre', 'observacao']));
     // A foto do item condicional não é obrigatória; a de antes, sim. Todas são reduzidas no aparelho.
@@ -335,7 +404,7 @@ describe('as visitas', () => {
     expect(document.getElementById('f_antes')).toBeRequired();
     expect(document.getElementById('f_livre')).toHaveAttribute('multiple');
     expect(document.querySelectorAll('input[type=file][data-foto-leve]')).toHaveLength(3);
-    expect(screen.getByText(/Esta tela precisa de sinal/)).toBeInTheDocument();
+    expect(screen.getByText('O que estiver não conforme abre um chamado para a gestão da operação. Esta tela precisa de sinal.')).toBeInTheDocument();
   });
 
   it('o registro envia o formulário inteiro com as fotos', async () => {
@@ -367,13 +436,29 @@ describe('as visitas', () => {
     const { unmount } = abrir(<Visita dados={aberta({ pode_fazer: false, itens: [] })} />);
     expect(screen.getByText('Esta visita é de Sueli.')).toBeInTheDocument();
     unmount();
+    const semNome = abrir(<Visita dados={aberta({ pode_fazer: false, itens: [],
+      visita: { ...aberta().visita, supervisor: null } })} />);
+    expect(screen.getByText('Esta visita é de outro supervisor desta operação.')).toBeInTheDocument();
+    semNome.unmount();
     abrir(<Visita dados={aberta({
       pode_fazer: false, itens: [],
       visita: { ...aberta().visita, status: 'feita', situacao_rotulo: 'Feita', ate: null, quem_fez: 'Sueli',
         feita_em: '04/11/2026 10:00', n_nao_conformes: 1, observacao: 'Bota rasgada',
         chamado: { numero: 'OS-0012', status_rotulo: 'Aberto', url: '/novo/chamados/12' } },
       fotos: [{ id: 3, url: '/app/visitas/fotos/3', alt: 'Foto livre', legenda: 'Livre' }],
-      respostas: [{ codigo: 'uniforme', texto: 'Uniforme completo?', valor: 'nao' }] })} />);
+      respostas: [
+        { codigo: 'uniforme', texto: 'Uniforme completo?', valor: 'nao', valor_rotulo: 'Não' },
+        { codigo: 'temp', texto: 'Temperatura', valor: '—', valor_rotulo: 'Sem resposta' },
+        // A resposta de antes desta versão, sem o texto pronto: o valor gravado.
+        { codigo: 'piso', texto: 'Piso', valor: 'Limpo' }] })} />);
+    expect(screen.getByText('GL 1 · Feita')).toBeInTheDocument();
+    expect(screen.getByText('Sueli · 04/11/2026 10:00')).toBeInTheDocument();
+    // A contagem no número certo ("1 item", não "1 item(ns)").
+    expect(screen.getByText('OS-0012').closest('p')).toHaveTextContent('Não conforme: 1 item. Chamado OS-0012 (Aberto).');
+    // A resposta em palavras, não o código gravado; sem resposta, diz isso.
+    expect(screen.getByText('Uniforme completo?').nextElementSibling).toHaveTextContent(/^Não$/);
+    expect(screen.getByText('Temperatura').nextElementSibling).toHaveTextContent('Sem resposta');
+    expect(screen.getByText('Piso').nextElementSibling).toHaveTextContent('Limpo');
     expect(screen.getByText('OS-0012').closest('a')).toHaveAttribute('href', '/chamados/12');
     expect(screen.getByAltText('Foto livre')).toHaveAttribute('src', '/app/visitas/fotos/3');
     expect(screen.getByText('Bota rasgada')).toBeInTheDocument();
@@ -381,8 +466,10 @@ describe('as visitas', () => {
   });
 
   it('o "Aceitável" só com o que o item tem', () => {
-    expect(aceitavel(item({ minimo: '2' }))).toBe('Aceitável: de 2');
-    expect(aceitavel(item({ maximo: '9' }))).toBe('Aceitável:  até 9');
+    expect(aceitavel(item({ minimo: '0', maximo: '8' }))).toBe('Aceitável: de 0 até 8');
+    expect(aceitavel(item({ minimo: '1,5', maximo: '3' }))).toBe('Aceitável: de 1,5 até 3');
+    expect(aceitavel(item({ minimo: '2' }))).toBe('Aceitável: a partir de 2');
+    expect(aceitavel(item({ maximo: '9' }))).toBe('Aceitável: até 9');
     expect(aceitavel(item({}))).toBeNull();
   });
 });
@@ -398,9 +485,12 @@ describe('o encarregado vê a equipe de hoje (teste de estresse 2)', () => {
     expect(screen.getByText('Ana Souza', { selector: 'b' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Veio' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Faltou' })).toBeNull();
-    expect(screen.queryByText('Alguém cobriu esta falta?')).toBeNull();
+    expect(screen.queryByText('Registrar quem cobriu esta falta')).toBeNull();
+    // Quem só vê lê a falta sem cobertura e a quem avisar.
+    expect(screen.getByTestId('falta-sem-cobertura')).toHaveTextContent(
+      'Falta SEM cobertura: ninguém está cobrindo este turno. Avise o supervisor ou a gestão: são eles que registram quem cobre.');
     const tambem = screen.getByTestId('tambem-1');
-    expect(tambem).toHaveTextContent('Também neste local');
+    expect(tambem).toHaveTextContent('Também nesta operação');
     expect(tambem).toHaveTextContent('Enzo Encarregado');
     expect(tambem).toHaveTextContent('sem rota nem posto neste dia');
     expect(tambem).toHaveTextContent('Glória Gestora');

@@ -9,7 +9,9 @@
 * o prazo é o do administrador; PDF e documento nunca saem; repetir não
   duplica nada;
 * o destino que é o MESMO lugar do principal é recusado (gravaria por cima e
-  apagaria os dois).
+  apagaria os dois);
+* a foto vazia (0 KB) não é arquivada como sucesso: fica como falha, com o
+  motivo; e o tamanho que ninguém anotou não é somado como zero (27/12/2026).
 """
 import io
 from datetime import datetime, timedelta
@@ -44,9 +46,11 @@ def chamado_antigo(app_module, auth_client):
         cid = fabrica.local().id
     # Aberto como a tela abre: pelo gêmeo da API (o formulário antigo,
     # ``POST /chamados/``, saiu do servidor; a regra é a mesma).
+    # A operação do cenário não tem ninguém na rota nem encarregado: o chamado
+    # manual pede a fila de atendimento (regra do responsável, 27/12/2026).
     fabrica.enviar(auth_client, '/api/v1/chamados/', {
         'client_id': cid, 'titulo': 'Lâmpada queimada', 'prioridade': 'media',
-        'categoria': 'eletrica',
+        'categoria': 'eletrica', 'fila': 'manutencao',
         'arquivo': [(io.BytesIO(_png()), 'foto.png'), (io.BytesIO(PDF), 'laudo.pdf')]},
         content_type='multipart/form-data')
     with app_module.app.app_context():
@@ -259,6 +263,55 @@ def test_falha_deixa_a_foto_no_principal(app_module, auth_client, chamado_antigo
     assert _lote(app_module)['situacao'] == 'concluido'
     assert auth_client.get('/api/v1/admin/armazenamento').get_json()['nao_sairam'] == 0
     assert destino.arquivo.load(chave) == original and not principal.exists(chave)
+
+
+def test_foto_vazia_nao_e_arquivada_como_sucesso(app_module, auth_client, chamado_antigo,
+                                                 destino):
+    """A foto de 0 KB não é foto: não é copiada para o arquivo nem registrada
+    como arquivada — fica em "não saíram", com o motivo, e nada é apagado."""
+    from facilities.arquivo_fotos.servico import FOTO_VAZIA, TENTATIVAS_POR_LOTE
+    principal, arquivo, chave = destino.principal, destino.arquivo, chamado_antigo['foto_key']
+    principal.save(chave, b'', 'image/png')              # o arquivo guardado ficou vazio
+    assert auth_client.post('/api/v1/admin/armazenamento/arquivar',
+                            json={'confirmar': True}).status_code == 200
+    assert _rodada(app_module) == {'removidas': 0, 'arquivadas': 0, 'falhas': 1}
+    assert _arquivadas(app_module) == [] and not arquivo.exists(chave)
+    lt = _lote(app_module)
+    assert lt['situacao'] == 'em_andamento' and (lt['arquivadas'], lt['bytes_arquivados']) == (0, 0)
+    assert lt['ultimo_erro'] == f"chamado_anexos #{chamado_antigo['foto']}: {FOTO_VAZIA}"
+    assert 'vazia (0 KB)' in FOTO_VAZIA and 'não foi arquivada' in FOTO_VAZIA
+    for _ in range(TENTATIVAS_POR_LOTE):
+        _rodada(app_module)
+    lt = _lote(app_module)
+    assert lt['situacao'] == 'concluido_com_falhas' and lt['nao_arquivadas'] == 1
+    assert (lt['arquivadas'], lt['bytes_arquivados']) == (0, 0)
+    # Nada saiu do lugar nem foi para o arquivo; o painel não conta sucesso.
+    assert principal.exists(chave) and not arquivo.exists(chave)
+    d = auth_client.get('/api/v1/admin/armazenamento').get_json()
+    assert d['nao_sairam'] == 1 and d['arquivadas']['fotos'] == 0
+    assert d['lotes'][0]['situacao'] == 'concluido_com_falhas'
+
+
+def test_tamanho_nao_anotado_nao_e_somado_como_zero(app_module, auth_client, chamado_antigo,
+                                                    destino):
+    """A linha de foto sem o tamanho anotado é contada à parte
+    (``sem_tamanho``): a soma não a trata como 0 byte, e a tela pode dizer
+    "pelo menos" em vez de "0 KB"."""
+    from app import db
+    from facilities.chamados.models import ChamadoAnexo
+    with app_module.app.app_context():
+        db.session.get(ChamadoAnexo, chamado_antigo['foto']).tamanho = None
+        db.session.commit()
+    d = auth_client.get('/api/v1/admin/armazenamento').get_json()
+    assert d['total'] == {'fotos': 1, 'bytes': 0, 'sem_tamanho': 1}
+    assert d['pendentes'] == {'fotos': 1, 'bytes': 0, 'sem_tamanho': 1}
+    # Com o tamanho anotado, volta a entrar na soma e sai da conta à parte.
+    with app_module.app.app_context():
+        db.session.get(ChamadoAnexo, chamado_antigo['foto']).tamanho = chamado_antigo['tamanho']
+        db.session.commit()
+    d = auth_client.get('/api/v1/admin/armazenamento').get_json()
+    assert d['total'] == {'fotos': 1, 'bytes': chamado_antigo['tamanho'], 'sem_tamanho': 0}
+    assert d['pendentes'] == {'fotos': 1, 'bytes': chamado_antigo['tamanho'], 'sem_tamanho': 0}
 
 
 def test_copia_sumiu_do_arquivo_antes_de_sair_do_principal(app_module, auth_client,

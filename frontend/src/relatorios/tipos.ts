@@ -139,7 +139,7 @@ export type DadosDoSla = {
   total: ContaDoSla;
   clientes: {
     cliente_id: number | null; cliente: string; total: ContaDoSla;
-    categorias: (ContaDoSla & { tipo: string; rotulo: string; sla: string; origem: string; sem_prazo?: boolean })[];
+    categorias: (ContaDoSla & { tipo: string; rotulo: string; sla: string; origem: string; sla_sem_prazo?: boolean })[];
     /** ``sem_prazo``: a categoria não tem SLA — ``motivo`` e ``acao`` dizem por quê e o que fazer. */
     sla: { tipo: string; rotulo: string; prazo: string; origem: string; sem_prazo?: boolean; motivo?: string | null; acao?: string | null }[];
   }[];

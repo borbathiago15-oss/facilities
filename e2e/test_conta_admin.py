@@ -204,14 +204,14 @@ def test_as_pessoas_e_os_locais(servidor, navegador, perfil, conta):
         assert _senha_do_recado(pg) != senha
 
         abrir(pg, base + conta + '/admin/contratos', 'locais')
-        assert pg.get_by_role('heading', name='Locais').is_visible()
+        assert pg.get_by_role('heading', name='Operações').is_visible()
         _sem_rolagem(pg, 'os locais')
-        pg.locator('summary', has_text='Cadastrar local').click()
-        cad = pg.locator('details', has=pg.locator('summary', has_text='Cadastrar local'))
+        pg.locator('summary', has_text='Cadastrar operação').click()
+        cad = pg.locator('details', has=pg.locator('summary', has_text='Cadastrar operação'))
         cad.locator('input[name=name]').fill('CD do E2E')
         cad.locator('input[name=cost_center]').fill('E2E-01')
         cad.get_by_role('button', name='Cadastrar').click()
-        _recado(pg, 'Local CD do E2E cadastrado.', 'locais')
+        _recado(pg, 'Operação CD do E2E cadastrada.', 'locais')
         local = pg.locator('details', has=pg.locator('summary', has_text='CD do E2E'))
         local.locator('summary').click()
         assert local.locator('text=CC E2E-01').count() == 1

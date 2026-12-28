@@ -409,7 +409,7 @@ def test_tela_envia_mostra_a_previa_e_cria(app_module, pessoas):
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid).count() == 0
     criado = enviar(c, f'{url}/criar', {'chave': chave})
-    assert frases(criado)[0].startswith('Plano importado: 8 rota(s)')
+    assert frases(criado)[0].startswith('Plano importado: 8 rotas com ')
     assert criado['destino'] == f'/novo/rotas/locais/{cid}'
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid).count() == 8
@@ -424,7 +424,7 @@ def test_tela_envia_mostra_a_previa_e_cria(app_module, pessoas):
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid).count() == 8
     criado = enviar(c, f'{url}/criar', {'chave': chave, 'substituir': '1'})
-    assert frases(criado)[0].startswith('Plano importado: 8 rota(s)')
+    assert frases(criado)[0].startswith('Plano importado: 8 rotas com ')
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cid, is_active=True).count() == 8
         assert Rota.query.filter_by(client_id=cid).count() == 16

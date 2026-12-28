@@ -98,10 +98,14 @@ def _pct(parte, todo):
 
 def _tarefas(client_ids, agora):
     """As paradas do dia operacional de agora: as dos turnos de hoje e as do
-    turno de ontem que atravessou a meia-noite (``dia_operacional.filtro``)."""
+    turno de ontem que atravessou a meia-noite (``dia_operacional.filtro``).
+
+    Só as que contam (N1, ``servico.so_as_que_contam``): a parada de área
+    excluída que ainda estava só na agenda não entra no total, nas pendentes,
+    nas atrasadas nem no percentual — a mesma régua do dia da operação."""
     return (TarefaDia.query
             .filter(TarefaDia.client_id.in_(list(client_ids) or [-1]))
-            .filter(dia_operacional.filtro(agora))
+            .filter(dia_operacional.filtro(agora), servico.so_as_que_contam())
             .options(selectinload(TarefaDia.ponto).selectinload(PontoInspecao.ambiente),
                      selectinload(TarefaDia.rota), selectinload(TarefaDia.pessoa))
             .order_by(TarefaDia.previsto_para, TarefaDia.id).all())

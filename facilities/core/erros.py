@@ -83,11 +83,14 @@ def _mensagem(e):
     return MENSAGENS.get(codigo, MENSAGENS[500])
 
 
-def _responder(codigo, mensagem):
+def _responder(codigo, mensagem, titulo=None):
+    """``titulo``: quando o título do código não diz o que houve (o 400 de
+    uma data inválida não é "Formulário vencido")."""
     if pede_json():
         return jsonify({'error': mensagem}), codigo
     return render_template('core/erro.html', codigo=codigo,
-                           titulo=TITULOS.get(codigo, 'Erro'), mensagem=mensagem), codigo
+                           titulo=titulo or TITULOS.get(codigo, 'Erro'),
+                           mensagem=mensagem), codigo
 
 
 def _erro_http(e):

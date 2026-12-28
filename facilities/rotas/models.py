@@ -537,14 +537,32 @@ OCORRENCIA_RESOLVIDA = 'resolvida'
 # Não é "resolvido": fica gravado, fora das contas de prazo, e pode ser
 # reaberto. É só um valor a mais desta coluna — o schema não muda.
 OCORRENCIA_LEGADO = 'legado'
+# Ciclo do cliente (28/12/2026): quem resolve (quem está na rota ou o
+# encarregado) DECIDE o pedido — volta para limpar, ou diz que não será
+# realizado neste momento. A segunda resposta encerra o pedido sem dizer que
+# foi limpo: é mais um valor desta coluna, com o nome que o cliente lê.
+OCORRENCIA_NAO_REALIZADA = 'nao_realizada'
 # "Em aberto" é isto, e não "tudo o que não foi resolvido": o legado não
-# espera ninguém.
+# espera ninguém, e o pedido recusado já teve a resposta dele.
 OCORRENCIAS_EM_ABERTO = (OCORRENCIA_ABERTA, OCORRENCIA_EM_ATENDIMENTO)
 SITUACOES_OCORRENCIA = {
     OCORRENCIA_ABERTA: 'Recebida',
     OCORRENCIA_EM_ATENDIMENTO: 'Em atendimento',
     OCORRENCIA_RESOLVIDA: 'Resolvida',
+    OCORRENCIA_NAO_REALIZADA: 'Não será realizado neste momento',
     OCORRENCIA_LEGADO: 'Legado (encerrado sem atendimento)',
+}
+# A decisão de quem resolve, e o que o cliente lê em cada uma (a pessoa pode
+# completar com um recado dela; sem recado, vale este texto).
+DECISAO_VOLTAR = 'voltar'
+DECISAO_NAO_AGORA = 'nao_agora'
+DECISOES_OCORRENCIA = {
+    DECISAO_VOLTAR: 'Voltar para limpar',
+    DECISAO_NAO_AGORA: 'Não será realizado neste momento',
+}
+MENSAGEM_DA_DECISAO = {
+    DECISAO_VOLTAR: 'A equipe vai voltar para limpar.',
+    DECISAO_NAO_AGORA: 'O pedido não será realizado neste momento.',
 }
 
 
@@ -590,8 +608,18 @@ class OcorrenciaPublica(db.Model):
     responsavel_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
                                nullable=True, index=True)
     resumo = db.Column(db.String(300))
+    # Ciclo do cliente (28/12/2026): a decisão de quem resolve
+    # (``DECISOES_OCORRENCIA``), quem decidiu e quando, e o recado que o
+    # cliente lê no acompanhamento público (``mensagem_cliente``) — o da
+    # decisão e, ao fechar, o do fechamento.
+    decisao = db.Column(db.String(20))
+    decisao_em = db.Column(db.DateTime)
+    decisao_por = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
+                            nullable=True)
+    mensagem_cliente = db.Column(db.String(300))
 
     ponto = db.relationship('PontoInspecao')
+    quem_decidiu = db.relationship('User', foreign_keys=[decisao_por])
     quem_atendeu = db.relationship('User', foreign_keys=[atendida_por])
     quem_resolveu = db.relationship('User', foreign_keys=[resolvida_por])
     autor = db.relationship('User', foreign_keys=[autor_id])

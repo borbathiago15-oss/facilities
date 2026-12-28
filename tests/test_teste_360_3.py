@@ -241,10 +241,12 @@ def test_pela_tela_a_rota_de_hoje_aparece_no_turno_da_auxiliar(app_module, auth_
     recados = frases(enviar(auth_client, f'/api/v1/rotas/{rid}/escalas',
                             {'user_id': rota_nova['lia'], 'dias_semana': list('1234567'),
                              'data_inicio': tempo.hoje().isoformat()}))
-    assert recados[0] == 'Lia Auxiliar escalado(a) nesta rota.'
+    assert recados[0] == 'Lia Auxiliar entrou na escala desta rota.'
     assert not any(f.startswith('Hoje não há tarefa') for f in recados)
     agenda = ler(auth_client, f'/api/v1/rotas/{rid}')['agenda']
-    assert agenda == {'texto': 'Hoje: 1 tarefa na agenda para Lia Auxiliar — 00:00.',
+    # (A hora da madrugada sai com a data na frente — ``tempo.hora_com_data``.)
+    assert agenda == {'texto': 'Hoje: 1 tarefa na agenda para Lia Auxiliar — '
+                               f'{tempo.hoje().strftime("%d/%m/%Y")} 00:00.',
                       'tem_hoje': True}
     lia = fabrica.entrar(app_module, 'lia.360@trino.com')
     turno = ler(lia, '/api/v1/campo/turno')['dados']

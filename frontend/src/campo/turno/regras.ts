@@ -98,11 +98,11 @@ export function chegadaDe(usuario: number, local: LocalDaCarteira | null, agora 
   if (m.data === hojeEmBrasilia(new Date(agora))) return m;
   return typeof m.em === 'number' && agora - m.em >= 0 && agora - m.em < VALIDADE_CHEGADA_MS ? m : null;
 }
-export function marcarChegadaLocal(usuario: number, localId: number, h: string, agora = Date.now(),
-                                   semLocalizacao = false) {
+/** A chegada confirmada SEM SINAL: fica marcada no aparelho como guardada —
+ * a tela diz que ainda não foi confirmada, até o servidor registrá-la. */
+export function marcarChegadaLocal(usuario: number, localId: number, h: string, agora = Date.now()) {
   const c = lerJson<Record<string, Chegada>>(chaveChegada(usuario));
   c[localId] = { hora: h, data: hojeEmBrasilia(new Date(agora)), em: agora, guardada: true };
-  if (semLocalizacao) c[localId].sem_localizacao = true;
   gravarJson(chaveChegada(usuario), c);
 }
 /** "às 07:02" — ou "ontem às 22:05", quando a chegada guardada não é de hoje

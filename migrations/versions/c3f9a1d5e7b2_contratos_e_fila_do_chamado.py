@@ -18,6 +18,15 @@ O que muda no schema (só acrescenta; nenhuma linha existente é apagada):
 * ``contratantes.de_teste`` e ``clients.de_teste`` (sim/não, padrão "não"):
   o cliente e a operação de teste/estresse, que ficam fora dos indicadores
   (``facilities/de_teste.py``).
+* ``ocorrencias_publicas.decisao`` (texto 20), ``decisao_em`` (data e hora),
+  ``decisao_por`` (chave para ``users``) e ``mensagem_cliente`` (texto 300),
+  todas opcionais: a decisão de quem resolve o pedido do cliente (voltar para
+  limpar, ou não será realizado neste momento) e o recado que o cliente lê
+  no acompanhamento público.
+* Tabela nova ``estoques_minimos``: ``id``, ``client_id`` (a operação),
+  ``material_id``, ``minimo`` (número), ``atualizado_por``, ``atualizado_em``;
+  uma linha por operação e material (``uq_estoques_minimos_local_material``).
+  É o número que dispara o aviso de estoque baixo.
 
 O que muda nos DADOS (preenche coluna nova; não reescreve nenhuma coluna que
 já existia):
@@ -33,8 +42,8 @@ já existia):
   batismo dos testes de estresse) nascem marcados como de teste. Só na
   PRIMEIRA ida: depois de uma volta, vale o que a quarentena guardou.
 
-A volta guarda em quarentena a tabela ``contratos`` inteira e os valores das
-colunas novas; a ida seguinte devolve tudo (contratos renomeados ou divididos
+A volta guarda em quarentena as tabelas ``contratos`` e ``estoques_minimos``
+inteiras e os valores das colunas novas; a ida seguinte devolve tudo (contratos renomeados ou divididos
 à mão e marcas de teste postas ou tiradas à mão, inclusive) e só então
 preenche o que ainda estiver vazio. A cópia da quarentena de uma linha que
 hoje já não tem valor nas colunas novas é trocada pela verdade de agora (a
@@ -57,12 +66,14 @@ down_revision = 'b7e4d2a9c1f3'
 branch_labels = None
 depends_on = None
 
-TABELAS = ('contratos',)
+TABELAS = ('contratos', 'estoques_minimos')
 # tabela → (colunas novas, filtro do que vale guardar na volta)
 COLUNAS = {
     'contratantes': (('de_teste',), 'de_teste'),
     'clients': (('contrato_id', 'de_teste'), 'contrato_id IS NOT NULL OR de_teste'),
     'chamados': (('fila',), 'fila IS NOT NULL'),
+    'ocorrencias_publicas': (('decisao', 'decisao_em', 'decisao_por', 'mensagem_cliente'),
+                             'decisao IS NOT NULL OR mensagem_cliente IS NOT NULL'),
 }
 # Como começa o nome do que os testes de estresse criam — cópia de
 # ``facilities.de_teste.MARCAS`` no dia desta migração.
@@ -163,6 +174,33 @@ def upgrade():
     with op.batch_alter_table('chamados', schema=None) as batch_op:
         batch_op.add_column(sa.Column('fila', sa.String(length=20), nullable=True))
 
+    with op.batch_alter_table('ocorrencias_publicas', schema=None) as batch_op:
+        batch_op.add_column(sa.Column('decisao', sa.String(length=20), nullable=True))
+        batch_op.add_column(sa.Column('decisao_em', sa.DateTime(), nullable=True))
+        batch_op.add_column(sa.Column('decisao_por', sa.Integer(), nullable=True))
+        batch_op.add_column(sa.Column('mensagem_cliente', sa.String(length=300), nullable=True))
+        batch_op.create_foreign_key('fk_ocorrencias_publicas_decisao_por', 'users',
+                                    ['decisao_por'], ['id'], ondelete='RESTRICT')
+
+    op.create_table('estoques_minimos',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('client_id', sa.Integer(), nullable=False),
+    sa.Column('material_id', sa.Integer(), nullable=False),
+    sa.Column('minimo', sa.Numeric(precision=12, scale=3), nullable=False),
+    sa.Column('atualizado_por', sa.Integer(), nullable=True),
+    sa.Column('atualizado_em', sa.DateTime(), nullable=False),
+    sa.ForeignKeyConstraint(['atualizado_por'], ['users.id'], ondelete='RESTRICT'),
+    sa.ForeignKeyConstraint(['client_id'], ['clients.id'], ondelete='RESTRICT'),
+    sa.ForeignKeyConstraint(['material_id'], ['materiais.id'], ondelete='RESTRICT'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('client_id', 'material_id', name='uq_estoques_minimos_local_material')
+    )
+    with op.batch_alter_table('estoques_minimos', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_estoques_minimos_client_id'), ['client_id'],
+                              unique=False)
+        batch_op.create_index(batch_op.f('ix_estoques_minimos_material_id'), ['material_id'],
+                              unique=False)
+
     # O que uma volta anterior guardou volta primeiro (a tabela antes das
     # colunas: ``clients.contrato_id`` aponta para ela).
     for tabela in TABELAS:
@@ -199,6 +237,18 @@ def downgrade():
         quarentenar_tabela(op, tabela, revision, onde=filtro)
     for tabela in TABELAS:
         quarentenar_tabela(op, tabela, revision)
+
+    with op.batch_alter_table('estoques_minimos', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_estoques_minimos_material_id'))
+        batch_op.drop_index(batch_op.f('ix_estoques_minimos_client_id'))
+    op.drop_table('estoques_minimos')
+
+    with op.batch_alter_table('ocorrencias_publicas', schema=None) as batch_op:
+        batch_op.drop_constraint('fk_ocorrencias_publicas_decisao_por', type_='foreignkey')
+        batch_op.drop_column('mensagem_cliente')
+        batch_op.drop_column('decisao_por')
+        batch_op.drop_column('decisao_em')
+        batch_op.drop_column('decisao')
 
     with op.batch_alter_table('chamados', schema=None) as batch_op:
         batch_op.drop_column('fila')

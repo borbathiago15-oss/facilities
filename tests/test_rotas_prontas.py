@@ -87,7 +87,7 @@ def test_o_administrador_edita_a_rota_pronta(app_module, auth_client, cena):
         'setor': ['Sanitários', ''], 'ambiente': ['Banheiro', ''],
         'checklist_id': [str(ck), ''], 'horarios': ['07:00, 09:00', ''],
         'quantidade': ['3', '1']})
-    assert frases(corpo) == ['Rota pronta "Escritório — só manhã" salva. Os locais que já '
+    assert frases(corpo) == ['Rota pronta "Escritório — só manhã" salva. As operações que já '
                              'aplicaram não mudam.']
     assert corpo['destino'] == f"/novo/rotas/biblioteca/rotas/{cena['escritorio']}"
     with app_module.app.app_context():
@@ -198,7 +198,7 @@ def test_aplicar_de_novo_reaproveita(app_module, cena):
     dados['nome'] = 'Escritório — sábado'
     corpo = enviar(c, f"{base}/{cena['escritorio']}", dados)
     [recado] = frases(corpo)
-    assert 'Novos neste local: 0 ambiente(s), 0 ponto(s) com QR e 0 checklist(s)' in recado
+    assert 'Novos nesta operação: 0 ambientes, 0 pontos com QR e 0 checklists' in recado
     assert contar() == antes
     with app_module.app.app_context():
         assert Rota.query.filter_by(client_id=cena['local']).count() == 2

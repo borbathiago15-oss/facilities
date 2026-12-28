@@ -46,8 +46,10 @@ def allowed_client_ids_or_none(user=None):
     return None if ids is None else sorted(ids)
 
 
-FORA_DOS_CONTRATOS = ('Este contrato não está entre os seus contratos. Se precisa '
-                      'dele, peça ao administrador.')
+# O nome da constante é o de sempre; o texto fala a língua da tela
+# (Cliente › Contrato › Operação): o registro ``clients`` é a "operação".
+FORA_DOS_CONTRATOS = ('Esta operação não está entre as suas operações. Se precisa '
+                      'dela, peça ao administrador.')
 
 
 def require_client(client_id):

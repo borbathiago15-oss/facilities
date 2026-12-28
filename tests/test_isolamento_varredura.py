@@ -107,6 +107,11 @@ def local_a(app_module, auth_client):
     with app_module.app.app_context():
         ids = fabrica.estrutura(app_module)
         a = ids['local']
+        # Cliente › Contrato › Operação (27/12/2026): o contrato de A — o
+        # cliente nasce com o contrato único, e a operação fica nele.
+        from facilities.core.models import Client
+        ids['contrato'] = db.session.get(Client, a).contrato_id
+        assert ids['contrato'] is not None
         from facilities.cadastros.models import Setor
         db.session.get(Setor, ids['setor']).nome = f'Setor {MARCA}'
         admin = app_module.User.query.filter_by(email='admin@grupotrino.com.br').one()
@@ -140,9 +145,13 @@ def local_a(app_module, auth_client):
                          content_type='multipart/form-data')
     # O chamado de A, com foto: pelo gêmeo da API (o formulário antigo,
     # ``POST /chamados/``, saiu do servidor; a regra é a mesma ``acao_criar``).
+    # (Rodando só este arquivo, o local A ainda não tem ninguém na rota nem
+    # encarregado: o chamado manual pede a fila de atendimento — regra do
+    # responsável, 27/12/2026. "Manutenção" é a fila que a categoria já daria.)
     fabrica.enviar(auth_client, '/api/v1/chamados/', {
         'client_id': a, 'titulo': f'Chamado {MARCA}', 'prioridade': 'media',
-        'categoria': 'eletrica', 'arquivo': (io.BytesIO(_png()), 'c.png')},
+        'categoria': 'eletrica', 'fila': 'manutencao',
+        'arquivo': (io.BytesIO(_png()), 'c.png')},
         content_type='multipart/form-data')
     with app_module.app.app_context():
         ids['ocorrencia'] = DiarioOcorrencia.query.filter_by(client_id=a).first().id
@@ -277,7 +286,11 @@ def _rotas_de_a(app_module, a, ids):
     from facilities.rotas import chegadas
     p_a = db.session.get(PontoInspecao, ids['ponto'])
     p_a.entrada_do_local = True
-    chegadas.registrar(db.session.get(User, dono), p_a)
+    # (A chegada só é registrada com a posição do celular — regra de
+    # 27/12/2026; o local A não tem posição marcada: qualquer posição válida
+    # serve.)
+    chegadas.registrar(db.session.get(User, dono), p_a,
+                       gps_bruto={'lat': -12.977749, 'lng': -38.501630, 'precisao': 20})
     db.session.commit()
     # Novo contrato: um convite para A, criado pelo administrador.
     from facilities.cadastros import montagem
@@ -345,6 +358,10 @@ def _valor_do_parametro(nome, ids, entidade=None, endpoint=''):
                       'eid': ids['escala_trabalho'], 'prid': ids['falta']}
         if nome in por_equipe:
             return por_equipe[nome]
+    if endpoint in ('api_v1.api_editar_contrato', 'api_v1.api_ativo_contrato') and nome == 'kid':
+        # Cliente › Contrato › Operação (27/12/2026): o contrato do cliente de A
+        # (/api/v1/cadastros/contratos/<id> e .../ativo).
+        return ids['contrato']
     if endpoint.startswith(('integracao.', 'api_v1.api_integracao_')) and nome == 'kid':
         # Também na tela nova (Fase 4c: /api/v1/admin/integracao/<id>/revogar).
         return ids['chave']

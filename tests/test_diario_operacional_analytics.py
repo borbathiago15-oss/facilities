@@ -17,6 +17,7 @@ import pytest
 from facilities import tempo
 from facilities.passagem import analitico as an
 from tests.fabrica import ler
+from tests.test_passagem_facilities_avisos import desligar_quem_sobrou
 
 
 # ── Cenário ──────────────────────────────────────────────────────────────
@@ -37,6 +38,8 @@ def cenario(app_module):
     from facilities.passagem.models import DiarioConfiguracao
 
     with app_module.app.app_context():
+        # "Não atribuído" só vale sem gente de outro arquivo sobrando.
+        desligar_quem_sobrou(app_module)
         cliente = app_module.Client.query.order_by(app_module.Client.id).first()
         admin = app_module.User.query.filter_by(
             email='admin@grupotrino.com.br').first()

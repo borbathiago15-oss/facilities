@@ -595,7 +595,7 @@ def _data_invalida(app):
 
     @app.errorhandler(DataInvalida)
     def _recusar(erro):
-        return _responder(DataInvalida.codigo, str(erro))
+        return _responder(DataInvalida.codigo, str(erro), titulo='Data inválida')
 
 
 def _ver_como_modo():

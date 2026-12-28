@@ -4,8 +4,17 @@ export type Id = { id: number; nome: string };
 
 // ── Cadastros ────────────────────────────────────────────────────────────
 
+/** O contrato da operação e a marca de teste, que a API manda em toda operação. */
+export type DaOperacao = {
+  contrato?: string | null; contrato_id?: number | null;
+  de_teste?: boolean; de_teste_marcada?: boolean; selo_de_teste?: string | null;
+};
+export type ContratoParaEscolher = { id: number; nome: string; unico?: boolean };
+export type OperacaoDoCliente = DaOperacao & { id: number; nome: string; estado: string | null; ativo?: boolean; pessoas?: number };
+export type ContratoDoCliente = { id: number; nome: string; ativo: boolean; unico: boolean; operacoes: OperacaoDoCliente[] };
+
 export type DadosDoInicio = {
-  locais: { id: number; nome: string; cliente: string | null; estado: string | null }[];
+  locais: (DaOperacao & { id: number; nome: string; cliente: string | null; estado: string | null })[];
   e_admin: boolean;
   pode_novo_contrato: boolean;
   n_empresas: number;
@@ -21,7 +30,10 @@ export type Cliente = {
   id: number; nome: string; centro_custo: string; empresa_id: number; gerente_id: number | null;
   gerente: string | null; ativo: boolean; prazo_pedido_insumo_horas: number | null;
   mostrar_nome_executor: boolean; regua: Record<string, number>; prazos: Record<string, number>;
-  locais: { id: number; nome: string; estado: string | null }[];
+  locais: OperacaoDoCliente[];
+  contratos?: ContratoDoCliente[];
+  de_teste_marcada?: boolean;
+  selo_de_teste?: string | null;
   /** Onde a foto de conclusão do chamado é obrigatória (teste 360-2). */
   foto_conclusao?: { tipos: string[]; areas: number[] };
   /** As áreas dos locais deste cliente ("Local · Área"). */
@@ -78,14 +90,15 @@ export type DadosDaTrilha = {
 // ── Cliente, centro de custo, áreas e rotas ──────────────────────────────
 
 export type DadosDosCentrosClientes = {
-  clientes: { id: number; nome: string; centros: { id: number; nome: string; centro_custo: string }[] }[];
+  clientes: { id: number; nome: string; selo_de_teste?: string | null; centros: (DaOperacao & { id: number; nome: string; centro_custo: string })[] }[];
   pode_criar: boolean;
 };
 
 export type DadosDoCentrosCliente = {
   cliente: Id;
-  centros: { id: number; nome: string; centro_custo: string; areas: number; rotas: number }[];
+  centros: (DaOperacao & { id: number; nome: string; centro_custo: string; areas: number; rotas: number })[];
   estados: Id[];
+  contratos?: ContratoParaEscolher[];
 };
 
 export type DadosDoCentro = {
@@ -139,12 +152,17 @@ export type Passos = { atual: number; local: Id | null; cliente: Id | null };
  *  convidada era somada como pessoa E como convite). ``equipe``: as contas do
  *  local — quem trabalha nele E os ``contatos`` do cliente (o gestor do
  *  portal ligado ao local). */
-export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number; contatos?: number; pessoas?: number };
+export type Andamento = { pontos: number; entrada: boolean; rotas: number; equipe: number; convites: number; contatos?: number; pessoas?: number;
+  pendencias?: Pendencia[]; implantacao?: { completa: boolean; concluida_em: string | null } };
+
+/** Um item que falta para concluir a implantação, com a ação e o caminho. */
+export type Pendencia = { chave: string; falta: string; acao: string; link?: string | null; rotulo_do_link?: string | null };
 
 export type DadosDoNovoContrato = {
   clientes: {
     id: number; nome: string; centro_custo: string; logo: string | null;
-    locais: { id: number; nome: string; andamento: Andamento }[];
+    selo_de_teste?: string | null;
+    locais: (DaOperacao & { id: number; nome: string; andamento: Andamento })[];
   }[];
   pode_criar: boolean;
   empresas: Id[];
@@ -155,6 +173,8 @@ export type DadosDoNovoLocal = {
   cliente: { id: number; nome: string; logo: string | null };
   estados: Id[];
   pode_logo: boolean;
+  contratos?: ContratoParaEscolher[];
+  contrato_padrao_id?: number | null;
   passos: Passos;
 };
 
@@ -195,6 +215,7 @@ export type DadosDaEquipe = {
     portal?: string;
   }[];
   andamento?: Andamento;
+  pendencias?: Pendencia[];
   passos: Passos;
   links: { concluir: string };
 };

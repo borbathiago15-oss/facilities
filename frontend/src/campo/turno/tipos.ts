@@ -78,9 +78,11 @@ export type OcorrenciaDoPonto = {
   aberto?: string | null;
 };
 
-/** A chegada na operação. ``data``/``em``: o dia (Brasília) e o instante da
- * que ficou guardada no aparelho; ``sem_localizacao``: registrada pelo
- * caminho "sem localização" (nunca aparece como localizada). */
+/** A chegada na operação. ``guardada``: confirmada sem sinal, está só no
+ * aparelho e AINDA NÃO foi registrada pelo servidor (``data``/``em``: o dia,
+ * em Brasília, e o instante dela); ``sem_localizacao``: a liberada pelo
+ * supervisor, quando o servidor mandar a marca (nunca aparece como
+ * localizada). */
 export type Chegada = {
   id?: number; hora: string; data?: string; em?: number; guardada?: boolean; sem_localizacao?: boolean;
 };

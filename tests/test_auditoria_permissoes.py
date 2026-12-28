@@ -188,7 +188,8 @@ def test_r1_acesso_a_todos_fica_na_cadeia(app_module, cena, papel):
         and cena['local'] not in {x['id'] for x in r.get_json()['clients']})
     r = c.post('/api/v1/chamados/', json={'client_id': cena['local'], 'titulo': 'Fora da cadeia',
                                           'prioridade': 'media'})
-    assert r.status_code in (400, 403) and 'não está entre os seus' in r.get_json()['error']
+    assert r.status_code in (400, 403) and (
+        r.get_json()['error'] == 'Esta operação não está entre as suas operações.')
 
 
 def test_r1_tecnico_com_todos_fora_da_cadeia_nao_recebe_chamado(app_module, cena):

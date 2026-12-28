@@ -20,13 +20,13 @@ export function Materiais({ dados }: { dados: DadosDosMateriais }) {
       {aviso}
       <h1 className="fc-titulo">Material</h1>
       <p className="fc-sub">Lance o que usou e avise o gestor do que está faltando.</p>
-      {!dados.locais.length ? <div className="fc-cartao fc-vazio">Você ainda não tem local liberado.</div> : (
+      {!dados.locais.length ? <div className="fc-cartao fc-vazio">Você ainda não tem operação liberada. Peça ao seu supervisor ou à gestão.</div> : (
         <>
           <section className="fc-cartao mb-3" aria-labelledby="tit-usei">
             <h2 className="h6 fw-bold" id="tit-usei"><i className="bi bi-droplet-half" aria-hidden="true"></i> Usei material</h2>
             {!dados.materiais.length ? <p className="small text-muted mb-0">O catálogo de materiais ainda está vazio. Avise a gestão.</p> : (
               <form method="post" onSubmit={submeter(`${API}/consumo`)}>
-                <label className="form-label small fw-semibold" htmlFor="cl">Local</label>
+                <label className="form-label small fw-semibold" htmlFor="cl">Operação</label>
                 <select className="form-select form-select-lg mb-2" id="cl" name="client_id" required>{dados.locais.map((l) => <option value={l.id} key={l.id}>{l.nome}</option>)}</select>
                 <label className="form-label small fw-semibold" htmlFor="cm">Material</label>
                 <select className="form-select form-select-lg mb-2" id="cm" name="material_id" required>{dados.materiais.map((m) => <option value={m.id} key={m.id}>{m.nome} ({m.unidade})</option>)}</select>
@@ -43,7 +43,7 @@ export function Materiais({ dados }: { dados: DadosDosMateriais }) {
           <section className="fc-cartao mb-3" aria-labelledby="tit-falta">
             <h2 className="h6 fw-bold" id="tit-falta"><i className="bi bi-cart" aria-hidden="true"></i> Está faltando material</h2>
             <form method="post" encType="multipart/form-data" onSubmit={submeter(`${API}/pedido`)}>
-              <label className="form-label small fw-semibold" htmlFor="pl">Local</label>
+              <label className="form-label small fw-semibold" htmlFor="pl">Operação</label>
               <select className="form-select form-select-lg mb-2" id="pl" name="client_id" required>{dados.locais.map((l) => <option value={l.id} key={l.id}>{l.nome}</option>)}</select>
               <label className="form-label small fw-semibold" htmlFor="pm">Material (se estiver na lista)</label>
               <select className="form-select mb-2" id="pm" name="material_id"><option value="">Não está na lista</option>{dados.materiais.map((m) => <option value={m.id} key={m.id}>{m.nome} ({m.unidade})</option>)}</select>
@@ -58,7 +58,7 @@ export function Materiais({ dados }: { dados: DadosDosMateriais }) {
             {dados.meus.length > 0 && (
               <>
                 <h3 className="h6 fw-bold mt-3">Meus últimos pedidos</h3>
-                {dados.meus.map((p) => <div className="fc-app-item" key={p.id}><span className="fw-semibold">{p.resumo}</span><span className="small text-muted">{p.detalhe}</span></div>)}
+                {dados.meus.map((p) => <div className="fc-app-item" key={p.id}><span className="fw-semibold text-break">{p.resumo}</span><span className="small text-muted text-break">{p.detalhe}</span></div>)}
               </>
             )}
           </section>

@@ -241,7 +241,7 @@ export function CorpoDoRelatorioDoMes({ c, recado }: { c: CorpoDoRelatorio; reca
 
       <section className="fc-cartao mb-3" aria-labelledby="r-fotos">
         {/* O número ao lado é a contagem das fotos que estão aqui embaixo. */}
-        <h2 className="h6 fw-bold" id="r-fotos">Fotos do mês{c.fotos.length > 0 && <span className="small text-muted fw-normal" data-testid="fotos-total"> ({plural(c.fotos.length, 'foto', 'fotos')})</span>}</h2>
+        <h2 className="h6 fw-bold" id="r-fotos">Fotos do mês{c.fotos.length > 0 && <>{' '}<span className="small text-muted fw-normal" data-testid="fotos-total">({plural(c.fotos.length, 'foto', 'fotos')})</span></>}</h2>
         {c.fotos.length ? (
           <div className="fc-rel-fotos">{c.fotos.map((f) => (
             <figure className="m-0" key={f.ref}><a href={f.url} target="_blank" rel="noopener"><img src={f.url} alt={f.legenda} loading="lazy" /></a><figcaption className="small text-muted">{f.legenda}</figcaption></figure>

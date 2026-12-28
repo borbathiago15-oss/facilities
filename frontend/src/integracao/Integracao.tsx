@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { CampoBusca, SemResultado, acha, useBusca } from '../Busca';
 import { RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
 import { Recados } from '../passagem/Recados';
+import { ouSemDados } from '../textos';
 import type { ChaveNova, DadosDaIntegracao } from './tipos';
 
 const API = '/api/v1/admin/integracao';
@@ -120,7 +121,9 @@ export function Integracao({ dados, nova, aoCriar }: {
               <td className="small" data-rot="Rota">{a.rota}</td>
               <td className="small" data-rot="Parâmetros">{a.parametros || 'nenhum'}</td>
               <td className="small" data-rot="Resposta">{a.status}</td>
-              <td className="text-end small" data-rot="Itens">{a.itens === '' ? 'nenhum' : a.itens}</td>
+              {/* O acesso recusado não devolve itens: é "Sem dados", não zero
+                  (o zero aparece quando a leitura voltou vazia). */}
+              <td className="text-end small" data-rot="Itens">{ouSemDados(a.itens)}</td>
             </tr>
           )) : (
             <tr><td colSpan={6} className="fc-vazio" data-rot="">

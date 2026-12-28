@@ -391,10 +391,9 @@ def test_o_relatorio_conta_os_turnos_e_os_dias_de_cada_pendencia(app_module, mes
     """As contagens com que a tela escreve "passou por 2 turnos" / "passou
     por 1 turno" e, na coluna Parada, "há 5 dias" / "hoje"."""
     hoje = tempo.hoje()
-    # Aberta ao meio-dia (de Brasília) de cinco dias atrás: hora fixa, para
-    # a conta dos dias não depender da hora em que o teste roda.
-    ha_cinco_dias = datetime.utcnow() - tempo.para_utc(hoje - timedelta(days=5),
-                                                       time(12, 0))
+    # A idade conta dias completos (24h) desde que a pendência nasceu, como na
+    # tela do piso: a folga de uma hora não depende da hora em que o teste roda.
+    ha_cinco_dias = timedelta(days=5, hours=1)
     with app_module.app.app_context():
         turnos = [_turno(app_module, contrato, hoje, nome)
                   for nome in ('T1', 'T2')]

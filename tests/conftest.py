@@ -116,6 +116,30 @@ def app_module():
             pass
 
 
+@pytest.fixture(autouse=True, scope='module')
+def ninguem_sobra_para_o_proximo_arquivo(app_module):
+    """Quem um arquivo de teste criou e deixou ativo sai de cena ao fim do
+    arquivo (28/12/2026).
+
+    O banco é um só por sessão. A pessoa ativa que sobra ligada a uma operação
+    semeada vira, para os arquivos seguintes, "o encarregado da operação"
+    (``facilities/responsavel.py``) e mais um destinatário de aviso: o teste
+    passava ou falhava conforme a ordem dos arquivos. Dentro do arquivo nada
+    muda — só quem nasceu DEPOIS do começo dele é desligado, no fim."""
+    from sqlalchemy import func
+    with app_module.app.app_context():
+        teto = app_module.db.session.query(func.max(app_module.User.id)).scalar() or 0
+    yield
+    with app_module.app.app_context():
+        sobra = app_module.User.query.filter(app_module.User.id > teto,
+                                             app_module.User.is_active.is_(True)).all()
+        for u in sobra:
+            u.is_active = False
+            u.clients = []
+        if sobra:
+            app_module.db.session.commit()
+
+
 @pytest.fixture(autouse=True)
 def clean_transactional_data(app_module):
     """Isola cada teste: apaga o que é lançado (mantém contratos e pessoas)."""

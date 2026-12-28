@@ -19,6 +19,15 @@ def cena(app_module):
     with app_module.app.app_context():
         ids = fabrica.estrutura(app_module)
         loc = fabrica.local()
+        # O banco é um só por sessão: encarregado que outro arquivo de teste
+        # deixou ativo nesta operação entraria na regra como "o encarregado".
+        from app import User
+        from facilities.core import hierarquia
+        ids_da_operacao = list(hierarquia.quem_ve_o_local(loc.id))
+        for sobra in User.query.filter(User.id.in_(ids_da_operacao), User.role == 'encarregado',
+                                       User.is_active.is_(True)):
+            sobra.is_active = False
+            sobra.clients = []
         m = s.criar_modelo(loc.id, {'nome': 'Banheiro'}, None)
         s.publicar(m, s.normalizar_itens([{'texto': 'Lixeiras esvaziadas?', 'tipo': 'sim_nao',
                                            'problema_se': 'nao'}]), {}, None)

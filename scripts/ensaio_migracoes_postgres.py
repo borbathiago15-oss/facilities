@@ -387,6 +387,15 @@ SEMENTES_DEPOIS_DA_CIFRA = [
     "SELECT id,nome,true,now() FROM contratantes WHERE nome='Cliente de treinamento'",
     "INSERT INTO clients (name,is_active,is_deleted,de_teste) "
     "VALUES ('Operação de treinamento',true,false,true)",
+    # Ciclo do cliente (28/12/2026): o pedido com a decisão de quem resolve e
+    # o recado que o cliente lê; e o mínimo de um material numa operação.
+    "UPDATE ocorrencias_publicas SET decisao='voltar', decisao_em=now(), "
+    "decisao_por=(SELECT id FROM users WHERE name='Gerente'), "
+    "mensagem_cliente='A equipe vai voltar para limpar.'",
+    "INSERT INTO estoques_minimos (client_id,material_id,minimo,atualizado_por,atualizado_em) "
+    "SELECT c.id,m.id,5,u.id,now() FROM clients c, materiais m, users u "
+    "WHERE c.name='GL Armazém 1' AND u.name='Gerente' "
+    "AND m.id=(SELECT MIN(id) FROM materiais)",
 ]
 
 

@@ -160,12 +160,12 @@ def test_etiqueta_tem_previa_na_tela_o_pdf_baixa_e_o_link_publico_abre(
         assert publica.get_by_role('link', name='Fazer um elogio').is_visible()
         publica.close()
         # A folha inteira do local.
-        pg.get_by_role('link', name='Ver todas as etiquetas do local').click()
+        pg.get_by_role('link', name='Ver todas as etiquetas da operação').click()
         pg.wait_for_url(base + f'/novo/cadastros/locais/{lid}/etiquetas')
         [(pontos,)] = servidor['sql'](
             'SELECT COUNT(*) FROM pontos_inspecao WHERE client_id = ? AND is_active = 1', lid)
         # A folha do local não oferece "ver todas" (já são todas).
-        assert contar_quando(pg.get_by_role('link', name='Ver todas as etiquetas do local'), 0) == 0
+        assert contar_quando(pg.get_by_role('link', name='Ver todas as etiquetas da operação'), 0) == 0
         assert contar_quando(pg.get_by_test_id('etiqueta-previa'), pontos) == pontos
     finally:
         b.close()
@@ -184,7 +184,7 @@ def test_visitante_pede_limpeza_sem_login_e_o_pedido_fica_aberto_ate_a_equipe_co
         visitante.wait_for_url('**/acompanhar/**')
         texto = visitante.inner_text('main')
         assert 'Recebemos o seu pedido de limpeza' in texto
-        assert 'Recebido pelo QR do local' in texto
+        assert 'Recebido pelo QR' in texto
         assert 'fica aberto até a equipe concluir' in texto
         _sem_rolagem(visitante, 'o acompanhamento do pedido')
         link = visitante.url
@@ -199,7 +199,7 @@ def test_visitante_pede_limpeza_sem_login_e_o_pedido_fica_aberto_ate_a_equipe_co
         linha = adm.locator('.fc-cartao.p-0 a', has_text='Pedido de limpeza')
         linha.wait_for(timeout=15000)
         andamento = linha.get_by_test_id('historico-da-demanda').inner_text()
-        assert 'Recebido pelo QR do local' in andamento
+        assert 'Recebido pelo QR' in andamento
         assert 'aberto até a equipe concluir' in andamento
         gestao.close()
 

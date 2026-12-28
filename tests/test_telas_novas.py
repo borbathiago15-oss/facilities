@@ -73,7 +73,7 @@ def test_eu_traz_pessoa_menu_e_csrf(app_module):
     assert d['nome'] == 'Bruna Lima' and d['primeiro_nome'] == 'Bruna'
     assert d['papel'] == 'supervisor' and d['cliente'] is False and d['csrf']
     rotulos = [i['rotulo'] for g in d['menu'] for i in g['itens']]
-    assert 'Rotina dos locais' in rotulos and 'Pessoas e acessos' not in rotulos
+    assert 'Rotina das operações' in rotulos and 'Pessoas e acessos' not in rotulos
     assert '@' not in r.get_data(as_text=True)           # nenhum e-mail sai daqui
     # O menu, item por item (o que este perfil vê, na ordem da tela) — e cada
     # um leva à tela nova.
@@ -82,7 +82,7 @@ def test_eu_traz_pessoa_menu_e_csrf(app_module):
         ('/novo/', 'Início'), ('/novo/painel', 'Painel'), ('/novo/relatorios/', 'Relatórios'),
         ('/novo/demandas/', 'Demandas'), ('/novo/cobrancas/', 'Cobranças do cliente'),
         ('/novo/chamados/', 'Chamados'), ('/novo/passagem-de-turno/', 'Passagem de turno'),
-        ('/novo/rotas/', 'Rotina dos locais'), ('/novo/materiais/', 'Materiais e estoque'),
+        ('/novo/rotas/', 'Rotina das operações'), ('/novo/materiais/', 'Materiais e estoque'),
         ('/novo/app', 'Aplicativo de campo')]
     # O mesmo menu das páginas que ficaram no servidor (a tela antiga do
     # Início agora só redireciona; a de erro ainda desenha o ``_menu.html``).

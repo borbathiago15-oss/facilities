@@ -6,7 +6,10 @@ Cada regra com o seu contraexemplo:
   do próprio contrato; a diretoria lê e não abre;
 * o ciclo aberto → em atendimento → aguardando → resolvido → fechado grava a
   trilha e avisa a pessoa certa em cada passo (e só ela);
-* atribuir é do gestor, e só a quem atende o contrato; resolver é do
+* o chamado nasce com responsável: a pessoa da rota de hoje ou o encarregado
+  da operação (``facilities.responsavel``); sem nenhum dos dois, quem abre à
+  mão escolhe a fila e o chamado fica "não atribuído";
+* atribuir é do gestor, e só a quem atende a operação; resolver é do
   responsável (ou do gestor); confirmar e reabrir são de quem pediu;
 * o prazo sai da prioridade, recalcula da ABERTURA quando a prioridade muda,
   e "atrasado" não conta o que já foi resolvido;
@@ -36,6 +39,7 @@ import pytest
 from facilities.chamados import servico
 from facilities.chamados.models import Chamado, ChamadoAnexo, ChamadoEvento
 from facilities.core.models import Notification
+from tests import fabrica
 from tests.fabrica import ler
 
 
@@ -54,7 +58,25 @@ def _pessoa(app_module, email, papel, contratos, nome=None):
     u.set_password('senha12345')
     db.session.flush()
     u.clients = [db.session.get(Client, c) for c in contratos]
+    # Sai de cena ao fim do teste (``conftest``): o encarregado que ficasse
+    # ativo na operação seria o responsável automático dos chamados dos
+    # outros arquivos da rodada, que dividem o mesmo banco.
+    fabrica.CRIADAS.add(email)
     return u
+
+
+def so_resolvem(client_id, *ids):
+    """Deixa a operação só com ESTES encarregados: desliga os outros que
+    estejam ativos e ligados a ela (sobra de outro arquivo de teste — o banco
+    é um só por rodada). A regra do responsável automático olha todo
+    encarregado ativo da operação, do cadastro mais antigo para o mais novo."""
+    from app import db
+    from facilities import responsavel
+    for u in responsavel.encarregados_da_operacao(client_id):
+        if u.id not in ids:
+            u.is_active = False
+            u.clients = []
+    db.session.commit()
 
 
 @pytest.fixture()
@@ -71,6 +93,10 @@ def cena(app_module):
         gestor_outro = _pessoa(app_module, 'gestor.outro@trino.com', 'pleno', [c2.id], 'Gestor Outro')
         c1.responsible_user_id = gestora.id
         db.session.commit()
+        # Quem resolve no posto: em c1, só a encarregada desta cena (é a
+        # responsável automática dos chamados de c1); em c2, ninguém.
+        so_resolvem(c1.id, enc.id)
+        so_resolvem(c2.id)
         ids = {'c1': c1.id, 'c2': c2.id, 'gestora': gestora.id, 'enc': enc.id,
                'tec': tec.id, 'tec2': tec2.id, 'fora': fora.id, 'dir': dir_.id,
                'gestor_outro': gestor_outro.id}
@@ -152,13 +178,95 @@ def test_encarregado_abre_e_os_gestores_do_contrato_sao_avisados(app_module, cen
         assert ch.numero == f'OS-{ch.id:05d}'
         # Prazo da prioridade média: 72h a partir da abertura.
         assert abs((ch.prazo - ch.aberto_em) - timedelta(hours=72)) < timedelta(seconds=2)
-        assert [e.tipo for e in ch.eventos] == ['aberto']
+        # Nasce com responsável: sem ninguém na rota hoje, a encarregada da
+        # operação (que aqui é quem abriu) — e a trilha diz que foi automático.
+        assert ch.responsavel_id == cena['enc'] and ch.fila == 'manutencao'
+        assert [(e.tipo, e.texto) for e in ch.eventos] == [
+            ('aberto', 'Prioridade média.'),
+            ('atribuido_auto',
+             'Atribuído automaticamente a Encarregado Bia (encarregado da operação).')]
         assert len(_avisos(cena['gestora'])) == 1
         # O gestor de OUTRO contrato e o técnico não recebem.
         assert _avisos(cena['gestor_outro']) == []
         assert _avisos(cena['tec']) == []
-        # Quem abriu não é avisado do próprio chamado.
+        # Quem abriu não é avisado do próprio chamado (nem do "atribuído a você").
         assert _avisos(cena['enc']) == []
+    recado = ' '.join(t for _c, t in _recados(r))
+    assert 'Responsável: você (encarregado da operação), por atribuição automática.' in recado
+
+
+def _sem_encarregado(app_module, cena):
+    """Tira a encarregada de cena: a operação fica sem ninguém na rota e sem
+    encarregado — nenhum responsável automático."""
+    from app import User, db
+    with app_module.app.app_context():
+        db.session.get(User, cena['enc']).is_active = False
+        db.session.commit()
+
+
+def test_gestora_abre_e_a_encarregada_recebe_o_chamado(app_module, cena):
+    """Quem abre é a gestão: o chamado nasce com a encarregada da operação,
+    que recebe "atribuído a você" (e não o "Novo chamado" também)."""
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    r = _abrir(gestora, cena)
+    assert r.status_code == 200
+    with app_module.app.app_context():
+        ch = _ultimo()
+        assert ch.responsavel_id == cena['enc']
+        assert _avisos(cena['enc']) == [
+            f'{ch.numero} · Chamado atribuído a você: Torneira vazando no banheiro']
+        assert _avisos(cena['gestora']) == []
+    assert any(c == 'success' and 'Responsável: Encarregado Bia (encarregado da operação), '
+               'por atribuição automática, que já recebeu o aviso.' in t
+               for c, t in _recados(r)), _recados(r)
+
+
+def test_sem_quem_resolva_a_fila_e_obrigatoria_e_o_chamado_fica_nao_atribuido(app_module, cena):
+    """Sem ninguém na rota e sem encarregado, o chamado aberto à mão não
+    nasce "de ninguém" em silêncio: sem fila é recusado (nada gravado); com a
+    fila, fica nela, marcado como não atribuído na criação, na lista e no
+    detalhe, e a gestão é avisada para atribuir."""
+    _sem_encarregado(app_module, cena)
+    tec = _entrar(app_module, 'tec.ch@trino.com')
+    assert _recusa(_abrir(tec, cena)) == servico.MSG_ESCOLHA_A_FILA
+    assert _recusa(_abrir(tec, cena, fila='xpto')) == servico.MSG_ESCOLHA_A_FILA
+    with app_module.app.app_context():
+        assert Chamado.query.count() == 0
+    r = _abrir(tec, cena, fila='limpeza')
+    assert r.status_code == 200
+    with app_module.app.app_context():
+        ch = _ultimo()
+        ch_id = ch.id
+        assert (ch.responsavel_id, ch.fila) == (None, 'limpeza')
+        assert [e.tipo for e in ch.eventos] == ['aberto', 'sem_responsavel']
+        assert 'Chamado não atribuído: ficou na fila Limpeza e conservação.' in ch.eventos[1].texto
+        aviso = Notification.query.filter_by(user_id=cena['gestora'],
+                                             notification_type='chamado').one()
+        assert 'Chamado não atribuído — fila Limpeza e conservação.' in aviso.message
+        assert 'Atribua a alguém da equipe.' in aviso.message
+    # Na criação: o recado, em tom de atenção.
+    [(tom, texto)] = _recados(r)
+    assert tom == 'warning'
+    assert 'ATENÇÃO: chamado não atribuído — está na fila Limpeza e conservação.' in texto
+    assert 'A gestão da operação foi avisada para atribuir: Gestora Ana.' in texto
+    # Na lista: o selo, o contador do topo e a aba "Sem responsável".
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    d = _lista(gestora)
+    [linha] = d['chamados']
+    assert linha['sem_responsavel'] is True and linha['fila_rotulo'] == 'Limpeza e conservação'
+    assert linha['acompanhamento']['responsavel']['rotulo'] == 'Não atribuído'
+    assert linha['acompanhamento']['proximo_passo'].startswith('Atribuir um responsável: ')
+    assert d['numeros']['sem_responsavel'] == 1
+    assert [x['id'] for x in _lista(gestora, '?visao=sem_responsavel')['chamados']] == [ch_id]
+    # No detalhe: o mesmo alerta, com o motivo e o que fazer.
+    quem = ler(gestora, f'/api/v1/chamados/{ch_id}')['chamado']['acompanhamento']['responsavel']
+    assert (quem['atribuido'], quem['motivo']) == (False, 'ninguém foi atribuído a este chamado')
+    assert quem['acao'].startswith('Atribua o chamado a alguém da equipe.')
+    # Atribuído, o alerta some de todo lugar.
+    assert _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec']).status_code == 200
+    d = _lista(gestora)
+    assert d['chamados'][0]['sem_responsavel'] is False and d['numeros']['sem_responsavel'] == 0
+    assert _lista(gestora, '?visao=sem_responsavel')['chamados'] == []
 
 
 @pytest.mark.parametrize('prioridade,horas', [('urgente', 4), ('alta', 24), ('baixa', 168)])
@@ -173,7 +281,7 @@ def test_o_prazo_sai_da_prioridade(app_module, cena, prioridade, horas):
 def test_nao_abre_em_contrato_fora_da_carteira(app_module, cena):
     enc = _entrar(app_module, 'enc.ch@trino.com')
     r = _abrir(enc, cena, client_id=cena['c2'])
-    assert _recusa(r) == 'Este contrato não está entre os seus contratos.'
+    assert _recusa(r) == 'Esta operação não está entre as suas operações.'
     assert r.get_json()['destino'] == f"/novo/chamados/novo?client_id={cena['c2']}"
     with app_module.app.app_context():
         assert Chamado.query.count() == 0
@@ -188,7 +296,7 @@ def test_nao_aceita_area_de_outro_contrato(app_module, cena):
         db.session.commit()
         area_id = area.id
     enc = _entrar(app_module, 'enc.ch@trino.com')
-    assert _recusa(_abrir(enc, cena, area_id=area_id)) == 'A área escolhida não é deste contrato.'
+    assert _recusa(_abrir(enc, cena, area_id=area_id)) == 'A área escolhida não é desta operação.'
     with app_module.app.app_context():
         assert Chamado.query.count() == 0
 
@@ -257,14 +365,18 @@ def test_o_ciclo_completo_grava_a_trilha_e_avisa_quem_precisa(app_module, cena):
         ch = _ultimo()
         assert ch.status == 'resolvido' and ch.solucao == 'Troquei o reparo da torneira'
         assert ch.resolvido_em is not None
-        assert len(_avisos(cena['enc'])) == 1          # quem pediu confere
+        # A encarregada era a responsável automática: soube que o chamado
+        # passou para o técnico e, como foi ela quem pediu, confere.
+        assert [t.split(' · ', 1)[1].split(':')[0] for t in _avisos(cena['enc'])] == [
+            'Chamado passou para Técnico Caio', 'Chamado resolvido']
 
     _acao(enc, ch_id, 'confirmar')
     with app_module.app.app_context():
         ch = _ultimo()
         assert ch.status == 'fechado' and ch.fechado_em is not None
         assert [e.tipo for e in ch.eventos] == [
-            'aberto', 'atribuido', 'iniciado', 'aguardando', 'retomado', 'resolvido', 'fechado']
+            'aberto', 'atribuido_auto', 'atribuido', 'iniciado', 'aguardando', 'retomado',
+            'resolvido', 'fechado']
     # Fechado: mais nada se faz, nem comentar.
     assert 'não está disponível' in _recusa(_acao(enc, ch_id, 'comentar', texto='Obrigado'))
     with app_module.app.app_context():
@@ -289,13 +401,28 @@ def test_quem_pediu_reabre_e_o_responsavel_e_avisado(app_module, cena):
 
 
 def test_tecnico_que_inicia_sem_atribuicao_vira_responsavel(app_module, cena):
+    # Só fica sem atribuição o chamado da operação sem ninguém na rota e sem
+    # encarregado (o que espera na fila).
+    _sem_encarregado(app_module, cena)
+    gestora = _entrar(app_module, 'gestora.ch@trino.com')
+    assert _abrir(gestora, cena, fila='manutencao').status_code == 200
+    with app_module.app.app_context():
+        ch_id = _ultimo().id
+        assert _ultimo().responsavel_id is None
+    _acao(gestora, ch_id, 'iniciar')
+    with app_module.app.app_context():
+        assert _ultimo().responsavel_id == cena['gestora']
+
+
+def test_iniciar_nao_tira_o_chamado_do_responsavel_automatico(app_module, cena):
     gestora = _entrar(app_module, 'gestora.ch@trino.com')
     _abrir(gestora, cena)
     with app_module.app.app_context():
         ch_id = _ultimo().id
     _acao(gestora, ch_id, 'iniciar')
     with app_module.app.app_context():
-        assert _ultimo().responsavel_id == cena['gestora']
+        ch = _ultimo()
+        assert (ch.status, ch.responsavel_id) == ('em_atendimento', cena['enc'])
 
 
 # ── Quem pode o quê ──────────────────────────────────────────────────────
@@ -307,11 +434,23 @@ def test_so_o_gestor_atribui_e_so_a_quem_atende_o_contrato(app_module, cena):
     _abrir(enc, cena)
     with app_module.app.app_context():
         ch_id = _ultimo().id
-    _acao(tec, ch_id, 'atribuir', responsavel_id=cena['tec'])        # técnico não atribui
-    _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['fora'])   # de outro contrato
-    _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['enc'])    # encarregado não atende
+    # Nasceu com a encarregada (a responsável automática), e fica com ela:
+    r = _acao(tec, ch_id, 'atribuir', responsavel_id=cena['tec'])    # técnico não atribui
+    assert 'não está disponível' in _recusa(r)
+    r = _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['fora'])   # de outra operação
+    assert _recusa(r) == 'Essa pessoa não atende esta operação.'
+    r = _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['dir'])    # a diretoria só lê
+    assert _recusa(r) == 'Essa pessoa não atende esta operação.'
     with app_module.app.app_context():
-        assert _ultimo().responsavel_id is None
+        assert _ultimo().responsavel_id == cena['enc']
+        assert _eventos(ch_id, 'atribuido') == 0
+    # A gestora passa ao técnico e devolve à encarregada: quem resolve no
+    # posto (a pessoa da rota, o encarregado) também recebe chamado.
+    assert _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['tec']).status_code == 200
+    assert _acao(gestora, ch_id, 'atribuir', responsavel_id=cena['enc']).status_code == 200
+    with app_module.app.app_context():
+        assert _ultimo().responsavel_id == cena['enc']
+        assert _eventos(ch_id, 'atribuido') == 2
 
 
 def test_tecnico_que_nao_e_o_responsavel_nao_resolve(app_module, cena):
@@ -765,7 +904,10 @@ def test_quem_perdeu_o_contrato_ou_saiu_nao_recebe_aviso_do_chamado(app_module, 
     _acao(gestora, ch_id, 'comentar', texto='COMENTARIO-INTERNO-C1')
     _acao(gestora, ch_id, 'cancelar', texto='Resolvido pela administração do prédio')
     with app_module.app.app_context():
-        assert _avisos(cena['enc']) == []
+        # A encarregada só tem o aviso de ANTES de perder a operação (o chamado,
+        # que nasceu com ela, passou para o técnico); o técnico, o "atribuído".
+        assert [t.split(' · ', 1)[1] for t in _avisos(cena['enc'])] == [
+            'Chamado passou para Técnico Caio: Torneira vazando no banheiro']
         assert len(_avisos(cena['tec'])) == 1                # só o "atribuído", de antes
         assert Notification.query.filter(
             Notification.message.contains('COMENTARIO-INTERNO-C1')).count() == 0

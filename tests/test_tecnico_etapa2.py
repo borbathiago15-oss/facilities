@@ -18,7 +18,7 @@ import re
 
 from tests import fabrica
 from tests.fabrica import ler
-from tests.test_tecnico_etapa1 import _entrada
+from tests.test_tecnico_etapa1 import POSICAO, _entrada
 from tests.test_rotas_servico import montar_cena
 
 
@@ -59,13 +59,21 @@ def test_inicio_mostra_um_cartao_por_local(app_module):
     assert (cartao['situacao'], cartao['entrada'], cartao['url']) == \
         ('sem_chegada', 'Portaria', '/novo/app/ler-qr')
     assert cartao['chegou_as'] is None
-    # Chegou: o cartão diz a hora e leva ao turno.
+    # Sem a posição do celular a chegada não é registrada: o cartão continua
+    # pedindo o QR da entrada.
     r = c.post('/app/api/chegada', json={'ponto': qr_entrada})
+    assert r.status_code == 409 and r.get_json()['motivo'] == 'sem_localizacao'
+    assert _cartao(c, cena['local'])['situacao'] == 'sem_chegada'
+    # Chegou (confirmou, com a posição): o cartão diz a hora e leva ao turno.
+    r = c.post('/app/api/chegada', json={'ponto': qr_entrada, 'gps': POSICAO})
     assert r.status_code == 201
     cartao = _cartao(c, cena['local'])
     assert (cartao['situacao'], cartao['local'], cartao['url']) == \
         ('chegou', 'Shopping Centro', turno)
     assert cartao['chegou_as'] == r.get_json()['chegada']['hora']
+    # O dia da chegada vai junto: a do turno da noite é de ontem, e a tela
+    # só escreve "hoje" no que é de hoje.
+    assert cartao['chegou_dia'] == r.get_json()['chegada']['data']
 
 
 def test_turno_leva_os_locais_as_entradas_e_o_tempo_previsto(app_module):
@@ -90,7 +98,7 @@ def test_turno_leva_os_locais_as_entradas_e_o_tempo_previsto(app_module):
     with app_module.app.app_context():
         entrada = _entrada(app_module, cena)
         qr_entrada = entrada.codigo_qr
-    c.post('/app/api/chegada', json={'ponto': qr_entrada})
+    assert c.post('/app/api/chegada', json={'ponto': qr_entrada, 'gps': POSICAO}).status_code == 201
     dados = _dados_do_turno(c, f'/api/v1/campo/turno?local={cena["local"]}')
     local = dados['locais'][0]
     assert local['entrada'] == qr_entrada and local['entrada_nome'] == 'Portaria'

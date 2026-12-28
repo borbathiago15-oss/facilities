@@ -962,7 +962,7 @@ export function Passagem({ dados }: { dados: DadosDaPassagem }) {
                 <i className="bi bi-lock-fill" aria-hidden="true"></i> <strong>Não dá para salvar nem encerrar ainda.</strong>{' '}
                 {semModelo && dados.pode_configurar ? (
                   <>
-                    Este local ainda não tem um modelo de passagem. Crie agora o modelo padrão de limpeza e conservação
+                    Esta operação ainda não tem um modelo de passagem. Crie agora o modelo padrão de limpeza e conservação
                     (perguntas, turnos e tipos de ocorrência prontos, que você ajusta depois) ou monte o seu em Configurar.
                     <div className="d-flex flex-wrap gap-2 mt-2">
                       <button type="button" className="btn btn-primary btn-sm fw-bold" disabled={criandoModelo}

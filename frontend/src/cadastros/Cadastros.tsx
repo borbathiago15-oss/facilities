@@ -3,6 +3,9 @@
 // estados.html e trilha.html, com os mesmos textos, campos e classes).
 // Empresas, clientes, estados e o histórico do grupo: só o administrador.
 import { useLocation, useNavigate } from 'react-router';
+import { CampoBusca, SemResultado, useBusca } from '../Busca';
+import { plural } from '../textos';
+import { CaixaDeTeste, SeloDeTeste } from './operacao';
 import { Ir, Migalhas, Pagina, RecadosDoEnvio, useFormulario } from './comum';
 import { mudanca } from './regras';
 import type {
@@ -14,16 +17,17 @@ const API = '/api/v1/cadastros';
 // ── Início ────────────────────────────────────────────────────────────────
 
 export function Inicio({ dados }: { dados: DadosDoInicio }) {
+  const { busca, setBusca, achados, buscando } = useBusca(dados.locais, (l) => [l.nome, l.cliente, l.contrato, l.estado]);
   return (
     <div data-tela-pronta="cadastros">
       <RecadosDoEnvio />
       <h1 className="fc-titulo">Cadastros</h1>
-      <p className="fc-sub">A estrutura de cada cliente: empresa do grupo, cliente, locais e, dentro de cada local, setores, ambientes, equipamentos e pontos com QR.</p>
+      <p className="fc-sub">A estrutura de cada cliente: empresa do grupo, cliente, contrato, operações e, dentro de cada operação, setores, ambientes, equipamentos e pontos com QR.</p>
 
       {dados.pode_novo_contrato && (
         <div className="fc-cartao mb-3 d-flex flex-wrap align-items-center gap-2">
-          <div><strong>Vai começar um contrato novo?</strong><br /><span className="small text-muted">O assistente leva do cliente à equipe convidada, passo a passo.</span></div>
-          <Ir className="btn btn-primary fw-bold ms-auto" href="/novo/novo-contrato"><i className="bi bi-magic" aria-hidden="true"></i> Novo contrato</Ir>
+          <div><strong>Vai começar uma operação nova?</strong><br /><span className="small text-muted">O assistente leva do cliente à equipe convidada, passo a passo.</span></div>
+          <Ir className="btn btn-primary fw-bold ms-auto" href="/novo/novo-contrato"><i className="bi bi-magic" aria-hidden="true"></i> Nova operação</Ir>
         </div>
       )}
 
@@ -38,12 +42,12 @@ export function Inicio({ dados }: { dados: DadosDoInicio }) {
             <p>{dados.n_clientes} cadastrado(s). Quem contrata, com o gerente responsável e o centro de custo.</p>
           </Ir>
           <a className="fc-cartao fc-modulo" href={dados.links.locais_admin}>
-            <i className="bi bi-geo-alt"></i><h2>Locais</h2>
-            <p>Cada armazém, loja ou sede do cliente, com o estado e o subcentro de custo.</p>
+            <i className="bi bi-geo-alt"></i><h2>Operações</h2>
+            <p>Cada frente de serviço de um contrato, com o estado e o subcentro de custo.</p>
           </a>
           <Ir className="fc-cartao fc-modulo" href="/novo/cadastros/estados">
             <i className="bi bi-map"></i><h2>Estados</h2>
-            <p>{dados.n_estados} em uso. Os 27 estados já aparecem no cadastro do local.</p>
+            <p>{dados.n_estados} em uso. Os 27 estados já aparecem no cadastro da operação.</p>
           </Ir>
           <Ir className="fc-cartao fc-modulo" href="/novo/cadastros/trilha">
             <i className="bi bi-clock-history"></i><h2>Histórico de alterações</h2>
@@ -53,17 +57,22 @@ export function Inicio({ dados }: { dados: DadosDoInicio }) {
       )}
 
       <div className="fc-cartao p-0">
-        <div className="px-3 pt-3"><h2 className="h6 fw-bold">Estrutura dos locais</h2>
-          <p className="small text-muted mb-2">Abra um local para cadastrar setores, ambientes, equipamentos e pontos, e imprimir as etiquetas de QR.</p></div>
-        {dados.locais.length ? dados.locais.map((l) => (
+        <div className="px-3 pt-3"><h2 className="h6 fw-bold">Estrutura das operações</h2>
+          <p className="small text-muted mb-2">Abra uma operação para cadastrar setores, ambientes, equipamentos e pontos, e imprimir as etiquetas de QR.</p>
+          <CampoBusca id="busca-estrutura" rotulo="Buscar operação" dica="Nome, cliente, contrato ou estado"
+            busca={busca} aoMudar={setBusca} achados={achados.length} total={dados.locais.length} um="operação" varios="operações" /></div>
+        {buscando && !achados.length && <SemResultado busca={busca} dica="nome, cliente, contrato ou estado" />}
+        {dados.locais.length ? achados.map((l) => (
           <Ir className="d-flex flex-wrap gap-2 align-items-center border-top px-3 py-2 text-reset text-decoration-none"
             href={`/novo/cadastros/locais/${l.id}`} key={l.id}>
             <strong>{l.nome}</strong>
             {l.cliente && <span className="small text-muted">{l.cliente}</span>}
+            {l.contrato && l.contrato !== l.cliente && <span className="small text-muted">{l.contrato}</span>}
+            <SeloDeTeste selo={l.selo_de_teste} />
             {l.estado && <span className="badge text-bg-light">{l.estado}</span>}
             <i className="bi bi-chevron-right ms-auto"></i>
           </Ir>
-        )) : <div className="fc-vazio">Nenhum local na sua carteira.</div>}
+        )) : <div className="fc-vazio">Nenhuma operação na sua carteira.</div>}
       </div>
     </div>
   );
@@ -140,7 +149,7 @@ export function Estados({ dados }: { dados: DadosDosEstados }) {
       <Migalhas itens={[['Cadastros', '/novo/cadastros/'], ['Estados', null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">Estados</h1>
-      <p className="fc-sub">Os 27 estados já aparecem no cadastro do local. O estado entra “em uso” sozinho quando um local é cadastrado nele; aqui você vê quais estão em uso e desliga o que não tem mais operação.</p>
+      <p className="fc-sub">Os 27 estados já aparecem no cadastro da operação. O estado entra “em uso” sozinho quando uma operação é cadastrada nele; aqui você vê quais estão em uso e desliga o que não tem mais operação.</p>
       <div className="fc-cartao p-0">
         {dados.estados.map((e) => (
           <form method="post" className="d-flex align-items-center gap-2 border-bottom px-3 py-2 m-0" key={e.id}
@@ -212,7 +221,7 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
             </div></div>
           ))}
         </div>
-        <div className="small fw-semibold mb-1">Por área dos locais deste cliente</div>
+        <div className="small fw-semibold mb-1">Por área das operações deste cliente</div>
         {c && (c.areas || []).length > 0 ? (
           <div className="row g-1">
             {(c.areas || []).map((a) => (
@@ -223,11 +232,12 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
               </div></div>
             ))}
           </div>
-        ) : <p className="form-text mb-0">{c ? 'Os locais deste cliente ainda não têm áreas cadastradas (as áreas ficam em Passagem de Turno → Configurar).' : 'Depois de cadastrar o cliente e os locais dele, as áreas aparecem aqui.'}</p>}
+        ) : <p className="form-text mb-0">{c ? 'As operações deste cliente ainda não têm áreas cadastradas (as áreas ficam em Passagem de Turno → Configurar).' : 'Depois de cadastrar o cliente e as operações dele, as áreas aparecem aqui.'}</p>}
       </details>
       <div className="col-md-6"><label className="form-label small fw-semibold" htmlFor={`ppi${sfx}`}>Prazo do pedido de insumo (horas)</label>
         <input className="form-control" id={`ppi${sfx}`} name="prazo_pedido_insumo_horas" type="number" min={1} max={720}
           defaultValue={c && c.prazo_pedido_insumo_horas ? c.prazo_pedido_insumo_horas : ''} placeholder="Vazio = 48 h" /></div>
+      <div className="col-12"><CaixaDeTeste id={`teste${sfx}`} marcada={c?.de_teste_marcada} rotulo="Cliente de teste (todas as operações dele)" /></div>
       <div className="col-12"><div className="form-check">
         <input className="form-check-input" type="checkbox" id={`mne${sfx}`} name="mostrar_nome_executor" value="1"
           defaultChecked={!!(c && c.mostrar_nome_executor)} disabled={!dados.pode_mostrar_nome} />
@@ -237,7 +247,7 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
       {/* O SLA dos avisos do QR, por categoria (teste de estresse): vazio não
           é mais "sem prazo" — vale o padrão da categoria, escrito no campo. */}
       <details className="col-12"><summary className="small fw-semibold">SLA dos avisos do público pelo QR: prazo de atendimento por categoria (minutos)</summary>
-        <p className="form-text">Vazio = o prazo padrão da categoria (o número em cinza). 0 = este cliente não tem prazo nessa categoria. O prazo conta da hora em que a pessoa enviou o aviso; quando ele estoura, o responsável e quem acompanha o local são avisados. O cumprimento sai em Relatórios › SLA dos avisos pelo QR.</p>
+        <p className="form-text">Vazio = o prazo padrão da categoria (o número em cinza). 0 = este cliente não tem prazo nessa categoria. O prazo conta da hora em que a pessoa enviou o aviso; quando ele estoura, o responsável e quem acompanha a operação são avisados. O cumprimento sai em Relatórios › SLA dos avisos pelo QR.</p>
         <div className="row g-2">
           {dados.tipos_ocorrencia.map(([k, v]) => (
             <div className="col-6 col-md-3" key={k}><label className="form-label small" htmlFor={`pz${sfx}${k}`}>{v}</label>
@@ -251,14 +261,72 @@ function CamposDoCliente({ c, dados }: { c: Cliente | null; dados: DadosDosClien
   );
 }
 
+/** Os contratos do cliente e as operações de cada um: criar, renomear,
+ *  desativar e passar uma operação para outro contrato do MESMO cliente. */
+function Contratos({ c }: { c: Cliente }) {
+  const { submeter, ocupado, aviso } = useFormulario();
+  const contratos = c.contratos || [];
+  const ativos = contratos.filter((k) => k.ativo);
+  return (
+    <section className="border rounded p-2 mb-2" aria-label={`Contratos de ${c.nome}`}>
+      <h3 className="h6 fw-bold">Contratos</h3>
+      {aviso}
+      {contratos.map((k) => (
+        <div className="border-top py-2" key={k.id} data-testid={`contrato-${k.id}`}>
+          <div className="d-flex flex-wrap gap-2 align-items-center">
+            <strong>{k.nome}</strong>
+            {k.unico && <span className="badge text-bg-light">contrato padrão</span>}
+            {!k.ativo && <span className="badge text-bg-secondary">desativado</span>}
+            <span className="small text-muted">{plural(k.operacoes.length, 'operação', 'operações', 'nenhuma operação')}</span>
+          </div>
+          {k.operacoes.map((o) => (
+            <div className="d-flex flex-wrap gap-2 align-items-center mt-1 small" key={o.id}>
+              <Ir href={`/novo/cadastros/locais/${o.id}`}>{o.nome}</Ir>
+              {o.estado && <span className="text-muted">({o.estado})</span>}
+              <SeloDeTeste selo={o.selo_de_teste} />
+              {ativos.some((d) => d.id !== k.id) && (
+                <form method="post" className="d-flex flex-wrap gap-1 ms-auto m-0" onSubmit={submeter(`${API}/operacoes/${o.id}/contrato`)}>
+                  <select className="form-select form-select-sm w-auto" name="contrato_id" required defaultValue="" aria-label={`Passar ${o.nome} para o contrato`}>
+                    <option value="">Passar para…</option>
+                    {ativos.filter((d) => d.id !== k.id).map((d) => <option value={d.id} key={d.id}>{d.nome}</option>)}
+                  </select>
+                  <button className="btn btn-outline-primary btn-sm" type="submit" disabled={ocupado}>Mover</button>
+                </form>
+              )}
+            </div>
+          ))}
+          <details className="mt-1"><summary className="small">Alterar o contrato {k.nome}</summary>
+            <form method="post" className="d-flex flex-wrap gap-2 mt-2 mb-1" onSubmit={submeter(`${API}/contratos/${k.id}`)}>
+              <input className="form-control form-control-sm w-auto" name="nome" defaultValue={k.nome} required maxLength={120} aria-label={`Nome do contrato ${k.nome}`} />
+              <button className="btn btn-primary btn-sm" type="submit" disabled={ocupado}>Renomear</button>
+            </form>
+            <form method="post" className="m-0" onSubmit={submeter(`${API}/contratos/${k.id}/ativo`)}>
+              <input type="hidden" name="ativo" value={k.ativo ? '0' : '1'} />
+              <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{k.ativo ? 'Desativar o contrato' : 'Reativar o contrato'}</button>
+            </form>
+          </details>
+        </div>
+      ))}
+      {c.ativo && (
+        <form method="post" className="d-flex flex-wrap gap-2 border-top pt-2 m-0" onSubmit={submeter(`${API}/clientes/${c.id}/contratos`)}>
+          <input className="form-control form-control-sm w-auto flex-grow-1" name="nome" required maxLength={120} placeholder="Nome do contrato novo" aria-label={`Novo contrato de ${c.nome}`} />
+          <button className="btn btn-outline-primary btn-sm fw-bold" type="submit" disabled={ocupado}>Criar contrato</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 export function Clientes({ dados }: { dados: DadosDosClientes }) {
   const { submeter, ocupado, aviso } = useFormulario();
+  const { busca, setBusca, achados, buscando } = useBusca(dados.clientes, (c) => [c.nome, c.centro_custo, c.gerente,
+    ...(c.contratos || []).map((k) => k.nome), ...c.locais.map((l) => l.nome)]);
   return (
     <div data-tela-pronta="clientes">
       <Migalhas itens={[['Cadastros', '/novo/cadastros/'], ['Clientes', null]]} />
       <RecadosDoEnvio />{aviso}
       <h1 className="fc-titulo">Clientes</h1>
-      <p className="fc-sub">Quem contrata a Trino. Um cliente pode ter vários locais, em estados diferentes; cada local tem o seu subcentro de custo.</p>
+      <p className="fc-sub">Quem contrata a Trino. Cada cliente tem um ou mais contratos, e cada contrato agrupa as operações; cada operação tem o seu subcentro de custo.</p>
 
       {!dados.empresas.length ? (
         <div className="alert alert-warning">Cadastre antes a <Ir href="/novo/cadastros/empresas">empresa do grupo</Ir> que atende o cliente.</div>
@@ -272,13 +340,17 @@ export function Clientes({ dados }: { dados: DadosDosClientes }) {
         </details>
       )}
 
+      <CampoBusca id="busca-clientes" rotulo="Buscar cliente" dica="Cliente, contrato, operação ou gerente"
+        busca={busca} aoMudar={setBusca} achados={achados.length} total={dados.clientes.length} um="cliente" varios="clientes" />
       <div className="fc-cartao p-0">
-        {dados.clientes.length ? dados.clientes.map((c) => (
+        {buscando && !achados.length && <SemResultado busca={busca} dica="cliente, contrato, operação ou gerente" />}
+        {dados.clientes.length ? achados.map((c) => (
           <details className="border-bottom px-3 py-2" key={c.id}>
             <summary className="d-flex flex-wrap gap-2 align-items-center">
               <strong>{c.nome}</strong>
               {c.centro_custo && <span className="small text-muted">CC {c.centro_custo}</span>}
-              <span className="small text-muted">{c.locais.length} local(is)</span>
+              <span className="small text-muted">{plural(c.locais.length, 'operação', 'operações', 'nenhuma operação')}</span>
+              <SeloDeTeste selo={c.selo_de_teste} />
               {!c.ativo && <span className="badge text-bg-secondary">desativado</span>}
               <span className="small text-muted ms-auto">{c.gerente || 'sem gerente'}</span>
             </summary>
@@ -286,11 +358,7 @@ export function Clientes({ dados }: { dados: DadosDosClientes }) {
               <CamposDoCliente c={c} dados={dados} />
               <button className="btn btn-primary btn-sm fw-bold mt-2" type="submit" disabled={ocupado}>Salvar</button>
             </form>
-            {c.locais.length > 0 && (
-              <p className="small mb-2">Locais: {c.locais.map((l, n) => (
-                <span key={l.id}><Ir href={`/novo/cadastros/locais/${l.id}`}>{l.nome}</Ir>{l.estado && ` (${l.estado})`}{n < c.locais.length - 1 && ', '}</span>
-              ))}</p>
-            )}
+            <Contratos c={c} />
             <form method="post" className="mb-2" onSubmit={submeter(`${API}/clientes/${c.id}/ativo`)}>
               <input type="hidden" name="ativo" value={c.ativo ? '0' : '1'} />
               <button className="btn btn-outline-secondary btn-sm" type="submit" disabled={ocupado}>{c.ativo ? 'Desativar' : 'Reativar'}</button>

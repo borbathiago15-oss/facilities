@@ -189,3 +189,19 @@ def test_data_invalida_responde_400_com_a_mensagem(app_module):
             corpo, codigo = tratador(erro)
         assert codigo == 400
         assert 'não é uma data válida' in corpo.get_json()['error']
+
+
+def test_data_invalida_na_navegacao_tem_titulo_proprio(app_module):
+    """Na navegação a recusa é a página de erro, com o título "Data inválida"
+    — o 400 de sempre ("Formulário vencido") diria outra coisa."""
+    from facilities import tempo
+    app = app_module.app
+    with app.test_request_context('/qualquer?dia=2026-02-31', headers={'Accept': 'text/html'}):
+        tratador = app.error_handler_spec[None][None][tempo.DataInvalida]
+        try:
+            tempo.ler_dia('2026-02-31')
+        except tempo.DataInvalida as erro:
+            html, codigo = tratador(erro)
+        assert codigo == 400
+        assert 'Data inválida' in html and 'Formulário vencido' not in html
+        assert 'não é uma data válida' in html

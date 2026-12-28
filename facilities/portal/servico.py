@@ -555,7 +555,7 @@ def lista_vazia_do_cliente(locais):
                 'acao': 'Fale com a equipe da Trino para ligar a sua conta às operações do '
                         'seu contrato.'}
     return {'motivo': 'Você ainda não abriu nenhuma cobrança.',
-            'acao': 'Use "Abrir cobrança" para pedir algo à equipe com a data em que quer a '
+            'acao': 'Use "Abrir uma cobrança" para pedir algo à equipe com a data em que quer a '
                     'resposta.'}
 
 

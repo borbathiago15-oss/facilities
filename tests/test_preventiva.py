@@ -12,6 +12,7 @@ import pytest
 
 from tests import fabrica
 from tests.fabrica import enviar, frases, ler
+from tests.test_chamados import so_resolvem
 
 HOJE = date(2026, 10, 19)
 
@@ -35,6 +36,10 @@ def cena(app_module):
              'problema_se': 'nao'}]), {}, None)
         db.session.commit()
         ids.update(modelo=m.id, versao=v.id)
+        # Ninguém resolve no posto desta operação (nem rota hoje, nem
+        # encarregado): o chamado aberto à mão espera na fila escolhida, e a
+        # ordem preventiva vai para o responsável do plano.
+        so_resolvem(loc.id)
     # Fora do contexto: senão as requisições do teste dividem o mesmo ``g``
     # (e a carteira guardada nele) entre pessoas diferentes.
     return ids
@@ -157,7 +162,7 @@ def test_checklist_da_preventiva_resolve_a_ordem(app_module, cena):
         db.session.commit()
         assert nova and ex.chamado_id == ch.id and not ex.extra
         assert ch.status == RESOLVIDO
-        assert '1 item(ns) não conforme(s)' in ch.solucao
+        assert '1 item não conforme.' in ch.solucao
         assert any('Preventiva feita' in t for t in _avisos(cena['coord']))
         # Reenviar o mesmo envio não duplica; outro envio dá "já resolvida".
         assert _executar(cena['caio'], ch, cena['qr'])[1] is False
@@ -248,7 +253,9 @@ def _chamado(app_module, cena, prioridade='alta', iniciar=True):
     from app import User, db
     from facilities.chamados import servico
     coord = db.session.get(User, cena['coord'])
-    ch = servico.abrir(coord, cena['local'], 'Torneira pingando', prioridade=prioridade)
+    # Sem responsável automático na operação, quem abre à mão escolhe a fila.
+    ch = servico.abrir(coord, cena['local'], 'Torneira pingando', prioridade=prioridade,
+                       fila='manutencao')
     if iniciar:
         servico.executar(coord, ch, 'iniciar', {})
     db.session.commit()

@@ -2,7 +2,9 @@
 // as abas da tela de cobranças, os filtros, os avisos pelo QR e a trilha
 // (``templates/portal/_abas_cobrancas.html`` e ``_trilha.html``).
 import { Ir } from '../cadastros/comum';
-import type { AvisoPeloQr, Abas, Evento, Filtro } from './tipos';
+import { SEPARADOR } from '../nomes';
+import { LinhasDoAcompanhamento } from '../Responsavel';
+import type { AvisoPeloQr, Abas, Evento, Filtro, Vazio } from './tipos';
 
 export function AbasDasCobrancas({ abas, ativa }: { abas: Abas; ativa: 'cobrancas' | 'qr' }) {
   const aba = (nome: 'cobrancas' | 'qr', conteudo: React.ReactNode) => (
@@ -27,9 +29,26 @@ export function Filtros({ filtros }: { filtros: Filtro[] }) {
   );
 }
 
+/** A lista vazia diz por quê e o que fazer (o motivo e a ação vêm do servidor). */
+export function ListaVazia({ vazio }: { vazio: Vazio }) {
+  return (
+    <div className="fc-vazio" data-testid="lista-vazia">
+      <strong className="d-block">{vazio.motivo}</strong> <span>{vazio.acao}</span>
+    </div>
+  );
+}
+
+const SEM_AVISOS: Vazio = {
+  motivo: 'Nenhum aviso pelo QR nas suas operações.',
+  acao: 'Os avisos aparecem aqui quando alguém lê o QR de um ponto e avisa um problema.' };
+
 /** A lista dos avisos pelo QR: o cliente vê o resolvido e a resolução; a
- * equipe, o "Fora do prazo", quem ficou com a tarefa e o link para o dia. */
-export function AvisosPeloQr({ avisos }: { avisos: AvisoPeloQr[] }) {
+ * equipe, o "Fora do prazo", quem ficou com a tarefa e o link para o dia.
+ * O aviso EM ABERTO mostra quem resolve, a previsão e o próximo passo (para
+ * o cliente, a função no lugar do nome). A foto de quem avisou: a equipe a
+ * abre pelo endereço que já é dela; o cliente fica sabendo que ela veio (a
+ * foto do aviso não tem endereço no portal). */
+export function AvisosPeloQr({ avisos, vazio }: { avisos: AvisoPeloQr[]; vazio?: Vazio | null }) {
   return (
     <div className="fc-cartao p-0">
       {avisos.length ? avisos.map((o) => {
@@ -38,17 +57,30 @@ export function AvisosPeloQr({ avisos }: { avisos: AvisoPeloQr[] }) {
             <span className={`badge fc-sit fc-ocor-${o.status}`}>{o.situacao}</span>
             {o.atrasada && <span className="badge fc-dem fc-dem-atrasada">Fora do prazo</span>}
             <span className="fw-semibold">{o.titulo}</span>
-            <span className="small text-muted">{o.onde}{o.texto && ` · "${o.texto}"`}</span>
+            <span className="small text-muted">{o.onde}{o.texto && `${SEPARADOR}"${o.texto}"`}</span>
             <span className="small ms-auto">{o.quando}
-              {o.resolvido && <> · resolvido {o.resolvido}{o.resolucao && `: ${o.resolucao}`}</>}
-              {o.responsavel && ` · tarefa de ${o.responsavel}`}</span>
+              {o.resolvido && <>{SEPARADOR}resolvido {o.resolvido}{o.resolucao && `: ${o.resolucao}`}</>}
+              {/* Com o acompanhamento, quem resolve está na linha "Responsável". */}
+              {o.responsavel && !o.acompanhamento && `${SEPARADOR}tarefa de ${o.responsavel}`}</span>
           </>
         );
-        const classe = 'd-flex flex-wrap gap-2 align-items-center border-bottom px-3 py-2';
-        return o.url
-          ? <Ir className={`${classe} text-reset text-decoration-none`} href={o.url} key={o.id}>{dentro}</Ir>
-          : <div className={classe} key={o.id}>{dentro}</div>;
-      }) : <div className="fc-vazio">Nenhum aviso pelo QR aqui.</div>}
+        const classe = 'd-flex flex-wrap gap-2 align-items-center px-3 py-2';
+        return (
+          <div className="border-bottom" key={o.id} data-testid={`aviso-${o.id}`}>
+            {o.url
+              ? <Ir className={`${classe} text-reset text-decoration-none`} href={o.url}>{dentro}</Ir>
+              : <div className={classe}>{dentro}</div>}
+            {(o.acompanhamento || o.tem_foto || o.foto) && (
+              <div className="px-3 pb-2">
+                {o.foto
+                  ? <a className="d-inline-block mb-2" href={o.foto} target="_blank" rel="noopener"><img className="fc-miniatura" src={o.foto} alt="Foto enviada por quem avisou" loading="lazy" /></a>
+                  : o.tem_foto && <p className="small text-muted mb-1" data-testid="aviso-com-foto"><i className="bi bi-camera" aria-hidden="true"></i> Quem avisou mandou uma foto: a equipe recebeu.</p>}
+                {o.acompanhamento && <LinhasDoAcompanhamento dados={o.acompanhamento} />}
+              </div>
+            )}
+          </div>
+        );
+      }) : <ListaVazia vazio={vazio ?? SEM_AVISOS} />}
     </div>
   );
 }
@@ -60,7 +92,7 @@ export function Trilha({ eventos }: { eventos: Evento[] }) {
       <ol className="list-unstyled fc-cartao">
         {eventos.map((e, n) => (
           <li className={`${n ? 'border-top pt-2 ' : ''}pb-2`} key={e.id}>
-            <div className="small text-muted">{e.quando} · {e.autor} · <span className="fw-semibold">{e.tipo}</span>{e.prazo && ` · prazo ${e.prazo}`}</div>
+            <div className="small text-muted">{e.quando}{SEPARADOR}{e.autor}{SEPARADOR}<span className="fw-semibold">{e.tipo}</span>{e.prazo && `${SEPARADOR}prazo ${e.prazo}`}</div>
             {e.texto && <div className="fc-texto-livre">{e.texto}</div>}
           </li>
         ))}

@@ -3,6 +3,9 @@ API JSON — sem tela.
 
 * Chegada: só pelo QR da ENTRADA do local; uma por pessoa/local/dia (ler de
   novo devolve a mesma); a gestão libera quando o QR não pôde ser lido.
+  Só é registrada com a posição válida do celular (``rotas.gps.
+  para_confirmar``, 27/12/2026): sem ela, recusa 'sem_localizacao' com o
+  motivo e o que fazer — e nada fica registrado.
 * Execução: com entrada cadastrada, sem chegada hoje → recusa 'sem_chegada';
   local sem entrada segue como antes.
 * Tempo: acima do previsto + 10 min exige o motivo do atraso (422,
@@ -38,6 +41,12 @@ def cena_http(app_module):
     com mais de um login, o ``g`` de um contexto aberto guardaria o primeiro."""
     with app_module.app.app_context():
         return montar_cena(app_module)
+
+
+# A posição que o celular manda ao confirmar a chegada. O local da cena não
+# tem posição marcada no cadastro: a chegada entra com a posição real do
+# aparelho (os casos de dentro/fora do raio estão em ``test_gps.py``).
+POSICAO = {'lat': -23.5505, 'lng': -46.6333, 'precisao': 15}
 
 
 def _chegadas():
@@ -77,16 +86,30 @@ def test_chegada_so_no_ponto_de_entrada_e_uma_por_dia(app_module, cena):
             ch.registrar(ana, _ponto(cena['ponto']), utc(SEGUNDA, '07:00'))
         assert erro.value.codigo == 409 and erro.value.codigo_app == 'nao_e_entrada'
         entrada = _entrada(app_module, cena)
-        c1, nova = ch.registrar(ana, entrada, utc(SEGUNDA, '07:01'))
+        # Sem a posição válida do celular a chegada NÃO é registrada: a
+        # recusa diz o motivo, o que fazer e a saída (o supervisor libera).
+        for bruto, caso in ((None, 'sem_gps'), ({'erro': 'negado'}, 'sem_gps'),
+                            ({**POSICAO, 'precisao': 900}, 'impreciso')):
+            with pytest.raises(_s().RegraDaRota) as erro:
+                ch.registrar(ana, entrada, utc(SEGUNDA, '07:01'), gps_bruto=bruto)
+            assert erro.value.codigo == 409 and erro.value.codigo_app == 'sem_localizacao'
+            assert erro.value.extra == {'gps': caso}
+            assert erro.value.mensagem.startswith('A chegada não foi confirmada: ')
+            assert 'tente de novo' in erro.value.mensagem
+            assert erro.value.mensagem.endswith(ch.SE_NAO_DER)
+        assert ch.de_hoje(ana, cena['local'], utc(SEGUNDA, '07:02')) is None
+        c1, nova = ch.registrar(ana, entrada, utc(SEGUNDA, '07:01'), gps_bruto=POSICAO)
         db.session.commit()
         assert nova and c1.com_camera and c1.data == SEGUNDA
         assert tempo.fmt(c1.chegou_em, '%H:%M') == '07:01'
-        # Leu de novo no mesmo dia: a mesma chegada, sem duplicar.
+        # Leu de novo no mesmo dia: a mesma chegada, sem duplicar (nada novo
+        # é registrado, então a posição não é conferida de novo).
         c2, nova = ch.registrar(ana, entrada, utc(SEGUNDA, '12:00'))
         assert not nova and c2.id == c1.id
         assert ch.de_hoje(ana, cena['local'], utc(SEGUNDA, '15:00')).id == c1.id
         # No dia seguinte é outra chegada.
-        c3, nova = ch.registrar(ana, entrada, utc(SEGUNDA + timedelta(days=1), '07:00'))
+        c3, nova = ch.registrar(ana, entrada, utc(SEGUNDA + timedelta(days=1), '07:00'),
+                                gps_bruto=POSICAO)
         assert nova and c3.id != c1.id
         assert ch.de_hoje(ana, cena['local'], utc(SEGUNDA + timedelta(days=2), '07:00')) is None
 
@@ -119,7 +142,8 @@ def test_execucao_exige_chegada_so_quando_o_local_tem_entrada(app_module, cena):
         assert 'QR da entrada' in erro.value.mensagem
         db.session.rollback()
         # Chegou (leu a entrada): o checklist entra.
-        _chegadas().registrar(_user(cena['ana']), entrada, utc(SEGUNDA, '06:55'))
+        _chegadas().registrar(_user(cena['ana']), entrada, utc(SEGUNDA, '06:55'),
+                              gps_bruto=POSICAO)
         db.session.commit()
         _executar(cena['ana'], t11, utc(SEGUNDA, '11:00'))
         db.session.commit()
@@ -190,8 +214,20 @@ def test_api_chegada_e_turno(app_module, cena_http):
     assert turno['data'] == tempo.hoje().isoformat()
     assert 'motivos_atraso' in turno and turno['tolerancia_atraso_min'] == 10
     selo = c.post('/app/api/leitura', json={'ponto': qr_entrada}).get_json()['selo']
-    r = c.post('/app/api/chegada', json={'ponto': qr_entrada, 'selo_leitura': selo})
+    # Sem a posição do celular (nem mandou, ou o aparelho negou): 409 com a
+    # marca, o motivo e o que fazer — e a chegada NÃO fica registrada.
+    for corpo in ({}, {'gps': {'erro': 'negado'}}):
+        r = c.post('/app/api/chegada', json={'ponto': qr_entrada, 'selo_leitura': selo, **corpo})
+        assert r.status_code == 409
+        recusa = r.get_json()
+        assert recusa['motivo'] == 'sem_localizacao' and recusa['extra'] == {'gps': 'sem_gps'}
+        assert recusa['error'].startswith('A chegada não foi confirmada: ')
+        assert 'peça ao seu supervisor para liberar a sua chegada' in recusa['error']
+    assert c.get(f"/app/api/turno?local={cena['local']}").get_json()['chegada'] is None
+    r = c.post('/app/api/chegada', json={'ponto': qr_entrada, 'selo_leitura': selo,
+                                         'gps': POSICAO})
     assert r.status_code == 201 and r.get_json()['nova'] and r.get_json()['chegada']['com_camera']
+    # Leu de novo: a mesma chegada (nada novo a conferir).
     r2 = c.post('/app/api/chegada', json={'ponto': qr_entrada})
     assert r2.status_code == 200 and not r2.get_json()['nova']
     assert r2.get_json()['chegada']['id'] == r.get_json()['chegada']['id']
@@ -388,7 +424,7 @@ def test_um_chamado_por_execucao_com_tres_itens(app_module, cena):
         assert len(chamados) == 1
         ch = chamados[0]
         assert ch.origem == ORIGEM_EXECUCAO and ch.origem_id == ex.id
-        assert ch.titulo == 'Porta do banheiro · 3 item(ns) com problema'
+        assert ch.titulo == 'Porta do banheiro: 3 itens com problema'
         for texto in ('Papel higiênico reposto?', 'Mictórios', 'Cloro (ppm)'):
             assert texto in ch.descricao
         assert {nc.chamado_id for nc in ex.nao_conformidades} == {ch.id}

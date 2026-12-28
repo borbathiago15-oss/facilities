@@ -198,7 +198,7 @@ describe('nova passagem', () => {
     const semModelo = { pendencias: [], configs: [], areas: [], encerrados: {}, anteriores: [], anterior_inicial: '' };
     // Quem não configura continua com o recado de sempre, sem botão.
     const { unmount } = abrir(dados(semModelo));
-    expect(screen.getByTestId('passagem-bloqueio')).toHaveTextContent('peça ao gestor do local ou ao administrador');
+    expect(screen.getByTestId('passagem-bloqueio')).toHaveTextContent('peça ao gestor da operação ou ao administrador');
     expect(screen.queryByTestId('criar-modelo-padrao')).toBeNull();
     unmount();
     // Quem configura: o botão direto e o link de Configurar, na própria tela.
@@ -207,7 +207,7 @@ describe('nova passagem', () => {
     abrir(dados({ ...semModelo, pode_configurar: true, links: { ...dados().links,
       configurar: '/novo/passagem-de-turno/configuracao?client_id=1' } }));
     const bloqueio = screen.getByTestId('passagem-bloqueio');
-    expect(bloqueio).toHaveTextContent('Este local ainda não tem um modelo de passagem. Crie agora o modelo padrão');
+    expect(bloqueio).toHaveTextContent('Esta operação ainda não tem um modelo de passagem. Crie agora o modelo padrão');
     expect(within(bloqueio).getByRole('link', { name: /Configurar a passagem/ }))
       .toHaveAttribute('href', '/novo/passagem-de-turno/configuracao?client_id=1');
     await userEvent.click(screen.getByTestId('criar-modelo-padrao'));
@@ -220,7 +220,7 @@ describe('nova passagem', () => {
 
   it('o modelo padrão recusado (existe e está desativado): o recado aparece junto do botão', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
-      JSON.stringify({ error: 'O modelo padrão já existe neste local, mas está desativado.' }), { status: 409 }));
+      JSON.stringify({ error: 'O modelo padrão já existe nesta operação, mas está desativado.' }), { status: 409 }));
     abrir(dados({ pendencias: [], configs: [], areas: [], encerrados: {}, anteriores: [], anterior_inicial: '',
       pode_configurar: true }));
     await userEvent.click(screen.getByTestId('criar-modelo-padrao'));

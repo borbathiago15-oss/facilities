@@ -223,7 +223,7 @@ export function Relatorio({ dados }: { dados: DadosDoRelatorio }) {
                           <td className="small cel-pilha" data-rot="Turno">{l.turno}
                             {l.passagens > 0 && <div className="text-muted">passou por {plural(l.passagens, 'turno', 'turnos')}</div>}
                           </td>
-                          <td className="small text-end text-nowrap" data-rot="Parada">{parada(l.dias)}</td>
+                          <td className="small text-end text-nowrap" data-rot="Parada">{parada(l.dias, l.desde)}</td>
                         </tr>
                       )) : <tr><td colSpan={4} className="rm-vazio">Nenhuma pendência em aberto. Fila limpa.</td></tr>}
                     </tbody>

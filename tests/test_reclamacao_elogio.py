@@ -2,9 +2,10 @@
 
 * O QR pergunta: avisar um problema ou fazer um elogio.
 * A reclamação vira a tarefa "Checar aviso" de quem está ESCALADO no ponto
-  no dia — mesmo com a passada já feita —; sem escalado, vai ao supervisor
-  (e ao coordenador). O que foi marcado aparece em palavras, não "Itens do
-  checklist".
+  no dia — mesmo com a passada já feita —; sem escalado, é do encarregado da
+  operação (regra única do responsável, 27/12/2026), e a supervisão (o
+  supervisor e o coordenador) acompanha. O que foi marcado aparece em
+  palavras, não "Itens do checklist".
 * A tela de cobranças ganha a aba "Avisos pelo QR" (equipe e cliente; o
   cliente só vê os locais dele).
 * Elogio: 1 a 5 estrelas e comentário opcional; avisa quem cuida do ponto,
@@ -17,6 +18,7 @@ import pytest
 
 from facilities import tempo
 from tests import fabrica
+from tests.test_chamados import so_resolvem
 from tests.test_portal_cliente import liberado  # noqa: F401  (fixture)
 
 
@@ -47,6 +49,10 @@ def cena(app_module):
                                    'horarios': '00:01'})
         ids['rota'] = rota.id
         db.session.commit()
+        # A encarregada da operação é só a Ana: sem ninguém na rota, o dono do
+        # aviso é o encarregado mais antigo da operação, e o banco é um só por
+        # rodada (sobra de outro arquivo mudaria o dono).
+        so_resolvem(ids['local'], ids['ana'])
     return ids
 
 
@@ -117,11 +123,14 @@ def test_reclamacao_vai_para_o_escalado_mesmo_com_a_passada_feita(app_module, ce
 def test_sem_escalado_vai_para_a_supervisao(app_module, cena):
     from facilities.rotas.models import OcorrenciaPublica
     _reclamar(app_module, cena['qr'])
-    # Teste de estresse (27/12/2026): o aviso não fica mais SEM dono — sem
-    # ninguém escalado, quem responde é a supervisão do local.
+    # O aviso não fica SEM dono (teste de estresse, 27/12/2026). Pela regra
+    # única do responsável (``facilities.responsavel``, 27/12/2026), sem
+    # ninguém na rota quem RESOLVE é o encarregado da operação — a Ana —, e
+    # ela recebe a tarefa. A supervisão não vira dona do aviso: acompanha, e
+    # continua sendo avisada (o supervisor e o coordenador).
     with app_module.app.app_context():
-        assert OcorrenciaPublica.query.one().responsavel_id == cena['sup']
-    assert _avisos(app_module, cena['ana']) == []
+        assert OcorrenciaPublica.query.one().responsavel_id == cena['ana']
+    assert _avisos(app_module, cena['ana']) == ['Checar aviso: Lixeiras esvaziadas?']
     assert _avisos(app_module, cena['sup']) == ['Checar aviso: Lixeiras esvaziadas?']
     assert _avisos(app_module, cena['coord']) == ['Checar aviso: Lixeiras esvaziadas?']
 

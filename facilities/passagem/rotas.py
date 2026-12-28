@@ -2762,8 +2762,11 @@ def recado_do_chamado(ch, criado):
         if avisados - {ch.responsavel_id}:
             texto += ' A gestão da operação foi avisada.'
         elif not autor_cuida:
+            # O mesmo tom do recado dos chamados (``chamados.rotas``): há
+            # responsável, mas a gestão não ficou sabendo — é um alerta.
             texto += (' Ninguém da gestão foi avisado: não há gestor nem supervisor ligado '
                       f'a esta operação.{alerta}')
+            return texto, 'warning'
         return texto, 'success'
     texto += (f' ATENÇÃO: ele não foi atribuído — está na fila '
               f'{getattr(ch, "fila_rotulo", None) or "de atendimento"}.')

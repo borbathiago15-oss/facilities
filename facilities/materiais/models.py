@@ -142,4 +142,28 @@ def fmt_qtd(q):
     return texto.replace('.', ',')
 
 
-MODELOS_EM_ORDEM_DE_LIMPEZA = (Consumo, PedidoInsumo, MovimentoEstoque, Material)
+class EstoqueMinimo(db.Model):
+    """O mínimo de um material numa operação (28/12/2026). O saldo é a soma
+    dos movimentos; quando ele fica igual ou abaixo deste número — ou zera,
+    mesmo sem mínimo definido —, a tela avisa e oferece o pedido de
+    reposição. Uma linha por operação e material; sem linha, vale só o aviso
+    de saldo zerado."""
+    __tablename__ = 'estoques_minimos'
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id', ondelete='RESTRICT'),
+                          nullable=False, index=True)
+    material_id = db.Column(db.Integer, db.ForeignKey('materiais.id', ondelete='RESTRICT'),
+                            nullable=False, index=True)
+    minimo = db.Column(db.Numeric(12, 3), nullable=False)
+    atualizado_por = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'),
+                               nullable=True)
+    atualizado_em = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    material = db.relationship('Material')
+    local = db.relationship('Client')
+
+    __table_args__ = (db.UniqueConstraint('client_id', 'material_id',
+                                          name='uq_estoques_minimos_local_material'),)
+
+
+MODELOS_EM_ORDEM_DE_LIMPEZA = (Consumo, PedidoInsumo, EstoqueMinimo, MovimentoEstoque, Material)

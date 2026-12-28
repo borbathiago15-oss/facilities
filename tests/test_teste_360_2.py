@@ -336,7 +336,7 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
     acompanhar = r.headers['Location']
     html = visitante.get(acompanhar).get_data(as_text=True)
     assert 'Recebemos o seu pedido de limpeza' in html and 'Pedido de limpeza' in html
-    assert 'Recebido pelo QR do local' in html
+    assert 'Recebido pelo QR' in html and 'Recebido pelo QR do local' not in html
     assert 'fica aberto até a equipe concluir' in html
     with app_module.app.app_context():
         oc = OcorrenciaPublica.query.one()
@@ -351,11 +351,11 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
     [item] = _publico_nas_demandas(coord, cid)
     assert 'Pedido de limpeza' in item['titulo'] and item['estado'] == 'Recebida'
     assert len(item['historico']) == 1 and item['historico'][0].endswith(
-        ' — Recebido pelo QR do local')
+        ' — Recebido pelo QR')
     # E na tela do dia do local.
     dia = fabrica.ler(coord, f'/api/v1/rotas/locais/{cid}/dia')
     [da_tela] = [o for o in dia['ocorrencias'] if o['id'] == oid]
-    assert da_tela['historico'][0].endswith(' — Recebido pelo QR do local')
+    assert da_tela['historico'][0].endswith(' — Recebido pelo QR')
 
     # A supervisora pega: continua ABERTO, e o andamento ganha o passo.
     sup = fabrica.entrar(app_module, 't3602.qr.sup@trino.com')
@@ -365,7 +365,7 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
     assert item['historico'][1].endswith(' — Em atendimento por Sueli Supervisora')
     # A página pública mostra o passo, sem o nome de ninguém da equipe.
     html = visitante.get(acompanhar).get_data(as_text=True)
-    assert 'Em atendimento pela equipe do local' in html and 'Sueli' not in html
+    assert 'Em atendimento pela equipe' in html and 'Sueli' not in html
     assert 'fica aberto até a equipe concluir' in html
 
     # Só sai das Demandas quando a equipe conclui.
@@ -373,7 +373,7 @@ def test_qualquer_pessoa_pede_limpeza_pelo_qr_e_o_pedido_fica_aberto_ate_conclui
                    {'resolucao': 'Lavei o piso e repus o papel (anotação da equipe)'})
     assert _publico_nas_demandas(coord, cid) == []
     html = visitante.get(acompanhar).get_data(as_text=True)
-    assert 'Concluído pela equipe do local' in html and 'Concluído.' in html
+    assert 'Concluído pela equipe' in html and 'Concluído.' in html
     assert 'fica aberto até a equipe concluir' not in html
     # A anotação de quem concluiu é da equipe: não vai para a página pública
     # (nem o nome de quem concluiu); a gestão a vê no andamento.
@@ -935,7 +935,8 @@ def _chamado_em_atendimento(app_module, ids, categoria, area=None):
         # Um título por chamado: o mesmo título no mesmo local é o mesmo chamado.
         ch, novo = chs.abrir_sem_duplicar(admin, ids['local'],
                                           f'Serviço de {categoria} (área {area or "nenhuma"})',
-                                          categoria=categoria, prioridade='media', area_id=area)
+                                          categoria=categoria, prioridade='media', area_id=area,
+                                          fila='manutencao')
         assert novo
         chs.executar(admin, ch, 'atribuir', {'responsavel_id': str(ids['tec'])})
         chs.executar(db.session.get(User, ids['tec']), ch, 'iniciar', {})

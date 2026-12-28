@@ -24,7 +24,7 @@ import { enviarBruto } from '../../api';
 import { acha, CampoBusca, SemResultado } from '../../Busca';
 import { juntar } from '../../nomes';
 import { plural } from '../../textos';
-import { type Gps, gpsSemLocalizacao, gpsValido, obterGps, semLocalizacao } from '../gps';
+import { type Gps, gpsValido, obterGps, semLocalizacao } from '../gps';
 import { Execucao, type Envio } from './Execucao';
 import { FolhaTroca, type Material } from './Folhas';
 import {
@@ -34,7 +34,7 @@ import {
   type RegrasDoTurno, todasDeHoje, versoesDe,
 } from './regras';
 import type {
-  DadosDoTurno, LocalDaCarteira, OcorrenciaDoPonto, Ponto, Preventiva, Tarefa, Troca, Versao,
+  Chegada, DadosDoTurno, LocalDaCarteira, OcorrenciaDoPonto, Ponto, Preventiva, Tarefa, Troca, Versao,
 } from './tipos';
 
 const LER_QR = '/app/ler-qr';
@@ -52,12 +52,16 @@ type AoConcluir = {
 
 type Tela =
   | { tipo: 'locais' }
-  | { tipo: 'turno'; localId: string; mensagem?: string }
+  // ``aviso``: a mensagem não é de coisa registrada (a chegada só guardada
+  // no aparelho) — sai em tom de aviso, não de sucesso.
+  | { tipo: 'turno'; localId: string; mensagem?: string; aviso?: boolean }
   | { tipo: 'chegada'; nome: string; entrada_nome?: string | null }
   // Leu o QR da entrada: a chegada só é registrada no toque em "Confirmar".
   | { tipo: 'confirmar_chegada'; codigo: string }
-  // Sem localização válida: o motivo, o que fazer e o caminho "sem localização".
-  | { tipo: 'sem_gps'; codigo: string; motivo: string; acao: string; recusa?: string }
+  // A chegada NÃO foi registrada: o celular não deu uma localização válida
+  // (``motivo`` e ``acao``, de ``gps.ts``) ou o servidor recusou a posição
+  // (``recusa``: o texto dele, com o motivo, o que fazer e a saída).
+  | { tipo: 'sem_gps'; codigo: string; motivo?: string; acao?: string; recusa?: string }
   | { tipo: 'registrando'; texto?: string }
   | { tipo: 'ponto_desconhecido' }
   | { tipo: 'ponto'; codigo: string }
@@ -82,11 +86,21 @@ const NA_EXECUCAO = ['execucao', 'nao_realizada'];
 // leitura segue "sem GPS". Na CHEGADA a regra é outra (27/12/2026): só o
 // toque em "Confirmar chegada" registra, e só com a localização válida.
 
-/** "Chegada às 07:02" — "Chegada ontem às 22:05" na que ficou guardada no
- * aparelho em outro dia; e "sem localização", quando foi por esse caminho. */
-function fraseDaChegada(ch: { hora: string; data?: string; sem_localizacao?: boolean }) {
+/** "Chegada às 07:02" — a que o SERVIDOR registrou. A que só ficou guardada
+ * no aparelho (sem sinal) diz isso, e que ainda não foi confirmada: o
+ * servidor confere a localização quando ela subir. */
+function fraseDaChegada(ch: Chegada) {
+  if (ch.guardada) return 'Chegada ' + quandoChegou(ch) + ' guardada no aparelho (ainda não confirmada)';
   return 'Chegada ' + quandoChegou(ch) + (ch.sem_localizacao ? ' (sem localização)' : '');
 }
+
+/** "Você está em: GL 2" só com a chegada que o servidor registrou. */
+const nomeNoCartao = (nome: string, ch: Chegada | null) => (ch && !ch.guardada ? 'Você está em: ' + nome : nome);
+
+/** O que a tela diz a quem não conseguiu a localização, depois do motivo e
+ * do que fazer — o MESMO caminho que a recusa do servidor ensina
+ * (``rotas/chegadas.py``, ``SE_NAO_DER``). */
+const SE_NAO_DER = 'Se não der, peça ao seu supervisor para liberar a sua chegada: ela fica registrada como “sem localização”.';
 
 function novoId() {
   if (window.TrinoFila && window.TrinoFila.novoId) return window.TrinoFila.novoId();
@@ -323,10 +337,10 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
     mostrar({ tipo: 'chegada', nome: local.nome, entrada_nome: local.entrada_nome });
   const telaPonto = (codigo: string) => mostrar({ tipo: 'ponto', codigo });
 
-  function mostrarTurno(localId: number | string, mensagem?: string) {
+  function mostrarTurno(localId: number | string, mensagem?: string, aviso = false) {
     const l = localDe(dados, localId);
     if (l && exigeChegada(usuario, l)) { telaConfirmeChegada(l); return; }
-    mostrar({ tipo: 'turno', localId: String(localId), mensagem });
+    mostrar({ tipo: 'turno', localId: String(localId), mensagem, aviso });
     if (l) atualizarTurno(l.id);
   }
 
@@ -339,10 +353,12 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       .then((x) => {
         if (!x || !x.tarefas) return;
         const l = localDe(dados, localId);
-        if (l && x.chegada) l.chegada = x.chegada;
         const porId: Record<string, Tarefa> = {};
         dados.tarefas.forEach((t) => { porId[t.id] = t; });
-        let mudou = false;
+        // A chegada que estava só no aparelho e o servidor já registrou: a
+        // tela deixa de dizer "ainda não confirmada".
+        let mudou = !!(l && x.chegada && !l.chegada);
+        if (l && x.chegada) l.chegada = x.chegada;
         x.tarefas.forEach((nt: { id: number; status: string }) => {
           const t = porId[nt.id];
           if (t && t.status !== nt.status) { t.status = nt.status; mudou = true; }
@@ -388,7 +404,9 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       const ja = chegadaDe(usuario, local);
       if (ja) {
         irPara('/app/turno?local=' + p.local_id, true);
-        mostrarTurno(p.local_id, 'Sua chegada já estava registrada ' + quandoChegou(ja) + '.');
+        mostrarTurno(p.local_id, ja.guardada
+          ? 'Sua chegada ' + quandoChegou(ja) + ' já está guardada no aparelho. Ela ainda não foi confirmada: sobe sozinha quando o sinal voltar.'
+          : 'Sua chegada já estava registrada ' + quandoChegou(ja) + '.', !!ja.guardada);
         return;
       }
       mostrar({ tipo: 'confirmar_chegada', codigo });
@@ -410,82 +428,84 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
   }
 
   // O toque em "Confirmar chegada" (27/12/2026). A chegada só é registrada
-  // como LOCALIZADA com a localização válida do celular neste instante
-  // (``gpsValido``). Sem ela — negada, desligada, sem resposta, imprecisa —
-  // nada é registrado: a tela diz o motivo e o que fazer (``sem_gps``). O
-  // caminho que sobra é um segundo toque, "Registrar chegada sem
-  // localização" (``semLocal``): vai ao servidor só com o motivo, fica
-  // marcado assim para a gestão e nunca aparece como chegada localizada.
-  function confirmarChegada(codigo: string, semLocal = false) {
+  // com a localização válida do celular neste instante (``gpsValido``) — e
+  // quem diz que registrou é o SERVIDOR, que confere a posição com a da
+  // operação (``rotas/chegadas.py::registrar``). Sem localização válida —
+  // negada, desligada, sem resposta, imprecisa — nada é enviado: a tela diz
+  // o motivo e o que fazer (``sem_gps``). Não existe chegada "sem
+  // localização" pelo aplicativo: quem não consegue pede ao supervisor para
+  // liberar a chegada, e é lá que ela fica marcada assim.
+  // ``lerDeNovo``: o "Tentar de novo" pergunta a posição ao celular outra
+  // vez (a da leitura do QR pode ser a que o servidor acabou de recusar).
+  function confirmarChegada(codigo: string, lerDeNovo = false) {
     const p = dados.pontos[codigo];
     if (!p) { mostrar({ tipo: 'ponto_desconhecido' }); return; }
     const local = localDe(dados, p.local_id);
     if (!leitura.current || leitura.current.ponto !== codigo) lerNoServidor(codigo);
     const esta = leitura.current!;
-    mostrar({ tipo: 'registrando',
-              texto: semLocal ? 'Registrando a chegada sem localização…' : 'Conferindo a localização do celular…' });
+    mostrar({ tipo: 'registrando', texto: 'Conferindo a localização do celular…' });
+    const perguntar = () => obterGps().then((novo) => { esta.gps = novo; return novo; });
     // A posição que veio com a leitura do QR serve se for válida; senão, o
     // celular é perguntado de novo agora (a pessoa pode ter ligado o GPS).
-    const posicao: Promise<Gps | null> = semLocal ? Promise.resolve(esta.gps)
-      : esta.gpsPronta.then((g) => (gpsValido(g) ? g : obterGps().then((novo) => { esta.gps = novo; return novo; })));
+    const posicao: Promise<Gps | null> = lerDeNovo ? perguntar()
+      : esta.gpsPronta.then((g) => (gpsValido(g) ? g : perguntar()));
     posicao.then((g) => {
       const falta = semLocalizacao(g);
-      if (falta && !semLocal) { mostrar({ tipo: 'sem_gps', codigo, motivo: falta.motivo, acao: falta.acao }); return; }
-      registrarChegada(p, codigo, local, falta ? gpsSemLocalizacao(g) : (g as Gps), !!falta);
+      if (falta) { mostrar({ tipo: 'sem_gps', codigo, motivo: falta.motivo, acao: falta.acao }); return; }
+      registrarChegada(p, codigo, local, g as Gps);
     });
   }
 
-  // A chegada confirmada vai ao servidor (com sinal, na hora; sem sinal,
-  // guardada no aparelho e enviada depois). ``semLocal``: pelo caminho "sem
-  // localização" — a mensagem e a marca dizem isso, nunca "localizada".
-  function registrarChegada(p: Ponto, codigo: string, local: LocalDaCarteira | null, gps: Gps, semLocal: boolean) {
+  // A chegada confirmada vai ao servidor, com a posição do celular. Só a
+  // resposta positiva dele vira "Chegada registrada". Sem sinal, a chegada
+  // fica guardada no aparelho (com a posição) e a tela diz que AINDA NÃO foi
+  // confirmada: o servidor confere a localização quando ela subir.
+  function registrarChegada(p: Ponto, codigo: string, local: LocalDaCarteira | null, gps: Gps) {
     const esta = leitura.current!;
     const nome = local ? local.nome : p.local;
-    // Não registrou: a pessoa volta para onde pode tentar de novo.
-    const naoRegistrou = (recusa?: string) => {
-      if (!semLocal) { mostrar({ tipo: 'confirmar_chegada', codigo }); return; }
-      const falta = semLocalizacao(esta.gps) || { motivo: 'A chegada foi pedida sem localização.',
-                                                  acao: 'Ligue a localização (GPS) do celular e toque em “Tentar de novo”.' };
-      mostrar({ tipo: 'sem_gps', codigo, motivo: falta.motivo, acao: falta.acao, recusa });
-    };
-    const chegou = (h: string, guardada: boolean) => {
-      if (local) local.chegada = guardada ? null : { hora: h, ...(semLocal ? { sem_localizacao: true } : {}) };
-      if (guardada) marcarChegadaLocal(usuario, p.local_id, h, Date.now(), semLocal);
+    // Não registrou: a pessoa volta para onde pode confirmar de novo.
+    const naoRegistrou = () => mostrar({ tipo: 'confirmar_chegada', codigo });
+    const abrirTurno = (mensagem: string, aviso: boolean) => {
       irPara('/app/turno?local=' + p.local_id, true);
-      mostrarTurno(p.local_id,
-        (semLocal ? 'Chegada registrada SEM localização: ' : 'Chegada registrada: ') + nome + ', às ' + h + '.' +
-        (semLocal ? ' A gestão vê este registro como “sem localização”.' : '') +
-        (guardada ? ' Sem sinal: a chegada ficou guardada no aparelho e sobe sozinha quando o sinal voltar.' : ''));
+      mostrarTurno(p.local_id, mensagem, aviso);
     };
     const guardar = () => {
       if (!window.TrinoFila) {
-        dizer('Sem sinal, e este aparelho não guarda envios. Tente de novo com sinal.', 'danger');
+        dizer('Sem sinal, e este aparelho não guarda envios. A chegada NÃO foi registrada: tente de novo com sinal.', 'danger');
         naoRegistrou();
         return;
       }
       const h = hora(esta.lido_em);
       window.TrinoFila.guardar({ tipo: 'chegada', rotulo: linha('Chegada', nome),
-        corpo: { ponto: codigo, lido_em: esta.lido_em, com_camera: esta.comCamera, gps,
-                 confirmada: true, sem_localizacao: semLocal } })
-        .then(() => chegou(h, true),
-              () => { dizer('Sem sinal, e não foi possível guardar. Tente de novo.', 'danger'); naoRegistrou(); });
+        corpo: { ponto: codigo, lido_em: esta.lido_em, com_camera: esta.comCamera, gps } })
+        .then(() => {
+          marcarChegadaLocal(usuario, p.local_id, h);
+          abrirTurno('Sem sinal: a chegada em ' + nome + ', às ' + h + ', ficou guardada no aparelho e AINDA NÃO foi ' +
+            'confirmada. Ela sobe sozinha quando o sinal voltar, e o sistema confere a localização nessa hora.', true);
+        }, () => {
+          dizer('Sem sinal, e não foi possível guardar. A chegada NÃO foi registrada: tente de novo.', 'danger');
+          naoRegistrou();
+        });
     };
     esta.pronta.then((selo) => {
       if (semSinal()) { guardar(); return; }
       return enviarBruto('/app/api/chegada', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ponto: codigo, selo_leitura: selo, com_camera: esta.comCamera, gps,
-                               confirmada: true, sem_localizacao: semLocal }),
+        body: JSON.stringify({ ponto: codigo, selo_leitura: selo, com_camera: esta.comCamera, gps }),
       }).then((resp) => {
         if (window.TrinoFila && window.TrinoFila.ehFalhaDeConexao(resp)) { guardar(); return; }
         return resp.json().then((x) => {
-          if (!resp.ok) {
-            const recusa = x.error || 'Não foi possível registrar a chegada.';
+          if (!resp.ok || !x || !x.chegada) {
+            const recusa = (x && x.error) || 'Não foi possível registrar a chegada.';
+            // O servidor não aceitou a posição (longe da operação, imprecisa
+            // ou sem ela): a tela própria, com o motivo e o que fazer.
+            if (x && x.motivo === 'sem_localizacao') { mostrar({ tipo: 'sem_gps', codigo, recusa }); return; }
             dizer(recusa, 'danger');
-            naoRegistrou(recusa);
+            naoRegistrou();
             return;
           }
-          chegou(x.chegada.hora, false);
+          if (local) local.chegada = { id: x.chegada.id, hora: x.chegada.hora };
+          abrirTurno('Chegada registrada: ' + nome + ', às ' + x.chegada.hora + '.', false);
         }, guardar);
       }, guardar);
     });
@@ -736,7 +756,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
             <Link key={l.id} className={'fc-cartao fc-local-turno mb-2' + (ch ? ' fc-local-turno-aqui' : '')}
               to={'/app/turno?local=' + l.id} data-local={l.id} data-situacao={ch ? 'chegou' : 'sem_entrada'}
               onClick={(ev) => { ev.preventDefault(); irPara('/app/turno?local=' + l.id); mostrarTurno(l.id); }}>
-              <span className="fc-local-turno-nome text-break">{ch ? 'Você está em: ' + l.nome : l.nome}</span>
+              <span className="fc-local-turno-nome text-break">{nomeNoCartao(l.nome, ch)}</span>
               <span className="fc-local-turno-sub text-break">{linha(ch ? fraseDaChegada(ch) : '', sub)}</span>
               <span className="fc-local-turno-acao"><i className="bi bi-list-check"></i> Ver o turno</span>
             </Link>
@@ -799,13 +819,16 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       [ondeDe(x), x.hora, x.rota, (dados.versoes[x.versao] || ({} as Versao)).modelo, x.escalado], buscaTarefa));
     return (
       <>
-        {t.mensagem && <div className="alert alert-success" role="status">{t.mensagem}</div>}
-        <h1 className="fc-titulo text-break">{ch ? 'Você está em: ' + l.nome : l.nome}</h1>
+        {t.mensagem && (
+          <div className={'alert ' + (t.aviso ? 'alert-warning' : 'alert-success')} role="status"
+            data-testid={t.aviso ? 'chegada-nao-confirmada' : undefined}>{t.mensagem}</div>
+        )}
+        <h1 className="fc-titulo text-break">{nomeNoCartao(l.nome, ch)}</h1>
         <p className="fc-sub">
           {/* "Tarefas de hoje" só quando todas são de hoje, em Brasília: com o
               turno que começou ontem (ou a cópia de outro dia), cada tarefa
               diz o dia dela e o título não promete "hoje". */}
-          {linha(ch ? fraseDaChegada(ch) + (ch.guardada ? ' (chegada guardada no aparelho)' : '') : '',
+          {linha(ch ? fraseDaChegada(ch) : '',
             todasDeHoje(visiveis.lista) && diaDosDados(dados) === 'hoje' ? 'Tarefas de hoje' : 'Tarefas do turno')}
         </p>
         <BotaoLerQr classe="btn btn-primary btn-lg w-100 fc-app-acao mb-2" />
@@ -1053,23 +1076,24 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
       }
       case 'sem_gps':
         return (
-          <div className="fc-cartao fc-chegada" data-tela="sem-localizacao">
-            <h1 className="fc-titulo">Chegada NÃO registrada: sem localização</h1>
-            <p className="mb-1"><b>Motivo:</b> {t.motivo}</p>
-            <p><b>O que fazer:</b> {t.acao}</p>
-            {t.recusa && <div className="alert alert-danger" role="alert">{t.recusa}</div>}
+          <div className="fc-cartao fc-chegada" data-tela="sem-localizacao" role="alert">
+            <h1 className="fc-titulo">
+              {t.recusa ? 'Chegada NÃO registrada' : 'Chegada NÃO registrada: sem localização'}
+            </h1>
+            {t.recusa ? (
+              // O texto do servidor: o motivo, o que fazer e a saída.
+              <p className="text-break" data-testid="recusa-da-chegada">{t.recusa}</p>
+            ) : (
+              <>
+                <p className="mb-1 text-break"><b>Motivo:</b> {t.motivo}</p>
+                <p className="text-break"><b>O que fazer:</b> {t.acao}</p>
+              </>
+            )}
             <button type="button" className="btn btn-primary btn-lg w-100 fc-app-acao" data-tentar-localizacao="1"
-              onClick={() => confirmarChegada(t.codigo)}>
+              onClick={() => confirmarChegada(t.codigo, true)}>
               <i className="bi bi-geo-alt"></i> Tentar de novo
             </button>
-            <p className="small text-muted mt-3 mb-2">
-              Não deu? Você pode registrar a chegada <b>sem localização</b>: ela fica marcada assim para a gestão e
-              não conta como chegada localizada. Ou peça à gestão para liberar a sua chegada.
-            </p>
-            <button type="button" className="btn btn-outline-secondary w-100 fc-app-acao" data-chegada-sem-localizacao="1"
-              onClick={() => confirmarChegada(t.codigo, true)}>
-              Registrar chegada sem localização
-            </button>
+            {!t.recusa && <p className="small text-muted mt-3 mb-0">{SE_NAO_DER}</p>}
           </div>
         );
       case 'registrando':

@@ -74,12 +74,3 @@ export function semLocalizacao(g: Gps | null | undefined): { motivo: string; aca
     acao: 'Ligue a localização (GPS) do celular e toque em “Tentar de novo”.',
   };
 }
-
-/** O que vai ao servidor quando NÃO há localização válida: só o motivo —
- *  nunca uma coordenada imprecisa passando por posição. */
-export function gpsSemLocalizacao(g: Gps | null | undefined): Gps {
-  if (g && !g.erro && typeof g.precisao === 'number' && g.precisao > PRECISAO_MAXIMA_M) {
-    return { erro: 'impreciso', precisao: g.precisao };
-  }
-  return { erro: g?.erro || 'indisponivel' };
-}

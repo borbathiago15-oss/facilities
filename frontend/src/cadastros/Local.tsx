@@ -256,7 +256,7 @@ export function Local({ dados: d }: { dados: DadosDoLocal }) {
           </section>
         );
       }) : (
-        <div className="fc-cartao fc-vazio">Nenhum setor ainda. {d.pode_alterar && 'Comece cadastrando os setores do local (ex.: Administrativo, Armazém 1).'}</div>
+        <div className="fc-cartao fc-vazio">Nenhum setor ainda. {d.pode_alterar && 'Comece cadastrando os setores da operação (ex.: Administrativo, Armazém 1).'}</div>
       )}
     </div>
   );

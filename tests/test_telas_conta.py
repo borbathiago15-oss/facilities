@@ -268,7 +268,9 @@ def test_o_inicio_traz_os_numeros_o_que_resolver_e_os_atalhos(app_module, auth_c
     antes = {x['rotulo']: x['n'] for x in fabrica.ler(auth_client, '/api/v1/inicio')['numeros']}
     with app_module.app.app_context():
         admin = User.query.filter_by(email=ADMIN_EMAIL).one()
-        ch = chs.abrir(admin, fabrica.local().id, 'Torneira pingando', prioridade='alta')
+        # Operação sem ninguém na rota nem encarregado: quem abre escolhe a fila.
+        ch = chs.abrir(admin, fabrica.local().id, 'Torneira pingando', prioridade='alta',
+                       fila='manutencao')
         db.session.commit()
         chamado, numero, prazo = ch.id, ch.numero, ch.prazo
     hoje = tempo.agora().strftime('%d/%m/%Y')
@@ -306,7 +308,7 @@ def test_o_inicio_traz_os_numeros_o_que_resolver_e_os_atalhos(app_module, auth_c
     assert [(x['nome'], x['url']) for x in d['atalhos']] == [
         ('Painel', '/novo/painel'), ('Chamados', '/novo/chamados/'),
         ('Passagem de turno', '/novo/passagem-de-turno/'),
-        ('Rotina dos locais', '/novo/rotas/'), ('Materiais e estoque', '/novo/materiais/')]
+        ('Rotina das operações', '/novo/rotas/'), ('Materiais e estoque', '/novo/materiais/')]
     assert all(x['icone'].startswith('bi-') and x['texto'] for x in d['atalhos'])
     # Os primeiros passos do administrador.
     assert d['administrador'] == {
@@ -328,7 +330,7 @@ def test_o_inicio_de_quem_tem_carteira(app_module):
     assert d['administrador'] is None            # sem os primeiros passos do administrador
     assert d['abrir_chamado'] == '/novo/chamados/novo'
     assert [x['nome'] for x in d['atalhos']] == [
-        'Painel', 'Chamados', 'Passagem de turno', 'Rotina dos locais', 'Materiais e estoque']
+        'Painel', 'Chamados', 'Passagem de turno', 'Rotina das operações', 'Materiais e estoque']
     assert [x['rotulo'] for x in d['numeros']] == [
         'Atrasadas', 'Vencem hoje', 'Cobranças do cliente', 'Chamados em aberto',
         'Visitas a fazer', 'Pedidos de insumo']
@@ -1018,14 +1020,14 @@ def test_cadastrar_e_editar_locais(app_module, auth_client, apagar_locais):
     apagar_locais.extend(['Local da tela nova', 'Local renomeado'])
     enc = _pessoa(app_module, 'enc.local@trino.com', 'encarregado')
     _recusado(auth_client, '/api/v1/admin/contratos', {'name': ''},
-              'Informe o nome do local.', LOCAIS)
+              'Informe o nome da operação.', LOCAIS)
     # O responsável montado à mão (um encarregado): recusa, e o local não nasce.
     _recusado(auth_client, '/api/v1/admin/contratos',
               {'name': 'Pirata', 'responsible_user_id': str(enc)},
               'O responsável precisa ser um gestor ou administrador ativo.', LOCAIS)
     assert fabrica.enviar(auth_client, '/api/v1/admin/contratos', {
         'name': 'Local da tela nova', 'cost_center': 'CC-1'}) == _sucesso(
-        'Local Local da tela nova cadastrado. Agora cadastre a estrutura dele (setores, '
+        'Operação Local da tela nova cadastrada. Agora cadastre a estrutura dela (setores, '
         'ambientes e pontos) e configure a passagem de turno.', LOCAIS)
     with app_module.app.app_context():
         assert Client.query.filter_by(name='Pirata').first() is None
@@ -1035,7 +1037,7 @@ def test_cadastrar_e_editar_locais(app_module, auth_client, apagar_locais):
     # Editar pelo JSON (o estado inativo vai junto com o vínculo do formulário).
     r, j = _envio(auth_client, f'/api/v1/admin/contratos/{cid}', json={
         'name': 'Local renomeado', 'cost_center': '', 'endereco': 'Rua 1'})
-    assert r.status_code == 200 and j == _sucesso('Local Local renomeado atualizado.', LOCAIS)
+    assert r.status_code == 200 and j == _sucesso('Operação Local renomeado atualizada.', LOCAIS)
     with app_module.app.app_context():
         c = db.session.get(Client, cid)
         assert c.name == 'Local renomeado' and not c.is_active and c.endereco == 'Rua 1'
@@ -1043,7 +1045,7 @@ def test_cadastrar_e_editar_locais(app_module, auth_client, apagar_locais):
     # O estado que não existe: recusa, e nada muda (nem o "ativo" do envio).
     _recusado(auth_client, f'/api/v1/admin/contratos/{cid}',
               {'name': 'Local renomeado', 'is_active': '1', 'estado_id': '999'},
-              'Escolha o estado do local.', LOCAIS)
+              'Escolha o estado da operação.', LOCAIS)
     with app_module.app.app_context():
         c = db.session.get(Client, cid)
         assert not c.is_active and c.estado_id is None

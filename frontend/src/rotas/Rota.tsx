@@ -100,6 +100,16 @@ function CamposItem({ item, dados }: { item: ItemDaRota | null; dados: DadosDaRo
   );
 }
 
+/** O que a linha diz sobre HOJE. A frase vem pronta do servidor (a régua do
+ * agendador): "hoje: 07:00, 09:00" só quando a agenda gera tarefa hoje; fora
+ * do dia da rota, no feriado, com a rota desativada ou a área excluída, "não
+ * roda hoje (o motivo) · próxima: …". Sem a frase (resposta antiga), as horas
+ * de hoje ou "não roda hoje" — nunca "hoje: nenhum". */
+function deHoje(it: ItemDaRota): string {
+  if (it.hoje_texto) return it.hoje_texto;
+  return it.hoje.length ? `hoje: ${it.hoje.join(', ')}` : 'não roda hoje';
+}
+
 /** A linha de resumo de uma atividade, como a tela antiga escreve. */
 function resumo(it: ItemDaRota, dias: DadosDaRota['dias']): string {
   const partes: string[] = [];
@@ -111,7 +121,7 @@ function resumo(it: ItemDaRota, dias: DadosDaRota['dias']): string {
   if (it.tempo_previsto_min) partes.push(`· ${it.tempo_previsto_min} min previstos`);
   if (it.dias_semana) partes.push(`· só ${nomesDosDias(it.dias_semana, dias)}`);
   for (const [d, hs] of it.horarios_por_dia) partes.push(`· ${d}: ${hs}`);
-  partes.push(`· hoje: ${it.hoje.length ? it.hoje.join(', ') : 'nenhum'}`);
+  partes.push(`· ${deHoje(it)}`);
   return partes.join(' ');
 }
 
@@ -159,6 +169,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
               <span className="fw-semibold">{it.ponto}</span>
               <span className="small">{it.modelo}</span>
               {!it.ativo && <span className="badge text-bg-secondary">fora da rota</span>}
+              {it.ativo && it.area_ativa === false && <span className="badge text-bg-secondary" data-testid={`area-excluida-${it.id}`}>área excluída: não gera tarefa</span>}
               {it.ativo && it.divergencia && <span className="badge text-bg-warning" data-testid={`divergente-${it.id}`}>Checklist antigo, divergente</span>}
             </div>
             {it.ativo && it.divergencia && (
@@ -187,7 +198,7 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
           </div>
         )) : <p className="small text-muted">Nenhuma atividade ainda.</p>}
         {pode && (!dados.pontos.length || !dados.modelos.length ? (
-          <div className="alert alert-warning small mt-2">Para incluir atividades, o local precisa de {!dados.pontos.length && <Ir href={dados.links.estrutura}>pontos com QR</Ir>}{!dados.pontos.length && !dados.modelos.length && ' e de '}{!dados.modelos.length && <Ir href={`/novo/rotas/locais/${r.local.id}`}>checklist publicado</Ir>}.</div>
+          <div className="alert alert-warning small mt-2">Para incluir atividades, a operação precisa de {!dados.pontos.length && <Ir href={dados.links.estrutura}>pontos com QR</Ir>}{!dados.pontos.length && !dados.modelos.length && ' e de '}{!dados.modelos.length && <Ir href={`/novo/rotas/locais/${r.local.id}`}>checklist publicado</Ir>}.</div>
         ) : (
           <details className="mt-2" open={!dados.itens.length}><summary className="fw-semibold">+ Incluir pontos na rota</summary>
             {/* (A chave: depois de incluir, os pontos marcados voltam a zero.) */}
@@ -211,8 +222,13 @@ export function Rota({ dados }: { dados: DadosDaRota }) {
               </form>
             )}
           </div>
-        )) : <p className="small text-muted">Ninguém escalado: as tarefas aparecem para todo o pessoal do local.</p>}
-        {pode && (
+        )) : <p className="small text-muted">Ninguém escalado: as tarefas aparecem para todo o pessoal da operação.</p>}
+        {/* Sem ninguém para escalar, a tela diz por quê e o que fazer — no
+            lugar de um seletor vazio que só deixa escolher "Escolha". */}
+        {pode && dados.sem_quem_escalar && (
+          <div className="alert alert-warning small mt-2 mb-0" role="alert" data-testid="sem-quem-escalar">{dados.sem_quem_escalar}</div>
+        )}
+        {pode && !dados.sem_quem_escalar && (
           <details className="mt-2"><summary className="fw-semibold">+ Escalar pessoa</summary>
             <form method="post" className="mt-2" onSubmit={submeter(`${base}/escalas`)}>
               <div className="row g-2">

@@ -74,6 +74,39 @@ describe('a rota', () => {
     expect(screen.getByText(/o turno de hoje \(06:00 às 14:00\) já terminou\. A primeira é amanhã, 02\/11, às 07:00\./)).toHaveClass('alert-warning');
   });
 
+  it('a linha só diz "hoje" quando a agenda gera tarefa hoje; fora disso, por que não roda e a próxima', () => {
+    const base = rota().itens[0];
+    abrir(<Rota dados={rota({ itens: [
+      { ...base, roda_hoje: true, hoje_texto: 'hoje: 07:00, 09:00', area_ativa: true },
+      { ...base, id: 10, hoje: [], roda_hoje: false, area_ativa: true,
+        hoje_texto: 'não roda hoje (domingo não é dia desta rota) · próxima: amanhã (02/11) às 07:00' },
+      { ...base, id: 11, hoje: [], roda_hoje: false, area_ativa: false, hoje_texto: 'não roda hoje (a área foi desativada)' },
+      // Resposta antiga, sem a frase: sem hora hoje, nunca "hoje: nenhum".
+      { ...base, id: 12, hoje: [] }] })} />);
+    const linha = (id: number) => document.querySelector(`[data-atividade="${id}"]`) as HTMLElement;
+    expect(linha(9)).toHaveTextContent('sex: 08:00 · hoje: 07:00, 09:00');
+    expect(linha(10)).toHaveTextContent('sex: 08:00 · não roda hoje (domingo não é dia desta rota) · próxima: amanhã (02/11) às 07:00');
+    expect(linha(10)).not.toHaveTextContent('hoje: 07:00');
+    expect(linha(11)).toHaveTextContent('não roda hoje (a área foi desativada)');
+    expect(screen.getByTestId('area-excluida-11')).toHaveTextContent('área excluída: não gera tarefa');
+    expect(screen.queryByTestId('area-excluida-9')).toBeNull();
+    expect(linha(12)).toHaveTextContent('sex: 08:00 · não roda hoje');
+    expect(document.body).not.toHaveTextContent('hoje: nenhum');
+  });
+
+  it('sem ninguém para escalar, diz por quê e o que fazer no lugar do seletor vazio', () => {
+    const frase = 'Não há ninguém disponível para escalar nesta operação: nenhum encarregado, ASG, técnico ou supervisor ativo está ligado a ela. Ligue a pessoa à operação em Pessoas e acessos e volte para escalar.';
+    const { unmount } = abrir(<Rota dados={rota({ pessoas: [], escalas: [], sem_quem_escalar: frase })} />);
+    expect(screen.getByTestId('sem-quem-escalar')).toHaveTextContent(frase);
+    expect(screen.queryByText('+ Escalar pessoa')).toBeNull();
+    expect(screen.getByText('Ninguém escalado: as tarefas aparecem para todo o pessoal da operação.')).toBeInTheDocument();
+    unmount();
+    // Com gente para escalar, o formulário de sempre.
+    abrir(<Rota dados={rota({ sem_quem_escalar: null })} />);
+    expect(screen.getByText('+ Escalar pessoa')).toBeInTheDocument();
+    expect(screen.queryByTestId('sem-quem-escalar')).toBeNull();
+  });
+
   it('inclui vários pontos com o mesmo formulário da tela antiga', async () => {
     abrir(<Rota dados={rota()} />, '/rotas/7');
     await userEvent.click(screen.getByText('+ Incluir pontos na rota'));

@@ -118,7 +118,7 @@ def contexto_inicio():
                         'url': url_for('diario_operacional.index'),
                         'texto': 'O que o turno fez, o que ficou pendente e o que aconteceu.'})
     if _pode_acompanhar():
-        atalhos.append({'nome': 'Rotina dos locais', 'icone': 'bi-signpost-split',
+        atalhos.append({'nome': 'Rotina das operações', 'icone': 'bi-signpost-split',
                         'url': url_for('rotas.inicio'),
                         'texto': 'Rotas e checklists, preventivas, equipe e visitas de cada local.'})
     if ve_painel(current_user):

@@ -12,6 +12,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { enviarBruto, saudar } from '../api';
+import { plural } from '../textos';
 import { Ir, RecadosDoEnvio, enviar, useFormulario, useIr } from '../cadastros/comum';
 import { Recados } from '../passagem/Recados';
 import type {
@@ -31,7 +32,7 @@ export function InicioDaGestao({ dados }: { dados: DadosDoInicio }) {
       <div className="fc-ola">
         <div>
           <h1 className="fc-titulo">{saudar(dados.saudacao, dados.primeiro_nome)}</h1>
-          <p className="fc-sub mb-0">{dados.data} · {dados.perfil}{dados.locais_na_carteira !== null && ` · ${dados.locais_na_carteira} local(is) na sua carteira`}</p>
+          <p className="fc-sub mb-0">{dados.data} · {dados.perfil}{dados.locais_na_carteira !== null && ` · ${plural(dados.locais_na_carteira, 'operação', 'operações')} na sua carteira`}</p>
         </div>
         {dados.abrir_chamado && <Ir className="btn btn-primary fw-bold" href={dados.abrir_chamado}><i className="bi bi-plus-lg" aria-hidden="true"></i> Abrir chamado</Ir>}
       </div>
@@ -89,10 +90,10 @@ export function InicioDaGestao({ dados }: { dados: DadosDoInicio }) {
         <div className="fc-cartao mt-3">
           <h2 className="h6 fw-bold mb-2">Primeiros passos do administrador</h2>
           <ol className="mb-0 small">
-            <li>Cadastre a <Ir href={adm.empresas}>empresa do grupo</Ir> e o <Ir href={adm.clientes}>cliente</Ir> (os 27 <Ir href={adm.estados}>estados</Ir> já estão na lista do local).</li>
-            <li>Cadastre os <Ir href={adm.locais}>locais</Ir> do cliente e, em cada um, a estrutura: setores, ambientes e pontos com QR.</li>
-            <li>Cadastre as <Ir href={adm.pessoas}>pessoas</Ir> e vincule cada uma aos locais dela.</li>
-            <li>Em cada local, configure a passagem de turno — ou use os modelos prontos de limpeza, portaria e manutenção.</li>
+            <li>Cadastre a <Ir href={adm.empresas}>empresa do grupo</Ir> e o <Ir href={adm.clientes}>cliente</Ir> (os 27 <Ir href={adm.estados}>estados</Ir> já estão na lista da operação).</li>
+            <li>Cadastre as <Ir href={adm.locais}>operações</Ir> do cliente e, em cada uma, a estrutura: setores, ambientes e pontos com QR.</li>
+            <li>Cadastre as <Ir href={adm.pessoas}>pessoas</Ir> e vincule cada uma às operações dela.</li>
+            <li>Em cada operação, configure a passagem de turno — ou use os modelos prontos de limpeza, portaria e manutenção.</li>
           </ol>
         </div>
       )}
@@ -146,17 +147,17 @@ export function Avisos({ dados }: { dados: DadosDosAvisos }) {
           )}
           <form method="post" className="d-flex flex-wrap gap-2 align-items-end m-0" onSubmit={mandar(f.ligar)}>
             <div>
-              <label className="form-label small fw-semibold mb-1" htmlFor={`cuida${f.local_id}`}>Quem vai cuidar deste local (e receber os avisos)</label>
+              <label className="form-label small fw-semibold mb-1" htmlFor={`cuida${f.local_id}`}>Quem vai cuidar desta operação (e receber os avisos)</label>
               <select className="form-select form-select-sm" id={`cuida${f.local_id}`} name="user_id" required defaultValue="">
                 <option value="" disabled>Escolha um gestor ou supervisor</option>
                 {(dados.quem_pode_cuidar || []).map((u) => <option value={u.id} key={u.id}>{u.nome} — {u.perfil}</option>)}
               </select>
             </div>
-            <button className="btn btn-sm btn-primary" type="submit" disabled={ocupado} data-testid="ligar-ao-local">Ligar ao local</button>
-            <Ir className="btn btn-sm btn-outline-secondary" href={f.demandas}>Ver as demandas do local</Ir>
+            <button className="btn btn-sm btn-primary" type="submit" disabled={ocupado} data-testid="ligar-ao-local">Ligar à operação</button>
+            <Ir className="btn btn-sm btn-outline-secondary" href={f.demandas}>Ver as demandas da operação</Ir>
             {dados.pessoas && <Ir className="btn btn-sm btn-outline-secondary" href={dados.pessoas}>Abrir Pessoas</Ir>}
           </form>
-          <p className="small text-muted mb-0 mt-2">Este alerta não some com "Marcar todos como lidos": ele sai sozinho quando o local tiver quem receba os avisos.</p>
+          <p className="small text-muted mb-0 mt-2">Este alerta não some com "Marcar todos como lidos": ele sai sozinho quando a operação tiver quem receba os avisos.</p>
         </section>
       ))}
       <div className="fc-cartao p-0">

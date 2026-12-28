@@ -201,7 +201,29 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     from openpyxl import load_workbook
     r = cli.get(url_cli + '/arquivo.xlsx')
     wb = load_workbook(io.BytesIO(r.data))
-    assert wb.sheetnames[:3] == ['Resumo', 'Rotinas por ambiente', 'Chamados']
+    # Os chamados e os elogios têm o resumo numa aba e a lista na outra: os
+    # MESMOS números da tela (a lista sozinha não dizia quantos eram).
+    assert wb.sheetnames == ['Resumo', 'Rotinas por ambiente', 'Resumo dos chamados', 'Chamados',
+                             'Não conformidades', 'Avisos, visitas, cobranças',
+                             'Resumo dos elogios', 'Elogios']
+    resumo = {a: b for a, b in wb['Resumo dos chamados'].iter_rows(min_row=2, max_col=2,
+                                                                  values_only=True)}
+    ch = d['corpo']['chamados']
+    assert (resumo['Abertos no mês'], resumo['Resolvidos no mês']) == (
+        ch['abertos'], ch['resolvidos']) == (1, 1)
+    assert resumo['No prazo (%)'] == 100 and resumo['Em resumo'] == ch['resumo']
+    # Setembro fechou: "no fim do mês", não "até agora".
+    assert resumo['Em aberto no fim do mês'] == 0 and 'Em aberto até agora' not in resumo
+    geral = {a: (b, c) for a, b, c in wb['Resumo'].iter_rows(min_row=2, max_col=3,
+                                                             values_only=True)}
+    assert geral['Mês'] == ('setembro de 2026', 'Mês fechado')
+    assert geral['Cliente'][0] == 'Grupo GL' and geral['Operação'][0] == 'Shopping Centro'
+    # Sem aviso pelo QR no mês: "Sem dados" na célula — não vazia, não zero.
+    assert geral['Avisos pelo QR no prazo'] == ('Sem dados', 'nada a medir')
+    elogios = {a: b for a, b in wb['Resumo dos elogios'].iter_rows(min_row=2, max_col=2,
+                                                                  values_only=True)}
+    assert elogios['Avaliações pelo QR no mês'] == 0
+    assert elogios['Média de estrelas (de 5)'] == 'Sem dados'
     # Recolher tira do portal.
     assert fabrica.frases(fabrica.enviar(coord, api + '/recolher')) == [
         'Relatório recolhido: o cliente deixa de ver até liberar de novo.']
@@ -211,11 +233,16 @@ def test_ciclo_gestao_e_cliente(app_module, cena):
     assert fabrica.ler(cli, '/api/v1/cliente/relatorios') == {'relatorios': []}
 
 
-def test_mes_invalido_vira_o_mes_atual():
-    """Sem mês (ou com um mês errado) os relatórios abrem no mês ATUAL — era
-    o mês passado (teste 360-3)."""
+def test_mes_invalido_e_recusado_e_sem_mes_abre_o_mes_atual():
+    """Sem mês os relatórios abrem no mês ATUAL — era o mês passado (teste
+    360-3). O mês errado é recusado com o motivo e o que fazer: não vira o
+    mês de hoje em silêncio (teste de persona, 27/12/2026)."""
     from facilities.relatorios.cliente import mes_de
-    assert mes_de('abc', hoje=date(2026, 10, 18)) == date(2026, 10, 1)
+    for errado in ('abc', '2026-13', '2026-9-01', '09/2026'):
+        with pytest.raises(tempo.DataInvalida) as recusa:
+            mes_de(errado, hoje=date(2026, 10, 18))
+        assert str(recusa.value) == (f'O mês do relatório “{errado}” não é um mês válido. '
+                                     'Escolha o mês e o ano na lista e tente de novo.')
     assert mes_de('', hoje=date(2026, 10, 18)) == date(2026, 10, 1)
     assert mes_de(None, hoje=date(2027, 1, 1)) == date(2027, 1, 1)
     assert mes_de('2026-07', hoje=date(2026, 10, 18)) == date(2026, 7, 1)

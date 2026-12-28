@@ -55,7 +55,7 @@ function Etiqueta({ e, local, cliente }: { e: EtiquetaDoQr; local: string; clien
           <div className="small text-muted">{e.setor} · {e.ambiente}</div>
           {/* De quem é e onde fica, por extenso — como sai no PDF (teste de estresse). */}
           {cliente && <div className="small"><strong>Cliente:</strong> {cliente}</div>}
-          <div className="small"><strong>Local:</strong> {local}</div>
+          <div className="small"><strong>Operação:</strong> {local}</div>
         </div>
       </div>
       <div className="small text-muted mt-2">Aponte a câmera do celular para o QR.</div>
@@ -82,7 +82,7 @@ export function Etiquetas({ dados: d }: { dados: DadosDasEtiquetas }) {
                 <i className="bi bi-download" aria-hidden="true"></i> Baixar o PDF</a>
               <a className="btn btn-outline-primary fw-bold" href={d.links.abrir} target="_blank" rel="noopener" data-testid="abrir-pdf">
                 <i className="bi bi-box-arrow-up-right" aria-hidden="true"></i> Abrir o PDF em outra aba</a>
-              {d.so_alguns && <Ir className="btn btn-outline-secondary" href={d.links.todas}>Ver todas as etiquetas do local</Ir>}
+              {d.so_alguns && <Ir className="btn btn-outline-secondary" href={d.links.todas}>Ver todas as etiquetas da operação</Ir>}
             </div>
             <p className="small text-muted mt-2 mb-0"><strong>Baixar</strong> salva o arquivo no aparelho (procure em "Downloads" ou "Arquivos") — é o caminho que funciona em todo celular e no aplicativo instalado. <strong>Abrir</strong> mostra o PDF em outra aba, quando o navegador tem leitor de PDF. Se nada acontecer ao tocar em "Abrir", use "Baixar".</p>
           </section>
@@ -97,9 +97,9 @@ export function Etiquetas({ dados: d }: { dados: DadosDasEtiquetas }) {
       ) : (
         <div className="alert alert-warning" role="alert">
           {d.so_alguns
-            ? 'Este ponto não está ativo (ou não é deste local): não há etiqueta para imprimir.'
-            : 'Não há ponto ativo para imprimir. Cadastre os pontos nos ambientes do local.'}
-          {' '}<Ir href={d.links.local}>Abrir a estrutura do local</Ir>
+            ? 'Este ponto não está ativo (ou não é desta operação): não há etiqueta para imprimir.'
+            : 'Não há ponto ativo para imprimir. Cadastre os pontos nos ambientes da operação.'}
+          {' '}<Ir href={d.links.local}>Abrir a estrutura da operação</Ir>
         </div>
       )}
     </div>

@@ -60,8 +60,8 @@ def test_relatorio_nao_conta_o_dia_de_amanha_em_dobro(app_module, rotina_do_mes)
         assert d['andamento']['aderencia'] == {'no_ritmo': 75.0, 'melhor': 97.1}
         frase = corpo_do_relatorio(d, [], None, False)['andamento']['frases'][1]
         assert ('Ainda vão vencer: 1 de hoje, 3 já na agenda dos próximos dias e 57 '
-                'programada(s) até o fim do mês') in frase
-        assert 'Total previsto para o mês: 69 tarefa(s) (8 + 4 + 57)' in frase
+                'programadas até o fim do mês') in frase
+        assert 'Total previsto para o mês: 69 tarefas (8 + 4 + 57)' in frase
 
 
 def test_relatorio_conta_o_dia_de_hoje_que_a_rotina_ainda_nao_gerou(app_module, rotina_do_mes):
@@ -112,7 +112,7 @@ def test_pdf_e_planilha_escrevem_a_mesma_conta_da_tela(app_module, rotina_do_mes
         _gerar(rotina_do_mes['a1'], date(2027, 3, 11))
         d = rel.dados(db.session.get(Client, rotina_do_mes['a1']), MARCO, agora=agora)
         esperado = rel.frases_do_andamento(d['andamento'])[1]
-        assert '3 já na agenda dos próximos dias e 57 programada(s)' in esperado
+        assert '3 já na agenda dos próximos dias e 57 programadas' in esperado
         planilha = load_workbook(io.BytesIO(arquivos.excel(d)))
         celulas = [str(c.value) for ws in planilha for linha in ws.iter_rows() for c in linha
                    if c.value is not None]
@@ -129,7 +129,7 @@ def test_pdf_e_planilha_escrevem_a_mesma_conta_da_tela(app_module, rotina_do_mes
                   'aderencia': {'no_ritmo': 75.0, 'melhor': 97.1},
                   'nota': {'no_ritmo': 75.0, 'melhor': 97.1}}
         frases = rel.frases_do_andamento(antigo)
-        assert '1 de hoje e 60 programada(s) até o fim do mês' in frases[1]
+        assert '1 de hoje e 60 programadas até o fim do mês' in frases[1]
         assert 'Total previsto' not in frases[1]
         assert 'aderência à rota de 75,0%' in frases[2]
 

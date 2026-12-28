@@ -79,8 +79,8 @@ describe('as pessoas', () => {
     expect(screen.getByText('inativo')).toBeInTheDocument();
     expect(screen.getByText('1 local(is) direto(s)')).toBeInTheDocument();
     // Em quais locais a pessoa está, sem abrir o formulário (teste 360).
-    expect(screen.getByText('Locais vinculados: CD 1')).toBeInTheDocument();
-    expect(screen.getByText('Locais vinculados: nenhum marcado')).toBeInTheDocument();
+    expect(screen.getByText('Operações vinculadas: CD 1')).toBeInTheDocument();
+    expect(screen.getByText('Operações vinculadas: nenhuma marcada')).toBeInTheDocument();
     expect(screen.getAllByText(/2 etapas/)).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Desligar a segunda etapa/ })).toHaveLength(1);
     expect(screen.getAllByText('(inativo)', { exact: false }).length).toBeGreaterThan(0);
@@ -376,8 +376,8 @@ describe('os locais', () => {
 
   it('sem cliente, o aviso da antiga; sem local, o cadastro aberto', () => {
     render(<MemoryRouter><Locais dados={{ ...dados, locais: [], clientes: [] }} /></MemoryRouter>);
-    expect(screen.getByText(/Para ligar os locais a um cliente/)).toBeInTheDocument();
-    expect(screen.getByText('Cadastrar local', { selector: 'summary' }).closest('details')).toHaveAttribute('open');
-    expect(screen.getByText('Nenhum local ainda.')).toBeInTheDocument();
+    expect(screen.getByText(/Para ligar as operações a um cliente/)).toBeInTheDocument();
+    expect(screen.getByText('Cadastrar operação', { selector: 'summary' }).closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('Nenhuma operação ainda.')).toBeInTheDocument();
   });
 });

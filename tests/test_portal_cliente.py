@@ -271,7 +271,7 @@ def test_o_local_mostra_indicadores_chamados_e_checklists(app_module, cena, libe
     assert r.status_code == 200
     d, pag = r.get_json(), _corpo(r)
     assert [i['rotulo'] for i in d['indicadores']] == [
-        'Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes', 'Chamados no prazo']
+        'Aderência à rota', 'Avisos pelo QR no prazo', 'Visitas conformes', 'Chamados no prazo']
     assert [ch['titulo'] for ch in d['chamados']] == ['Lâmpada queimada no hall']
     [ex] = d['execucoes']
     assert ex['detalhe'].startswith('Checklist do banheiro · ')
@@ -384,7 +384,7 @@ def test_cobranca_do_comeco_ao_fim(app_module, cena, liberado):
         cid = cob.id
         avisados = {n.user_id for n in Notification.query.filter_by(notification_type='cobranca')}
     assert j['destino'] == f'/novo/cliente/cobrancas/{cid}'
-    assert fabrica.frases(j) == [f'Cobrança CB-{cid:05d} enviada à coordenação do contrato.']
+    assert fabrica.frases(j) == [f'Cobrança CB-{cid:05d} enviada à coordenação da operação.']
     # A coordenação do contrato e o gerente do cliente; ninguém de outro local.
     assert {cena['coord'], cena['ger']} <= avisados
     assert cena['outro'] not in avisados and cena['sup'] not in avisados
@@ -402,7 +402,7 @@ def test_cobranca_do_comeco_ao_fim(app_module, cena, liberado):
     assert enc.get(f'/novo/cobrancas/{cid}').status_code == 200
     assert fabrica.ler(enc, interna)['pode_responder'] is False
     _recusa(enc, responder, {'texto': 'do encarregado'},
-            'Quem responde a cobrança é a coordenação ou a supervisão do local.')
+            'Quem responde a cobrança é a coordenação ou a supervisão da operação.')
     de_fora = fabrica.entrar(app_module, 'coord.hn@trino.com')
     assert de_fora.get(f'/novo/cobrancas/{cid}').status_code == 403
     r = de_fora.get(interna)
@@ -441,7 +441,7 @@ def test_cobranca_do_comeco_ao_fim(app_module, cena, liberado):
     with app_module.app.app_context():
         assert db.session.get(Cobranca, cid).status == 'respondida'
     j = fabrica.enviar(c, reabrir, {'texto': 'Ainda sujo', 'prazo': _data(5)})
-    assert fabrica.frases(j) == ['Cobrança reaberta. A coordenação foi avisada.']
+    assert fabrica.frases(j) == ['Cobrança reaberta. A coordenação da operação foi avisada.']
     with app_module.app.app_context():
         cob = db.session.get(Cobranca, cid)
         assert cob.status == 'aberta' and cob.reaberturas == 1
@@ -465,7 +465,7 @@ def test_cobranca_so_nos_locais_do_cliente(app_module, cena, liberado):
     c = _cliente(app_module)
     _recusa(c, '/api/v1/cliente/cobrancas', {'client_id': hn_id, 'titulo': 'Invasão',
                                              'texto': 'x', 'prazo': _data(3)},
-            'Escolha um dos seus locais.')
+            'Escolha uma das suas operações.')
     _recusa(c, '/api/v1/cliente/cobrancas', {'client_id': cena['local'], 'titulo': '',
                                              'texto': 'x', 'prazo': _data(3)},
             'Diga em poucas palavras o que está cobrando.')

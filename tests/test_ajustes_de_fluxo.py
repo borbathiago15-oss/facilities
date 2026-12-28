@@ -323,7 +323,8 @@ def test_tela_da_gestao_mostra_o_que_mudou(app_module, cena):  # noqa: F811
     # de mês fechado, para quem gere).
     tela = ler(gestao, url)
     assert tela['pode_gerir'] and tela['mes_fechado'] and tela['liberado_em']
-    assert ['Chamados no prazo', '100.0', '0.0'] in tela['mudou']
+    # O número como o resto da tela escreve: com vírgula decimal.
+    assert ['Chamados no prazo', '100,0', '0,0'] in tela['mudou']
 
 
 # ── 6. Tarefa perdida no sino ─────────────────────────────────────────────
@@ -343,7 +344,7 @@ def test_tarefas_perdidas_vao_para_o_sino_agrupadas(app_module, rota_do_dia):
         do_sup = Notification.query.filter_by(user_id=rota_do_dia['sup'],
                                               notification_type='tarefa_perdida').all()
         assert len(da_ana) == 1 and len(do_sup) == 1
-        assert '3 tarefa(s) não feita(s)' in da_ana[0].title
+        assert '3 tarefas não feitas' in da_ana[0].title
         assert 'Ana Fluxo' in do_sup[0].message and '/dia?data=2026-11-03' in do_sup[0].link
 
 

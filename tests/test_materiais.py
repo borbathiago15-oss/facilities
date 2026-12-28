@@ -121,7 +121,7 @@ def test_saldo_negativo_so_com_o_gestor_do_contrato(app_module, cena):
         with pytest.raises(RegraDoMaterial, match='Saldo insuficiente: há 2 L') as e:
             mat.consumir(_u(cena['ana']), _loc(cena['local']), dados)
         assert e.value.codigo == 409
-        with pytest.raises(RegraDoMaterial, match='gestor do contrato') as e:
+        with pytest.raises(RegraDoMaterial, match='gestão da operação') as e:
             mat.consumir(_u(cena['sup']), _loc(cena['local']),
                          dict(dados, autorizar_negativo='1', motivo='urgência'))
         assert e.value.codigo == 403
@@ -234,7 +234,7 @@ def test_consumo_na_ordem_de_servico(app_module, cena):
         db.session.commit()
         assert [c.movimento.quantidade for c in mat.consumos_do_chamado(ch.id)] == \
             [Decimal('-2.000')]
-        with pytest.raises(RegraDoMaterial, match='deste local'):
+        with pytest.raises(RegraDoMaterial, match='desta operação'):
             mat.consumir(_u(cena['coord']), _loc(cena['hosp']),
                          {'material_id': str(cena['det']), 'quantidade': '1',
                           'chamado_id': str(ch.id)})
@@ -335,7 +335,8 @@ def test_app_consumo_e_pedido_com_foto(app_module, cena):
     corpo = fabrica.enviar(ana, '/api/v1/campo/materiais/pedido', {
         'client_id': cena['local'], 'texto': 'saco de lixo 100 L',
         'foto': (io.BytesIO(_png()), 'falta.png')}, content_type='multipart/form-data')
-    assert fabrica.frases(corpo) == ['Pedido enviado ao gestor do contrato.']
+    assert fabrica.frases(corpo) == ['Pedido enviado à gestão da operação. '
+                                     'Prazo para a resposta: 48 h.']
     assert corpo['destino'] == '/novo/app/materiais'
     with app_module.app.app_context():
         from facilities.materiais import servico as mat

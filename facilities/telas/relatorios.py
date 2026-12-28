@@ -390,7 +390,9 @@ def api_relatorios_sla():
             'categorias': [dict(_conta_do_sla(cat), tipo=cat['tipo'], rotulo=cat['rotulo'],
                                 sla=prazo(cat['sla_min'], cat['origem'])['prazo'],
                                 origem=prazo(cat['sla_min'], cat['origem'])['origem'],
-                                sem_prazo=prazo(cat['sla_min'], cat['origem'])['sem_prazo'])
+                                # A conta 'sem_prazo' da categoria é um NÚMERO: a marca de
+                                # "esta categoria não tem SLA" vai com outro nome.
+                                sla_sem_prazo=prazo(cat['sla_min'], cat['origem'])['sem_prazo'])
                            for cat in cli['categorias']],
             # O SLA de cada categoria para o cliente (todas, com ou sem aviso).
             'sla': [dict(tipo=x['tipo'], rotulo=x['rotulo'],
@@ -435,8 +437,10 @@ def _atraso_do_local(conta, lid):
                              if conta['paradas'] and _pode_acompanhar() else None))
 
 
-def _ponto_da_tendencia(v):
-    return {'valor': v, 'texto': numero(v, 1)}
+def _ponto_da_tendencia(v, sufixo=''):
+    """Um pedaço da série: o número e o texto dele, com a mesma unidade do
+    valor do período ("50,0%"); sem dado, ``None`` e "Sem dados"."""
+    return {'valor': v, 'texto': numero(v, 1, sufixo)}
 
 
 def _tendencia(t, indicadores):
@@ -450,10 +454,10 @@ def _tendencia(t, indicadores):
     rotulos = dict({'nota': 'Nota média'}, **indicadores)
     curto = '%d/%m'
 
-    def balde(x):
+    def balde(x, sufixo):
         rotulo = (x['de'].strftime(curto) if x['de'] == x['ate']
                   else f"{x['de'].strftime(curto)} a {x['ate'].strftime(curto)}")
-        return dict(_ponto_da_tendencia(x['valor']), rotulo=rotulo)
+        return dict(_ponto_da_tendencia(x['valor'], sufixo), rotulo=rotulo)
 
     def item(chave, i):
         sufixo = '' if chave == 'nota' else '%'
@@ -461,9 +465,11 @@ def _tendencia(t, indicadores):
                                                                'pontos percentuais')
         v = i['variacao']
         if v is None:
-            falta = ('os dois períodos' if i['atual'] is None and i['anterior'] is None
-                     else 'este período' if i['atual'] is None else 'o período anterior')
-            variacao = f'{textos.SEM_DADOS} para comparar: {falta} não tem número.'
+            falta = ('os dois períodos não têm número'
+                     if i['atual'] is None and i['anterior'] is None
+                     else 'este período não tem número' if i['atual'] is None
+                     else 'o período anterior não tem número')
+            variacao = f'{textos.SEM_DADOS} para comparar: {falta}.'
         elif v == 0:
             variacao = 'Igual ao período anterior.'
         else:
@@ -474,7 +480,7 @@ def _tendencia(t, indicadores):
                 'anterior': numero(i['anterior'], 1, sufixo if i['anterior'] is not None else ''),
                 'tem_atual': i['atual'] is not None, 'tem_anterior': i['anterior'] is not None,
                 'variacao': variacao, 'sentido': i['sentido'],
-                'serie': [balde(x) for x in i['serie']]}
+                'serie': [balde(x, sufixo) for x in i['serie']]}
     ant = t['anterior']
     return {'passo': pns.PASSOS[t['passo']],
             'anterior': f"{ant['de'].strftime('%d/%m/%Y')} a {ant['ate'].strftime('%d/%m/%Y')}",

@@ -106,7 +106,10 @@ def mais(app_module, cena, liberado):  # noqa: F811
         hosp = fabrica.local('Hospital Norte')
         hosp.contratante_id = hn.id
         cli_hn = fabrica.cliente(app_module, 'cliente@hn.com', hn.id)
-        ch_hn = chs.abrir(db.session.get(User, cena['outro']), hosp.id, 'Segredo do HN')
+        # O Hospital Norte não tem ninguém na rota nem encarregado: o chamado
+        # aberto à mão espera na fila que quem abre escolhe (não atribuído).
+        ch_hn = chs.abrir(db.session.get(User, cena['outro']), hosp.id, 'Segredo do HN',
+                          fila='manutencao')
         db.session.flush()
         cob_hn = portal.abrir(db.session.get(User, cli_hn), {
             'client_id': str(hosp.id), 'titulo': 'Segredo do HN', 'texto': 'x',
@@ -118,12 +121,45 @@ def mais(app_module, cena, liberado):  # noqa: F811
     return cena
 
 
+# Responsável, previsão e próximo passo (``facilities.responsavel``): toda
+# cobrança e todo chamado em aberto mostram os três. O cliente vê a função
+# ("Equipe da operação"), nunca o nome de quem é da equipe.
+EQUIPE = 'Equipe da operação'
+DATA_ERRADA = ('A data inicial “xpto” não é uma data válida. Escolha a data no calendário '
+               '(dia, mês e ano) e tente de novo.')
+
+
+def _resolve(nome=EQUIPE, rotulo=EQUIPE, papel='encarregado', regra='encarregado da operação',
+             pessoa=None):
+    """Quem resolve, como a tela recebe (``responsavel.exibir``)."""
+    return {'id': pessoa, 'nome': nome, 'papel': papel, 'regra': regra, 'rotulo': rotulo,
+            'atribuido': True, 'motivo': None, 'acao': None, 'acompanha': None}
+
+
+def _ja_foi(texto):
+    """A "previsão" do que já aconteceu (respondida, resolvido): só o texto."""
+    return {'quando': None, 'texto': texto, 'tem': True, 'vencida': False, 'motivo': None,
+            'acao': None}
+
+
+def _vidros_respondida():
+    return _ja_foi(f'Respondida em {_br(_data(0))} (o prazo era {_br(_data(3))})')
+
+
+def _acompanha_vidros():
+    """A cobrança respondida, para o cliente: falta ele confirmar ou reabrir."""
+    return {'responsavel': _resolve(), 'previsao': _vidros_respondida(),
+            'proximo_passo': 'Leia a resposta e confirme que ficou bom, ou reabra com uma '
+                             'data nova.'}
+
+
 def _vidros(m):
     """A cobrança respondida do ``mais``, como o cliente a vê nas listas."""
     cid = m['cobranca']
     return {'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Vidros', 'local': 'Shopping Centro',
             'prazo': _br(_data(3)),
             'situacao': {'classe': 'text-bg-primary', 'texto': 'Respondida — confirme ou reabra'},
+            'acompanhamento': _acompanha_vidros(),
             'url': f'/novo/cliente/cobrancas/{cid}'}
 
 
@@ -257,7 +293,7 @@ def test_o_eu_da_casca_do_cliente(app_module, mais):
     d = _cliente(app_module).get('/api/v1/eu').get_json()
     assert d['cliente'] is True and d['links']['inicio'] == '/novo/cliente/'
     itens = [(i['rotulo'], i['url']) for g in d['menu'] for i in g['itens']]
-    assert itens == [('Seus locais', '/novo/cliente/'),
+    assert itens == [('Suas operações', '/novo/cliente/'),
                      ('Cobranças', '/novo/cliente/cobrancas'),
                      ('Relatórios', '/novo/cliente/relatorios')]
     assert 'Chamados' not in [rotulo for rotulo, _ in itens]
@@ -324,15 +360,20 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
     # período ainda aberto, não dão nota (nem "100,0 · Boa", nem "0,0 ·
     # Crítica"): o portal diz que a base é pequena, com o que há.
     pequena = {'situacao': 'base_insuficiente', 'texto': 'sem nota ainda: base pequena',
-               'detalhe': 'Só 2 itens apurados no período (ocorrências no prazo: 1 de 1; '
+               'detalhe': 'Só 2 itens apurados no período (avisos pelo QR no prazo: 1 de 1; '
                           'chamados no prazo: 1 de 1). A nota aparece com pelo menos 5 '
                           'itens apurados ou quando o período fechar: com tão pouco, um '
                           'item só decidiria a nota.'}
-    nada = {'situacao': 'sem_movimento', 'texto': 'sem movimento no período', 'detalhe': ''}
+    # Sem nada no período é "Sem dados" (ausência não é nota zero), com o porquê.
+    nada = {'situacao': 'sem_movimento', 'texto': 'Sem dados: sem movimento no período',
+            'detalhe': 'Nada para medir no período: nenhuma tarefa da rota, aviso pelo QR, '
+                       'visita ou chamado. A nota aparece quando houver o que medir.'}
+    # A data errada é recusada com o motivo: não vira os últimos 30 dias.
+    r = c.get('/api/v1/cliente/?de=xpto')
+    assert r.status_code == 400 and r.get_json() == {'error': DATA_ERRADA}
     for busca, (de, ate), sem_nota in (
             ('', padrao, pequena),
-            ('?de=2026-01-01&ate=2026-01-31', ('2026-01-01', '2026-01-31'), nada),
-            ('?de=xpto', padrao, pequena)):
+            ('?de=2026-01-01&ate=2026-01-31', ('2026-01-01', '2026-01-31'), nada)):
         r = c.get('/api/v1/cliente/' + busca)
         _sem_nada_da_equipe(_corpo(r))
         assert r.get_json() == {
@@ -341,6 +382,8 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
             'cobrancas': [_vidros(mais)],
             # Só os locais do cliente; sem movimento no período, sem nota.
             'linhas': [{'id': a, 'nome': 'Shopping Centro', 'nota': None, 'abertos': 0,
+                        # A operação de teste viria com o selo (esta não é).
+                        'de_teste': None,
                         # Os avisos do público pelo QR em aberto no local.
                         'avisos_qr': 0,
                         # Atrasados agora: os chamados e as cobranças do
@@ -359,6 +402,16 @@ def test_o_inicio_traz_os_locais_a_nota_e_as_cobrancas(app_module, mais):
         db.session.commit()
     [linha] = fabrica.ler(c, '/api/v1/cliente/')['linhas']
     assert linha['abertos'] == 1
+    # A operação de teste continua na tela do cliente dela, com o selo.
+    with app_module.app.app_context():
+        fabrica.local().de_teste = True
+        db.session.commit()
+    [linha] = fabrica.ler(c, '/api/v1/cliente/')['linhas']
+    assert linha['de_teste'] == 'Teste — fora dos indicadores'
+    assert fabrica.ler(c, f'/api/v1/cliente/locais/{a}')['de_teste'] == linha['de_teste']
+    with app_module.app.app_context():
+        fabrica.local().de_teste = False
+        db.session.commit()
     # A cobrança encerrada sai do início.
     fabrica.enviar(c, f"/api/v1/cliente/cobrancas/{mais['cobranca']}/confirmar")
     assert fabrica.ler(c, '/api/v1/cliente/')['cobrancas'] == []
@@ -370,6 +423,7 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     from facilities.rotas.models import Execucao
     c = _cliente(app_module)
     a, ch, ex, foto = mais['local'], mais['chamado'], mais['execucao'], mais['foto_checklist']
+    foto_do_chamado = mais['foto']
     with app_module.app.app_context():
         resolvido = tempo.fmt(db.session.get(Chamado, ch).resolvido_em, '%d/%m %H:%M')
         concluida = tempo.fmt(db.session.get(Execucao, ex).concluida_em)
@@ -377,21 +431,37 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     _sem_nada_da_equipe(_corpo(r))
     d = r.get_json()
     assert d['local'] == {'id': a, 'nome': 'Shopping Centro'}
+    # Cliente › Contrato › Operação: cada nível com o nome dele (o contrato
+    # único tem o nome do cliente e não se repete).
+    assert d['cabecalho'] == [['Cliente:', 'Grupo GL'], ['Operação:', 'Shopping Centro']]
+    assert d['de_teste'] is None
     assert (d['de'], d['ate']) == (_data(-29), _data(0))
+    assert (d['de_br'], d['ate_br']) == (_br(_data(-29)), _br(_data(0)))
+    # A data errada é recusada com o motivo: não vira os últimos 30 dias.
+    r = c.get(f'/api/v1/cliente/locais/{a}?de=xpto')
+    assert r.status_code == 400 and r.get_json() == {'error': DATA_ERRADA}
     # Teste de estresse 2: com 2 itens apurados e o período em aberto, sem nota.
     assert d['nota'] is None and d['sem_nota']['situacao'] == 'base_insuficiente'
     assert [(i['chave'], i['rotulo'], i['pct'], i['base']) for i in d['indicadores']] == [
-        ('aderencia', 'Aderência à rota', '—', 'sem movimento'),
+        # Sem tarefa da rota nem visita no período: "Sem dados" (não zero).
+        ('aderencia', 'Aderência à rota', 'Sem dados', 'nada a medir'),
         # O aviso do público do período: o cliente não definiu prazo, vale o SLA
         # padrão da categoria (teste de estresse) — resolvido dentro dele.
-        ('ocorrencias', 'Ocorrências no prazo', '100,0%', '1 de 1'),
-        ('visitas', 'Visitas conformes', '—', 'sem movimento'),
+        ('ocorrencias', 'Avisos pelo QR no prazo', '100,0%', '1 de 1'),
+        ('visitas', 'Visitas conformes', 'Sem dados', 'nada a medir'),
         ('chamados', 'Chamados no prazo', '100,0%', '1 de 1')]
     assert d['chamados'] == [{
         'id': ch, 'numero': f'OS-{ch:05d}', 'titulo': 'Lâmpada queimada no hall',
         'situacao': 'Resolvido — aguardando confirmação', 'atrasado': False,
         'fotos': 1,                                   # só a foto: o PDF não conta
+        # A evidência à vista do cliente: as MESMAS fotos da contagem, pelo
+        # endereço do portal que já existe (o PDF de orçamento não vem).
+        'fotos_lista': [{'id': foto_do_chamado, 'url': f'/cliente/fotos/chamado/{foto_do_chamado}',
+                         'alt': 'Foto do serviço feito', 'legenda': 'Depois'}],
+        # Resolvido: não há o que acompanhar (o "quando" já diz).
+        'acompanhamento': None,
         'quando': f'resolvido {resolvido}', 'url': f'/novo/cliente/chamados/{ch}'}]
+    assert c.get(d['chamados'][0]['fotos_lista'][0]['url']).mimetype == 'image/png'
     assert d['execucoes'] == [{
         'id': ex, 'onde': 'Banheiro masculino 2º andar · Porta do banheiro',
         # R5: a função, não o nome.
@@ -404,6 +474,37 @@ def test_o_local_traz_indicadores_chamados_e_checklists(app_module, mais):
     assert c.get(d['execucoes'][0]['fotos'][0]['url']).status_code == 200
     assert d['links'] == {'inicio': '/novo/cliente/',
                           'cobrar': f'/novo/cliente/cobrancas?local={a}'}
+    # O chamado EM ABERTO mostra quem resolve (a função, sem o nome), para
+    # quando e o que acontece agora.
+    from app import User
+    from facilities.chamados import servico as chs
+    with app_module.app.app_context():
+        novo = chs.abrir(db.session.get(User, mais['coord']), a, 'Torneira pingando')
+        db.session.commit()
+        nid, prazo = novo.id, novo.prazo
+        assert novo.responsavel_id == mais['enc'] and prazo is not None
+    r = c.get(f'/api/v1/cliente/locais/{a}')
+    _sem_nada_da_equipe(_corpo(r))
+    [aberto] = [x for x in r.get_json()['chamados'] if x['id'] == nid]
+    assert aberto['quando'] == 'prazo ' + tempo.fmt(prazo, '%d/%m %H:%M')
+    assert aberto['fotos'] == 0 and aberto['fotos_lista'] == []
+    acomp = aberto['acompanhamento']
+    assert acomp['responsavel'] == _resolve(papel='atribuido', regra=None)
+    assert acomp['previsao']['tem'] is True and acomp['previsao']['vencida'] is False
+    assert acomp['previsao']['texto'] and acomp['previsao']['motivo'] is None
+    assert acomp['proximo_passo'] == 'A equipe vai atender o chamado.'
+    # Sem prazo combinado, a tela diz isso, o motivo e o que o cliente pode fazer.
+    with app_module.app.app_context():
+        db.session.get(Chamado, nid).prazo = None
+        db.session.commit()
+    [aberto] = [x for x in fabrica.ler(c, f'/api/v1/cliente/locais/{a}')['chamados']
+                if x['id'] == nid]
+    assert aberto['quando'] == 'sem prazo combinado'
+    assert aberto['acompanhamento']['previsao'] == {
+        'quando': None, 'texto': 'Sem previsão', 'tem': False, 'vencida': False,
+        'motivo': 'este chamado não tem prazo combinado',
+        'acao': 'Se precisar de uma data, abra uma cobrança com o prazo que você quer.'}
+    assert fabrica.ler(c, f'/api/v1/cliente/chamados/{nid}')['prazo'] == 'Sem prazo combinado'
 
 
 def test_o_chamado_traz_so_o_que_o_cliente_pode_ver(app_module, mais):
@@ -424,6 +525,11 @@ def test_o_chamado_traz_so_o_que_o_cliente_pode_ver(app_module, mais):
         'situacao': 'Resolvido — aguardando confirmação', 'categoria': 'Outro', 'onde': 'Hall',
         'aberto_em': aberto, 'prazo': prazo, 'aguardando': False, 'resolvido_em': resolvido,
         'solucao': 'Lâmpada trocada',
+        # Quem resolveu (a função, sem o nome), quando e o que falta.
+        'acompanhamento': {
+            'responsavel': _resolve(papel='atribuido', regra=None),
+            'previsao': _ja_foi(f'Resolvido em {resolvido}'),
+            'proximo_passo': 'A equipe resolveu; quem abriu o chamado confirma se ficou bom.'},
         # Só a foto (o PDF anexado é o orçamento).
         'fotos': [{'id': foto, 'url': f'/cliente/fotos/chamado/{foto}',
                    'alt': 'Foto do serviço feito', 'legenda': 'Depois'}],
@@ -455,25 +561,48 @@ def test_o_relatorio_liberado_e_so_o_corpo_do_cliente(app_module, mais):
     assert d['links'] == {'inicio': '/novo/cliente/relatorios', 'pdf': pdf,
                           'xlsx': f'/cliente/relatorios/{a}/{mes}/arquivo.xlsx'}
     corpo = d['corpo']
-    assert set(corpo) == {'nota', 'sem_nota', 'variacao', 'indicadores', 'rotinas',
+    assert set(corpo) == {'nota', 'sem_nota', 'variacao', 'variacao_sentido', 'cabecalho',
+                          'periodo', 'de_teste', 'indicadores', 'rotinas',
                           'rotinas_em_aberto', 'rotinas_nota', 'rotinas_colunas', 'andamento',
-                          'chamados', 'ncs',
-                          'ocorrencias', 'visitas', 'cobrancas', 'elogios', 'fotos'}
-    # Mês fechado e sem nada: "sem movimento no mês", sem projeção.
-    assert corpo['sem_nota'] == {'situacao': 'sem_movimento', 'texto': 'sem movimento no mês',
-                                 'detalhe': ''}
+                          'chamados', 'ncs', 'ocorrencias', 'visitas', 'cobrancas',
+                          'linhas_do_mes', 'elogios', 'fotos', 'fotos_total'}
+    # Mês fechado e sem nada: "Sem dados" (não nota zero), com o porquê; sem
+    # projeção.
+    assert corpo['sem_nota'] == {
+        'situacao': 'sem_movimento', 'texto': 'Sem dados: sem movimento no mês',
+        'detalhe': 'Nada para medir no mês: nenhuma tarefa da rota, aviso pelo QR, visita ou '
+                   'chamado. A nota aparece quando houver o que medir.'}
     assert corpo['andamento'] is None and corpo['rotinas_em_aberto'] is False
+    # O relatório só é liberado com o mês fechado, e é isso que o cliente lê.
+    fim = date.fromisoformat(_data(0)).replace(day=1) - timedelta(days=1)
+    assert corpo['periodo'] == {
+        'situacao': 'fechado', 'rotulo': 'Mês fechado',
+        'texto': f'Mês fechado: de {passado:%d/%m} a {fim:%d/%m/%Y}.'}
+    assert corpo['cabecalho'] == [['Cliente:', 'Grupo GL'], ['Operação:', 'Shopping Centro']]
+    assert corpo['de_teste'] is None
     # O mês passado não teve movimento (a cena é toda de hoje); o relatório
     # com números está em ``tests/test_relatorio_cliente.py``.
-    assert corpo['nota'] is None and corpo['variacao'] == 'sem comparação com o mês anterior'
+    assert corpo['nota'] is None and corpo['variacao_sentido'] is None
+    assert corpo['variacao'] == ('Variação sobre o mês anterior: Sem dados (falta a nota de um '
+                                 'dos dois meses para comparar).')
     assert [(i['rotulo'], i['pct'], i['base']) for i in corpo['indicadores']] == [
-        (rotulo, '—', 'sem movimento') for rotulo in (
-            'Aderência à rota', 'Ocorrências no prazo', 'Visitas conformes', 'Chamados no prazo')]
+        (rotulo, 'Sem dados', 'nada a medir') for rotulo in (
+            'Aderência à rota', 'Avisos pelo QR no prazo', 'Visitas conformes',
+            'Chamados no prazo')]
     assert corpo['rotinas'] == [] and corpo['fotos'] == [] and corpo['chamados']['lista'] == []
+    assert corpo['fotos_total'] == 0
+    assert corpo['linhas_do_mes'] == [
+        ['Avisos pelo QR', 'Nenhum aviso recebido no mês.'],
+        ['Visitas de supervisão', 'Nenhuma visita prevista no mês.'],
+        ['Cobranças do cliente', 'Nenhuma cobrança aberta no mês.']]
+    # Sem avaliação nenhuma, a média é "Sem dados" — nunca 0,0.
     assert corpo['elogios'] == {
-        'total': 0, 'media': '—', 'comentarios': [],
+        'total': 0, 'media': 'Sem dados', 'comentarios': [],
+        'resumo': 'Média de estrelas: Sem dados — nenhuma avaliação pelo QR no mês.',
         # Os pedidos de limpeza do QR público (teste 360-2).
-        'pedidos_limpeza': {'total': 0, 'concluidos': 0, 'abertos': 0, 'tempo_medio': '—'}}
+        'pedidos_limpeza': {'total': 0, 'concluidos': 0, 'abertos': 0,
+                            'tempo_medio': 'Sem dados'},
+        'pedidos_limpeza_resumo': None}
     # O PDF e o Excel continuam servidos pelo servidor.
     assert c.get(pdf).mimetype == 'application/pdf'
     # Congelado: o recado que a gestão muda depois não chega ao cliente.
@@ -497,6 +626,8 @@ def test_as_cobrancas_trazem_a_lista_e_o_que_o_formulario_precisa(app_module, ma
             # Só os locais do cliente, para escolher.
             'locais': [{'id': a, 'nome': 'Shopping Centro'}],
             'cobrancas': [_vidros(mais)],
+            # Com cobrança na lista não há "por que está vazia".
+            'vazio': None,
             # A primeira data que dá para pedir: 24 h à frente.
             'minimo': _data(1), 'minimo_br': _br(_data(1)),
             'local_escolhido': escolhido,
@@ -505,6 +636,18 @@ def test_as_cobrancas_trazem_a_lista_e_o_que_o_formulario_precisa(app_module, ma
             'abas': {'cobrancas': '/novo/cliente/cobrancas',
                      'qr': '/novo/cliente/cobrancas?aba=qr'},
         }, busca
+
+
+def test_a_lista_vazia_do_cliente_diz_por_que_e_o_que_fazer(app_module):
+    """Sem cobrança, a tela não fica só no "nenhuma": diz o motivo e a ação —
+    e o botão é chamado pelo nome que ele tem na tela ("Abrir uma cobrança")."""
+    from facilities.portal import servico
+    assert servico.lista_vazia_do_cliente([object()]) == {
+        'motivo': 'Você ainda não abriu nenhuma cobrança.',
+        'acao': 'Use "Abrir uma cobrança" para pedir algo à equipe com a data em que quer a resposta.'}
+    assert servico.lista_vazia_do_cliente([]) == {
+        'motivo': 'Sua conta ainda não está ligada a nenhuma operação.',
+        'acao': 'Fale com a equipe da Trino para ligar a sua conta às operações do seu contrato.'}
 
 
 def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
@@ -519,25 +662,55 @@ def test_os_avisos_pelo_qr_do_cliente(app_module, mais):
     # ficou com a tarefa.
     aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
              'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida', 'quando': quando,
-             'resolvido': resolvido, 'resolucao': 'Desentupida'}
+             'resolvido': resolvido, 'resolucao': 'Desentupida',
+             # Já resolvido: nada a acompanhar. O público não mandou foto.
+             'acompanhamento': None, 'tem_foto': False}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
-                 ('resolvida', 'Resolvida'), ('legado', 'Legado (encerrado sem atendimento)'))
-    for busca, situacao, avisos in (
-            ('?aba=qr', '', [aviso]),
-            ('?aba=qr&situacao=resolvida', 'resolvida', [aviso]),
-            ('?aba=qr&situacao=aberta', 'aberta', []),
-            ('?aba=qr&situacao=xpto', '', [aviso])):         # filtro que não existe: todos
+                 ('resolvida', 'Resolvida'),
+                 ('nao_realizada', 'Não será realizado neste momento'),
+                 ('legado', 'Legado (encerrado sem atendimento)'))
+    # A lista vazia diz por quê e o que fazer.
+    nenhum_recebido = {'motivo': 'Nenhum aviso pelo QR na situação "Recebida".',
+                       'acao': 'Escolha "Todos" para ver os avisos das outras situações.'}
+    for busca, situacao, avisos, vazio in (
+            ('?aba=qr', '', [aviso], None),
+            ('?aba=qr&situacao=resolvida', 'resolvida', [aviso], None),
+            ('?aba=qr&situacao=aberta', 'aberta', [], nenhum_recebido),
+            ('?aba=qr&situacao=xpto', '', [aviso], None)):   # filtro que não existe: todos
         r = c.get('/api/v1/cliente/cobrancas' + busca)
         corpo = _corpo(r)
-        assert 'Carla Coordenadora' not in corpo and 'responsavel' not in corpo
+        assert 'Carla Coordenadora' not in corpo and 'Eva Encarregada' not in corpo
         assert r.get_json() == {
-            'aba': 'qr', 'situacao': situacao, 'avisos': avisos,
+            'aba': 'qr', 'situacao': situacao, 'avisos': avisos, 'vazio': vazio,
             'filtros': [[rotulo, '/novo/cliente/cobrancas?aba=qr'
                          + (f'&situacao={k}' if k else ''), k == situacao]
                         for k, rotulo in situacoes],
             'abas': {'cobrancas': '/novo/cliente/cobrancas',
                      'qr': '/novo/cliente/cobrancas?aba=qr'},
         }, busca
+    # O aviso EM ABERTO, com foto: o cliente vê quem resolve (a função, sem o
+    # nome), para quando e o próximo passo; sabe que veio foto, e não recebe
+    # o endereço dela (a foto do aviso é servida só à equipe da carteira).
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import ocorrencias
+    from tests.test_rotas_servico import Arquivo
+    with app_module.app.app_context():
+        novo = ocorrencias.abrir(db.session.get(PontoInspecao, mais['ponto']), 'lixo', None,
+                                 Arquivo())
+        db.session.commit()
+        nid, prazo = novo.id, novo.prazo
+        assert novo.foto_key and prazo is not None
+    r = c.get('/api/v1/cliente/cobrancas?aba=qr&situacao=aberta')
+    _sem_nada_da_equipe(_corpo(r))
+    [aberto] = r.get_json()['avisos']
+    assert (aberto['id'], aberto['tem_foto']) == (nid, True) and 'foto' not in aberto
+    assert aberto['resolvido'] is None and 'responsavel' not in aberto
+    acomp = aberto['acompanhamento']
+    assert acomp['responsavel']['nome'] == acomp['responsavel']['rotulo'] == EQUIPE
+    assert acomp['responsavel']['id'] is None and acomp['responsavel']['atribuido'] is True
+    assert acomp['previsao']['tem'] is True and acomp['previsao']['texto']
+    assert acomp['proximo_passo'] == 'A equipe vai ao ponto resolver.'
+    assert c.get(f'/rotas/ocorrencias/{nid}/foto').status_code == 403
 
 
 def test_a_cobranca_traz_a_trilha_com_coordenacao(app_module, mais):
@@ -555,6 +728,8 @@ def test_a_cobranca_traz_a_trilha_com_coordenacao(app_module, mais):
         'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Vidros', 'local': 'Shopping Centro',
         'situacao': {'classe': 'text-bg-primary', 'texto': 'Respondida — confirme ou reabra'},
         'prazo': prazo, 'respondida': True, 'aberta': False,
+        # Respondida: há quem responda, e falta o cliente confirmar ou reabrir.
+        'sem_quem_responda': False, 'acompanhamento': _acompanha_vidros(),
         'minimo': _data(1), 'minimo_br': _br(_data(1)),
         'eventos': [
             # O cliente pelo nome; quem é da equipe, "Coordenação".
@@ -580,7 +755,7 @@ def test_abrir_cobranca(app_module, mais):
             ({**base, 'titulo': '', 'prazo': _data(3)},
              'Diga em poucas palavras o que está cobrando.'),
             ({**base, 'client_id': str(mais['hosp']), 'prazo': _data(3)},
-             'Escolha um dos seus locais.')):
+             'Escolha uma das suas operações.')):
         _recusa(c, '/api/v1/cliente/cobrancas', dados, frase, '/novo/cliente/cobrancas')
     # O envio do formulário antigo não existe mais: nada é aberto por ele.
     r = c.post('/cliente/cobrancas', data={**base, 'prazo': _data(3)})
@@ -599,7 +774,7 @@ def test_abrir_cobranca(app_module, mais):
         assert [e.tipo for e in cob.eventos] == ['aberta']
         assert Cobranca.query.count() == antes + 1
     assert j == {'recados': [{'tipo': 'success', 'texto':
-                              f'Cobrança CB-{n:05d} enviada à coordenação do contrato.'}],
+                              f'Cobrança CB-{n:05d} enviada à coordenação da operação.'}],
                  'destino': f'/novo/cliente/cobrancas/{n}'}
 
 
@@ -639,7 +814,7 @@ def test_confirmar_e_reabrir(app_module, mais):
         assert cob.status == 'respondida' and not cob.reaberturas
     assert fabrica.enviar(c, api + '/reabrir', {'texto': 'Ainda sujo', 'prazo': _data(5)}) == {
         'recados': [{'tipo': 'success',
-                     'texto': 'Cobrança reaberta. A coordenação foi avisada.'}],
+                     'texto': 'Cobrança reaberta. A coordenação da operação foi avisada.'}],
         'destino': volta}
     with app_module.app.app_context():
         cob = db.session.get(Cobranca, cid)
@@ -716,17 +891,31 @@ def test_a_lista_da_equipe_traz_as_cobrancas_e_os_avisos(app_module, mais):
     a, cid = mais['local'], mais['cobranca']
     abas = {'cobrancas': '/novo/cobrancas/', 'qr': '/novo/cobrancas/?aba=qr'}
     # A equipe vê quem pediu; a respondida espera o cliente (sem destaque).
+    # Cada cobrança mostra quem resolve (pela regra: quem está na rota ou o
+    # encarregado — a Eva; a coordenação responde, não é "a responsável"), a
+    # previsão e o próximo passo.
+    eva = _resolve('Eva Encarregada', 'Eva Encarregada (encarregado da operação)',
+                   pessoa=mais['enc'])
     vidros = {'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Vidros',
               'local': 'Shopping Centro', 'autor': 'Cliente', 'prazo': _br(_data(3)),
               'situacao': {'classe': 'text-bg-light', 'texto': 'Respondida — confirme ou reabra'},
+              'acompanhamento': {
+                  'responsavel': eva, 'previsao': _vidros_respondida(),
+                  'proximo_passo': 'Aguardar o cliente confirmar que ficou bom ou reabrir a '
+                                   'cobrança.'},
+              'sem_quem_responda': False,
               'url': f'/novo/cobrancas/{cid}'}
     rotulos = (('', 'Todas'), ('aberta', 'Aguardando a coordenação'),
                ('respondida', 'Respondida — confirme ou reabra'), ('fechada', 'Encerrada'))
+    # A lista vazia diz por quê e o que fazer (aqui, o filtro).
+    nenhuma_aberta = {'motivo': 'Nenhuma cobrança na situação "Aguardando a coordenação".',
+                      'acao': 'Escolha "Todas" para ver as cobranças das outras situações.'}
     # Só a carteira dele: a cobrança do Hospital Norte não vem.
-    for busca, status, itens in (('', '', [vidros]), ('?status=aberta', 'aberta', []),
-                                 ('?status=respondida', 'respondida', [vidros])):
+    for busca, status, itens, vazio in (
+            ('', '', [vidros], None), ('?status=aberta', 'aberta', [], nenhuma_aberta),
+            ('?status=respondida', 'respondida', [vidros], None)):
         assert fabrica.ler(c, '/api/v1/cobrancas/' + busca) == {
-            'aba': 'cobrancas', 'status': status, 'itens': itens,
+            'aba': 'cobrancas', 'status': status, 'itens': itens, 'vazio': vazio,
             'filtros': [[rotulo, '/novo/cobrancas/' + (f'?status={k}' if k else ''),
                          k == status] for k, rotulo in rotulos],
             'abas': abas}, busca
@@ -737,25 +926,57 @@ def test_a_lista_da_equipe_traz_as_cobrancas_e_os_avisos(app_module, mais):
     with app_module.app.app_context():
         oc = db.session.get(OcorrenciaPublica, mais['aviso'])
         criada = oc.criada_em
-        # Sem ninguém escalado no ponto, o aviso já nasce com quem cuida do
-        # local como responsável (teste de estresse) — antes ficava sem dono.
+        # Sem ninguém escalado no ponto, o aviso nasce com quem RESOLVE pela
+        # regra do dono (27/12/2026): quem está na rota ou, sem ele, o
+        # encarregado da operação — não mais a gestão (que acompanha).
         dono = oc.responsavel.name
-        assert oc.responsavel.role in ('supervisor', 'pleno', 'gerente')
+        assert (oc.responsavel_id, oc.responsavel.role) == (mais['enc'], 'encarregado')
     aviso = {'id': mais['aviso'], 'status': 'resolvida', 'situacao': 'Resolvida',
              'titulo': 'Local sujo', 'onde': ONDE, 'texto': 'Pia entupida',
              'quando': tempo.fmt(criada, '%d/%m %H:%M'), 'atrasada': False,
              'responsavel': dono,
+             # Já resolvido: nada a acompanhar. O público não mandou foto.
+             'acompanhamento': None, 'tem_foto': False, 'foto': None,
              'url': f"/novo/rotas/locais/{a}/dia?data={tempo.fmt(criada, '%Y-%m-%d')}"}
     situacoes = (('', 'Todos'), ('aberta', 'Recebida'), ('em_atendimento', 'Em atendimento'),
-                 ('resolvida', 'Resolvida'), ('legado', 'Legado (encerrado sem atendimento)'))
-    for busca, situacao, avisos in (('?aba=qr', '', [aviso]),
-                                    ('?aba=qr&situacao=resolvida', 'resolvida', [aviso]),
-                                    ('?aba=qr&situacao=aberta', 'aberta', [])):
+                 ('resolvida', 'Resolvida'),
+                 ('nao_realizada', 'Não será realizado neste momento'),
+                 ('legado', 'Legado (encerrado sem atendimento)'))
+    nenhum_recebido = {'motivo': 'Nenhum aviso pelo QR na situação "Recebida".',
+                       'acao': 'Escolha "Todos" para ver os avisos das outras situações.'}
+    for busca, situacao, avisos, vazio in (
+            ('?aba=qr', '', [aviso], None),
+            ('?aba=qr&situacao=resolvida', 'resolvida', [aviso], None),
+            ('?aba=qr&situacao=aberta', 'aberta', [], nenhum_recebido)):
         assert fabrica.ler(c, '/api/v1/cobrancas/' + busca) == {
-            'aba': 'qr', 'situacao': situacao, 'avisos': avisos,
+            'aba': 'qr', 'situacao': situacao, 'avisos': avisos, 'vazio': vazio,
             'filtros': [[rotulo, '/novo/cobrancas/?aba=qr' + (f'&situacao={k}' if k else ''),
                          k == situacao] for k, rotulo in situacoes],
             'abas': abas}, busca
+    # O aviso EM ABERTO, com foto: a equipe vê quem resolve (com o nome), o
+    # prazo e o próximo passo — e a foto, pelo endereço que já é dela.
+    from facilities.cadastros.models import PontoInspecao
+    from facilities.rotas import ocorrencias
+    from tests.test_rotas_servico import Arquivo
+    with app_module.app.app_context():
+        novo = ocorrencias.abrir(db.session.get(PontoInspecao, mais['ponto']), 'lixo', None,
+                                 Arquivo())
+        db.session.commit()
+        nid, prazo = novo.id, novo.prazo
+    [aberto] = fabrica.ler(c, '/api/v1/cobrancas/?aba=qr&situacao=aberta')['avisos']
+    assert (aberto['id'], aberto['tem_foto']) == (nid, True)
+    assert aberto['foto'] == f'/rotas/ocorrencias/{nid}/foto'
+    r = c.get(aberto['foto'])
+    assert r.status_code == 200 and r.mimetype.startswith('image/')
+    # O prazo do aviso, do jeito que a tela escreve: "hoje às 14:00" (ou
+    # "amanhã às 00:30", quando o prazo vira o dia).
+    la = tempo.local(prazo)
+    assert aberto['acompanhamento'] == {
+        'responsavel': dict(eva, papel='atribuido', regra=None, rotulo='Eva Encarregada'),
+        'previsao': {'quando': prazo.isoformat(), 'tem': True, 'vencida': False,
+                     'texto': f"{tempo.dia_relativo(la.date(), tempo.hoje())} às {la:%H:%M}",
+                     'motivo': None, 'acao': None},
+        'proximo_passo': 'Ir ao ponto, resolver e registrar o que foi feito.'}
 
 
 def test_responder(app_module, mais):
@@ -769,6 +990,7 @@ def test_responder(app_module, mais):
         db.session.commit()
         cid = cob.id
         aberta = (cob.eventos[0].id, tempo.fmt(cob.eventos[0].created_at))
+        prazo_utc = cob.prazo.isoformat()
     api, volta = f'/api/v1/cobrancas/{cid}', f'/novo/cobrancas/{cid}'
     prazo = _br(_data(3))
     coord = fabrica.entrar(app_module, 'coord.gl@trino.com')
@@ -776,6 +998,17 @@ def test_responder(app_module, mais):
         'id': cid, 'numero': f'CB-{cid:05d}', 'titulo': 'Piso', 'local': 'Shopping Centro',
         'autor': 'Cliente', 'situacao': 'Aguardando a coordenação', 'prazo': prazo,
         'reaberturas': 0, 'status': 'aberta', 'pode_responder': True,
+        # Há quem responda (a coordenação e a supervisão da operação). Quem
+        # resolve é o encarregado; a previsão é o dia que o cliente escolheu.
+        'sem_quem_responda': False,
+        'acompanhamento': {
+            'responsavel': _resolve('Eva Encarregada',
+                                    'Eva Encarregada (encarregado da operação)',
+                                    pessoa=mais['enc']),
+            'previsao': {'quando': prazo_utc, 'texto': f'{prazo} às 23:59', 'tem': True,
+                         'vencida': False, 'motivo': None, 'acao': None},
+            'proximo_passo': f'Responder ao cliente até {prazo} (a coordenação ou o '
+                             'supervisor da operação).'},
         'eventos': [{'id': aberta[0], 'quando': aberta[1], 'autor': 'Cliente',
                      'tipo': 'Cobrança aberta', 'prazo': prazo, 'texto': 'Encerar'}],
         'links': {'lista': '/novo/cobrancas/'}}
@@ -784,7 +1017,7 @@ def test_responder(app_module, mais):
     enc = fabrica.entrar(app_module, 'enc.gl@trino.com')
     assert fabrica.ler(enc, api)['pode_responder'] is False
     _recusa(enc, api + '/responder', {'texto': 'do encarregado'},
-            'Quem responde a cobrança é a coordenação ou a supervisão do local.', volta)
+            'Quem responde a cobrança é a coordenação ou a supervisão da operação.', volta)
     _recusa(coord, api + '/responder', {'texto': ''}, 'Escreva a resposta para o cliente.',
             volta)
     # O envio do formulário antigo não existe mais.

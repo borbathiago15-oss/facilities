@@ -266,6 +266,12 @@ def frases_do_movimento(mov):
     return frases
 
 
+def _no_meio_da_frase(rotulo):
+    """O nome do indicador dentro de uma frase: só a primeira letra em
+    minúscula ("avisos pelo QR no prazo" — a sigla continua em maiúsculas)."""
+    return rotulo[:1].lower() + rotulo[1:]
+
+
 def sem_nota(linha, periodo='no período'):
     """Por que o local está sem nota — ``None`` quando ele tem.
 
@@ -278,7 +284,7 @@ def sem_nota(linha, periodo='no período'):
         # Teste de estresse 2: há item apurado, mas tão pouco que a nota
         # enganaria (1 tarefa vencida = "0,0 · Crítica"). Diz o que há.
         base = linha.get('base') or 0
-        apurado = [f"{INDICADORES[k].lower()}: {i['bom']} de {i['base']}"
+        apurado = [f"{_no_meio_da_frase(INDICADORES[k])}: {i['bom']} de {i['base']}"
                    for k, i in (linha.get('indicadores') or {}).items() if i.get('base')]
         return {'situacao': BASE_INSUFICIENTE, 'texto': 'sem nota ainda: base pequena',
                 'detalhe': (f"Só {_n(base, 'item apurado', 'itens apurados')} {periodo}"
