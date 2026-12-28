@@ -26,6 +26,7 @@ function Numeros({ c }: { c: ContaDoSla }) {
       <td className="text-end" data-rot="Recebidos">{c.recebidos}</td><td className="text-end" data-rot="No prazo">{c.no_prazo}</td><td className="text-end" data-rot="Fora do prazo">{c.fora_do_prazo}</td>
       <td className="text-end" data-rot="Estourados em aberto">{c.estourados ? <span className="badge fc-dem fc-dem-atrasada">{c.estourados}</span> : 0}</td>
       <td className="text-end text-muted" data-rot="Em aberto no prazo">{c.em_aberto_no_prazo}</td>
+      <td className="text-end text-muted" data-rot="Não serão realizados">{c.nao_realizados ?? 0}</td>
       {/* Fora do cumprimento, mas dentro dos recebidos: sem estas duas a
           linha não fechava (teste de estresse 3). */}
       <td className="text-end text-muted" data-rot="Sem prazo">{c.sem_prazo}</td><td className="text-end text-muted" data-rot="Legado">{c.legado ?? 0}</td>
@@ -58,7 +59,7 @@ export function CumprimentoDoSla({ dados }: { dados: DadosDoSla }) {
         <div className="fc-cartao py-2 px-3"><div className="small text-muted">Cumprimento do SLA</div><div className="fs-4 fw-bold">{ouSemDados(t.pct)}</div><div className="small text-muted" data-testid="sla-medidos">{medidos(t)}</div></div>
         <div className="fc-cartao py-2 px-3"><div className="small text-muted">Estourados em aberto</div><div className="fs-4 fw-bold">{t.estourados}</div></div>
         <div className="fc-cartao py-2 px-3"><div className="small text-muted">Tempo médio de solução</div><div className="fs-4 fw-bold">{ouSemDados(t.tempo_medio)}</div></div>
-        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Fora do cumprimento</div><div className="fs-4 fw-bold">{t.fora_do_cumprimento ?? (t.recebidos - t.medidos)}</div><div className="small text-muted">{t.em_aberto_no_prazo} em aberto no prazo, {t.sem_prazo} sem prazo, {plural(t.legado ?? 0, 'legado', 'legados')}</div></div>
+        <div className="fc-cartao py-2 px-3"><div className="small text-muted">Fora do cumprimento</div><div className="fs-4 fw-bold">{t.fora_do_cumprimento ?? (t.recebidos - t.medidos)}</div><div className="small text-muted">{t.em_aberto_no_prazo} em aberto no prazo, {t.sem_prazo} sem prazo, {plural(t.legado ?? 0, 'legado', 'legados')}{t.nao_realizados_fora ? `, ${plural(t.nao_realizados_fora, 'não será realizado', 'não serão realizados')}` : ''}</div></div>
       </div>
       {t.fechamento && <p className="small" data-testid="sla-fechamento"><strong>A conta fecha:</strong> {t.fechamento}.</p>}
       {!!t.sem_prazo_em_aberto && (
@@ -82,7 +83,7 @@ export function CumprimentoDoSla({ dados }: { dados: DadosDoSla }) {
           {cli.categorias.length ? (
             // No celular cada categoria vira um cartão, com o rótulo de cada número.
             <div className="table-responsive"><table className="table table-sm mb-0 align-middle tab-cartao">
-              <thead><tr><th scope="col">Categoria</th><th scope="col">SLA</th><th scope="col" className="text-end">Recebidos</th><th scope="col" className="text-end">No prazo</th><th scope="col" className="text-end">Fora do prazo</th><th scope="col" className="text-end">Estourados em aberto</th><th scope="col" className="text-end">Em aberto no prazo</th><th scope="col" className="text-end">Sem prazo</th><th scope="col" className="text-end">Legado</th><th scope="col" className="text-end">Cumprimento</th><th scope="col" className="text-end">Tempo médio</th></tr></thead>
+              <thead><tr><th scope="col">Categoria</th><th scope="col">SLA</th><th scope="col" className="text-end">Recebidos</th><th scope="col" className="text-end">No prazo</th><th scope="col" className="text-end">Fora do prazo</th><th scope="col" className="text-end">Estourados em aberto</th><th scope="col" className="text-end">Em aberto no prazo</th><th scope="col" className="text-end">Não serão realizados</th><th scope="col" className="text-end">Sem prazo</th><th scope="col" className="text-end">Legado</th><th scope="col" className="text-end">Cumprimento</th><th scope="col" className="text-end">Tempo médio</th></tr></thead>
               <tbody>
                 {cli.categorias.map((cat) => (
                   <tr key={cat.tipo}>

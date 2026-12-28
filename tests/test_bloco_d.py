@@ -179,12 +179,16 @@ def test_retencao_apaga_so_o_que_passou_do_prazo(app_module, cena):
         velha = ocorrencias.abrir(ponto, 'sujo', 'antiga', agora_utc=agora - timedelta(days=200))
         nova = ocorrencias.abrir(ponto, 'sujo', 'recente', agora_utc=agora - timedelta(days=10))
         aberta = ocorrencias.abrir(ponto, 'sujo', 'aberta', agora_utc=agora - timedelta(days=200))
-        for oc in (velha, nova, aberta):
+        # Respondido como "não será realizado" há muito tempo: também encerrado.
+        recusada = ocorrencias.abrir(ponto, 'sujo', 'recusada', agora_utc=agora - timedelta(days=200))
+        for oc in (velha, nova, aberta, recusada):
             oc.foto_key = f'ocorrencias/teste-{oc.texto}.jpg'
             oc.foto_mime = 'image/jpeg'
             storage().save(oc.foto_key, b'\xff\xd8\xff', 'image/jpeg')
         ocorrencias.resolver(velha, admin, agora_utc=agora - timedelta(days=120))
         ocorrencias.resolver(nova, admin, agora_utc=agora - timedelta(days=5))
+        ocorrencias.decidir(recusada, admin, 'nao_agora', 'Área interditada',
+                            agora_utc=agora - timedelta(days=120))
         db.session.add(IntegracaoAcesso(chave_id=None, em=agora - timedelta(days=400),
                                         rota='locais', status=401, ip='1.1.1.1'))
         db.session.add(IntegracaoAcesso(chave_id=None, em=agora - timedelta(days=10),
@@ -196,10 +200,12 @@ def test_retencao_apaga_so_o_que_passou_do_prazo(app_module, cena):
         db.session.commit()
         resumo = retencao.aplicar(agora)
         db.session.commit()
-        assert resumo == {'fotos': 1, 'acessos': 1, 'rodadas': 1}
+        assert resumo == {'fotos': 2, 'acessos': 1, 'rodadas': 1}
         velha, nova, aberta = [db.session.get(OcorrenciaPublica, o.id) for o in (velha, nova, aberta)]
         assert velha.foto_key is None and velha.status == 'resolvida'   # o registro fica
         assert nova.foto_key and aberta.foto_key                          # dentro do prazo / não resolvida
+        recusada = db.session.get(OcorrenciaPublica, recusada.id)
+        assert recusada.foto_key is None and recusada.status == 'nao_realizada'
         with pytest.raises(NotFound):
             storage().load('ocorrencias/teste-antiga.jpg')
         assert IntegracaoAcesso.query.count() == 1

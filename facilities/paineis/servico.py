@@ -146,8 +146,8 @@ def chamado_na_conta(prazo, resolvido_em):
 
 def _ocorrencias(ids, de, ate, agora, mov=None):
     from facilities.extensions import db
-    from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIAS_EM_ABERTO,
-                                         OcorrenciaPublica as O)
+    from facilities.rotas.models import (OCORRENCIA_LEGADO, OCORRENCIA_NAO_REALIZADA,
+                                         OCORRENCIAS_EM_ABERTO, OcorrenciaPublica as O)
     contas = {}
     for cid, status, prazo, resolvida in db.session.query(
             O.client_id, O.status, O.prazo, O.resolvida_em).filter(
@@ -166,7 +166,8 @@ def _ocorrencias(ids, de, ate, agora, mov=None):
         if ok is not None:
             bom, base = contas.get(cid, (0, 0))
             contas[cid] = (bom + ok, base + 1)
-        elif m is not None:
+        elif m is not None and status != OCORRENCIA_NAO_REALIZADA:
+            # O respondido como "não será realizado" não está em atendimento.
             m['avisos_no_prazo'] += 1
     return contas
 

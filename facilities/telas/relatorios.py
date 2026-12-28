@@ -358,6 +358,9 @@ def _conta_do_sla(x):
             'no_prazo': x['no_prazo'], 'fora_do_prazo': x['fora_do_prazo'],
             'estourados': x['estourados'], 'em_aberto_no_prazo': x['em_aberto_no_prazo'],
             'sem_prazo': x['sem_prazo'], 'medidos': x['medidos'],
+            # "Não será realizado neste momento" (parcela própria: a conta fecha).
+            'nao_realizados': x['nao_realizados'],
+            'nao_realizados_fora': x['nao_realizados_fora'],
             # Teste de estresse 3: as parcelas que faltavam na tela para a
             # conta fechar — o legado e, dos sem prazo, quantos ainda esperam
             # alguém — e a conta por extenso.

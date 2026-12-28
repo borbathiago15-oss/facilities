@@ -758,6 +758,7 @@ PARCELAS_DO_SLA = (
     ('fora_do_prazo', 'resolvido fora do prazo', 'resolvidos fora do prazo'),
     ('estourados', 'estourado em aberto', 'estourados em aberto'),
     ('em_aberto_no_prazo', 'em aberto no prazo', 'em aberto no prazo'),
+    ('nao_realizados', 'não será realizado', 'não serão realizados'),
     ('sem_prazo', 'sem prazo', 'sem prazo'),
     ('legado', 'legado', 'legados'))
 

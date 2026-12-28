@@ -335,4 +335,24 @@ describe('a chegada pelo QR da entrada', () => {
     expect(guardar).not.toHaveBeenCalled();
     expect(localStorage.getItem('trino-turno-chegada-7')).toBeNull();
   });
+
+  it('responder a quem pediu: sem motivo nada sai; "não será realizado" envia o recado e tira o aviso', async () => {
+    const u = userEvent.setup();
+    const d = dados({ tarefas: [], ocorrencias: [{ id: 31, ponto: 'QRCOPA', ponto_nome: 'Copa', ambiente: 'Cozinha', tipo: 'Pedido de limpeza',
+      minha: true, responsavel: 'Ana', texto: '', hora: '11:00', status: 'aberta', prazo: '', atrasada: false }] });
+    const busca = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(
+      JSON.stringify(String(url).includes('/decidir') ? { ok: true, status: 'nao_realizada' } : {}), { status: 200 }));
+    abrir('?ponto=QRCOPA', d);
+    await u.click(await screen.findByRole('button', { name: 'Responder a quem pediu' }));
+    await u.click(screen.getByRole('button', { name: 'Não será realizado neste momento' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Escreva em poucas palavras o motivo');
+    expect(busca.mock.calls.filter(([url]) => String(url).includes('/decidir'))).toHaveLength(0);
+    await u.type(screen.getByLabelText('Recado para quem pediu'), 'Área interditada hoje');
+    await u.click(screen.getByRole('button', { name: 'Não será realizado neste momento' }));
+    await waitFor(() => expect(screen.queryByTestId('decisao-31')).toBeNull());
+    const [url, opcoes] = busca.mock.calls.find(([x]) => String(x).includes('/decidir'))!;
+    expect(String(url)).toBe('/app/api/ocorrencias/31/decidir');
+    expect(JSON.parse(String((opcoes as RequestInit).body))).toEqual({ decisao: 'nao_agora', recado: 'Área interditada hoje' });
+    expect(screen.queryByText('Avisos do público aqui')).toBeNull();
+  });
 });

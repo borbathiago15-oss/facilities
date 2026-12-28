@@ -133,6 +133,9 @@ export type ContaDoSla = {
   legado?: number; sem_prazo_em_aberto?: number; fora_do_cumprimento?: number; fechamento?: string;
   /** "3 de 4 no prazo" — ou a frase de que não há o que medir (não "0 de 0"). */
   medidos_texto?: string;
+  /** "Não será realizado neste momento": parcela própria; ``_fora`` são os
+   *  que não entram no cumprimento. */
+  nao_realizados?: number; nao_realizados_fora?: number;
   /** A porcentagem ("66,7%") ou "Sem dados" quando nada teve resultado. */
   pct: string; faixa: string | null; tempo_medio: string;
 };

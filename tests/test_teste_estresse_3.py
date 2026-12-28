@@ -950,8 +950,8 @@ def test_relatorio_do_mes_fechado_e_o_congelado_antes_nao_mudam(app_module, roti
 # ── 7. SLA dos avisos pelo QR: a conta dos avisos antigos fecha ───────────
 
 SANEAR = '/api/v1/demandas/avisos-antigos'
-PARCELAS = ('no_prazo', 'fora_do_prazo', 'estourados', 'em_aberto_no_prazo', 'sem_prazo',
-            'legado')
+PARCELAS = ('no_prazo', 'fora_do_prazo', 'estourados', 'em_aberto_no_prazo', 'nao_realizados',
+            'sem_prazo', 'legado')
 
 
 def _aviso_antigo(ponto_id, dias, tipo='sujo'):
@@ -1002,10 +1002,11 @@ def test_sla_fecha_a_conta_com_os_avisos_antigos(app_module, qr_do_sla):
     j = ler(c, f'/api/v1/relatorios/sla{busca}')
     alfa = {x['cliente_id']: x for x in j['clientes']}[d['alfa']]
     total = alfa['total']
-    assert [total[k] for k in PARCELAS] == [1, 1, 1, 1, 1, 2] and total['recebidos'] == 7
+    assert [total[k] for k in PARCELAS] == [1, 1, 1, 1, 0, 1, 2] and total['recebidos'] == 7
     assert total['fechamento'] == (
         '7 recebidos = 1 resolvido no prazo + 1 resolvido fora do prazo + '
-        '1 estourado em aberto + 1 em aberto no prazo + 1 sem prazo + 2 legados')
+        '1 estourado em aberto + 1 em aberto no prazo + 0 não serão realizados + '
+        '1 sem prazo + 2 legados')
     # O cumprimento não muda com o legado: 1 no prazo sobre 3 com resultado.
     assert (total['medidos'], total['pct'], total['fora_do_cumprimento']) == (3, '33,3%', 4)
     assert total['sem_prazo_em_aberto'] == 1
@@ -1017,7 +1018,7 @@ def test_sla_fecha_a_conta_com_os_avisos_antigos(app_module, qr_do_sla):
         assert conta['recebidos'] == sum(conta[k] for k in PARCELAS), conta
         assert conta['fora_do_cumprimento'] == conta['recebidos'] - conta['medidos']
     sujo = next(x for x in alfa['categorias'] if x['tipo'] == 'sujo')
-    assert [sujo[k] for k in PARCELAS] == [1, 1, 1, 0, 1, 2]
+    assert [sujo[k] for k in PARCELAS] == [1, 1, 1, 0, 0, 1, 2]
     # Quem pode sanear recebe o caminho para dar prazo ao que ficou sem.
     assert j['links']['sanear'] == '/novo/demandas/?tipo=publico'
     # A planilha traz a coluna do legado, e as parcelas dela também somam.
@@ -1027,11 +1028,11 @@ def test_sla_fecha_a_conta_com_os_avisos_antigos(app_module, qr_do_sla):
     linhas = [list(x) for x in load_workbook(io.BytesIO(r.data))['Cumprimento do SLA']
               .iter_rows(values_only=True)]
     cab = linhas[0]
-    assert cab[4:11] == ['Recebidos', 'Resolvidos no prazo', 'Resolvidos fora do prazo',
-                         'Estourados em aberto', 'Em aberto no prazo', 'Sem prazo',
-                         'Legado (encerrado sem atendimento)']
+    assert cab[4:12] == ['Recebidos', 'Resolvidos no prazo', 'Resolvidos fora do prazo',
+                         'Estourados em aberto', 'Em aberto no prazo', 'Não serão realizados',
+                         'Sem prazo', 'Legado (encerrado sem atendimento)']
     com_numero = [x for x in linhas[1:] if isinstance(x[4], int)]
-    assert com_numero and all(x[4] == sum(x[5:11]) for x in com_numero)
+    assert com_numero and all(x[4] == sum(x[5:12]) for x in com_numero)
 
 
 def test_legado_nunca_conta_como_estourado(app_module, qr_do_sla):

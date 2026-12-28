@@ -326,8 +326,11 @@ def _fechar(conta):
     "não será realizado" com o prazo vencido) — a mesma régua do indicador
     "Ocorrências no prazo" da nota. O que ainda está dentro do prazo, o que
     não tem prazo e o legado ficam fora da conta."""
-    medidos = (conta['no_prazo'] + conta['fora_do_prazo'] + conta['estourados']
-               + conta.pop('_nao_cumpridos'))
+    nao_cumpridos = conta.pop('_nao_cumpridos')
+    medidos = conta['no_prazo'] + conta['fora_do_prazo'] + conta['estourados'] + nao_cumpridos
+    # Dos "não serão realizados", os que ficam fora do cumprimento (os com
+    # prazo vencido já contam como não cumpridos).
+    conta['nao_realizados_fora'] = conta['nao_realizados'] - nao_cumpridos
     resolvidos, segundos = conta.pop('_resolvidos'), conta.pop('_segundos')
     conta['medidos'] = medidos
     conta['resolvidos'] = resolvidos

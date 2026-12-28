@@ -1,7 +1,8 @@
 """Retenção: o que o agendador apaga depois de um prazo (auditoria N-06 e
 N-20). Só três coisas, todas de pouco valor depois do prazo:
 
-* a FOTO de ocorrência do público resolvida há mais de ``FOTO_OCORRENCIA_DIAS``
+* a FOTO de ocorrência do público encerrada (resolvida, ou respondida como
+  "não será realizado") há mais de ``FOTO_OCORRENCIA_DIAS``
   (o registro fica; só o arquivo sai — é o que enche o armazenamento);
 * registros de acesso da API de integração com mais de ``ACESSO_API_DIAS``;
 * registros de rodada do agendador com mais de ``RODADA_DIAS`` (uma linha a
@@ -31,19 +32,25 @@ def aplicar(agora_utc=None):
     """Uma passada, em lotes pequenos (o agendador roda a cada 5 minutos: o
     que sobrar sai na próxima). Devolve um resumo para o registro."""
     from facilities.core.anexos import storage
+    from facilities.extensions import db
     from facilities.integracao.models import IntegracaoAcesso
-    from facilities.rotas.models import OCORRENCIA_RESOLVIDA, AgendadorExecucao, OcorrenciaPublica
+    from facilities.rotas.models import (OCORRENCIA_NAO_REALIZADA, OCORRENCIA_RESOLVIDA,
+                                         AgendadorExecucao, OcorrenciaPublica)
     agora_utc = agora_utc or datetime.utcnow()
     resumo = {'fotos': 0, 'acessos': 0, 'rodadas': 0}
 
     dias = prazo('FOTO_OCORRENCIA_DIAS')
     if dias > 0:
         limite = agora_utc - timedelta(days=dias)
-        velhas = (OcorrenciaPublica.query
-                  .filter(OcorrenciaPublica.status == OCORRENCIA_RESOLVIDA,
-                          OcorrenciaPublica.foto_key.isnot(None),
-                          OcorrenciaPublica.resolvida_em.isnot(None),
-                          OcorrenciaPublica.resolvida_em < limite)
+        # Encerrada de um jeito ou de outro (resolvida, ou respondida como
+        # "não será realizado"): o mesmo prazo de guarda, contado do fim.
+        o = OcorrenciaPublica
+        velhas = (o.query
+                  .filter(o.foto_key.isnot(None), db.or_(
+                      db.and_(o.status == OCORRENCIA_RESOLVIDA, o.resolvida_em.isnot(None),
+                              o.resolvida_em < limite),
+                      db.and_(o.status == OCORRENCIA_NAO_REALIZADA, o.decisao_em.isnot(None),
+                              o.decisao_em < limite)))
                   .limit(LOTE).all())
         for oc in velhas:
             try:

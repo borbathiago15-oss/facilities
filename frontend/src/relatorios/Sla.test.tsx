@@ -68,10 +68,10 @@ describe('o cumprimento do SLA dos avisos pelo QR', () => {
     // sem prazo · legado · % · tempo. No celular cada célula leva o rótulo dela.
     expect([...sujo.querySelectorAll('td')].map((td) => [td.dataset.rot, td.textContent])).toEqual([
       ['Categoria', 'Local sujo'], ['SLA', '30 minpadrão do sistema'], ['Recebidos', '4'], ['No prazo', '2'], ['Fora do prazo', '1'],
-      ['Estourados em aberto', '1'], ['Em aberto no prazo', '0'], ['Sem prazo', '0'], ['Legado', '0'], ['Cumprimento', '50,0%'], ['Tempo médio', '40 min']]);
+      ['Estourados em aberto', '1'], ['Em aberto no prazo', '0'], ['Não serão realizados', '0'], ['Sem prazo', '0'], ['Legado', '0'], ['Cumprimento', '50,0%'], ['Tempo médio', '40 min']]);
     expect(sujo.closest('table')).toHaveClass('tab-cartao');
     expect(within(alfa).getByRole('row', { name: /Algo quebrado/ })).toHaveTextContent('2 hdefinido para este cliente');
-    expect(within(alfa).getByRole('row', { name: /Total do cliente/ })).toHaveTextContent('531100060,0%45 min');
+    expect(within(alfa).getByRole('row', { name: /Total do cliente/ })).toHaveTextContent('5311000060,0%45 min');
     // Sem prazo: escrito uma vez, com o motivo e o que fazer.
     expect(within(alfa).getByTestId('sla-sem-prazo-da-categoria')).toHaveTextContent(
       'Sem prazo — o cliente decidiu não ter prazo para esta categoria. Para cobrar prazo, defina o SLA em Cadastros › Clientes.');
@@ -102,7 +102,7 @@ describe('o cumprimento do SLA dos avisos pelo QR', () => {
     expect(within(alfa).getByRole('columnheader', { name: 'Sem prazo' })).toBeInTheDocument();
     expect(within(alfa).getByRole('columnheader', { name: 'Legado' })).toBeInTheDocument();
     // Recebidos 7 = 1 + 1 + 1 + 1 + 1 + 2, coluna a coluna.
-    expect(within(alfa).getByRole('row', { name: /Local sujo/ })).toHaveTextContent('Local sujo30 minpadrão do sistema711111233,3%50 min');
+    expect(within(alfa).getByRole('row', { name: /Local sujo/ })).toHaveTextContent('Local sujo30 minpadrão do sistema7111101233,3%50 min');
     expect(screen.getByTestId('sla-fechamento')).toHaveTextContent(`A conta fecha: ${fechamento}`);
     expect(screen.getByTestId('sla-resumo')).toHaveTextContent('Fora do cumprimento41 em aberto no prazo, 1 sem prazo, 2 legados');
     // O que ainda espera prazo e responsável leva ao saneamento, em Demandas.

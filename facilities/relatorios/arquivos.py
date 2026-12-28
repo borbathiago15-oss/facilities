@@ -302,7 +302,8 @@ def _aba(ws, cabecalho, linhas):
 # o legado — o aviso antigo encerrado no saneamento — caía em "Sem prazo").
 CABECALHO_DO_SLA = ['Cliente', 'Categoria', 'SLA (min)', 'De onde vem o SLA', 'Recebidos',
                     'Resolvidos no prazo', 'Resolvidos fora do prazo', 'Estourados em aberto',
-                    'Em aberto no prazo', 'Sem prazo', 'Legado (encerrado sem atendimento)',
+                    'Em aberto no prazo', 'Não serão realizados', 'Sem prazo',
+                    'Legado (encerrado sem atendimento)',
                     'Cumprimento (%)', 'Tempo médio de solução (min)']
 
 
@@ -321,7 +322,8 @@ def excel_do_sla(c):
 
     def conta(x):
         return [x['recebidos'], x['no_prazo'], x['fora_do_prazo'], x['estourados'],
-                x['em_aberto_no_prazo'], x['sem_prazo'], x['legado'], ou_sem_dados(x['pct']),
+                x['em_aberto_no_prazo'], x['nao_realizados'], x['sem_prazo'], x['legado'],
+                ou_sem_dados(x['pct']),
                 ou_sem_dados(x['tempo_medio_min'])]
 
     def prazo(minutos, origem):

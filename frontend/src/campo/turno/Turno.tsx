@@ -143,18 +143,32 @@ function CartaoTarefa({ t, n, proxima, dados, r, children }: {
   );
 }
 
-/** Um aviso do público no ponto: "Vou atender" e "Resolvido". */
+/** Um aviso do público no ponto: "Vou atender", "Resolvido" e a decisão que
+ * vai para quem pediu (voltar para limpar ou não realizar agora). */
 function LinhaDaOcorrencia({ o, agir }: {
-  o: OcorrenciaDoPonto; agir: (acao: string) => Promise<{ ok: boolean; status?: string }>;
+  o: OcorrenciaDoPonto; agir: (acao: string, corpo?: Record<string, string>) => Promise<{ ok: boolean; status?: string }>;
 }) {
   // Como na tela antiga: o "Vou atender" é decidido quando o ponto abre.
   const [comAtender] = useState(o.status === 'aberta');
   const [botoes, setBotoes] = useState<Record<string, { ocupado: boolean; texto?: string }>>({});
+  const [responder, setResponder] = useState(false);
+  const [recado, setRecado] = useState('');
+  const [semMotivo, setSemMotivo] = useState(false);
+  const [enviando, setEnviando] = useState(false);
   const tocar = (acao: string) => {
     setBotoes((b) => ({ ...b, [acao]: { ocupado: true } }));
     agir(acao).then((res) => {
       if (!res.ok) { setBotoes((b) => ({ ...b, [acao]: { ocupado: false } })); return; }
       if (res.status !== 'resolvida') setBotoes((b) => ({ ...b, [acao]: { ocupado: true, texto: 'Em atendimento' } }));
+    });
+  };
+  const decidir = (decisao: 'voltar' | 'nao_agora') => {
+    if (decisao === 'nao_agora' && !recado.trim()) { setSemMotivo(true); return; }
+    setSemMotivo(false);
+    setEnviando(true);
+    agir('decidir', { decisao, recado: recado.trim() }).then((res) => {
+      setEnviando(false);
+      if (res.ok) { setResponder(false); setRecado(''); }
     });
   };
   return (
@@ -175,6 +189,22 @@ function LinhaDaOcorrencia({ o, agir }: {
           {botoes.resolver?.texto || 'Resolvido'}
         </button>
       </div>
+      {!responder ? (
+        <button type="button" className="btn btn-link btn-sm px-0 align-self-start" onClick={() => setResponder(true)}>
+          Responder a quem pediu
+        </button>
+      ) : (
+        <div className="mt-2" data-testid={'decisao-' + o.id}>
+          <label className="small fw-semibold" htmlFor={'rec' + o.id}>Recado para quem pediu</label>
+          <textarea className="form-control form-control-sm mb-2" id={'rec' + o.id} rows={2} maxLength={300} value={recado}
+            aria-invalid={semMotivo} placeholder="Obrigatório se não for realizado" onChange={(ev) => setRecado(ev.target.value)} />
+          {semMotivo && <p className="small text-danger mb-2" role="alert">Escreva em poucas palavras o motivo: quem fez o pedido vai ler.</p>}
+          <div className="d-flex flex-wrap gap-2">
+            <button type="button" className="btn btn-outline-primary flex-fill fc-app-acao" disabled={enviando} onClick={() => decidir('voltar')}>Voltar para limpar</button>
+            <button type="button" className="btn btn-outline-danger flex-fill fc-app-acao" disabled={enviando} onClick={() => decidir('nao_agora')}>Não será realizado neste momento</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -654,9 +684,9 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
               proxPode: !!prox && r.podeFazer(prox), localId: localId || null });
   }
 
-  function agirNaOcorrencia(o: OcorrenciaDoPonto, acao: string) {
+  function agirNaOcorrencia(o: OcorrenciaDoPonto, acao: string, corpo?: Record<string, string>) {
     return enviarBruto('/app/api/ocorrencias/' + o.id + '/' + acao, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}),
     }).then((resp) => resp.json().then((x) => ({ ok: resp.ok, x })))
       .then((res) => {
         if (!res.ok) { dizer(res.x.error || 'Não foi possível.', 'danger'); return { ok: false }; }
@@ -664,6 +694,11 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
         if (o.status === 'resolvida') {
           dados.ocorrencias = dados.ocorrencias.filter((x) => x.id !== o.id);
           dizer('Aviso resolvido. Quem avisou vê a resposta pelo QR.', 'success');
+        } else if (o.status === 'nao_realizada') {
+          dados.ocorrencias = dados.ocorrencias.filter((x) => x.id !== o.id);
+          dizer('Resposta enviada: quem pediu vê o motivo pelo QR.', 'success');
+        } else if (acao === 'decidir') {
+          dizer('Quem pediu vai ler que a equipe volta para limpar.', 'success');
         }
         return { ok: true, status: o.status };
       }, () => { dizer('Sem sinal: tente de novo.', 'warning'); return { ok: false }; });
@@ -925,7 +960,7 @@ export function Turno({ dados: inicial }: { dados: DadosDoTurno }) {
           <div className="fc-cartao mb-3 border-warning">
             <h2 className="h6 fw-bold">Avisos do público aqui</h2>
             {avisos.map((o) => (
-              <LinhaDaOcorrencia key={o.id} o={o} agir={(acao) => agirNaOcorrencia(o, acao)} />
+              <LinhaDaOcorrencia key={o.id} o={o} agir={(acao, corpo) => agirNaOcorrencia(o, acao, corpo)} />
             ))}
           </div>
         )}
