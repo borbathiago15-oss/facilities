@@ -733,3 +733,12 @@ def test_e9_area_em_contrato_que_nao_existe_e_404(app_module, cena, sem_propagar
     r = _admin(app_module).post('/passagem-de-turno/api/areas',
                                 json={'client_id': 999999, 'nome': 'Área fantasma'})
     assert r.status_code in (400, 404) and r.is_json, r.status_code
+
+
+@pytest.mark.parametrize('fora', ['0001-01-01', '1899-12-31', '2101-01-01', '9999-12-31'])
+def test_ano_fora_do_intervalo_e_recusado_e_nao_derruba_o_painel(app_module, cena, fora):
+    """O ano 0001 passava pela leitura e estourava a conta do período (500)."""
+    with pytest.raises(tempo.DataInvalida, match='fora do intervalo'):
+        tempo.ler_dia(fora)
+    r = _admin(app_module).get(f'/api/v1/painel?de={fora}&ate={fora}')
+    assert r.status_code == 400 and 'fora do intervalo' in r.get_json()['error']
